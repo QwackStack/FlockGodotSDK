@@ -11,8 +11,6 @@ Access to Flock's game backend services from Godot.
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Language support](#language-support)
-- [Repository layout](#repository-layout)
-- [Development](#development)
 - [Licence](#licence)
 
 ## Requirements
@@ -61,39 +59,6 @@ The SDK is written in GDScript and is usable from all three languages Godot supp
 GDScript was chosen because it is what the engine ships: it exports to every target Godot exports to,
 it needs no toolchain from the developer consuming it, and it carries no binary ABI that a Godot
 release can invalidate.
-
-## Repository layout
-
-The repository root is itself a Godot project, so the addon can be opened and run in place. **Only
-`addons/flock/` is distributed** — everything else is development scaffolding.
-
-```
-addons/flock/          the plugin — this is what ships
-  plugin.cfg           addon manifest; `version=` is the version source of truth
-  plugin.gd            EditorPlugin: registers the `Flock` autoload
-  core/                client, transport, shared primitives
-  providers/           one per feature area
-  models/              typed response models
-  editor/              editor-only tooling
-  bindings/csharp/     C# facade
-  bindings/cpp/        C++ facade
-tests/                 headless test harness
-docs/                  feature guides
-project.godot          development project — not distributed
-```
-
-## Development
-
-Open the repository root in Godot; the plugin is already enabled in the development project.
-
-Run the tests headlessly:
-
-```bash
-godot --headless --path . --script res://tests/run_tests.gd
-```
-
-The harness is dependency-free and exits non-zero on failure. Feature suites are registered from
-`tests/run_tests.gd` as features land.
 
 ## Licence
 
