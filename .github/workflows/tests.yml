@@ -1,0 +1,47 @@
+name: Tests
+
+# Runs the headless harness on every pull request and on main.
+#
+# The matrix is the mechanism that would earn a supported-version claim: a range
+# may only be published once every version in it has actually run green here.
+# It currently holds one entry because one version has been verified.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        godot: ["4.7.1"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot ${{ matrix.godot }}
+        run: |
+          VERSION="${{ matrix.godot }}"
+          URL="https://github.com/godotengine/godot/releases/download/${VERSION}-stable/Godot_v${VERSION}-stable_linux.x86_64.zip"
+          curl -fsSL -o godot.zip "$URL"
+          unzip -q godot.zip
+          mv "Godot_v${VERSION}-stable_linux.x86_64" godot
+          chmod +x godot
+
+      - name: Import project
+        # First run generates the .godot cache and surfaces script parse errors.
+        run: ./godot --headless --editor --quit --path . 2>&1 | tee import.log
+
+      - name: Fail on import errors
+        run: |
+          if grep -qiE "SCRIPT ERROR|Parse Error|Failed to load script" import.log; then
+            echo "::error::Script errors during import"
+            grep -iE "SCRIPT ERROR|Parse Error|Failed to load script" import.log
+            exit 1
+          fi
+
+      - name: Run tests
+        run: ./godot --headless --path . --script res://tests/run_tests.gd

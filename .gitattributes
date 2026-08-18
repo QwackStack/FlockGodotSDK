@@ -1,0 +1,33 @@
+# Normalise line endings so a Windows checkout and a Linux CI runner agree.
+# GDScript is indentation-significant; a stray CRLF round-trip is not worth debugging.
+* text=auto eol=lf
+
+*.gd        text eol=lf
+*.cs        text eol=lf
+*.h         text eol=lf
+*.hpp       text eol=lf
+*.cfg       text eol=lf
+*.godot     text eol=lf
+*.tscn      text eol=lf
+*.tres      text eol=lf
+*.gdextension text eol=lf
+*.md        text eol=lf
+*.yml       text eol=lf
+
+# Scripts that must stay executable / CRLF-free on the runner
+*.sh        text eol=lf
+*.ps1       text eol=crlf
+
+# Binary — never diff, never normalise
+*.png       binary
+*.jpg       binary
+*.webp      binary
+*.svg       text eol=lf
+*.ttf       binary
+*.wav       binary
+*.ogg       binary
+*.mp3       binary
+*.so        binary
+*.dll       binary
+*.dylib     binary
+*.wasm      binary

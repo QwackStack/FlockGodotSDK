@@ -1,0 +1,29 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# GDScript is indentation-significant and the Godot editor writes tabs.
+# Do not change this to spaces — the editor will fight you on every save.
+[*.gd]
+indent_style = tab
+indent_size = 4
+
+[*.{cs,h,hpp,cpp}]
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,json}]
+indent_style = space
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+# Godot writes these itself; leave its formatting alone.
+[*.{godot,tscn,tres,cfg,gdextension}]
+trim_trailing_whitespace = false
+insert_final_newline = false

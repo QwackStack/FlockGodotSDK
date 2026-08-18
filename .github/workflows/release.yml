@@ -1,0 +1,41 @@
+name: Release
+
+# Publishes a tagged release.
+#
+# The tag must match `plugin.cfg`'s version. This check exists because a tag that
+# does not match ships a package claiming a version it is not — the failure mode
+# is a release that silently reports the wrong version forever.
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches plugin.cfg
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          DECLARED=$(grep -oP '(?<=^version=")[^"]+' addons/flock/plugin.cfg)
+          echo "tag=$TAG  plugin.cfg=$DECLARED"
+          if [ "$TAG" != "$DECLARED" ]; then
+            echo "::error::Tag $TAG does not match plugin.cfg version $DECLARED"
+            exit 1
+          fi
+
+      - name: Package the addon
+        # Only addons/flock ships. The archive keeps the addons/ prefix so it
+        # unpacks straight into a consumer project.
+        run: zip -r "flock-godot-sdk-${GITHUB_REF_NAME}.zip" addons/flock -x "*.gitkeep"
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          files: flock-godot-sdk-*.zip
+          generate_release_notes: true

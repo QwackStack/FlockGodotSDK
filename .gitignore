@@ -1,0 +1,84 @@
+# ────────────────────────────────────────────────────────────
+#  Godot — generated caches & import output
+#  Never commit generated output; do commit source, project.godot,
+#  plugin.cfg and everything under addons/flock/.
+# ────────────────────────────────────────────────────────────
+.godot/
+.import/
+*.translation
+
+# Export output
+build/
+builds/
+export/
+*.pck
+*.zip
+*.apk
+*.aab
+*.ipa
+*.exe
+*.dmg
+*.wasm
+
+# export_presets.cfg can carry keystore paths, passwords and signing
+# credentials. Keep it local; document required presets in docs/ instead.
+export_presets.cfg
+
+# ────────────────────────────────────────────────────────────
+#  C# / .NET (the C# binding facade + any consumer project)
+# ────────────────────────────────────────────────────────────
+.mono/
+mono_crash.*.json
+[Oo]bj/
+[Bb]in/
+*.sln
+*.csproj.user
+*.userprefs
+
+# ────────────────────────────────────────────────────────────
+#  Native (only if a GDExtension-backed helper is ever added)
+# ────────────────────────────────────────────────────────────
+*.o
+*.os
+*.obj
+*.so
+*.dylib
+*.dll
+*.lib
+*.exp
+*.pdb
+*.a
+.sconsign.dblite
+
+# ────────────────────────────────────────────────────────────
+#  IDEs & editors
+# ────────────────────────────────────────────────────────────
+.vs/
+.vscode/
+.idea/
+*.swp
+*~
+
+# ────────────────────────────────────────────────────────────
+#  OS junk
+# ────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ────────────────────────────────────────────────────────────
+#  Local Claude Code context (not shared)
+# ────────────────────────────────────────────────────────────
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# graphify knowledge graph output (local-only)
+graphify-out/
+
+# Superpowers brainstorming/planning working docs — local scratch, not shipped
+.superpowers/
+docs/superpowers/
+
+# Market/competitive research — internal working doc, not shipped
+MARKET_ANALYSIS.md
