@@ -48,13 +48,7 @@ func _ready() -> void:
 
 ## Language support
 
-The SDK is written in GDScript and is usable from all three languages Godot supports:
-
-| Language | How it is reached | Status |
-|---|---|---|
-| **GDScript** | Directly, via the `Flock` autoload. | Available |
-| **C#** | A typed facade under `addons/flock/bindings/csharp/`. A .NET project's csproj globs `**/*.cs`, so the facade compiles into your assembly with no extra install step. | Not written yet |
-| **C++** | A header facade under `addons/flock/bindings/cpp/`, calling the autoload through godot-cpp. | Not written yet |
+The SDK is written in GDScript and is reached through the `Flock` autoload.
 
 GDScript was chosen because it is what the engine ships: it exports to every target Godot exports to,
 it needs no toolchain from the developer consuming it, and it carries no binary ABI that a Godot

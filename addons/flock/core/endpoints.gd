@@ -1,0 +1,157 @@
+class_name FlockEndpoints
+extends RefCounted
+
+## The API surface.
+##
+## [b]Hand-maintained.[/b] Add or amend entries here as a feature branch needs
+## them — this file was seeded from the OpenAPI spec, but it is edited by hand
+## from now on.
+##
+## [b]Read `shape` off the spec; never guess it.[/b] Which response shape a
+## route uses does not follow its path, so the value belongs here rather than
+## being decided at the call site. To look one up for a route you are adding:
+## [codeblock]
+## python Tooling/generate_endpoints.py --show /v1/your/route
+## [/codeblock]
+##
+## 92 operations under `/v1` — EMPTY 6, ENVELOPED 48, ENVELOPED_NULLABLE 2, PAGINATED 4, ROOT 32.
+##
+## [b]`shape` is the point of this table.[/b] Which response shape a route
+## uses is a property of that route and does not follow the path prefix, so
+## reading it from here rather than guessing is what keeps the decoder honest.
+## Picking the wrong shape passes every fixture and fails only against a real
+## backend.
+
+## Payload is wrapped in `{error, response, result}`; the model is under `result`.
+const SHAPE_ENVELOPED := "ENVELOPED"
+## Enveloped, but `result` may legitimately be null ("no party", "no ban").
+const SHAPE_ENVELOPED_NULLABLE := "ENVELOPED_NULLABLE"
+## The body is the model itself, with no wrapper.
+const SHAPE_ROOT := "ROOT"
+## A pagination wrapper at the root, not inside an envelope.
+const SHAPE_PAGINATED := "PAGINATED"
+## No declared schema — an empty body is a successful response.
+const SHAPE_EMPTY := "EMPTY"
+
+## Every operation, keyed by a stable name.
+##
+## `retryable` is false where a re-send could apply a money mutation twice;
+## the retry policy must honour it even for an otherwise transient failure.
+## `bearer` records whether the route declares an Authorization header.
+const ALL := {
+	"add_game_funds": {"method": "POST", "path": "/v1/game_command/add_game_funds", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	"cancel_scheduled_notification": {"method": "DELETE", "path": "/v1/notification/schedule/{scheduled_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"cancel_ticket": {"method": "DELETE", "path": "/v1/matchmaking/ticket/{ticket_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"create_log_event": {"method": "POST", "path": "/v1/log_event/single", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"create_log_events": {"method": "POST", "path": "/v1/log_event", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"create_party": {"method": "POST", "path": "/v1/party", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"create_ticket": {"method": "POST", "path": "/v1/matchmaking/ticket", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"disband_party": {"method": "DELETE", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"end_session": {"method": "PATCH", "path": "/v1/analytics/sessions/{session_id}", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"get_around_me": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/around-me", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"get_asset": {"method": "GET", "path": "/v1/asset/{asset_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_assets": {"method": "GET", "path": "/v1/asset", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_feature_config_by_player": {"method": "GET", "path": "/v1/game_config/player/{player_id}/features", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game": {"method": "GET", "path": "/v1/game", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_config": {"method": "GET", "path": "/v1/game_config/{game_config_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_config_by_name": {"method": "GET", "path": "/v1/game_config/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_config_patches": {"method": "GET", "path": "/v1/game_config/{game_config_id}/patches", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_configs": {"method": "GET", "path": "/v1/game_config", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_configs_by_version": {"method": "GET", "path": "/v1/game_config/version", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_patch": {"method": "GET", "path": "/v1/game_patch/{patch_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_patches": {"method": "GET", "path": "/v1/game_patch", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_patches_by_config": {"method": "GET", "path": "/v1/game_patch/config/{game_config_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_version": {"method": "GET", "path": "/v1/game_version", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_game_version_by_name": {"method": "GET", "path": "/v1/game_version/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_leaderboard_by_name": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_match": {"method": "GET", "path": "/v1/matchmaking/match/{match_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"get_my_party": {"method": "GET", "path": "/v1/party/me", "shape": SHAPE_ENVELOPED_NULLABLE, "retryable": true, "bearer": true},
+	"get_my_rank": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/me", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"get_notification_template_by_name": {"method": "GET", "path": "/v1/notification_template/by-name", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_notification_templates": {"method": "GET", "path": "/v1/notification_template", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_party": {"method": "GET", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"get_player_ban": {"method": "GET", "path": "/v1/player-ban", "shape": SHAPE_ENVELOPED_NULLABLE, "retryable": true, "bearer": false},
+	"get_player_data": {"method": "GET", "path": "/v1/player_data/{player_data_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_player_inventory_by_player": {"method": "GET", "path": "/v1/player_inventory/player/{player_id}", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": false},
+	"get_player_notification_summary": {"method": "GET", "path": "/v1/notification/summary", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"get_player_notifications": {"method": "GET", "path": "/v1/notification", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": true},
+	"get_player_template": {"method": "GET", "path": "/v1/player_template/{player_template_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_player_template_by_name": {"method": "GET", "path": "/v1/player_template/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_player_template_player_data": {"method": "GET", "path": "/v1/player_template/{player_template_id}/player-data", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_player_templates": {"method": "GET", "path": "/v1/player_template", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_player_unread_count": {"method": "GET", "path": "/v1/notification/unread_count", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"get_shop": {"method": "GET", "path": "/v1/shop/{shop_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"get_shop_by_name": {"method": "GET", "path": "/v1/shop/by-name/{name}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"get_shop_item": {"method": "GET", "path": "/v1/shop_item/{shop_item_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"get_shop_items": {"method": "GET", "path": "/v1/shop_item/shop/{shop_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_shops": {"method": "GET", "path": "/v1/shop", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": false},
+	"get_standings": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/standings", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_ticket": {"method": "GET", "path": "/v1/matchmaking/ticket/{ticket_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"join_party": {"method": "POST", "path": "/v1/party/join", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"kick_party_member": {"method": "POST", "path": "/v1/party/{party_id}/kick", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"leave_party": {"method": "POST", "path": "/v1/party/{party_id}/leave", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"list_player_data": {"method": "GET", "path": "/v1/player_data", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": false},
+	"list_queues": {"method": "GET", "path": "/v1/matchmaking/queues", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"login_player_with_apple_route": {"method": "POST", "path": "/v1/player/login/apple", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"login_player_with_device_id": {"method": "POST", "path": "/v1/player/login/device", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"login_player_with_email_password": {"method": "POST", "path": "/v1/player/login", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"login_player_with_google_route": {"method": "POST", "path": "/v1/player/login/google", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"login_player_with_steam_route": {"method": "POST", "path": "/v1/player/login/steam", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"mark_all_player_notifications_read": {"method": "POST", "path": "/v1/notification/read_all", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"mark_player_notification_read": {"method": "POST", "path": "/v1/notification/{notification_id}/read", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"mint_relay_credentials": {"method": "POST", "path": "/v1/multiplayer/relay-credentials", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"perform_transaction": {"method": "POST", "path": "/v1/shop/transaction", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	"player_auth_test": {"method": "GET", "path": "/v1/player/auth-test", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_link_device": {"method": "POST", "path": "/v1/player/link/device", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_link_email": {"method": "POST", "path": "/v1/player/link/email", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_link_oauth": {"method": "POST", "path": "/v1/player/link/oauth/{provider}", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_list_accounts": {"method": "GET", "path": "/v1/player/accounts", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_name_available": {"method": "GET", "path": "/v1/player/name-available", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"player_password_forgot": {"method": "POST", "path": "/v1/player/password/forgot", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"player_password_reset": {"method": "POST", "path": "/v1/player/password/reset", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"player_send_email_verification": {"method": "POST", "path": "/v1/player/email/send-verification", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_unlink": {"method": "POST", "path": "/v1/player/unlink/{provider}", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"refresh_player_token": {"method": "POST", "path": "/v1/player/token/refresh", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"register_device_token": {"method": "POST", "path": "/v1/device_token/register", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"register_player_with_apple_route": {"method": "POST", "path": "/v1/player/register/apple", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"register_player_with_device_id": {"method": "POST", "path": "/v1/player/register/device", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"register_player_with_email_password": {"method": "POST", "path": "/v1/player/register", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"register_player_with_google_route": {"method": "POST", "path": "/v1/player/register/google", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"register_player_with_steam_route": {"method": "POST", "path": "/v1/player/register/steam", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"revoke_player_token": {"method": "POST", "path": "/v1/player/token/revoke", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"schedule_notification": {"method": "POST", "path": "/v1/notification/schedule", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"start_session": {"method": "POST", "path": "/v1/analytics/sessions", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"track_event": {"method": "POST", "path": "/v1/analytics/events/single", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"track_events": {"method": "POST", "path": "/v1/analytics/events", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"transfer_party_leadership": {"method": "POST", "path": "/v1/party/{party_id}/transfer", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"unlock_achievement": {"method": "POST", "path": "/v1/game_command/unlock_achievement", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"unregister_device_token": {"method": "POST", "path": "/v1/device_token/unregister", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"update_party": {"method": "PATCH", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"update_player_data": {"method": "POST", "path": "/v1/game_command/update_player_data", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"update_player_data_key": {"method": "POST", "path": "/v1/game_command/update_player_data_key", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+}
+
+
+## The endpoint registered under [param key], or an empty Dictionary when
+## there is none. An unknown key is a programming error, not a runtime
+## condition, so callers should treat an empty result as a bug.
+static func get_endpoint(key: String) -> Dictionary:
+	return ALL.get(key, {})
+
+
+static func has_endpoint(key: String) -> bool:
+	return ALL.has(key)
+
+
+## Fills `{placeholders}` in a path template from [param params].
+##
+## Values are percent-encoded, so a leaderboard or template name containing a
+## space or a slash cannot silently change which route is called.
+static func build_path(template: String, params: Dictionary = {}) -> String:
+	var path := template
+	for name in params:
+		path = path.replace(
+			"{%s}" % [name], str(params[name]).uri_encode())
+	return path

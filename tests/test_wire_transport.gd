@@ -1,0 +1,216 @@
+extends RefCounted
+
+## F1b — the endpoint table and the response decoder.
+##
+## The decoder tests deliberately use the wire shapes the spec actually declares,
+## not idealised ones. Every fixture here mirrors something the backend really
+## sends, because a decoder tested against invented shapes proves nothing.
+
+
+func run(t) -> void:
+	_endpoints(t)
+	_decode_success(t)
+	_decode_errors(t)
+
+
+# ── FlockEndpoints ───────────────────────────────────────────────────────────
+
+func _endpoints(t) -> void:
+	t.section("FlockEndpoints")
+
+	t.test("the table covers the whole /v1 surface")
+	t.equal(FlockEndpoints.ALL.size(), 92)
+
+	t.test("every entry is complete and well-formed")
+	var valid_shapes := [
+		FlockEndpoints.SHAPE_ENVELOPED, FlockEndpoints.SHAPE_ENVELOPED_NULLABLE,
+		FlockEndpoints.SHAPE_ROOT, FlockEndpoints.SHAPE_PAGINATED, FlockEndpoints.SHAPE_EMPTY,
+	]
+	var malformed := 0
+	for key in FlockEndpoints.ALL:
+		var ep: Dictionary = FlockEndpoints.ALL[key]
+		if not (ep.has("method") and ep.has("path") and ep.has("shape")
+				and ep.has("retryable") and ep.has("bearer")):
+			malformed += 1
+		elif not valid_shapes.has(ep["shape"]) or not str(ep["path"]).begins_with("/v1/"):
+			malformed += 1
+	t.equal(malformed, 0)
+
+	t.test("lookup returns the endpoint, and an unknown key returns empty")
+	# Keys come from the API's own handler names, so they read as intent rather
+	# than as a transcription of the path.
+	var login: Dictionary = FlockEndpoints.get_endpoint("login_player_with_email_password")
+	t.check(not login.is_empty(), "the email login endpoint should exist")
+	t.equal(login["path"], "/v1/player/login")
+	t.equal(login["method"], "POST")
+	t.equal(login["shape"], FlockEndpoints.SHAPE_ROOT)
+	t.check(FlockEndpoints.get_endpoint("no_such_endpoint").is_empty())
+	t.check(FlockEndpoints.has_endpoint("login_player_with_email_password"))
+	t.check(not FlockEndpoints.has_endpoint("no_such_endpoint"))
+
+	t.test("money routes are flagged non-retryable")
+	# A re-send can charge a player twice, so retry must never touch these.
+	t.check(not FlockEndpoints.get_endpoint("perform_transaction")["retryable"])
+	t.check(not FlockEndpoints.get_endpoint("add_game_funds")["retryable"])
+
+	t.test("everything else is retryable")
+	var non_retryable := 0
+	for key in FlockEndpoints.ALL:
+		if not FlockEndpoints.ALL[key]["retryable"]:
+			non_retryable += 1
+	t.equal(non_retryable, 2)
+
+	t.test("nullable routes carry the nullable shape")
+	t.equal(FlockEndpoints.get_endpoint("get_my_party")["shape"],
+		FlockEndpoints.SHAPE_ENVELOPED_NULLABLE)
+	t.equal(FlockEndpoints.get_endpoint("get_player_ban")["shape"],
+		FlockEndpoints.SHAPE_ENVELOPED_NULLABLE)
+
+	t.test("shape does NOT follow the path prefix")
+	# The whole reason the table is generated: these are not /v1/player/* yet
+	# still answer a root model, while plenty of other routes are enveloped.
+	t.equal(FlockEndpoints.get_endpoint("perform_transaction")["shape"], FlockEndpoints.SHAPE_ROOT)
+	t.equal(FlockEndpoints.get_endpoint("add_game_funds")["shape"], FlockEndpoints.SHAPE_ROOT)
+
+	t.test("build_path fills placeholders")
+	t.equal(FlockEndpoints.build_path("/v1/shop/{shop_id}", {"shop_id": "abc"}), "/v1/shop/abc")
+
+	t.test("build_path percent-encodes values")
+	# A board name with a space must not silently change which route is called.
+	t.equal(
+		FlockEndpoints.build_path("/v1/leaderboard/by-name/{name}", {"name": "weekly high"}),
+		"/v1/leaderboard/by-name/weekly%20high")
+
+	t.test("build_path leaves an unfilled template alone")
+	t.equal(FlockEndpoints.build_path("/v1/shop/{shop_id}"), "/v1/shop/{shop_id}")
+
+
+# ── FlockEnvelope — success paths ────────────────────────────────────────────
+
+func _decode_success(t) -> void:
+	t.section("FlockEnvelope (success)")
+
+	t.test("ENVELOPED unwraps result")
+	var enveloped := {"error": {}, "response": {}, "result": {"n": 1}}
+	var r := FlockEnvelope.decode(enveloped, 200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(r.ok)
+	t.equal(r.value["n"], 1)
+
+	t.test("an empty `error` object is NOT an error")
+	# The schema defaults `error` to {}, so presence alone means nothing. Treating
+	# {} as a failure would make every successful enveloped call fail.
+	t.check(FlockEnvelope.decode(
+		{"error": {}, "result": "ok"}, 200, FlockEndpoints.SHAPE_ENVELOPED).ok)
+	t.check(FlockEnvelope.decode(
+		{"error": null, "result": "ok"}, 200, FlockEndpoints.SHAPE_ENVELOPED).ok)
+
+	t.test("a populated `error.code` IS an error")
+	var coded := FlockEnvelope.decode(
+		{"error": {"code": "shop.insufficient_funds"}, "response": {}, "result": null},
+		200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(not coded.ok)
+	t.equal(coded.error.code, "shop.insufficient_funds")
+
+	t.test("the envelope's response.message is preferred over the bare code")
+	var described := FlockEnvelope.decode(
+		{"error": {"code": "shop.insufficient_funds"},
+		 "response": {"message": "Not enough Gold"}, "result": null},
+		200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.equal(described.error.message, "Not enough Gold")
+
+	t.test("ENVELOPED without a result is a decode failure")
+	var missing := FlockEnvelope.decode(
+		{"error": {}, "response": {}}, 200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(not missing.ok)
+	t.equal(missing.error.code, FlockError.INVALID_RESPONSE)
+
+	t.test("ENVELOPED_NULLABLE treats a null result as the answer")
+	var no_party := FlockEnvelope.decode(
+		{"error": {}, "result": null}, 200, FlockEndpoints.SHAPE_ENVELOPED_NULLABLE)
+	t.check(no_party.ok, "no party / no ban is a legitimate answer")
+	t.check(no_party.value == null)
+
+	t.test("ENVELOPED_NULLABLE tolerates a missing result key")
+	var absent := FlockEnvelope.decode({"error": {}}, 200, FlockEndpoints.SHAPE_ENVELOPED_NULLABLE)
+	t.check(absent.ok)
+	t.check(absent.value == null)
+
+	t.test("ROOT returns the body as the model")
+	var root := FlockEnvelope.decode(
+		{"access_token": "abc"}, 200, FlockEndpoints.SHAPE_ROOT)
+	t.check(root.ok)
+	t.equal(root.value["access_token"], "abc")
+
+	t.test("EMPTY succeeds regardless of body")
+	t.check(FlockEnvelope.decode(null, 200, FlockEndpoints.SHAPE_EMPTY).ok)
+	t.check(FlockEnvelope.decode(null, 204, FlockEndpoints.SHAPE_EMPTY).value == null)
+
+	t.test("PAGINATED exposes items and total")
+	var page := {"items": [{"id": 1}, {"id": 2}], "total": 7, "page": 1, "limit": 2}
+	var paged := FlockEnvelope.decode(page, 200, FlockEndpoints.SHAPE_PAGINATED)
+	t.check(paged.ok)
+	t.equal(FlockEnvelope.page_items(paged.value).size(), 2)
+	t.equal(FlockEnvelope.page_total(paged.value), 7)
+
+	t.test("page helpers are safe on the wrong shape")
+	t.equal(FlockEnvelope.page_items("nonsense").size(), 0)
+	t.equal(FlockEnvelope.page_total(null), -1)
+
+	t.test("an enveloped shape rejects a non-object body")
+	var wrong := FlockEnvelope.decode([1, 2, 3], 200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(not wrong.ok)
+	t.equal(wrong.error.code, FlockError.INVALID_RESPONSE)
+
+
+# ── FlockEnvelope — error paths ──────────────────────────────────────────────
+
+func _decode_errors(t) -> void:
+	t.section("FlockEnvelope (errors)")
+
+	t.test("a coded error arrives under `detail`")
+	# CodedErrorResponse = {"detail": {"code", "message"}} — not the envelope.
+	var coded := FlockEnvelope.decode(
+		{"detail": {"code": "shop.insufficient_funds", "message": "Not enough Gold"}},
+		400, FlockEndpoints.SHAPE_ROOT)
+	t.check(not coded.ok)
+	t.equal(coded.error.code, "shop.insufficient_funds")
+	t.equal(coded.error.message, "Not enough Gold")
+	t.equal(coded.error.status, 400)
+
+	t.test("422 arrives with `detail` as an ARRAY, not an object")
+	var invalid := FlockEnvelope.decode(
+		{"detail": [{"loc": ["body", "email"], "msg": "field required", "type": "missing"}]},
+		422, FlockEndpoints.SHAPE_ROOT)
+	t.check(not invalid.ok)
+	t.equal(invalid.error.code, FlockError.VALIDATION_FAILED)
+	t.check(invalid.error.message.contains("email"), "should name the offending field")
+	t.check(not invalid.error.is_transient(), "a malformed request is a bug, not a wait")
+
+	t.test("402 maps to payment required and does not retry")
+	var quota := FlockEnvelope.decode(
+		{"detail": {"code": "billing.quota_exceeded", "message": "Out of relay minutes"}},
+		402, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(not quota.ok)
+	t.equal(quota.error.status, 402)
+	t.check(not quota.error.is_transient())
+
+	t.test("an error status with no usable body falls back to the status")
+	var bare := FlockEnvelope.decode(null, 404, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(not bare.ok)
+	t.equal(bare.error.code, FlockError.NOT_FOUND)
+
+	t.test("a 5xx is transient")
+	t.check(FlockEnvelope.decode(null, 503, FlockEndpoints.SHAPE_ROOT).error.is_transient())
+
+	t.test("an error status wins over the declared shape")
+	# A 404 on an enveloped route must not be parsed as an envelope.
+	var not_found := FlockEnvelope.decode(
+		{"detail": {"code": "shop.not_found", "message": "No such shop"}},
+		404, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(not not_found.ok)
+	t.equal(not_found.error.code, "shop.not_found")
+
+	t.test("a plain string detail is used as the message")
+	var plain := FlockEnvelope.decode({"detail": "Not authenticated"}, 401, FlockEndpoints.SHAPE_ROOT)
+	t.equal(plain.error.code, FlockError.UNAUTHORIZED)
+	t.equal(plain.error.message, "Not authenticated")
