@@ -1,0 +1,319 @@
+extends RefCounted
+
+## F1b — transport behaviour: headers, encoding, retry policy, offline latch.
+##
+## Runs entirely against a fake exchange. Nothing here needs a server, which is
+## the point: retry and reachability are policy, and policy should be provable
+## without depending on a backend being up.
+
+
+## Substitutes the one method that touches the network, feeding canned outcomes
+## in sequence. Everything above it — decoding, retry, the latch, the queue —
+## is the real implementation.
+class FakeClient extends FlockHttpClient:
+	var scripted: Array = []
+	var attempts: int = 0
+	var seen_urls: Array[String] = []
+	var seen_headers: PackedStringArray = PackedStringArray()
+	var seen_body: String = ""
+
+	func _dispatch(state: Dictionary) -> void:
+		attempts += 1
+		seen_urls.append(str(state["url"]))
+		seen_body = str(state["body"])
+		seen_headers = _build_headers(seen_body != "")
+
+		var index: int = mini(attempts - 1, scripted.size() - 1)
+		var canned: Dictionary = scripted[index] if not scripted.is_empty() else {}
+		_handle_exchange(
+			state,
+			int(canned.get("result_code", HTTPRequest.RESULT_SUCCESS)),
+			int(canned.get("status", 200)),
+			str(canned.get("text", "")))
+
+	func header_value(prefix: String) -> String:
+		for header in seen_headers:
+			if header.begins_with(prefix):
+				return header.substr(prefix.length())
+		return ""
+
+	func has_header(prefix: String) -> bool:
+		for header in seen_headers:
+			if header.begins_with(prefix):
+				return true
+		return false
+
+
+func run(t) -> void:
+	await _guards(t)
+	await _headers_and_encoding(t)
+	await _retry(t)
+	await _offline_latch(t)
+	await _concurrency(t)
+
+
+func _make(t, scripted: Array) -> FakeClient:
+	var client := FakeClient.new()
+	client.scripted = scripted
+	client.configure("https://api.example.test", "key-123")
+	client.retry_base_delay_seconds = 0.01
+	t.root.add_child(client)
+	return client
+
+
+# ── Guards ───────────────────────────────────────────────────────────────────
+
+func _guards(t) -> void:
+	t.section("FlockHttpClient (guards)")
+
+	t.test("an unknown endpoint key fails without dispatching")
+	var client := _make(t, [{}])
+	var unknown: FlockResult = await t.await_request(client.send("no_such_endpoint"))
+	t.check(not unknown.ok)
+	t.equal(unknown.error.code, FlockError.INVALID_ARGUMENT)
+	t.equal(client.attempts, 0)
+	client.queue_free()
+
+	t.test("an unconfigured client fails before touching the network")
+	var bare := FakeClient.new()
+	bare.scripted = [{}]
+	t.root.add_child(bare)
+	var not_ready: FlockResult = await t.await_request(bare.send("get_assets"))
+	t.check(not not_ready.ok)
+	t.equal(not_ready.error.code, FlockError.NOT_INITIALIZED)
+	t.equal(bare.attempts, 0)
+	bare.queue_free()
+
+
+# ── Headers, body, URL ───────────────────────────────────────────────────────
+
+func _headers_and_encoding(t) -> void:
+	t.section("FlockHttpClient (headers and encoding)")
+
+	t.test("the API key is sent on every request")
+	var client := _make(t, [{"status": 200, "text": '{"error":{},"result":[]}'}])
+	await t.await_request(client.send("get_assets"))
+	t.equal(client.header_value("X-Flock-API-Key: "), "key-123")
+
+	t.test("the game version header is omitted when unset")
+	t.check(not client.has_header("X-Game-Version-ID: "))
+
+	t.test("no bearer header when signed out")
+	t.check(not client.has_header("Authorization: "))
+
+	t.test("the game version header appears once configured")
+	client.game_version_id = "gv-9"
+	await t.await_request(client.send("get_assets"))
+	t.equal(client.header_value("X-Game-Version-ID: "), "gv-9")
+
+	t.test("the bearer rides along once set")
+	client.set_bearer("tok-abc")
+	await t.await_request(client.send("get_assets"))
+	t.equal(client.header_value("Authorization: "), "Bearer tok-abc")
+	t.check(client.has_bearer())
+
+	t.test("clearing the bearer removes the header")
+	client.clear_bearer()
+	await t.await_request(client.send("get_assets"))
+	t.check(not client.has_header("Authorization: "))
+	t.check(not client.has_bearer())
+
+	t.test("a GET carries no body and no Content-Type")
+	t.equal(client.seen_body, "")
+	t.check(not client.has_header("Content-Type: "))
+
+	t.test("null members are omitted from the body, not sent empty")
+	await t.await_request(client.send(
+		"login_player_with_email_password",
+		{"email": "a@b.c", "password": "pw", "display_name": null}))
+	var sent: Variant = JSON.parse_string(client.seen_body)
+	t.check(typeof(sent) == TYPE_DICTIONARY)
+	t.check(not (sent as Dictionary).has("display_name"), "null member should be omitted")
+	t.equal((sent as Dictionary)["email"], "a@b.c")
+	t.check(client.has_header("Content-Type: "))
+
+	t.test("path parameters and query strings are built into the URL")
+	await t.await_request(client.send(
+		"get_shop", null, {"shop_id": "s 1"}, {"patch_id": "p&2"}))
+	var url: String = client.seen_urls[client.seen_urls.size() - 1]
+	t.check(url.contains("/v1/shop/s%201"), "path param should be encoded — got " + url)
+	t.check(url.contains("patch_id=p%262"), "query value should be encoded — got " + url)
+
+	t.test("a null query member is skipped")
+	await t.await_request(client.send("get_assets", null, {}, {"cursor": null}))
+	t.check(not client.seen_urls[client.seen_urls.size() - 1].contains("cursor"))
+	client.queue_free()
+
+
+# ── Retry policy ─────────────────────────────────────────────────────────────
+
+func _retry(t) -> void:
+	t.section("FlockHttpClient (retry)")
+
+	t.test("a transient failure is retried and can succeed")
+	var recovering := _make(t, [
+		{"status": 503, "text": ""},
+		{"status": 200, "text": '{"error":{},"result":{"ok":true}}'},
+	])
+	var healed: FlockResult = await t.await_request(recovering.send("get_assets"))
+	t.check(healed.ok, "should have recovered on the second attempt")
+	t.equal(recovering.attempts, 2)
+	recovering.queue_free()
+
+	t.test("a non-transient failure is not retried")
+	var rejected := _make(t, [{"status": 400,
+		"text": '{"detail":{"code":"player.bad_request","message":"nope"}}'}])
+	var refused: FlockResult = await t.await_request(rejected.send("get_assets"))
+	t.check(not refused.ok)
+	t.equal(rejected.attempts, 1)
+	t.equal(refused.error.code, "player.bad_request")
+	rejected.queue_free()
+
+	t.test("retries stop at max_attempts")
+	var failing := _make(t, [{"status": 500, "text": ""}])
+	failing.max_attempts = 3
+	var exhausted: FlockResult = await t.await_request(failing.send("get_assets"), 10.0)
+	t.check(not exhausted.ok)
+	t.equal(failing.attempts, 3)
+	failing.queue_free()
+
+	t.test("a money route is NEVER retried, even on a transient failure")
+	# The server may already have applied the purchase; re-sending can charge twice.
+	var purchase := _make(t, [{"status": 503, "text": ""}])
+	var charged: FlockResult = await t.await_request(purchase.send("perform_transaction", {}))
+	t.check(not charged.ok)
+	t.equal(purchase.attempts, 1)
+	purchase.queue_free()
+
+	t.test("granting funds is NEVER retried either")
+	var funds := _make(t, [{"status": 500, "text": ""}])
+	await t.await_request(funds.send("add_game_funds", {}))
+	t.equal(funds.attempts, 1)
+	funds.queue_free()
+
+	t.test("a transport failure is retried like any transient failure")
+	var flaky := _make(t, [
+		{"result_code": HTTPRequest.RESULT_CANT_CONNECT},
+		{"status": 200, "text": '{"error":{},"result":1}'},
+	])
+	var reconnected: FlockResult = await t.await_request(flaky.send("get_assets"))
+	t.check(reconnected.ok)
+	t.equal(flaky.attempts, 2)
+	flaky.queue_free()
+
+
+# ── Offline latch ────────────────────────────────────────────────────────────
+
+func _offline_latch(t) -> void:
+	t.section("FlockHttpClient (offline latch)")
+
+	t.test("a request that never reaches the server marks the client offline")
+	var unreachable := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
+	unreachable.max_attempts = 1
+	var lost: FlockResult = await t.await_request(unreachable.send("get_assets"))
+	t.check(not lost.ok)
+	t.equal(lost.error.code, FlockError.NETWORK_UNREACHABLE)
+	t.check(unreachable.is_offline())
+
+	t.test("an error status CLEARS the latch — a 500 proves the server answered")
+	unreachable.scripted = [{"status": 500, "text": ""}]
+	unreachable.attempts = 0
+	await t.await_request(unreachable.send("get_assets"))
+	t.check(not unreachable.is_offline(), "reachability is about arrival, not success")
+
+	t.test("the latch reports changes exactly once per transition")
+	var transitions: Array = []
+	unreachable.offline_changed.connect(func(v: bool) -> void: transitions.append(v))
+	unreachable.scripted = [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}]
+	unreachable.attempts = 0
+	await t.await_request(unreachable.send("get_assets"))
+	unreachable.scripted = [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}]
+	unreachable.attempts = 0
+	await t.await_request(unreachable.send("get_assets"))
+	t.equal(transitions.size(), 1)
+	t.equal(transitions[0], true)
+	unreachable.queue_free()
+
+	t.test("a fresh client is not offline until proven otherwise")
+	var fresh := _make(t, [{}])
+	t.check(not fresh.is_offline())
+	fresh.queue_free()
+
+
+# ── Concurrency ──────────────────────────────────────────────────────────────
+
+func _concurrency(t) -> void:
+	t.section("FlockHttpClient (concurrency)")
+
+	t.test("requests beyond the cap are queued, not dropped")
+	# A client that never answers, so everything stays in flight.
+	var stalled := StalledClient.new()
+	stalled.configure("https://api.example.test", "key-123")
+	stalled.max_concurrent_requests = 2
+	t.root.add_child(stalled)
+
+	var handles: Array[FlockRequest] = []
+	for i in 5:
+		handles.append(stalled.send("get_assets"))
+	t.equal(stalled.in_flight_count(), 2)
+	t.equal(stalled.queued_count(), 3)
+
+	t.test("finishing one request admits the next from the queue")
+	stalled.release_one(FlockResult.success(null))
+	await t.settle()
+	t.equal(stalled.queued_count(), 2)
+	t.equal(stalled.in_flight_count(), 2)
+
+	for handle in handles:
+		handle.cancel()
+	stalled.queue_free()
+
+	t.test("cancelling a queued request drops it from the queue")
+	var cancelling := StalledClient.new()
+	cancelling.configure("https://api.example.test", "key-123")
+	cancelling.max_concurrent_requests = 1
+	t.root.add_child(cancelling)
+
+	var live := cancelling.send("get_assets")          # takes the only slot
+	var abandoned := cancelling.send("get_assets")     # queued
+	var wanted := cancelling.send("get_assets")        # queued behind it
+	t.equal(cancelling.queued_count(), 2)
+
+	abandoned.cancel()
+	await t.settle()
+	t.equal(cancelling.queued_count(), 1)
+
+	t.test("...and it is never dispatched when a slot frees")
+	# The whole point: a cancelled request must not spend a round trip on a
+	# result nothing can receive.
+	var dispatched_before: int = cancelling.held.size()
+	cancelling.release_one(FlockResult.success(null))
+	await t.settle()
+	var cancelled_result: FlockResult = await t.await_request(abandoned)
+	t.equal(cancelled_result.error.code, FlockError.CANCELLED)
+	t.equal(cancelling.dispatch_count - dispatched_before, 1)
+	t.check(cancelling.queued_count() == 0, "the live request should have been admitted")
+
+	t.test("the request behind a cancelled one still runs")
+	cancelling.release_one(FlockResult.success("served"))
+	var served: FlockResult = await t.await_request(wanted)
+	t.check(served.ok)
+	t.equal(served.value, "served")
+
+	live.cancel()
+	cancelling.queue_free()
+
+
+## Holds every dispatch open so queueing can be observed.
+class StalledClient extends FlockHttpClient:
+	var held: Array[Dictionary] = []
+	var dispatch_count: int = 0
+
+	func _dispatch(state: Dictionary) -> void:
+		dispatch_count += 1
+		held.append(state)
+
+	func release_one(result: FlockResult) -> void:
+		if held.is_empty():
+			return
+		_complete(held.pop_front(), result)

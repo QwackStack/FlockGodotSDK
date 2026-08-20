@@ -80,5 +80,6 @@ graphify-out/
 .superpowers/
 docs/superpowers/
 
-# Market/competitive research — internal working doc, not shipped
+# Internal working docs — not shipped
 MARKET_ANALYSIS.md
+FEATURE_BREAKDOWN.md

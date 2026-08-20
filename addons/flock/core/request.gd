@@ -1,0 +1,103 @@
+class_name FlockRequest
+extends RefCounted
+
+## The handle every SDK call returns.
+##
+## [codeblock]
+## var result := await Flock.auth.sign_in_with_device().completed
+##
+## # or, without awaiting:
+## Flock.auth.sign_in_with_device().completed.connect(_on_signed_in)
+## [/codeblock]
+##
+## This is the same shape as the engine's own async APIs — `create_timer().timeout`,
+## `tween.finished`, `http.request_completed` — rather than a coroutine you await
+## directly. Two reasons, both measured rather than assumed:
+##
+## [b]1. A coroutine's return type depends on runtime timing.[/b] Called dynamically,
+## a GDScript coroutine returns an internal `GDScriptFunctionState` when it suspends
+## but the [i]bare value[/i] when it returns before ever awaiting. The SDK takes that
+## second path constantly — cache hits, guard failures, validation errors — so C#
+## callers would meet both shapes and `ToSignal` throws on the bare one. The handle
+## is the same object either way.
+##
+## [b]2. Signals are the only async currency GDScript and C# share.[/b] C# cannot
+## await a GDScript coroutine; it awaits signals through `ToSignal`. Completing
+## through a signal is what lets one client serve both languages.
+##
+## [b]Completion is always deferred, never synchronous.[/b] A caller connects
+## [i]after[/i] the method returns, so emitting inline would fire before anyone is
+## listening and the await would hang forever. [method complete] defers for that
+## reason, and it is why the fast paths work at all.
+
+## Emitted exactly once, on a later frame. Never emitted synchronously.
+signal completed(result: FlockResult)
+
+## The result, once there is one, or null while the request is still running.
+##
+## [b]A signal fires once and is not replayed.[/b] Code that connects after
+## completion receives nothing and would wait forever, so the outcome is kept
+## here too — check [method is_done] and read this rather than awaiting a handle
+## you did not just create.
+var result: FlockResult = null
+
+var _done: bool = false
+var _cancelled: bool = false
+
+
+## Completes the request. Safe to call from any point in a provider method,
+## including before any network work starts.
+##
+## Ignored after the first call — a request completes once, so a late error from
+## an abandoned retry cannot overwrite a result the caller already has.
+func complete(p_result: FlockResult) -> void:
+	if _done:
+		return
+	_done = true
+	result = p_result
+	_emit_deferred.call_deferred(p_result)
+
+
+## A handle that is already resolved. This is the fast path — guard failures,
+## validation errors and cache hits — and it still completes on a later frame, so
+## callers see one behaviour regardless of whether the call touched the network.
+static func completed_with(result: FlockResult) -> FlockRequest:
+	var request := FlockRequest.new()
+	request.complete(result)
+	return request
+
+
+## An already-resolved failure. Shorthand for the most common guard clause.
+static func failed(code: String, message: String, status: int = 0) -> FlockRequest:
+	return FlockRequest.completed_with(FlockResult.fail(code, message, status))
+
+
+## An already-resolved success.
+static func succeeded(value: Variant = null) -> FlockRequest:
+	return FlockRequest.completed_with(FlockResult.success(value))
+
+
+## Asks the SDK to abandon this request and completes it with
+## [constant FlockError.CANCELLED].
+##
+## In-flight network work is not guaranteed to stop, and a mutation the server has
+## already accepted still happened — cancelling reports that the caller stopped
+## caring, not that the operation was undone.
+func cancel() -> void:
+	if _done:
+		return
+	_cancelled = true
+	complete(FlockResult.fail(FlockError.CANCELLED, "Request was cancelled by the caller"))
+
+
+## True once [signal completed] has been scheduled. It may not have fired yet.
+func is_done() -> bool:
+	return _done
+
+
+func was_cancelled() -> bool:
+	return _cancelled
+
+
+func _emit_deferred(p_result: FlockResult) -> void:
+	completed.emit(p_result)

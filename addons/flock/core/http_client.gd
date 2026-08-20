@@ -1,0 +1,327 @@
+class_name FlockHttpClient
+extends Node
+
+## The SDK's transport.
+##
+## Every call returns a [FlockRequest] immediately and completes it later, so the
+## public surface is uniform whether a request went to the network or failed a
+## guard on the spot.
+##
+## [b]No coroutines here, deliberately.[/b] A GDScript coroutine called without
+## `await` runs to its first `await`, suspends, and is then abandoned — nothing
+## holds the function state, so it never resumes and the request would hang with
+## no error. The whole transport is therefore signal- and timer-driven: an
+## [HTTPRequest] completion signal advances the state machine, and retries are
+## scheduled with timers.
+##
+## [b]Configuration is passed in, not read from a resource.[/b] Wiring a settings
+## resource is a separate concern; keeping it out means this can be constructed
+## and tested with nothing else present.
+
+## Fires when reachability changes. Not a platform connectivity query — see
+## [method _note_reachability].
+signal offline_changed(is_offline: bool)
+
+const _USER_AGENT_FORMAT := "FlockGodotSDK/%s (Godot %s)"
+
+# ── Configuration ────────────────────────────────────────────────────────────
+
+## Base URL including scheme, no trailing slash.
+var api_url: String = ""
+## Public API key. Identifies the game, not the player. Sent on every request.
+var api_key: String = ""
+## Optional game version, sent as `X-Game-Version-ID` when set.
+var game_version_id: String = ""
+
+var timeout_seconds: float = 30.0
+var max_attempts: int = 4
+var max_concurrent_requests: int = 6
+## First retry waits this long; each subsequent attempt doubles it, plus jitter.
+var retry_base_delay_seconds: float = 0.5
+var verbose_logging: bool = false
+
+var _bearer: String = ""
+var _in_flight: int = 0
+var _queue: Array[Dictionary] = []
+var _is_offline: bool = false
+
+
+func configure(p_api_url: String, p_api_key: String, p_game_version_id: String = "") -> void:
+	api_url = p_api_url.rstrip("/")
+	api_key = p_api_key
+	game_version_id = p_game_version_id
+
+
+func set_bearer(token: String) -> void:
+	_bearer = token
+
+
+func clear_bearer() -> void:
+	_bearer = ""
+
+
+func has_bearer() -> bool:
+	return not _bearer.is_empty()
+
+
+func is_offline() -> bool:
+	return _is_offline
+
+
+# ── Public surface ───────────────────────────────────────────────────────────
+
+## Sends the request described by [param endpoint_key] in [FlockEndpoints].
+##
+## [param path_params] fills `{placeholders}`; [param query] becomes the query
+## string; [param body] is encoded as JSON with null members omitted.
+func send(
+	endpoint_key: String,
+	body: Variant = null,
+	path_params: Dictionary = {},
+	query: Dictionary = {}
+) -> FlockRequest:
+	var endpoint := FlockEndpoints.get_endpoint(endpoint_key)
+	if endpoint.is_empty():
+		# A key that is not in the generated table is a programming error.
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT, "Unknown endpoint '%s'" % [endpoint_key])
+
+	if api_url.is_empty() or api_key.is_empty():
+		return FlockRequest.failed(
+			FlockError.NOT_INITIALIZED, "SDK is not configured: api_url and api_key are required")
+
+	var request := FlockRequest.new()
+	var state := {
+		"request": request,
+		"endpoint": endpoint,
+		"url": api_url + FlockEndpoints.build_path(endpoint["path"], path_params) + _query_string(query),
+		"body": _encode_body(body),
+		"attempt": 0,
+	}
+
+	if _in_flight >= max_concurrent_requests:
+		# Drop it from the queue if the caller gives up before a slot frees, so a
+		# cancelled request stops being counted as pending.
+		request.completed.connect(
+			func(_result: FlockResult) -> void: _queue.erase(state), CONNECT_ONE_SHOT)
+		_queue.append(state)
+	else:
+		_start(state)
+	return request
+
+
+## Requests still waiting on a concurrency slot.
+func queued_count() -> int:
+	return _queue.size()
+
+
+func in_flight_count() -> int:
+	return _in_flight
+
+
+# ── Request lifecycle ────────────────────────────────────────────────────────
+
+func _start(state: Dictionary) -> void:
+	_in_flight += 1
+	_dispatch(state)
+
+
+## Performs one HTTP exchange, eventually calling [method _handle_exchange].
+##
+## Overridden in tests to feed canned responses, which is why the retry policy,
+## the offline latch and decoding can all be exercised with no server running.
+func _dispatch(state: Dictionary) -> void:
+	var endpoint: Dictionary = state["endpoint"]
+	var http := HTTPRequest.new()
+	http.timeout = timeout_seconds
+	add_child(http)
+
+	http.request_completed.connect(
+		func(result_code: int, status: int, _headers: PackedStringArray, raw: PackedByteArray) -> void:
+			http.queue_free()
+			_handle_exchange(state, result_code, status, raw.get_string_from_utf8()),
+		CONNECT_ONE_SHOT)
+
+	var started := http.request(
+		state["url"],
+		_build_headers(state["body"] != ""),
+		_method_of(endpoint["method"]),
+		state["body"])
+
+	if started != OK:
+		http.queue_free()
+		# The request never left the client, so nothing reached the server.
+		_handle_exchange(state, HTTPRequest.RESULT_CANT_CONNECT, 0, "")
+
+
+## Single point where an exchange outcome becomes a result, a retry, or a failure.
+func _handle_exchange(state: Dictionary, result_code: int, status: int, text: String) -> void:
+	if result_code != HTTPRequest.RESULT_SUCCESS:
+		_note_reachability(false)
+		var code := FlockError.TIMEOUT if result_code == HTTPRequest.RESULT_TIMEOUT \
+			else FlockError.NETWORK_UNREACHABLE
+		_finish_or_retry(state, FlockResult.failure(
+			FlockError.make(code, "Transport failure (%d)" % [result_code])))
+		return
+
+	# The exchange completed, so the server is reachable whatever it answered.
+	_note_reachability(true)
+
+	var endpoint: Dictionary = state["endpoint"]
+	var parsed: Variant = null
+	if not text.is_empty():
+		parsed = JSON.parse_string(text)
+		if parsed == null and status < 400:
+			_finish_or_retry(state, FlockResult.fail(
+				FlockError.INVALID_RESPONSE, "Response was not valid JSON", status))
+			return
+
+	_finish_or_retry(state, FlockEnvelope.decode(parsed, status, endpoint["shape"]))
+
+
+func _finish_or_retry(state: Dictionary, result: FlockResult) -> void:
+	if result.ok or not _should_retry(state, result):
+		_complete(state, result)
+		return
+
+	state["attempt"] = int(state["attempt"]) + 1
+	# Exponential backoff with jitter, so a fleet recovering from an outage does
+	# not retry in lockstep and re-create the outage.
+	var delay: float = pow(2.0, int(state["attempt"]) - 1) * retry_base_delay_seconds \
+		+ randf() * retry_base_delay_seconds * 0.5
+	_log("retrying %s in %.2fs (attempt %d)" % [state["url"], delay, int(state["attempt"]) + 1])
+
+	var tree := get_tree()
+	if tree == null:
+		_complete(state, result)
+		return
+	tree.create_timer(delay).timeout.connect(
+		func() -> void: _dispatch(state), CONNECT_ONE_SHOT)
+
+
+## Retry is allowed only when the failure could plausibly resolve itself AND the
+## route is safe to re-send.
+##
+## [b]The idempotency check is not redundant with transience.[/b] A purchase that
+## timed out may already have been applied server-side, so re-sending it can
+## charge a player twice — the failure being transient is exactly when that is
+## most tempting and most dangerous.
+func _should_retry(state: Dictionary, result: FlockResult) -> bool:
+	if int(state["attempt"]) + 1 >= max_attempts:
+		return false
+	if not bool((state["endpoint"] as Dictionary)["retryable"]):
+		return false
+	return result.error != null and result.error.is_transient()
+
+
+func _complete(state: Dictionary, result: FlockResult) -> void:
+	_in_flight = maxi(0, _in_flight - 1)
+	(state["request"] as FlockRequest).complete(result)
+	_admit_next()
+
+
+## Starts the next queued request, discarding any that were cancelled while they
+## waited.
+##
+## [b]Checking here is what makes cancellation actually save the call.[/b] The
+## `completed` signal is deferred, so a request cancelled this frame is still in
+## the queue when a slot frees on the same frame — but it is already `is_done()`,
+## and sending it would spend a round trip on a result nothing can receive.
+func _admit_next() -> void:
+	while not _queue.is_empty():
+		var next: Dictionary = _queue.pop_front()
+		if (next["request"] as FlockRequest).is_done():
+			continue
+		_start(next)
+		return
+
+
+# ── Headers, bodies, reachability ────────────────────────────────────────────
+
+func _build_headers(has_body: bool) -> PackedStringArray:
+	var headers := PackedStringArray()
+	headers.append("Accept: application/json")
+	if has_body:
+		headers.append("Content-Type: application/json")
+	headers.append("User-Agent: " + _USER_AGENT_FORMAT % [
+		FlockVersion.SDK_VERSION, Engine.get_version_info().get("string", "unknown")])
+
+	# Required on every operation in the API.
+	headers.append("X-Flock-API-Key: " + api_key)
+	if not game_version_id.is_empty():
+		headers.append("X-Game-Version-ID: " + game_version_id)
+	# The bearer rides along whenever there is one; the server decides if it
+	# matters. Gating client-side would only invent rules the API does not have.
+	if not _bearer.is_empty():
+		headers.append("Authorization: Bearer " + _bearer)
+	return headers
+
+
+## Encodes a request body, [b]omitting null members rather than sending them
+## empty[/b]. An explicit null and an absent key mean different things to the API.
+func _encode_body(body: Variant) -> String:
+	if body == null:
+		return ""
+	if typeof(body) == TYPE_DICTIONARY:
+		return JSON.stringify(_strip_nulls(body))
+	return JSON.stringify(body)
+
+
+func _strip_nulls(value: Variant) -> Variant:
+	if typeof(value) == TYPE_DICTIONARY:
+		var cleaned := {}
+		for key in (value as Dictionary):
+			var member: Variant = (value as Dictionary)[key]
+			if member == null:
+				continue
+			cleaned[key] = _strip_nulls(member)
+		return cleaned
+	if typeof(value) == TYPE_ARRAY:
+		var list := []
+		for item in (value as Array):
+			list.append(_strip_nulls(item))
+		return list
+	return value
+
+
+func _query_string(query: Dictionary) -> String:
+	if query.is_empty():
+		return ""
+	var parts := PackedStringArray()
+	for key in query:
+		var member: Variant = query[key]
+		if member == null:
+			continue
+		parts.append("%s=%s" % [str(key).uri_encode(), str(member).uri_encode()])
+	return "" if parts.is_empty() else "?" + "&".join(parts)
+
+
+## Records whether the server was reachable.
+##
+## Only a request that never arrived counts as offline. Any completed exchange
+## clears it — [b]error statuses included[/b], because a 500 proves the server
+## answered. This is deliberately not a platform connectivity query: those lie
+## about captive portals and say nothing about whether this API is reachable.
+func _note_reachability(reached_server: bool) -> void:
+	var offline := not reached_server
+	if _is_offline == offline:
+		return
+	_is_offline = offline
+	offline_changed.emit(offline)
+
+
+func _method_of(verb: String) -> int:
+	match verb:
+		"GET": return HTTPClient.METHOD_GET
+		"POST": return HTTPClient.METHOD_POST
+		"PUT": return HTTPClient.METHOD_PUT
+		"PATCH": return HTTPClient.METHOD_PATCH
+		"DELETE": return HTTPClient.METHOD_DELETE
+	return HTTPClient.METHOD_GET
+
+
+func _log(message: String) -> void:
+	# Bodies are never logged: sign-in carries a password and everything else
+	# carries a bearer token.
+	if verbose_logging:
+		print("[Flock] ", message)
