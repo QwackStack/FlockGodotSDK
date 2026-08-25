@@ -22,6 +22,8 @@ const SUITES: Array = [
 	preload("res://tests/test_http_client.gd"),
 	preload("res://tests/test_client_init.gd"),
 	preload("res://tests/test_events.gd"),
+	preload("res://tests/test_snapshot_store.gd"),
+	preload("res://tests/test_cache.gd"),
 ]
 
 ## How long a single awaited request may take before the test fails. A handle
@@ -76,8 +78,12 @@ func check(condition: bool, detail: String = "") -> void:
 		printerr("  FAIL  %s%s" % [_current, (" — " + detail) if detail else ""])
 
 
-func equal(actual: Variant, expected: Variant) -> void:
-	check(actual == expected, "expected %s, got %s" % [expected, actual])
+## [param detail] is optional and mirrors [method check], so passing one is never
+## a silent no-op. Without it an extra argument raises at runtime and the
+## assertion is skipped entirely — a test that quietly stops asserting.
+func equal(actual: Variant, expected: Variant, detail: String = "") -> void:
+	var message := "expected %s, got %s" % [expected, actual]
+	check(actual == expected, message if detail.is_empty() else "%s — %s" % [detail, message])
 
 
 # ── Async helpers ────────────────────────────────────────────────────────────
@@ -112,6 +118,13 @@ func await_request(request: FlockRequest, timeout_seconds: float = AWAIT_TIMEOUT
 func settle() -> void:
 	await process_frame
 	await process_frame
+
+
+## Waits real time, for the few behaviours that turn on a clock rather than on a
+## frame — the offline window expiring, for one. Keep the durations small: this
+## is wall-clock time added to every CI run.
+func wait(seconds: float) -> void:
+	await create_timer(seconds).timeout
 
 
 # ── Scaffolding — the wiring every feature assumes ───────────────────────────

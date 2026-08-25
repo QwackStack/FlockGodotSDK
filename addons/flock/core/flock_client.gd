@@ -43,6 +43,7 @@ const CONFIG_PATH := "res://flock_config.tres"
 var events: FlockEvents = FlockEvents.new()
 
 var _http: FlockHttpClient
+var _cache: FlockCache
 var _initialized: bool = false
 
 
@@ -89,9 +90,21 @@ func initialize(config: FlockConfig) -> FlockResult:
 	_http.retry_max_delay_seconds = config.retry_max_delay_seconds
 	_http.retry_backoff_multiplier = config.retry_backoff_multiplier
 	_http.verbose_logging = config.verbose_logging
+	_http.offline_latch_seconds = config.offline_latch_seconds
 	_http.clear_bearer()
 
 	events.verbose_logging = config.verbose_logging
+
+	# Rebuilt per initialize(), not reused: the cache directory and the enabled
+	# flag both come from config, so an environment switch must not keep serving
+	# the previous environment's snapshots.
+	var snapshots: FlockSnapshotStore = null
+	if config.enable_offline_cache:
+		snapshots = FlockSnapshotStore.new(
+			config.resolved_offline_cache_directory(), config.verbose_logging)
+		if not config.game_version_id.is_empty():
+			snapshots.prune_other_versions(config.game_version_id)
+	_cache = FlockCache.new(snapshots, _http.is_likely_offline, config.verbose_logging)
 
 	_initialized = true
 	events.raise(events.initialized)
@@ -118,6 +131,17 @@ func is_beta() -> bool:
 ## the SDK should need it.
 func http() -> FlockHttpClient:
 	return _http
+
+
+## The snapshot cache, once initialized, or null before then. Internal — providers
+## read through this instead of calling the transport directly whenever a route
+## is worth caching.
+##
+## Always non-null after a successful [method initialize], even when the game
+## disabled caching: a disabled [FlockCache] passes every call straight through,
+## so a provider never has to branch on whether caching is on.
+func cache() -> FlockCache:
+	return _cache
 
 
 ## Reports a rejected initialization to both the caller and the hub, so the two
