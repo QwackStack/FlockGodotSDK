@@ -42,8 +42,18 @@ const CONFIG_PATH := "res://flock_config.tres"
 ## the SDK is configured, and it never stops existing.
 var events: FlockEvents = FlockEvents.new()
 
+## Sign-in, registration and session lifetime. See [FlockAuthProvider].
+##
+## Null until [method initialize] succeeds, like every provider — a provider
+## needs a configured transport, and there is nothing useful it could do without
+## one. The events hub is the exception, because a game subscribes before the SDK
+## is up.
+var auth: FlockAuthProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
+var _session: FlockSession
+var _token_store: FlockTokenStore
 var _initialized: bool = false
 
 
@@ -106,6 +116,15 @@ func initialize(config: FlockConfig) -> FlockResult:
 			snapshots.prune_other_versions(config.game_version_id)
 	_cache = FlockCache.new(snapshots, _http.is_likely_offline, config.verbose_logging)
 
+	# The token store survives re-initialization on purpose: switching
+	# environments should not silently sign the player out of the one they are
+	# still on, and `initialize()` already clears the transport's bearer, so no
+	# stale credential travels. A2 replaces this default with a persistent one.
+	if _token_store == null:
+		_token_store = FlockTokenStore.new()
+	_session = FlockSession.new(_http, events, _token_store)
+	auth = FlockAuthProvider.new(_http, _session, events, _cache)
+
 	_initialized = true
 	events.raise(events.initialized)
 	return FlockResult.success()
@@ -142,6 +161,22 @@ func http() -> FlockHttpClient:
 ## so a provider never has to branch on whether caching is on.
 func cache() -> FlockCache:
 	return _cache
+
+
+## The signed-in session, once initialized. Internal — a game asks
+## `Flock.auth.is_signed_in()` rather than reaching in here.
+func session() -> FlockSession:
+	return _session
+
+
+## Replaces the token store. Call [b]before[/b] [method initialize]; A2's
+## persistent store is installed through here, and tests inject a fake to
+## exercise session restore without touching the disk.
+func set_token_store(store: FlockTokenStore) -> void:
+	_token_store = store
+	if _session != null:
+		_session = FlockSession.new(_http, events, _token_store)
+		auth = FlockAuthProvider.new(_http, _session, events, _cache)
 
 
 ## Reports a rejected initialization to both the caller and the hub, so the two

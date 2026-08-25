@@ -1,0 +1,616 @@
+extends RefCounted
+
+## A1 — auth core: JWT expiry, token store, session, the 401 seam, the provider.
+##
+## Runs entirely against a route-aware fake transport. Nothing here needs a
+## server: the interesting behaviour is all policy — when to refresh, when to
+## clear a session, when to retry — and policy should be provable without one.
+
+
+## Feeds canned responses per route and records what was actually called.
+##
+## [b]Routes are matched by substring, so specific ones must be registered
+## first.[/b] `/v1/player/login` is a prefix of `/v1/player/login/device`, so
+## registering the short one first would swallow every device call and the tests
+## would pass while asserting nothing. This is the same first-match-wins trap the
+## canonical SDK's fake transport hit; [method _routes] encodes the ordering.
+class RouteFake extends FlockHttpClient:
+	## Route substring -> Array of canned responses, consumed in order. The last
+	## entry repeats once the queue is down to one, so a route that always
+	## answers the same way needs a single entry.
+	var routes: Dictionary = {}
+
+	## Route keys in call order — this is how "no request was sent" is proven.
+	var calls: Array[String] = []
+
+	## Route key -> the JSON body last sent to it.
+	var bodies: Dictionary = {}
+
+	## [b]Answers on a later frame, never inline.[/b] A fake that completes
+	## synchronously cannot exercise single-flight at all: the in-flight handle
+	## would be resolved and cleared before the second caller ever ran, so a
+	## broken implementation that starts one exchange per caller would pass.
+	## A real transport is asynchronous, and the fake has to be too.
+	func _dispatch(state: Dictionary) -> void:
+		var key := _match(str(state["url"]))
+		calls.append(key)
+		bodies[key] = str(state["body"])
+
+		var canned: Dictionary = {}
+		var queue: Array = routes.get(key, [])
+		if not queue.is_empty():
+			canned = queue[0] if queue.size() == 1 else queue.pop_front()
+
+		_handle_exchange.call_deferred(
+			state,
+			int(canned.get("result_code", HTTPRequest.RESULT_SUCCESS)),
+			int(canned.get("status", 200)),
+			str(canned.get("text", "")))
+
+	func _match(url: String) -> String:
+		for key in routes:
+			if url.contains(key):
+				return key
+		return "UNMATCHED " + url
+
+	func count(key: String) -> int:
+		var n := 0
+		for c in calls:
+			if c == key:
+				n += 1
+		return n
+
+
+## Exposes the protected send seam so the 401 behaviour can be driven directly.
+class ProbeProvider extends FlockProviderBase:
+	func call_route(key: String, authenticated: bool = true) -> FlockRequest:
+		return _send(key, null, {}, {}, authenticated)
+
+
+const LOGIN_DEVICE := "/v1/player/login/device"
+const LOGIN := "/v1/player/login"
+const REGISTER_DEVICE := "/v1/player/register/device"
+const REGISTER := "/v1/player/register"
+const REFRESH := "/v1/player/token/refresh"
+const REVOKE := "/v1/player/token/revoke"
+const AUTH_TEST := "/v1/player/auth-test"
+
+
+func run(t) -> void:
+	_jwt(t)
+	_token_store(t)
+	await _session(t)
+	await _refresh_seam(t)
+	await _provider(t)
+
+
+# ── FlockJwt ─────────────────────────────────────────────────────────────────
+
+func _jwt(t) -> void:
+	t.section("FlockJwt")
+
+	t.test("reads the exp claim out of a well-formed token")
+	t.equal(FlockJwt.expires_at(_token(1893456000.0)), 1893456000.0)
+
+	t.test("a token with no exp claim reports no expiry")
+	var no_exp := "h.%s.s" % [_b64({"sub": "p-1"})]
+	t.equal(FlockJwt.expires_at(no_exp), FlockJwt.NO_EXPIRY)
+
+	t.test("malformed input reports no expiry rather than raising")
+	for bad in ["", "not-a-jwt", "only.two", "a.b.c.d", "h.!!!not-base64!!!.s"]:
+		t.equal(FlockJwt.expires_at(bad), FlockJwt.NO_EXPIRY, "input: " + bad)
+
+	t.test("a payload that is not an object reports no expiry")
+	t.equal(FlockJwt.expires_at("h.%s.s" % [_b64_raw("[1,2,3]")]), FlockJwt.NO_EXPIRY)
+
+	t.test("a non-numeric exp reports no expiry")
+	t.equal(FlockJwt.expires_at("h.%s.s" % [_b64({"exp": "soon"})]), FlockJwt.NO_EXPIRY)
+
+	t.test("an expired token is reported expired")
+	t.check(FlockJwt.is_expired(_token(Time.get_unix_time_from_system() - 60.0)))
+
+	t.test("a live token is not reported expired")
+	t.check(not FlockJwt.is_expired(_token(Time.get_unix_time_from_system() + 3600.0)))
+
+	t.test("leeway expires a token that would die mid-flight")
+	var nearly := _token(Time.get_unix_time_from_system() + 10.0)
+	t.check(FlockJwt.is_expired(nearly, 30.0), "10s left, 30s leeway")
+	t.check(not FlockJwt.is_expired(nearly, 0.0), "10s left, no leeway")
+
+	t.test("an unreadable expiry is treated as NOT expired")
+	# The cheaper mistake: letting it through costs one rejected request, while
+	# assuming expiry would burn a refresh on every unreadable token.
+	t.check(not FlockJwt.is_expired("garbage"))
+
+	t.test("claims come back as a dictionary")
+	var claims := FlockJwt.decode_claims(_token(123.0))
+	t.equal(claims.get("sub"), "p-1")
+
+
+# ── FlockTokenStore ──────────────────────────────────────────────────────────
+
+func _token_store(t) -> void:
+	t.section("FlockTokenStore (in-memory default)")
+
+	var store := FlockTokenStore.new()
+
+	t.test("a fresh store holds nothing")
+	t.check(store.read_tokens().is_empty())
+
+	t.test("written tokens read back")
+	t.check(store.write_tokens({FlockTokenStore.KEY_ACCESS_TOKEN: "a", FlockTokenStore.KEY_PLAYER_ID: "p1"}))
+	t.equal(store.read_tokens()[FlockTokenStore.KEY_ACCESS_TOKEN], "a")
+
+	t.test("read_tokens hands back a copy, not the store's own dictionary")
+	# Otherwise a caller mutating the result would silently rewrite the session.
+	var taken := store.read_tokens()
+	taken[FlockTokenStore.KEY_ACCESS_TOKEN] = "tampered"
+	t.equal(store.read_tokens()[FlockTokenStore.KEY_ACCESS_TOKEN], "a")
+
+	t.test("clear forgets everything")
+	store.clear_tokens()
+	t.check(store.read_tokens().is_empty())
+
+	t.test("the default store declares itself non-persistent")
+	# A2 replaces it; until then the SDK can say plainly that a restore will find
+	# nothing rather than reporting a mysterious empty result.
+	t.check(not store.is_persistent())
+
+
+# ── FlockSession ─────────────────────────────────────────────────────────────
+
+func _session(t) -> void:
+	t.section("FlockSession")
+
+	var kit := _kit(t)
+	var session: FlockSession = kit["session"]
+	var http: RouteFake = kit["http"]
+
+	t.test("a fresh session is signed out")
+	t.check(not session.is_signed_in())
+	t.equal(session.player_id(), "")
+
+	t.test("adopting a login response signs in and arms the bearer")
+	var generation := session.generation()
+	t.check(session.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL))
+	t.check(session.is_signed_in())
+	t.equal(session.player_id(), "p-1")
+	t.equal(session.auth_method(), FlockAuthInfo.METHOD_EMAIL)
+	t.check(http.has_bearer(), "the transport must carry the token after sign-in")
+	t.check(session.generation() > generation, "the generation must move on every token change")
+
+	t.test("adopting persists to the token store")
+	t.equal(session.store().read_tokens()[FlockTokenStore.KEY_PLAYER_ID], "p-1")
+
+	t.test("a response with no access token is rejected outright")
+	# Half-signed-in is the state to avoid: a player id with no usable token.
+	t.check(not session.adopt({"player_id": "p-2"}))
+	t.check(not session.adopt("not a dictionary"))
+	t.equal(session.player_id(), "p-1", "a rejected adopt must not disturb the live session")
+
+	t.test("clear wipes the session, the bearer and the store")
+	session.clear()
+	t.check(not session.is_signed_in())
+	t.check(not http.has_bearer())
+	t.check(session.store().read_tokens().is_empty())
+
+	t.test("restoring from an empty store reports nothing to restore")
+	t.check(not session.restore_from_store())
+
+	t.test("restoring from a populated store arms the session without a call")
+	session.store().write_tokens({
+		FlockTokenStore.KEY_PLAYER_ID: "p-9",
+		FlockTokenStore.KEY_ACCESS_TOKEN: _token(Time.get_unix_time_from_system() + 3600.0),
+		FlockTokenStore.KEY_REFRESH_TOKEN: "r-9",
+		FlockTokenStore.KEY_AUTH_METHOD: FlockAuthInfo.METHOD_DEVICE,
+	})
+	var before := http.calls.size()
+	t.check(session.restore_from_store())
+	t.equal(session.player_id(), "p-9")
+	t.check(http.has_bearer())
+	t.equal(http.calls.size(), before, "restoring must not touch the network")
+
+
+# ── Refresh ──────────────────────────────────────────────────────────────────
+
+func _refresh_seam(t) -> void:
+	t.section("FlockSession (refresh)")
+
+	t.test("refreshing without a session fails without sending anything")
+	var kit := _kit(t)
+	var session: FlockSession = kit["session"]
+	var http: RouteFake = kit["http"]
+	var refused: FlockResult = await t.await_request(session.refresh())
+	t.check(not refused.ok)
+	t.equal(refused.error.code, FlockError.NOT_SIGNED_IN)
+	t.equal(http.calls.size(), 0)
+
+	t.test("a successful refresh adopts the new token and raises token_refreshed")
+	var kit2 := _kit(t)
+	var session2: FlockSession = kit2["session"]
+	var events2: FlockEvents = kit2["events"]
+	var http2: RouteFake = kit2["http"]
+	var refreshed := {"n": 0}
+	events2.token_refreshed.connect(func() -> void: refreshed["n"] += 1)
+	session2.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http2.routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var generation := session2.generation()
+	var ok: FlockResult = await t.await_request(session2.refresh())
+	await t.settle()
+	t.check(ok.ok)
+	t.check(session2.generation() > generation)
+	t.equal(refreshed["n"], 1)
+	t.check(not session2.is_access_token_expired(), "the new token should be live")
+
+	t.test("the refresh body carries player_id and refresh_token")
+	var sent: Dictionary = JSON.parse_string(http2.bodies[REFRESH])
+	t.equal(sent["player_id"], "p-1")
+	t.equal(sent["refresh_token"], "r-p-1")
+
+	t.test("a rejected refresh clears the session and raises auth_expired")
+	var kit3 := _kit(t)
+	var session3: FlockSession = kit3["session"]
+	var events3: FlockEvents = kit3["events"]
+	var expired := {"n": 0}
+	events3.auth_expired.connect(func() -> void: expired["n"] += 1)
+	session3.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit3["http"].routes = {REFRESH: [{"status": 401, "text": ""}]}
+	var rejected: FlockResult = await t.await_request(session3.refresh())
+	await t.settle()
+	t.check(not rejected.ok)
+	t.check(not session3.is_signed_in(), "a refresh token the server rejects will not start working")
+	t.equal(expired["n"], 1)
+
+	t.test("an unreachable refresh does NOT clear the session")
+	# The request may never have arrived. Retiring the tokens on a transport
+	# failure would sign a player out for walking into a lift.
+	var kit4 := _kit(t)
+	var session4: FlockSession = kit4["session"]
+	var events4: FlockEvents = kit4["events"]
+	var expired4 := {"n": 0}
+	events4.auth_expired.connect(func() -> void: expired4["n"] += 1)
+	session4.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit4["http"].max_attempts = 1
+	kit4["http"].routes = {REFRESH: [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}]}
+	var lost: FlockResult = await t.await_request(session4.refresh())
+	await t.settle()
+	t.check(not lost.ok)
+	t.check(session4.is_signed_in(), "the session must survive a request that never arrived")
+	t.equal(expired4["n"], 0, "auth_expired must not fire for a network failure")
+
+	t.test("concurrent refreshes share one exchange")
+	# Single-flight. GDScript cannot interleave two callers between the null
+	# check and the assignment, so no lock is involved -- but the second caller
+	# must still attach to the first handle rather than starting its own.
+	var kit5 := _kit(t)
+	var session5: FlockSession = kit5["session"]
+	var http5: RouteFake = kit5["http"]
+	session5.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http5.routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var first := session5.refresh()
+	var second := session5.refresh()
+	var r1: FlockResult = await t.await_request(first)
+	var r2: FlockResult = await t.await_request(second)
+	t.check(r1.ok)
+	t.check(r2.ok, "the attached caller must see the same outcome")
+	t.equal(http5.count(REFRESH), 1, "two callers, one exchange")
+
+	t.test("a refresh after the first completes starts a new exchange")
+	# The single-flight guard must release, or the session could never refresh
+	# twice in one run.
+	http5.routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 7200.0))}]}
+	await t.await_request(session5.refresh())
+	t.equal(http5.count(REFRESH), 2)
+
+
+# ── The 401 seam and the provider ────────────────────────────────────────────
+
+func _provider(t) -> void:
+	t.section("FlockProviderBase (401 seam)")
+
+	t.test("a successful call passes straight through")
+	var kit := _kit(t)
+	var probe := ProbeProvider.new(kit["http"], kit["session"], kit["events"])
+	kit["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	kit["http"].routes = {AUTH_TEST: [{"text": '{"sub":"p-1"}'}]}
+	var fine: FlockResult = await t.await_request(probe.call_route("player_auth_test"))
+	t.check(fine.ok)
+	t.equal(kit["http"].count(REFRESH), 0, "no refresh should happen on a healthy call")
+
+	t.test("a 401 refreshes once and retries the original call")
+	var kit2 := _kit(t)
+	var http2: RouteFake = kit2["http"]
+	var probe2 := ProbeProvider.new(http2, kit2["session"], kit2["events"])
+	kit2["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http2.max_attempts = 1
+	http2.routes = {
+		REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 3600.0))}],
+		AUTH_TEST: [{"status": 401, "text": ""}, {"text": '{"sub":"p-1"}'}],
+	}
+	var recovered: FlockResult = await t.await_request(probe2.call_route("player_auth_test"))
+	t.check(recovered.ok, "the retry should succeed")
+	t.equal(http2.count(REFRESH), 1)
+	t.equal(http2.count(AUTH_TEST), 2, "original call, then the retry")
+
+	t.test("the retry is not itself retried on a second 401")
+	# Otherwise a token the server will never accept becomes an infinite loop.
+	var kit3 := _kit(t)
+	var http3: RouteFake = kit3["http"]
+	var probe3 := ProbeProvider.new(http3, kit3["session"], kit3["events"])
+	kit3["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http3.max_attempts = 1
+	http3.routes = {
+		REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 3600.0))}],
+		AUTH_TEST: [{"status": 401, "text": ""}],
+	}
+	var still_401: FlockResult = await t.await_request(probe3.call_route("player_auth_test"))
+	t.check(not still_401.ok)
+	t.equal(http3.count(REFRESH), 1, "exactly one refresh, however many rejections")
+	t.equal(http3.count(AUTH_TEST), 2)
+
+	t.test("a failed refresh reports the original rejection")
+	var kit4 := _kit(t)
+	var http4: RouteFake = kit4["http"]
+	var probe4 := ProbeProvider.new(http4, kit4["session"], kit4["events"])
+	kit4["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http4.max_attempts = 1
+	http4.routes = {
+		REFRESH: [{"status": 401, "text": ""}],
+		AUTH_TEST: [{"status": 401, "text": ""}],
+	}
+	var dead: FlockResult = await t.await_request(probe4.call_route("player_auth_test"))
+	t.check(not dead.ok)
+	t.equal(dead.error.status, 401)
+
+	t.test("a 403 does not trigger a refresh")
+	# The token was understood; the player is not allowed. Refreshing changes
+	# nothing and would hide a permissions bug behind a second failure.
+	var kit5 := _kit(t)
+	var http5: RouteFake = kit5["http"]
+	var probe5 := ProbeProvider.new(http5, kit5["session"], kit5["events"])
+	kit5["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http5.max_attempts = 1
+	http5.routes = {AUTH_TEST: [{"status": 403, "text": ""}]}
+	var forbidden: FlockResult = await t.await_request(probe5.call_route("player_auth_test"))
+	t.check(not forbidden.ok)
+	t.equal(http5.count(REFRESH), 0)
+
+	t.test("an unauthenticated call never refreshes on 401")
+	# A wrong password 401s. Refreshing there would report the wrong error.
+	var kit6 := _kit(t)
+	var http6: RouteFake = kit6["http"]
+	var probe6 := ProbeProvider.new(http6, kit6["session"], kit6["events"])
+	kit6["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http6.max_attempts = 1
+	http6.routes = {AUTH_TEST: [{"status": 401, "text": ""}]}
+	await t.await_request(probe6.call_route("player_auth_test", false))
+	t.equal(http6.count(REFRESH), 0)
+
+	t.test("a signed-out client does not refresh on 401")
+	var kit7 := _kit(t)
+	var http7: RouteFake = kit7["http"]
+	var probe7 := ProbeProvider.new(http7, kit7["session"], kit7["events"])
+	http7.max_attempts = 1
+	http7.routes = {AUTH_TEST: [{"status": 401, "text": ""}]}
+	await t.await_request(probe7.call_route("player_auth_test"))
+	t.equal(http7.count(REFRESH), 0, "there is no refresh token to use")
+
+	await _auth_provider(t)
+
+
+func _auth_provider(t) -> void:
+	t.section("FlockAuthProvider")
+
+	t.test("email sign-in validates before sending anything")
+	var kit := _kit(t)
+	var auth := FlockAuthProvider.new(kit["http"], kit["session"], kit["events"])
+	for bad in [["", "pw"], ["a@b.c", ""], ["", ""]]:
+		var refused: FlockResult = await t.await_request(auth.sign_in_with_email(bad[0], bad[1]))
+		t.check(not refused.ok)
+		t.equal(refused.error.code, FlockError.INVALID_ARGUMENT)
+	t.equal(kit["http"].calls.size(), 0, "a guard failure must not reach the network")
+
+	t.test("email sign-in signs the session in and raises authenticated")
+	var kit2 := _kit(t)
+	var http2: RouteFake = kit2["http"]
+	var auth2 := FlockAuthProvider.new(http2, kit2["session"], kit2["events"])
+	var seen := {"info": null}
+	kit2["events"].authenticated.connect(func(info) -> void: seen["info"] = info)
+	http2.routes = {LOGIN_DEVICE: [{}], LOGIN: [{"text": JSON.stringify(_login_payload("p-7", 3600.0))}]}
+	var ok: FlockResult = await t.await_request(auth2.sign_in_with_email("a@b.c", "pw"))
+	await t.settle()
+	t.check(ok.ok)
+	t.check(auth2.is_signed_in())
+	t.equal(auth2.player_id(), "p-7")
+	t.check(seen["info"] != null, "authenticated should have carried a payload")
+	t.equal(seen["info"].player_id, "p-7")
+	t.equal(seen["info"].method, FlockAuthInfo.METHOD_EMAIL)
+	t.check(not seen["info"].restored)
+
+	t.test("the login body carries the login_type discriminator")
+	var body: Dictionary = JSON.parse_string(http2.bodies[LOGIN])
+	t.equal(body["login_type"], FlockAuthInfo.METHOD_EMAIL)
+	t.equal(body["email"], "a@b.c")
+
+	t.test("device sign-in hits the device route, not the generic one")
+	# The route-shadowing check: /v1/player/login is a prefix of the device path.
+	var kit3 := _kit(t)
+	var http3: RouteFake = kit3["http"]
+	var auth3 := FlockAuthProvider.new(http3, kit3["session"], kit3["events"])
+	http3.routes = {
+		LOGIN_DEVICE: [{"text": JSON.stringify(_login_payload("p-8", 3600.0))}],
+		LOGIN: [{"status": 500, "text": ""}],
+	}
+	var device: FlockResult = await t.await_request(auth3.sign_in_with_device("dev-123"))
+	t.check(device.ok)
+	t.equal(http3.count(LOGIN_DEVICE), 1)
+	t.equal(http3.count(LOGIN), 0)
+
+	t.test("the device body carries device_id and device_type")
+	var device_body: Dictionary = JSON.parse_string(http3.bodies[LOGIN_DEVICE])
+	t.equal(device_body["device_id"], "dev-123")
+	t.equal(device_body["device_type"], OS.get_name())
+
+	t.test("an optional display name is omitted when blank, not sent empty")
+	var kit4 := _kit(t)
+	var http4: RouteFake = kit4["http"]
+	var auth4 := FlockAuthProvider.new(http4, kit4["session"], kit4["events"])
+	http4.routes = {REGISTER_DEVICE: [{"text": JSON.stringify(_login_payload("p-9", 3600.0))}], REGISTER: [{}]}
+	await t.await_request(auth4.register_with_device("dev-1"))
+	t.check(not JSON.parse_string(http4.bodies[REGISTER_DEVICE]).has("name"))
+	await t.await_request(auth4.register_with_device("dev-1", "Ada"))
+	t.equal(JSON.parse_string(http4.bodies[REGISTER_DEVICE])["name"], "Ada")
+
+	t.test("restore with nothing stored succeeds with false")
+	# "No stored session" is a first launch, not a failure -- the game branches
+	# on the value, not on ok.
+	var kit5 := _kit(t)
+	var auth5 := FlockAuthProvider.new(kit5["http"], kit5["session"], kit5["events"])
+	var restored := {"value": null}
+	kit5["events"].session_restored.connect(func(v: bool) -> void: restored["value"] = v)
+	var none: FlockResult = await t.await_request(auth5.restore_session())
+	await t.settle()
+	t.check(none.ok, "an absent session is not an error")
+	t.equal(none.value, false)
+	t.equal(restored["value"], false)
+
+	t.test("restore of a live token signs in without refreshing")
+	var kit6 := _kit(t)
+	var http6: RouteFake = kit6["http"]
+	var auth6 := FlockAuthProvider.new(http6, kit6["session"], kit6["events"])
+	var announced := {"info": null}
+	kit6["events"].authenticated.connect(func(info) -> void: announced["info"] = info)
+	kit6["store"].write_tokens(_stored("p-5", 3600.0))
+	var live: FlockResult = await t.await_request(auth6.restore_session())
+	await t.settle()
+	t.check(live.ok)
+	t.equal(live.value, true)
+	t.equal(http6.count(REFRESH), 0, "a live token needs no refresh")
+	t.equal(announced["info"].method, FlockAuthInfo.METHOD_SESSION_RESTORE)
+	t.check(announced["info"].restored, "a restored session is not a fresh credential")
+
+	t.test("restore of an expired token refreshes first")
+	# The one place the SDK reads exp: spending a refresh here beats starting a
+	# session that is already dead.
+	var kit7 := _kit(t)
+	var http7: RouteFake = kit7["http"]
+	var auth7 := FlockAuthProvider.new(http7, kit7["session"], kit7["events"])
+	kit7["store"].write_tokens(_stored("p-6", -60.0))
+	http7.routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-6", 3600.0))}]}
+	var renewed: FlockResult = await t.await_request(auth7.restore_session())
+	await t.settle()
+	t.check(renewed.ok)
+	t.equal(renewed.value, true)
+	t.equal(http7.count(REFRESH), 1)
+	t.check(auth7.is_signed_in())
+
+	t.test("restore reports false when the refresh is rejected")
+	var kit8 := _kit(t)
+	var http8: RouteFake = kit8["http"]
+	var auth8 := FlockAuthProvider.new(http8, kit8["session"], kit8["events"])
+	kit8["store"].write_tokens(_stored("p-6", -60.0))
+	http8.max_attempts = 1
+	http8.routes = {REFRESH: [{"status": 401, "text": ""}]}
+	var dead: FlockResult = await t.await_request(auth8.restore_session())
+	await t.settle()
+	t.check(dead.ok, "a dead stored session is still an answer, not an error")
+	t.equal(dead.value, false)
+	t.check(not auth8.is_signed_in())
+
+	t.test("sign-out clears locally even when the server call fails")
+	# A player who pressed sign out ends up signed out; an unreachable server
+	# does not get to veto that.
+	var kit9 := _kit(t)
+	var http9: RouteFake = kit9["http"]
+	var auth9 := FlockAuthProvider.new(http9, kit9["session"], kit9["events"])
+	var out := {"n": 0}
+	kit9["events"].logged_out.connect(func() -> void: out["n"] += 1)
+	kit9["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http9.max_attempts = 1
+	http9.routes = {REVOKE: [{"status": 500, "text": ""}]}
+	var revoked: FlockResult = await t.await_request(auth9.sign_out())
+	await t.settle()
+	t.check(not revoked.ok, "the result still reports what the server said")
+	t.check(not auth9.is_signed_in(), "but the local session is gone regardless")
+	t.check(not http9.has_bearer())
+	t.equal(out["n"], 1)
+
+	t.test("signing out when already signed out sends nothing")
+	var kit10 := _kit(t)
+	var auth10 := FlockAuthProvider.new(kit10["http"], kit10["session"], kit10["events"])
+	var quiet: FlockResult = await t.await_request(auth10.sign_out())
+	t.check(quiet.ok)
+	t.equal(kit10["http"].calls.size(), 0)
+
+	t.test("auth-test refuses to spend a request while signed out")
+	var kit11 := _kit(t)
+	var auth11 := FlockAuthProvider.new(kit11["http"], kit11["session"], kit11["events"])
+	var guarded: FlockResult = await t.await_request(auth11.auth_test())
+	t.check(not guarded.ok)
+	t.equal(guarded.error.code, FlockError.NOT_SIGNED_IN)
+	t.equal(kit11["http"].calls.size(), 0)
+
+	t.test("device sign-in without a usable id names the platform limitation")
+	var kit12 := _kit(t)
+	var auth12 := FlockAuthProvider.new(kit12["http"], kit12["session"], kit12["events"])
+	# Passing a blank id with none available is what web and iOS produce.
+	if FlockAuthProvider.this_device_id().is_empty():
+		var blank: FlockResult = await t.await_request(auth12.sign_in_with_device())
+		t.check(not blank.ok)
+		t.equal(blank.error.code, FlockError.INVALID_ARGUMENT)
+	else:
+		t.check(not FlockAuthProvider.this_device_id().is_empty(),
+			"this platform has a device id, so the empty path cannot be driven here")
+	t.check(FlockAuthProvider.device_type() == OS.get_name())
+
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+
+## A transport, events hub, token store and session wired together the way the
+## client wires them, so the tests exercise the real collaboration.
+func _kit(t) -> Dictionary:
+	var http := RouteFake.new()
+	http.configure("https://api.example.test", "key-123")
+	http.retry_base_delay_seconds = 0.01
+	t.root.add_child(http)
+	var events := FlockEvents.new()
+	var store := FlockTokenStore.new()
+	return {
+		"http": http,
+		"events": events,
+		"store": store,
+		"session": FlockSession.new(http, events, store),
+	}
+
+
+## A login/refresh response body, with an access token expiring in
+## [param expires_in] seconds (negative for one already dead).
+func _login_payload(player_id: String, expires_in: float) -> Dictionary:
+	return {
+		"player_id": player_id,
+		"access_token": _token(Time.get_unix_time_from_system() + expires_in),
+		"refresh_token": "r-" + player_id,
+	}
+
+
+func _stored(player_id: String, expires_in: float) -> Dictionary:
+	return {
+		FlockTokenStore.KEY_PLAYER_ID: player_id,
+		FlockTokenStore.KEY_ACCESS_TOKEN: _token(Time.get_unix_time_from_system() + expires_in),
+		FlockTokenStore.KEY_REFRESH_TOKEN: "r-" + player_id,
+		FlockTokenStore.KEY_AUTH_METHOD: FlockAuthInfo.METHOD_DEVICE,
+	}
+
+
+## A token shaped like a JWT: three dot-separated segments, payload base64url.
+## The signature is never checked by the SDK and is not checked here either.
+func _token(exp_unix: float) -> String:
+	return "h.%s.s" % [_b64({"sub": "p-1", "exp": exp_unix})]
+
+
+func _b64(claims: Dictionary) -> String:
+	return _b64_raw(JSON.stringify(claims))
+
+
+func _b64_raw(payload: String) -> String:
+	return Marshalls.utf8_to_base64(payload).replace("+", "-").replace("/", "_").rstrip("=")

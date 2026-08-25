@@ -84,6 +84,23 @@ static func code_for_status(p_status: int) -> String:
 	return UNKNOWN
 
 
+## Whether the server actually answered.
+##
+## [b]A timeout counts as "did not answer", and that is engine-driven.[/b] Godot's
+## `HTTPRequest` never reports `RESULT_CANT_CONNECT`: a closed port on loopback,
+## which the OS refuses instantly, still runs the full timeout and comes back as
+## `RESULT_TIMEOUT` (measured on 4.7.1 — 30s configured, 29.99s elapsed). Only a
+## DNS failure is distinguishable. So there is no "connection refused" signal to
+## separate from "slow", and treating a timeout as though the server replied
+## would leave the offline latch unable to arm at all and the whole offline path
+## dead.
+##
+## Use this rather than comparing codes by hand — the set of codes that mean
+## "never arrived" is not obvious and has already been got wrong once.
+func reached_server() -> bool:
+	return code != NETWORK_UNREACHABLE and code != TIMEOUT
+
+
 ## True when re-sending the same request could plausibly succeed.
 ##
 ## [b]Retry policy depends on this, so the exclusions matter more than the

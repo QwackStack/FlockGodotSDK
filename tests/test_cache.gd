@@ -121,6 +121,19 @@ func _online(t) -> void:
 	t.check(immediate.ok)
 	t.equal(immediate.value["v"], 9)
 
+	t.test("an asynchronous fetch completes and is written through")
+	# Every test above hands read_through a pre-resolved handle, which takes the
+	# synchronous branch. A real provider call is not resolved when read_through
+	# inspects it, and that path was broken: the fetch handle was referenced only
+	# by the connection read_through made, so it was collected before its own
+	# deferred emit and the await hung forever. Covered here so the async branch
+	# is exercised, not just the fast one.
+	var slow: FlockResult = await t.await_request(
+		cache.read_through("s", "async", _async_fetch(t, {"v": 42})))
+	t.check(slow.ok, "an async fetch must complete")
+	t.equal(slow.value["v"], 42)
+	t.equal(cache.peek("s", "async").data["v"], 42, "and still be written through")
+
 	t.test("a fetch that returns no handle is reported, not crashed on")
 	var broken: FlockResult = await t.await_request(
 		cache.read_through("s", "broken", func() -> FlockRequest: return null))
@@ -143,6 +156,16 @@ func _fallback(t) -> void:
 			_fetch_fail(FlockError.NETWORK_UNREACHABLE, 0)))
 	t.check(fell.ok, "a stale answer beats no answer")
 	t.equal(fell.value["name"], "cached")
+
+	t.test("a timed-out call also falls back to cache")
+	# This engine reports a refused connection as a timeout, so a cache that only
+	# fell back on NETWORK_UNREACHABLE would never serve stale data for the most
+	# common real failure. See FlockError.reached_server().
+	cache.put("s", "slow", {"name": "cached"})
+	var timed_out: FlockResult = await t.await_request(
+		cache.read_through("s", "slow", _fetch_fail(FlockError.TIMEOUT, 0)))
+	t.check(timed_out.ok, "a timeout means the server never answered")
+	t.equal(timed_out.value["name"], "cached")
 
 	t.test("an unreachable call with nothing cached returns the failure")
 	var bare: FlockResult = await t.await_request(
@@ -272,6 +295,19 @@ func _fetch_ok(counter: Dictionary, value: Variant) -> Callable:
 	return func() -> FlockRequest:
 		counter["n"] += 1
 		return FlockRequest.succeeded(value)
+
+
+## A fetch whose handle is still pending when read_through inspects it — the
+## shape a real provider call has.
+##
+## The timer's lambda captures the handle, which is what keeps it alive on the
+## test's side; the SDK is responsible for keeping it alive on its own.
+func _async_fetch(t, value: Variant) -> Callable:
+	return func() -> FlockRequest:
+		var request := FlockRequest.new()
+		t.create_timer(0.02).timeout.connect(
+			func() -> void: request.complete(FlockResult.success(value)), CONNECT_ONE_SHOT)
+		return request
 
 
 func _fetch_fail(code: String, status: int) -> Callable:

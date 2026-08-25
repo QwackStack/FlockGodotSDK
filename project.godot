@@ -10,8 +10,12 @@ config_version=5
 
 [application]
 
-config/name="Flock Godot SDK (dev)"
-config/description="Development and test project for the Flock Godot SDK. Not distributed."
+config/name="Flock Godot SDK (test host)"
+config/description="This repo is the SDK, not a game project. This project.godot exists only so the
+headless unit suite and CI have somewhere to run: `godot --headless --path . --script
+res://tests/run_tests.gd`. It deliberately has NO main scene and no game content — anything that looks
+like a project belongs in a consuming project instead, the same way FlockUnitySdk (the package) is
+separate from FlockUnityProject (the project that consumes and exercises it)."
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [autoload]

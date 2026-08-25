@@ -14,7 +14,15 @@ extends RefCounted
 ## harness reports failures as `FAIL`.
 
 ## Signals that something in the SDK actually emits today.
-const WIRED := ["initialized", "initialization_failed", "offline_changed"]
+##
+## The five auth signals joined this list in A1, and their `PENDING_EMITTERS`
+## entries were deleted in the same change — a stale entry warns about a signal
+## that works, which is worse than not warning at all.
+const WIRED := [
+	"initialized", "initialization_failed", "offline_changed",
+	"authenticated", "token_refreshed", "auth_expired", "logged_out",
+	"session_restored",
+]
 
 ## The full declared surface. Listed here so a rename or an accidental deletion
 ## fails the build rather than silently removing a signal a game connects to.
@@ -280,9 +288,9 @@ func _inert(t) -> void:
 	t.check(hub._warned_inert.is_empty(), "nothing connected, so nothing to warn about")
 
 	t.test("connecting to a signal with no emitter is flagged")
-	hub.authenticated.connect(func(_info) -> void: pass)
+	hub.account_linked.connect(func(_provider) -> void: pass)
 	hub.check_inert_subscribers()
-	t.check(hub._warned_inert.has("authenticated"))
+	t.check(hub._warned_inert.has("account_linked"))
 	t.equal(hub._warned_inert.size(), 1)
 
 	t.test("re-running does not re-flag the same signal")
