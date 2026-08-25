@@ -36,8 +36,16 @@ var game_version_id: String = ""
 var timeout_seconds: float = 30.0
 var max_attempts: int = 4
 var max_concurrent_requests: int = 6
-## First retry waits this long; each subsequent attempt doubles it, plus jitter.
+## Delay before the first retry; each subsequent attempt multiplies it by
+## [member retry_backoff_multiplier].
 var retry_base_delay_seconds: float = 0.5
+## Spread each delay by +/-25%, so a fleet recovering from an outage does not
+## retry in lockstep and recreate it.
+var retry_use_jitter: bool = true
+## Ceiling on any retry delay, applied after jitter.
+var retry_max_delay_seconds: float = 30.0
+## Growth factor applied per successive retry.
+var retry_backoff_multiplier: float = 2.0
 var verbose_logging: bool = false
 
 var _bearer: String = ""
@@ -185,10 +193,7 @@ func _finish_or_retry(state: Dictionary, result: FlockResult) -> void:
 		return
 
 	state["attempt"] = int(state["attempt"]) + 1
-	# Exponential backoff with jitter, so a fleet recovering from an outage does
-	# not retry in lockstep and re-create the outage.
-	var delay: float = pow(2.0, int(state["attempt"]) - 1) * retry_base_delay_seconds \
-		+ randf() * retry_base_delay_seconds * 0.5
+	var delay := compute_retry_delay(int(state["attempt"]))
 	_log("retrying %s in %.2fs (attempt %d)" % [state["url"], delay, int(state["attempt"]) + 1])
 
 	var tree := get_tree()
@@ -197,6 +202,19 @@ func _finish_or_retry(state: Dictionary, result: FlockResult) -> void:
 		return
 	tree.create_timer(delay).timeout.connect(
 		func() -> void: _dispatch(state), CONNECT_ONE_SHOT)
+
+
+## How long to wait before retry number [param retry_index] (1 = the first retry).
+##
+## Pure and public so the policy can be asserted directly rather than inferred
+## from timing: exponential growth from the base delay, optionally jittered, and
+## always clamped to the ceiling. The clamp is applied last, so jitter can never
+## push a delay above the configured maximum.
+func compute_retry_delay(retry_index: int) -> float:
+	var delay: float = retry_base_delay_seconds * pow(retry_backoff_multiplier, retry_index - 1)
+	if retry_use_jitter:
+		delay *= randf_range(0.75, 1.25)
+	return minf(delay, retry_max_delay_seconds)
 
 
 ## Retry is allowed only when the failure could plausibly resolve itself AND the

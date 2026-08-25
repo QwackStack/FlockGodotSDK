@@ -1,0 +1,288 @@
+class_name FlockConfig
+extends Resource
+
+## SDK configuration.
+##
+## A [Resource] rather than a bespoke settings object, so it is editable in the
+## inspector, saveable as `.tres`, and swappable per build the way any other
+## Godot asset is — no custom tooling needed to point a build at staging.
+##
+## [b]Declared ahead of the features that read it.[/b] Most fields here have no
+## consumer yet: the offline, asset, analytics, codegen and editor groups belong
+## to features not yet built. They are declared now, with the defaults those
+## features will use, so no later ticket has to reopen this file and no project
+## has to re-author its `.tres` mid-way through the SDK's development. Only the
+## Connection and HTTP groups are wired today.
+##
+## [b]Do not commit a production API key.[/b] A `.tres` under `res://` ships
+## inside the exported package and is readable. Keep the committed resource
+## pointed at development, and override the key at build time or from the
+## environment for anything that matters.
+
+# ── Connection ───────────────────────────────────────────────────────────────
+
+@export_group("Connection")
+
+## Base URL of the Flock API, including scheme. No trailing slash.
+@export var api_url: String = "https://api-flock.qwacks.com"
+
+## Public API key for the game. Identifies the game, not the player.
+##
+## Sent as `X-Flock-API-Key` on [b]every[/b] request — all 92 operations require
+## it, so a missing key fails validation rather than producing a 401 per call.
+@export var api_key: String = ""
+
+## The game's name, from the Flock dashboard.
+##
+## [b]Edit-time metadata — never sent on the wire.[/b] No API operation takes a
+## game id; it exists so editor tooling can resolve [member game_version_id] from
+## a dashboard lookup. Leaving it empty does not block initialization.
+@export var game_id: String = ""
+
+## Human-readable game version name, e.g. `"1.4.0"`.
+##
+## [b]Edit-time metadata — never sent on the wire.[/b] Editor tooling resolves it
+## to [member game_version_id], which is what actually travels. Leaving it empty
+## does not block initialization.
+@export var game_version: String = ""
+
+## The resolved game version id.
+##
+## This is the only one of the three identity fields that reaches the server,
+## sent as the optional `X-Game-Version-ID` header. Resolved from
+## [member game_version] at edit time and baked here; when empty, the header is
+## simply omitted and the backend applies its own default.
+@export var game_version_id: String = ""
+
+# ── HTTP ─────────────────────────────────────────────────────────────────────
+
+@export_group("HTTP")
+
+## Seconds before a single HTTP attempt is abandoned. Applies per attempt, not
+## to the whole retry sequence.
+@export_range(1.0, 120.0, 0.5) var request_timeout_seconds: float = 30.0
+
+## Total attempts per request, [b]including the first[/b].
+##
+## Note this counts total attempts rather than retries-after-the-first: `4` here
+## means one initial call plus up to three retries. Set to `1` to disable
+## retrying entirely.
+@export_range(1, 10) var max_attempts: int = 4
+
+## Delay before the first retry. Each subsequent attempt multiplies it by
+## [member retry_backoff_multiplier].
+@export_range(0.05, 5.0, 0.05) var retry_base_delay_seconds: float = 0.5
+
+## Spread each retry delay by ±25%.
+##
+## Without it, every client that failed during an outage retries in lockstep and
+## recreates the outage the moment the server returns. Leave on unless you have a
+## specific reason.
+@export var retry_use_jitter: bool = true
+
+## Upper bound on a retry delay, however far backoff has grown. Also bounds the
+## jittered value, so a delay can never exceed this.
+@export_range(1.0, 300.0, 1.0) var retry_max_delay_seconds: float = 30.0
+
+## Growth factor applied to the delay on each successive retry. `2.0` doubles it
+## each time; `1.0` makes every retry wait the same.
+@export_range(1.0, 5.0, 0.1) var retry_backoff_multiplier: float = 2.0
+
+## API requests allowed in flight at once. Beyond this, requests queue.
+##
+## Distinct from [member asset_max_concurrent_downloads], which governs asset
+## transfers only — a large download should not be able to starve API calls.
+@export_range(1, 32) var max_concurrent_requests: int = 6
+
+# ── Offline cache ────────────────────────────────────────────────────────────
+
+@export_group("Offline Cache")
+
+## Snapshot read-only API responses to disk and serve them when the server is
+## unreachable, so a game that has been online once still starts offline.
+##
+## No consumer yet — the snapshot store is not built.
+@export var enable_offline_cache: bool = true
+
+## Where snapshots are written. Empty means `user://flock/snapshots`.
+@export_dir var offline_cache_directory: String = ""
+
+# ── Assets ───────────────────────────────────────────────────────────────────
+
+@export_group("Assets")
+
+## Cache downloaded assets on disk, keyed by asset id and last-updated time.
+##
+## No consumer yet — the asset provider is not built.
+@export var enable_asset_cache: bool = true
+
+## Where cached asset binaries are written. Empty means `user://flock/assets`.
+##
+## Deliberately separate from the snapshot store: that one holds JSON API
+## responses, this one holds arbitrary binaries with a size budget.
+@export_dir var asset_cache_directory: String = ""
+
+## Maximum on-disk size of the asset cache, in MB. `0` means unlimited;
+## otherwise least-recently-used entries are evicted at the cap.
+@export_range(0, 4096) var asset_cache_max_size_mb: int = 100
+
+## Per-download timeout for assets, in seconds.
+##
+## `0` — the default — means no timeout, so a large asset on a slow connection is
+## not aborted mid-transfer. This is intentionally different from
+## [member request_timeout_seconds]: an API call that hangs for 30s is broken, a
+## 200 MB download that takes longer is not.
+@export_range(0, 3600) var asset_download_timeout_seconds: int = 0
+
+## Retry attempts for a failed asset download.
+##
+## Independent of the API retry policy, because the failure modes differ: only
+## transient failures retry, while a permanent 4xx such as an expired presigned
+## URL fails immediately so the record can be refetched.
+@export_range(0, 10) var asset_download_retry_count: int = 3
+
+## Asset downloads allowed in flight at once; the rest queue.
+@export_range(1, 16) var asset_max_concurrent_downloads: int = 4
+
+# ── Analytics ────────────────────────────────────────────────────────────────
+
+@export_group("Analytics")
+
+## Master switch. When off, no session, event, device or FPS data is collected,
+## written to disk, or sent.
+##
+## No consumer yet — the analytics provider is not built.
+@export var analytics_enabled: bool = true
+
+## Start an analytics session automatically once the SDK initializes.
+@export var analytics_auto_start_session: bool = true
+
+## End the current session when the application quits.
+@export var analytics_auto_end_on_quit: bool = true
+
+## How long the game may be backgrounded before returning starts a new session
+## rather than resuming the old one.
+@export_range(0.0, 3600.0, 1.0) var analytics_session_timeout_seconds: float = 30.0
+
+## Interval between session heartbeats. `0` disables heartbeats.
+@export_range(0.0, 3600.0, 1.0) var analytics_heartbeat_interval_seconds: float = 60.0
+
+## Sessions shorter than this are flagged as bounces.
+@export_range(0.0, 600.0, 1.0) var analytics_bounce_threshold_seconds: float = 10.0
+
+## Persist the active session to disk so a session interrupted by a crash is
+## reported on the next launch instead of being lost.
+@export var analytics_persist_session: bool = true
+
+## Sample and report frame-rate metrics.
+@export var analytics_track_fps: bool = true
+
+## How often FPS is sampled while tracking is on.
+@export_range(0.1, 60.0, 0.1) var analytics_fps_sample_interval_seconds: float = 1.0
+
+## Require the game to grant consent explicitly before anything is collected —
+## not even locally.
+##
+## Off by default, matching the rest of the SDK's behaviour. Turn on for a
+## GDPR-style opt-in flow, where nothing may be recorded until the player agrees.
+@export var analytics_require_explicit_consent: bool = false
+
+## Spool events that failed to send and retry them on a later session, rather
+## than dropping them.
+@export var analytics_cache_failed_events: bool = true
+
+## Cap on spooled events. Oldest are dropped once the cap is reached, so a long
+## offline stretch cannot grow the spool without bound.
+@export_range(0, 100000) var analytics_max_cached_events: int = 1000
+
+## How many spooled events are sent per batch when draining the spool.
+@export_range(1, 1000) var analytics_cache_flush_batch_size: int = 50
+
+## Interval for the periodic event-buffer flush. `0` disables interval flushing,
+## leaving the buffer to drain on session pause and session end only.
+@export_range(0.0, 600.0, 0.5) var analytics_event_buffer_flush_interval_seconds: float = 10.0
+
+# ── Codegen ──────────────────────────────────────────────────────────────────
+
+@export_group("Codegen")
+
+## Where generated typed accessors are written.
+##
+## [b]Deliberately outside `addons/flock/`.[/b] The addon folder is replaced
+## wholesale when the plugin is updated, which would silently delete generated
+## code living inside it. Treat this folder as SDK-owned — regenerating clears it.
+##
+## No consumer yet — codegen is not built.
+@export_dir var generated_code_path: String = "res://flock/generated"
+
+# ── Editor ───────────────────────────────────────────────────────────────────
+
+@export_group("Editor")
+
+## Warn in the editor when running the project with the SDK misconfigured,
+## instead of letting it fail at runtime. Editor-only; no effect in an export.
+##
+## No consumer yet — the setup panel is not built.
+@export var play_mode_guard_enabled: bool = true
+
+## Fail an export when [member game_version_id] has not been resolved, so a build
+## that cannot identify its game version cannot ship. Editor-only.
+@export var fail_export_if_version_unresolved: bool = true
+
+# ── Initialization ───────────────────────────────────────────────────────────
+
+@export_group("Initialization")
+
+## Initialize the SDK automatically when the autoload enters the tree, using this
+## resource if it is found at `res://flock_config.tres`.
+##
+## Turn off to call [method FlockClient.initialize] yourself — after a splash
+## screen or a consent prompt, for instance.
+@export var auto_initialize: bool = true
+
+# ── Diagnostics ──────────────────────────────────────────────────────────────
+
+@export_group("Diagnostics")
+
+## Emit SDK diagnostics to the Godot console.
+##
+## Request and response bodies are never logged regardless of this setting:
+## sign-in carries a password and every other route carries a bearer token.
+@export var verbose_logging: bool = false
+
+
+# ── Validation ───────────────────────────────────────────────────────────────
+
+func is_valid() -> bool:
+	return validation_error().is_empty()
+
+
+## Why the config cannot be used, or an empty string when it is fine.
+##
+## [b]Only what the wire genuinely requires is checked here.[/b] `api_url` and
+## `api_key` are needed for any request at all. The identity metadata
+## ([member game_id], [member game_version]) is edit-time only and deliberately
+## does not block initialization — a project that only wants to make API calls
+## should not have to fill in dashboard bookkeeping first.
+func validation_error() -> String:
+	if api_url.is_empty():
+		return "api_url is not set."
+	if not api_url.begins_with("http://") and not api_url.begins_with("https://"):
+		return "api_url must include a scheme (http:// or https://)."
+	if api_key.is_empty():
+		return "api_key is not set."
+	return ""
+
+
+# ── Resolved paths ───────────────────────────────────────────────────────────
+# What an empty directory field means, kept here rather than duplicated by each
+# feature that reads it, so two features cannot disagree on the same default.
+
+func resolved_offline_cache_directory() -> String:
+	return offline_cache_directory if not offline_cache_directory.is_empty() \
+		else "user://flock/snapshots"
+
+
+func resolved_asset_cache_directory() -> String:
+	return asset_cache_directory if not asset_cache_directory.is_empty() \
+		else "user://flock/assets"
