@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- **`FlockConfig`** — SDK configuration as an inspector-editable `Resource`, saveable as `.tres` and
+  swappable per build. Validates itself (`is_valid()` / `validation_error()`) before anything touches
+  the network: a missing URL, a missing key, and a URL with no scheme are each reported specifically.
+  `http://` is accepted, not just `https://`, so local dev backends work without special-casing.
+  **39 fields across nine `@export_group()` sections**, declaring the full configuration surface the
+  SDK will need rather than only what is wired today — connection, HTTP, offline cache, assets,
+  analytics, codegen, editor, initialization and diagnostics. Most have no consumer yet, and that is
+  deliberate: a project should not have to re-author its `.tres` each time a feature lands.
+- **Identity fields are edit-time only, and do not gate initialization.** `game_id` and `game_version`
+  exist for editor tooling to resolve `game_version_id`; **no API operation takes a game id**, so
+  requiring them would block a project that only wants to make calls. Only the resolved
+  `game_version_id` travels, as the optional `X-Game-Version-ID` header.
+- **Retry policy is fully configurable**: `retry_use_jitter` (±25% spread, on by default so a fleet
+  recovering from an outage does not retry in lockstep and recreate it), `retry_max_delay_seconds`,
+  and `retry_backoff_multiplier`. `FlockHttpClient.compute_retry_delay()` is pure and public so the
+  policy is asserted directly rather than inferred from timing, and the ceiling is applied **after**
+  jitter so a jittered delay can never breach it.
+- **`api_url` ships with a working default** rather than being empty; `api_key` cannot have one, so a
+  fresh config reports the key as the missing piece.
+- **`Flock.initialize(config)`** — wires a `FlockConfig` into an owned `FlockHttpClient` child,
+  creating it on first call and reconfiguring it on every later call (an environment switch at runtime
+  re-initializes cleanly rather than accumulating orphaned transport nodes). Clears any bearer the
+  transport was holding on every call, so re-initializing never carries a session into a different
+  environment. **Synchronous** — unlike every provider method to come, it returns a plain `FlockResult`
+  with nothing to await, because nothing here touches the network.
+- **Auto-initialization.** On entering the tree, the `Flock` autoload looks for a config resource at
+  `res://flock_config.tres`; if present and its `auto_initialize` is true, it is applied automatically.
+  No resource, or `auto_initialize = false` on one, leaves initialization to game code —
+  offline-safe either way, since neither loading a config nor calling `initialize()` performs any
+  network I/O. Neither this repo nor `flock-test` commits a resource at that path, so both projects'
+  `Flock` autoload starts uninitialized by design; there is no committed example carrying a real key.
 - **`FlockEndpoints`** — the whole `/v1` surface (92 operations), carrying each route's method, path,
   response shape, retry-safety and whether it declares a bearer. Hand-maintained; seeded from the
   OpenAPI spec so it starts complete. **The response shape belongs with the endpoint rather than being
@@ -63,13 +94,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   changes after `add_autoload_singleton` returns and saving immediately would write a file that does not
   contain the autoload yet.
 - **Version pair.** `plugin.cfg`'s `version=` is the source of truth and `FlockVersion.SDK_VERSION`
-  mirrors it; CI fails the build when they drift and refuses to publish a tag that does not match.
+  mirrors it, bumped by hand in the same commit. `release.yml` refuses to publish a tag that does not
+  match `plugin.cfg`; **the pair itself is unchecked**, so a drifted `SDK_VERSION` ships silently.
 - **Headless test harness** and the CI workflows that run it.
 
 ### Notes
 
-- **No features are implemented.** The SDK does not talk to the network yet. Each feature lands on its
-  own branch, with its own tests, one at a time.
+- **No feature provider is implemented yet.** The wire layer and initialization are complete and
+  tested; `Flock` can be configured and reach the transport, but nothing under `providers/` exists —
+  auth is next. Each feature lands on its own branch, with its own tests, one at a time.
 - **No engine support range is claimed.** Developed against Godot **4.7.1**. The floor and ceiling stay
   unstated until CI has actually run against every version in a proposed range — a range is a test
   result, not an intention.

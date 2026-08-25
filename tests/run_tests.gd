@@ -20,6 +20,7 @@ const SUITES: Array = [
 	preload("res://tests/test_wire_primitives.gd"),
 	preload("res://tests/test_wire_transport.gd"),
 	preload("res://tests/test_http_client.gd"),
+	preload("res://tests/test_client_init.gd"),
 ]
 
 ## How long a single awaited request may take before the test fails. A handle
@@ -145,3 +146,9 @@ func _run_integration_tests() -> void:
 
 	test("the autoload reports beta status")
 	check(flock.is_beta() == FlockVersion.IS_BETA_VERSION)
+
+	test("the autoload starts uninitialized — offline-safe, no committed config")
+	# Runs before any suite touches Flock.initialize(), so this proves _ready()
+	# ran and correctly found no res://flock_config.tres in this dev project.
+	check(not flock.is_initialized())
+	check(flock.http() == null, "no transport should exist before initialize")

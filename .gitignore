@@ -83,3 +83,4 @@ docs/superpowers/
 # Internal working docs — not shipped
 MARKET_ANALYSIS.md
 FEATURE_BREAKDOWN.md
+CODEGEN_DECISION.md
