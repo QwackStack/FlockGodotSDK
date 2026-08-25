@@ -9,6 +9,46 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- **`FlockEvents`** — the SDK's event hub, reached as `Flock.events`. Seventeen signals across
+  lifecycle, connectivity, auth, analytics session and notifications, following the same
+  declare-the-whole-surface-up-front approach as `FlockConfig`, so nothing has to be discovered
+  mid-project.
+- **Nothing is ever emitted synchronously.** Every raise goes through `raise()`, which defers to a
+  later frame. This is not a style choice: an autoload's `_ready()` runs *before* every other node's,
+  so a signal emitted inline during auto-initialization is missed by every script in the project —
+  100% of the time rather than as a race. Deferring moves the emission past the main scene's
+  `_ready()`, where handlers are actually connected. Verified in a consumer project against the real
+  autoload, not only in unit tests.
+- **`when_initialized()` / `when_initialization_failed()`** — replay for late subscribers. Deferral
+  covers a subscriber that connects during the same startup; it cannot help a scene loaded frames
+  later, which is what these are for. They fire even when the thing has already happened, and the
+  callable is invoked deferred in both cases so a caller sees one behaviour rather than "synchronous
+  when warm, next-frame when cold". **Plain `.connect()` on those same signals keeps ordinary,
+  non-replaying Godot semantics**, so replay never happens behind a caller's back.
+  Replay stops at latched state on purpose — handing an edge like `token_refreshed` to a late
+  subscriber would report history as though it were happening now.
+- **The initialization latch is written at emission time, not when a raise is queued.** Were it
+  written at queue time, a `when_initialized()` call landing in the gap would both replay immediately
+  *and* receive the queued emission, firing a one-shot handler twice.
+- **`offline_changed(is_offline)`** — the transport's reachability latch, republished on the hub.
+  The transport is internal, so without this a game had no supported way to hear that the server went
+  away. Republishing rather than exposing the transport's own signal also brings it under the hub's
+  deferral rule, which the transport itself does not follow. Connected once when the transport is
+  built rather than per `initialize()`, so an environment switch cannot double every transition.
+- **`check_inert_subscribers()`** — warns when a game connects to a signal whose feature is not built
+  yet, naming both the signal and what it is waiting on. Declaring signals ahead of their emitters
+  means such a connection would otherwise be a silent no-op; this makes it loud. The autoload runs the
+  scan once at startup, deferred so it lands after scenes have done their connecting; each signal
+  warns at most once, so re-running it from a later scene is safe and quiet.
+- **`raise()` takes the `Signal` itself, never its name.** A misspelled name would be an emission
+  nobody receives; a misspelled property access is a parse error at the call site. A signal belonging
+  to another object is rejected outright rather than emitted where no hub subscriber is listening.
+- **Signal payloads whose models do not exist yet are declared untyped**, deliberately — a typed model
+  can then arrive as an addition rather than as a signature change every subscriber has to follow.
+- **No subscriber-isolation wrapper and no `clear_all()`**, because the engine already provides both:
+  a handler that hits a runtime error is logged while the remaining handlers still run, and
+  connections are dropped automatically when either end is freed. Both verified on 4.7.1 and asserted
+  in the suite rather than assumed.
 - **`FlockConfig`** — SDK configuration as an inspector-editable `Resource`, saveable as `.tres` and
   swappable per build. Validates itself (`is_valid()` / `validation_error()`) before anything touches
   the network: a missing URL, a missing key, and a URL with no scheme are each reported specifically.

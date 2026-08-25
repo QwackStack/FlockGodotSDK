@@ -33,11 +33,25 @@ extends Node
 ## a project creates this itself, the way any other `.tres` is authored.
 const CONFIG_PATH := "res://flock_config.tres"
 
+## The SDK's event hub. See [FlockEvents].
+##
+## [b]Built here, at declaration, rather than in [method initialize].[/b] A game
+## connects in its own `_ready()`, which runs after this autoload's — so a hub
+## created by initialization would be null for any project that initializes by
+## hand, at exactly the moment scripts are trying to subscribe. It exists before
+## the SDK is configured, and it never stops existing.
+var events: FlockEvents = FlockEvents.new()
+
 var _http: FlockHttpClient
 var _initialized: bool = false
 
 
 func _ready() -> void:
+	# Deferred so the scan lands after the main scene's `_ready()` — this
+	# autoload's runs first, so scanning inline would find no subscribers at all
+	# and report nothing however badly a project had wired itself up.
+	events.check_inert_subscribers.call_deferred()
+
 	var config := _load_config()
 	if config != null and config.auto_initialize:
 		initialize(config)
@@ -52,16 +66,19 @@ func _ready() -> void:
 ## environment change.
 func initialize(config: FlockConfig) -> FlockResult:
 	if config == null:
-		return FlockResult.fail(FlockError.INVALID_ARGUMENT, "config was null")
+		return _fail_initialization(FlockError.INVALID_ARGUMENT, "config was null")
 
 	var problem := config.validation_error()
 	if not problem.is_empty():
-		return FlockResult.fail(FlockError.NOT_INITIALIZED, problem)
+		return _fail_initialization(FlockError.NOT_INITIALIZED, problem)
 
 	if _http == null:
 		_http = FlockHttpClient.new()
 		_http.name = "FlockHttpClient"
 		add_child(_http)
+		# Connected once, at construction rather than per initialize(), so
+		# re-initializing cannot stack duplicate republishers on one transport.
+		_http.offline_changed.connect(_on_transport_offline_changed)
 
 	_http.configure(config.api_url, config.api_key, config.game_version_id)
 	_http.timeout_seconds = config.request_timeout_seconds
@@ -74,7 +91,10 @@ func initialize(config: FlockConfig) -> FlockResult:
 	_http.verbose_logging = config.verbose_logging
 	_http.clear_bearer()
 
+	events.verbose_logging = config.verbose_logging
+
 	_initialized = true
+	events.raise(events.initialized)
 	return FlockResult.success()
 
 
@@ -98,6 +118,24 @@ func is_beta() -> bool:
 ## the SDK should need it.
 func http() -> FlockHttpClient:
 	return _http
+
+
+## Reports a rejected initialization to both the caller and the hub, so the two
+## can never disagree about what went wrong.
+func _fail_initialization(code: String, message: String) -> FlockResult:
+	var result := FlockResult.fail(code, message)
+	events.raise(events.initialization_failed, [result.error])
+	return result
+
+
+## Republishes the transport's reachability latch on the hub.
+##
+## The transport is internal — nothing outside the SDK is meant to hold it — so
+## without this a game has no supported way to hear that the server went away.
+## Re-raising rather than exposing the transport signal also puts it under the
+## hub's deferral rule, which the transport itself does not follow.
+func _on_transport_offline_changed(is_offline: bool) -> void:
+	events.raise(events.offline_changed, [is_offline])
 
 
 func _load_config() -> FlockConfig:
