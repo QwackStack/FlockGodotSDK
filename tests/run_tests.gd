@@ -21,6 +21,7 @@ const SUITES: Array = [
 	preload("res://tests/test_wire_transport.gd"),
 	preload("res://tests/test_http_client.gd"),
 	preload("res://tests/test_client_init.gd"),
+	preload("res://tests/test_events.gd"),
 ]
 
 ## How long a single awaited request may take before the test fails. A handle
