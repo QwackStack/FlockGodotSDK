@@ -87,13 +87,21 @@ func has_bearer() -> bool:
 
 ## Whether a request is likely to fail because the server cannot be reached.
 ##
-## [b]"Likely", not "is" — and it under-reports on purpose.[/b] True only within
-## [member offline_latch_seconds] of the last connection failure, so the window
-## lapses by itself and a caller that serves cache without calling can still
-## recover. The two mistakes are not symmetric: a false offline serves stale data
-## without ever attempting the network, while a false online costs one attempt
-## and then falls back correctly. So a timeout deliberately does not latch — a
-## slow server is not a dead network.
+## [b]"Likely", not "is".[/b] True only within [member offline_latch_seconds] of
+## the last transport failure, so the window lapses by itself and a caller that
+## serves cache without calling can still recover.
+##
+## [b]Every transport failure latches, timeouts included.[/b] The obvious rule is
+## that a slow server is not a dead network, and on an engine that can tell the
+## two apart it is the right rule. This one cannot: Godot's `HTTPRequest` never
+## reports `RESULT_CANT_CONNECT`, and a refused connection arrives as a timeout
+## after the full configured wait. Excluding timeouts would leave nothing able to
+## arm the latch, making the whole offline path unreachable in production while
+## still passing every test that fakes a connection error.
+##
+## What bounds the cost of a false offline is the window, not the exclusion: a
+## server too slow to answer within its timeout is unusable anyway, and serving
+## cache for one window before re-probing is the right way to degrade.
 func is_likely_offline() -> bool:
 	if _offline_since_msec < 0:
 		return false
@@ -189,10 +197,12 @@ func _dispatch(state: Dictionary) -> void:
 ## Single point where an exchange outcome becomes a result, a retry, or a failure.
 func _handle_exchange(state: Dictionary, result_code: int, status: int, text: String) -> void:
 	if result_code != HTTPRequest.RESULT_SUCCESS:
+		# Every transport failure latches, timeouts included. See
+		# FlockError.reached_server(): this engine reports a refused connection
+		# as a timeout, so excluding timeouts would leave nothing able to arm the
+		# latch. The window self-expires, which is what bounds a false offline.
+		_arm_offline()
 		var timed_out := result_code == HTTPRequest.RESULT_TIMEOUT
-		# A timeout says nothing about reachability — see is_likely_offline().
-		if not timed_out:
-			_arm_offline()
 		var code := FlockError.TIMEOUT if timed_out else FlockError.NETWORK_UNREACHABLE
 		_finish_or_retry(state, FlockResult.failure(
 			FlockError.make(code, "Transport failure (%d)" % [result_code])))

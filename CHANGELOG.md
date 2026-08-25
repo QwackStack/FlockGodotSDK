@@ -9,6 +9,70 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- **`Flock.auth`** — the first feature provider. Email and device sign-in and registration, explicit
+  token refresh, sign-out, `auth_test()`, and session restore. Every method returns a `FlockRequest`,
+  including the ones that fail without sending anything, so a guard failure and a network failure
+  reach the caller by the same route.
+- **Expired access tokens are invisible to callers.** `FlockProviderBase` sends, and if the server
+  rejects the token, refreshes once and sends again. A provider method never has to think about token
+  lifetime. Refresh is **reactive rather than scheduled**: the login response carries no expiry, and a
+  token can also stop working for reasons a clock cannot predict — revoked, rotated, invalidated
+  server-side — so a 401 is the only signal true in all of those cases.
+- **Only a 401 triggers a refresh.** A 403 means the token was understood and the player is not
+  allowed; refreshing changes nothing and retrying would hide a permissions bug behind a second
+  identical failure. Calls on routes that take no bearer never refresh either, so a wrong password
+  reports a wrong password.
+- **Refresh is single-flight.** Concurrent callers share one exchange rather than each starting their
+  own. No lock is involved — GDScript cannot interleave two callers between the check and the
+  assignment.
+- **A refresh that never reached the server does not end the session.** Only an answer from the server
+  retires the tokens; a transport failure leaves the session intact, because the request may never
+  have arrived and signing a player out for walking into a lift is the worse mistake.
+- **`FlockJwt`** — reads the `exp` claim, used in exactly one place: deciding whether to refresh a
+  restored session before declaring it good. It is **not** verification and cannot be — the client has
+  no key. An unreadable expiry reports "not expired", because letting a token through costs one
+  rejected request while assuming expiry burns a refresh on every unreadable token.
+- **`FlockTokenStore`** — the persistence seam, with an in-memory default that keeps nothing. A game
+  that has not been told where the SDK may write never gets a credential on disk. It reports
+  `is_persistent()` so the SDK can say plainly that a restore will find nothing.
+- **Session restore reports `true`/`false` as a success, not an error.** No stored session is the
+  normal state of a first launch, so a game branches on the value rather than on `ok`.
+- **Sign-out clears the local session even when the revoke call fails.** A player who pressed sign out
+  ends up signed out on this device; an unreachable server does not get to veto that. The result still
+  reports what the server said.
+- **`FlockAuthInfo`** — the payload `authenticated` now carries. The signal's parameter was declared
+  untyped precisely so this could arrive as an addition rather than a signature change, and it did:
+  no subscriber signature changed.
+- Five signals moved from declared-but-inert to wired — `authenticated`, `token_refreshed`,
+  `auth_expired`, `logged_out`, `session_restored` — and their pending-emitter entries were deleted in
+  the same change.
+- Device sign-in **fails loudly where the platform has no device id** (`OS.get_unique_id()` is
+  unsupported on web and iOS), naming the limitation and what to do instead, rather than sending a
+  blank id that would either collide every player onto one account or fail with an unrelated error.
+
+### Fixed
+
+- **The offline latch could never arm, so the entire offline path was unreachable in production.**
+  The transport deliberately did not latch on a timeout, on the reasoning that a slow server is not a
+  dead network. That reasoning needs an engine that can tell the two apart, and this one cannot:
+  Godot's `HTTPRequest` never reports `RESULT_CANT_CONNECT`, and a refused connection arrives as
+  `RESULT_TIMEOUT` after the full configured wait (measured: 30s configured, 29.99s elapsed against a
+  closed loopback port). Only DNS failure was distinguishable, so only a DNS failure could ever have
+  armed the latch. Every transport failure now latches, and `FlockError.reached_server()` owns the
+  distinction so it cannot be got wrong per-call-site. The self-expiring window is what bounds a false
+  offline.
+- **The snapshot cache would not have served stale data for the commonest real failure.** It fell back
+  only on `NETWORK_UNREACHABLE`, which the above means a dead server rarely produces. It now falls
+  back on anything that never reached the server, timeouts included.
+
+- **A request handle could be collected before its own completion signal fired.** A `Signal`
+  connection stores an object id rather than a strong reference, and `call_deferred` does not keep its
+  target alive either — so an intermediate handle referenced only by the code that connected to it was
+  freed the moment the creating method returned, and `completed` was delivered to nobody. The symptom
+  was an `await` that hung forever with no error. `FlockRequest` now holds itself alive across the
+  deferred emit. This affected every internal handle chain, including the snapshot cache's read-through
+  fetch, where it was latent because the existing tests only used pre-resolved handles.
+
 - **`FlockSnapshotStore`** — on-disk snapshots of read-only API responses, so a game that has been
   online once still has something to show when the server cannot be reached. Purely a disk layer: it
   knows nothing about the network or about which provider owns a key.

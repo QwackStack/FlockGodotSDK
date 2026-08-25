@@ -84,13 +84,13 @@ signal initialization_failed(error: FlockError)
 signal offline_changed(is_offline: bool)
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
-# No emitter yet — the auth provider is not built. See PENDING_EMITTERS.
+# Wired by FlockAuthProvider, except account_linked / account_unlinked.
 
 ## A player signed in, by any route — login, register, or a restored session.
 ##
-## The payload is deliberately untyped for now. It becomes a typed model when the
-## auth provider lands, and leaving it untyped means that arrives as an addition
-## rather than as a signature change every subscriber has to follow.
+## Carries a [FlockAuthInfo]. The parameter stays untyped because that is what
+## let the model arrive without changing a signature every subscriber follows —
+## the reason it was declared this way in the first place.
 signal authenticated(info)
 
 ## The access token was renewed successfully.
@@ -157,13 +157,8 @@ signal notification_received(notification)
 ## [b]Delete an entry in the same change that adds its emitter.[/b] A stale entry
 ## warns about a signal that works, which is worse than not warning at all.
 const PENDING_EMITTERS := {
-	"authenticated": "the auth provider",
-	"token_refreshed": "the auth provider",
-	"auth_expired": "the auth provider",
-	"logged_out": "the auth provider",
-	"session_restored": "the auth provider",
-	"account_linked": "the auth provider",
-	"account_unlinked": "the auth provider",
+	"account_linked": "account linking",
+	"account_unlinked": "account linking",
 	"session_started": "the analytics provider",
 	"session_ended": "the analytics provider",
 	"session_paused": "the analytics provider",

@@ -136,8 +136,9 @@ func _settle(request: FlockRequest, scope: String, key: String, result: FlockRes
 		return
 
 	# Only a failure that never reached the server may fall back. A status the
-	# server produced is real news and must not be papered over.
-	if result.error != null and result.error.code == FlockError.NETWORK_UNREACHABLE:
+	# server produced is real news and must not be papered over. Timeouts count
+	# as "never arrived" here — see FlockError.reached_server().
+	if result.error != null and not result.error.reached_server():
 		var cached := _store.read(scope, key)
 		if cached.found:
 			_log("unreachable, falling back to cached %s/%s" % [scope, key])

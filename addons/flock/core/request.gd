@@ -44,6 +44,21 @@ var result: FlockResult = null
 var _done: bool = false
 var _cancelled: bool = false
 
+## Holds this handle alive between [method complete] and the deferred emit.
+##
+## [b]Without it, a handle nothing else references is freed before its own signal
+## fires.[/b] A `Signal` connection stores an object id rather than a strong
+## reference, and `call_deferred` does not keep its target alive either — so an
+## intermediate handle held only by the code that connected to it (a refresh
+## inside a session, a fetch inside the cache) is collected the moment the
+## creating method returns, and `completed` is delivered to nothing. The symptom
+## is an await that hangs forever with no error, on exactly the async path that
+## is hardest to test.
+##
+## The self-reference is released in [method _emit_deferred], so it lasts one
+## frame and cannot outlive delivery.
+var _keepalive: FlockRequest = null
+
 
 ## Completes the request. Safe to call from any point in a provider method,
 ## including before any network work starts.
@@ -55,6 +70,7 @@ func complete(p_result: FlockResult) -> void:
 		return
 	_done = true
 	result = p_result
+	_keepalive = self
 	_emit_deferred.call_deferred(p_result)
 
 
@@ -101,3 +117,5 @@ func was_cancelled() -> bool:
 
 func _emit_deferred(p_result: FlockResult) -> void:
 	completed.emit(p_result)
+	# Delivered — let the handle go if nothing else is holding it.
+	_keepalive = null

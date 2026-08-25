@@ -148,6 +148,20 @@ func _request(t) -> void:
 	t.equal(c.error.code, FlockError.CANCELLED)
 	t.check(cancelled.was_cancelled())
 
+	t.test("a handle nothing else references still delivers its result")
+	# Regression. A Signal connection stores an object id rather than a strong
+	# reference, and call_deferred does not keep its target alive either — so a
+	# handle held only by the code that connected to it is collected before its
+	# own deferred emit runs, and `completed` is delivered to nobody. The symptom
+	# is an await that hangs forever with no error, on exactly the intermediate
+	# handles the SDK creates internally (a refresh inside a session, a fetch
+	# inside the cache). FlockRequest keeps itself alive across the emit.
+	var delivered := {"result": null}
+	_complete_and_drop(func(r: FlockResult) -> void: delivered["result"] = r)
+	await t.settle()
+	t.check(delivered["result"] != null, "the completed signal was never delivered")
+	t.equal(delivered["result"].value, "delivered")
+
 	t.test("cancel() after completion is ignored")
 	var done := FlockRequest.succeeded("kept")
 	done.cancel()
@@ -186,3 +200,15 @@ func _complete_after_delay(t, request: FlockRequest, value: Variant) -> void:
 	timer.timeout.connect(
 		func() -> void: request.complete(FlockResult.success(value)),
 		CONNECT_ONE_SHOT)
+
+
+## Creates a handle, connects [param handler], completes it, and drops every
+## reference before returning. The handle must survive long enough to deliver.
+##
+## The lambda deliberately captures only `handler`, never the request, so
+## nothing outside FlockRequest itself is keeping it alive.
+func _complete_and_drop(handler: Callable) -> void:
+	var request := FlockRequest.new()
+	request.completed.connect(
+		func(result: FlockResult) -> void: handler.call(result), CONNECT_ONE_SHOT)
+	request.complete(FlockResult.success("delivered"))

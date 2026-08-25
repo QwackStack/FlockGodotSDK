@@ -239,17 +239,28 @@ func _offline_latch(t) -> void:
 	t.check(not fresh.is_likely_offline())
 	fresh.queue_free()
 
-	t.test("a TIMEOUT does not latch — a slow server is not a dead network")
-	# The two mistakes are not symmetric. A false offline serves stale cache
-	# without ever attempting the network; a false online costs one attempt and
-	# then falls back correctly. So the latch under-reports offline on purpose.
+	t.test("a TIMEOUT latches, because this engine reports refusal as a timeout")
+	# Measured on 4.7.1: HTTPRequest never returns RESULT_CANT_CONNECT. A closed
+	# port on loopback, refused instantly by the OS, still runs the full timeout
+	# and comes back as RESULT_TIMEOUT. Excluding timeouts here would leave the
+	# latch unable to arm at all — and would still pass a test that fakes a
+	# connection error, which is how it went unnoticed until the live tester.
 	var slow := _make(t, [{"result_code": HTTPRequest.RESULT_TIMEOUT}])
 	slow.max_attempts = 1
 	var timed_out: FlockResult = await t.await_request(slow.send("get_assets"))
 	t.check(not timed_out.ok)
-	t.equal(timed_out.error.code, FlockError.TIMEOUT)
-	t.check(not slow.is_likely_offline(), "a timeout must not mark the client offline")
+	t.equal(timed_out.error.code, FlockError.TIMEOUT, "the caller still sees it as a timeout")
+	t.check(slow.is_likely_offline(), "but reachability must treat it as unreachable")
 	slow.queue_free()
+
+	t.test("a timeout and an unreachable both report not-reached-server")
+	t.check(not FlockError.make(FlockError.TIMEOUT, "").reached_server())
+	t.check(not FlockError.make(FlockError.NETWORK_UNREACHABLE, "").reached_server())
+
+	t.test("any status the server produced counts as reached")
+	for status in [400, 401, 403, 404, 409, 422, 429, 500, 503]:
+		t.check(FlockError.from_status(status).reached_server(),
+			"status %d proves the server answered" % [status])
 
 	t.test("the offline window lapses on its own, with no traffic to clear it")
 	# Load-bearing: the cache layer serves snapshots without calling while
