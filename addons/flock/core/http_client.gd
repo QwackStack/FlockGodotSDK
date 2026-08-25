@@ -19,7 +19,7 @@ extends Node
 ## and tested with nothing else present.
 
 ## Fires when reachability changes. Not a platform connectivity query — see
-## [method _note_reachability].
+## [method is_likely_offline].
 signal offline_changed(is_offline: bool)
 
 const _USER_AGENT_FORMAT := "FlockGodotSDK/%s (Godot %s)"
@@ -48,10 +48,23 @@ var retry_max_delay_seconds: float = 30.0
 var retry_backoff_multiplier: float = 2.0
 var verbose_logging: bool = false
 
+## How long a connection failure keeps the client considered offline.
+##
+## [b]The latch must expire on its own.[/b] The cache layer serves snapshots
+## without making a call while offline, so if the latch could only be cleared by
+## a completed exchange, nothing would ever clear it — no call, no exchange, no
+## recovery. A window that lapses lets exactly one request through to re-probe.
+var offline_latch_seconds: float = 30.0
+
 var _bearer: String = ""
 var _in_flight: int = 0
 var _queue: Array[Dictionary] = []
-var _is_offline: bool = false
+
+## When the most recent connection failure happened, or -1 when none has.
+var _offline_since_msec: int = -1
+
+## What [signal offline_changed] last reported, so it fires once per transition.
+var _offline_signalled: bool = false
 
 
 func configure(p_api_url: String, p_api_key: String, p_game_version_id: String = "") -> void:
@@ -72,8 +85,19 @@ func has_bearer() -> bool:
 	return not _bearer.is_empty()
 
 
-func is_offline() -> bool:
-	return _is_offline
+## Whether a request is likely to fail because the server cannot be reached.
+##
+## [b]"Likely", not "is" — and it under-reports on purpose.[/b] True only within
+## [member offline_latch_seconds] of the last connection failure, so the window
+## lapses by itself and a caller that serves cache without calling can still
+## recover. The two mistakes are not symmetric: a false offline serves stale data
+## without ever attempting the network, while a false online costs one attempt
+## and then falls back correctly. So a timeout deliberately does not latch — a
+## slow server is not a dead network.
+func is_likely_offline() -> bool:
+	if _offline_since_msec < 0:
+		return false
+	return (Time.get_ticks_msec() - _offline_since_msec) < int(offline_latch_seconds * 1000.0)
 
 
 # ── Public surface ───────────────────────────────────────────────────────────
@@ -165,15 +189,17 @@ func _dispatch(state: Dictionary) -> void:
 ## Single point where an exchange outcome becomes a result, a retry, or a failure.
 func _handle_exchange(state: Dictionary, result_code: int, status: int, text: String) -> void:
 	if result_code != HTTPRequest.RESULT_SUCCESS:
-		_note_reachability(false)
-		var code := FlockError.TIMEOUT if result_code == HTTPRequest.RESULT_TIMEOUT \
-			else FlockError.NETWORK_UNREACHABLE
+		var timed_out := result_code == HTTPRequest.RESULT_TIMEOUT
+		# A timeout says nothing about reachability — see is_likely_offline().
+		if not timed_out:
+			_arm_offline()
+		var code := FlockError.TIMEOUT if timed_out else FlockError.NETWORK_UNREACHABLE
 		_finish_or_retry(state, FlockResult.failure(
 			FlockError.make(code, "Transport failure (%d)" % [result_code])))
 		return
 
 	# The exchange completed, so the server is reachable whatever it answered.
-	_note_reachability(true)
+	_clear_offline()
 
 	var endpoint: Dictionary = state["endpoint"]
 	var parsed: Variant = null
@@ -314,18 +340,56 @@ func _query_string(query: Dictionary) -> String:
 	return "" if parts.is_empty() else "?" + "&".join(parts)
 
 
-## Records whether the server was reachable.
+## Marks the server unreachable, starting or extending the offline window.
 ##
-## Only a request that never arrived counts as offline. Any completed exchange
-## clears it — [b]error statuses included[/b], because a 500 proves the server
-## answered. This is deliberately not a platform connectivity query: those lie
-## about captive portals and say nothing about whether this API is reachable.
-func _note_reachability(reached_server: bool) -> void:
-	var offline := not reached_server
-	if _is_offline == offline:
+## [b]Re-armed on every connection failure, not only the first[/b], so a long
+## outage keeps pushing the window out instead of lapsing halfway through it.
+func _arm_offline() -> void:
+	_offline_since_msec = Time.get_ticks_msec()
+	_set_offline_signalled(true)
+	_arm_lapse_check()
+
+
+## Clears the latch outright. Called for any completed exchange — [b]error
+## statuses included[/b], because a 500 proves the server answered. This is
+## deliberately not a platform connectivity query: those lie about captive
+## portals and say nothing about whether this API in particular is reachable.
+func _clear_offline() -> void:
+	_offline_since_msec = -1
+	_set_offline_signalled(false)
+
+
+func _set_offline_signalled(offline: bool) -> void:
+	if _offline_signalled == offline:
 		return
-	_is_offline = offline
+	_offline_signalled = offline
 	offline_changed.emit(offline)
+
+
+## Schedules the signal that reports the window lapsing.
+##
+## [method is_likely_offline] expires on its own by comparing timestamps, but a
+## signal needs something to fire it, and an idle client makes no requests to
+## notice with. Without this the getter and the last-emitted signal would
+## disagree for as long as the game stayed quiet. Best-effort: a client outside
+## the tree has no timer to use, and reports the lapse on its next exchange.
+func _arm_lapse_check(delay_seconds: float = -1.0) -> void:
+	if not is_inside_tree():
+		return
+	var wait := delay_seconds if delay_seconds >= 0.0 else offline_latch_seconds
+	get_tree().create_timer(wait).timeout.connect(_on_lapse_check, CONNECT_ONE_SHOT)
+
+
+func _on_lapse_check() -> void:
+	if _offline_since_msec < 0:
+		return  # A completed exchange already cleared it.
+	var remaining := offline_latch_seconds - (Time.get_ticks_msec() - _offline_since_msec) / 1000.0
+	if remaining > 0.0:
+		# Re-armed by a newer failure since this timer started; wait out the rest.
+		_arm_lapse_check(remaining)
+		return
+	_offline_since_msec = -1
+	_set_offline_signalled(false)
 
 
 func _method_of(verb: String) -> int:

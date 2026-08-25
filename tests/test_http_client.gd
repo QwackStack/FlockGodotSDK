@@ -213,13 +213,13 @@ func _offline_latch(t) -> void:
 	var lost: FlockResult = await t.await_request(unreachable.send("get_assets"))
 	t.check(not lost.ok)
 	t.equal(lost.error.code, FlockError.NETWORK_UNREACHABLE)
-	t.check(unreachable.is_offline())
+	t.check(unreachable.is_likely_offline())
 
 	t.test("an error status CLEARS the latch — a 500 proves the server answered")
 	unreachable.scripted = [{"status": 500, "text": ""}]
 	unreachable.attempts = 0
 	await t.await_request(unreachable.send("get_assets"))
-	t.check(not unreachable.is_offline(), "reachability is about arrival, not success")
+	t.check(not unreachable.is_likely_offline(), "reachability is about arrival, not success")
 
 	t.test("the latch reports changes exactly once per transition")
 	var transitions: Array = []
@@ -236,8 +236,53 @@ func _offline_latch(t) -> void:
 
 	t.test("a fresh client is not offline until proven otherwise")
 	var fresh := _make(t, [{}])
-	t.check(not fresh.is_offline())
+	t.check(not fresh.is_likely_offline())
 	fresh.queue_free()
+
+	t.test("a TIMEOUT does not latch — a slow server is not a dead network")
+	# The two mistakes are not symmetric. A false offline serves stale cache
+	# without ever attempting the network; a false online costs one attempt and
+	# then falls back correctly. So the latch under-reports offline on purpose.
+	var slow := _make(t, [{"result_code": HTTPRequest.RESULT_TIMEOUT}])
+	slow.max_attempts = 1
+	var timed_out: FlockResult = await t.await_request(slow.send("get_assets"))
+	t.check(not timed_out.ok)
+	t.equal(timed_out.error.code, FlockError.TIMEOUT)
+	t.check(not slow.is_likely_offline(), "a timeout must not mark the client offline")
+	slow.queue_free()
+
+	t.test("the offline window lapses on its own, with no traffic to clear it")
+	# Load-bearing: the cache layer serves snapshots without calling while
+	# offline, so if only a completed exchange could clear the latch, nothing
+	# ever would and the SDK would stay offline forever after one blip.
+	var lapsing := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
+	lapsing.max_attempts = 1
+	lapsing.offline_latch_seconds = 0.2
+	var recovered: Array = []
+	lapsing.offline_changed.connect(func(v: bool) -> void: recovered.append(v))
+	await t.await_request(lapsing.send("get_assets"))
+	t.check(lapsing.is_likely_offline(), "should latch immediately on a connection failure")
+	await t.wait(0.35)
+	t.check(not lapsing.is_likely_offline(), "the window should have expired by itself")
+
+	t.test("the lapse is reported, so the signal and the getter agree")
+	t.equal(recovered, [true, false])
+	lapsing.queue_free()
+
+	t.test("a second failure re-arms the window rather than letting it lapse")
+	# Otherwise a long outage would lapse halfway through and the SDK would keep
+	# attempting calls it already knows will fail.
+	var extending := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
+	extending.max_attempts = 1
+	extending.offline_latch_seconds = 0.3
+	await t.await_request(extending.send("get_assets"))
+	await t.wait(0.2)
+	extending.scripted = [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}]
+	extending.attempts = 0
+	await t.await_request(extending.send("get_assets"))
+	await t.wait(0.2)
+	t.check(extending.is_likely_offline(), "the second failure should have pushed the window out")
+	extending.queue_free()
 
 
 # ── Concurrency ──────────────────────────────────────────────────────────────

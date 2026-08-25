@@ -101,11 +101,22 @@ extends Resource
 ## Snapshot read-only API responses to disk and serve them when the server is
 ## unreachable, so a game that has been online once still starts offline.
 ##
-## No consumer yet — the snapshot store is not built.
+## Off means no snapshot is ever written or read; every call goes to the network.
 @export var enable_offline_cache: bool = true
 
 ## Where snapshots are written. Empty means `user://flock/snapshots`.
 @export_dir var offline_cache_directory: String = ""
+
+## How long one failed-to-connect request keeps the SDK treating the server as
+## unreachable.
+##
+## [b]This window is what lets the SDK recover.[/b] While it is open, cached
+## reads are served without a call — which means no call can prove the server is
+## back. The window lapsing is what allows exactly one request through to
+## re-probe. Setting it to `0` disables the shortcut entirely: every read then
+## attempts the network first and falls back to cache on failure, which is more
+## correct and much slower on a device with no connectivity.
+@export_range(0.0, 300.0, 1.0) var offline_latch_seconds: float = 30.0
 
 # ── Assets ───────────────────────────────────────────────────────────────────
 

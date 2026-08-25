@@ -118,7 +118,7 @@ func _reachability_tracking(base_url: String) -> void:
 
 	_test("a 401 leaves the client online — the server answered")
 	await _await_request(client.send("get_assets"))
-	_check(not client.is_offline(), "an error status still proves reachability")
+	_check(not client.is_likely_offline(), "an error status still proves reachability")
 
 	_test("an unroutable port marks the client offline")
 	# Short transport timeout: a closed port does not always refuse promptly, and
@@ -127,13 +127,13 @@ func _reachability_tracking(base_url: String) -> void:
 	client.timeout_seconds = 3.0
 	var lost: FlockResult = await _await_request(client.send("get_assets"), 25.0)
 	_check(not lost.ok)
-	_check(client.is_offline(), "a request that never arrived means offline")
+	_check(client.is_likely_offline(), "a request that never arrived means offline")
 
 	_test("recovering clears the latch")
 	client.configure(base_url, "definitely-not-a-real-key")
 	client.timeout_seconds = 15.0
 	await _await_request(client.send("get_assets"))
-	_check(not client.is_offline())
+	_check(not client.is_likely_offline())
 
 	client.queue_free()
 

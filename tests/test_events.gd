@@ -244,13 +244,13 @@ func _client_wiring(t) -> void:
 	var offline_seen := []
 	hub.offline_changed.connect(func(v: bool) -> void: offline_seen.append(v))
 	var http: FlockHttpClient = client.http()
-	http._note_reachability(false)
+	http._arm_offline()
 	t.check(offline_seen.is_empty(), "the transport emits inline; the hub must not")
 	await t.settle()
 	t.equal(offline_seen, [true])
 
 	t.test("recovering republishes too")
-	http._note_reachability(true)
+	http._clear_offline()
 	await t.settle()
 	t.equal(offline_seen, [true, false])
 
@@ -259,7 +259,7 @@ func _client_wiring(t) -> void:
 	# initialize(), so an environment switch cannot double every transition.
 	client.initialize(config)
 	await t.settle()
-	http._note_reachability(false)
+	http._arm_offline()
 	await t.settle()
 	t.equal(offline_seen.size(), 3)
 

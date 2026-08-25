@@ -9,6 +9,53 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- **`FlockSnapshotStore`** — on-disk snapshots of read-only API responses, so a game that has been
+  online once still has something to show when the server cannot be reached. Purely a disk layer: it
+  knows nothing about the network or about which provider owns a key.
+- **Every read failure is the same failure.** A missing file, an unreadable one, malformed JSON, an
+  envelope from another version, or a missing payload all evict the file and report a miss. A cache
+  that cannot answer is a cache miss, never an error a caller has to handle. Parsing goes through
+  `JSON.new().parse()` rather than `JSON.parse_string()`, which pushes an engine error on malformed
+  input and would put a red line in the console for what is an ordinary miss.
+- **Writes are atomic.** Content goes to a `.tmp` file which is then renamed over the destination, so
+  a crash cannot leave the previous snapshot deleted-but-not-replaced. Godot's rename replaces an
+  existing destination in one call, so the first write and an overwrite are the same code path.
+  `write()` returns `false` when the snapshot did not reach disk, so a caller holding data that
+  exists nowhere else can say so instead of reporting a success it did not get.
+- **`FlockSnapshotResult`** — `found` is the only hit test, because two routes answer a nullable model
+  and a stored `null` is data that was cached on purpose. Carries `stored_at_utc` so a caller can
+  judge staleness itself; the store never expires or budgets anything.
+- **`delete_scope_except()`** — the cache/state distinction. Some things a provider keeps on disk are
+  not refetchable, and dropping them either replays history or silently swallows it; those keys
+  survive a scope wipe while genuinely cached responses do not.
+- **`prune_other_versions()`** — a build does not carry the previous game version's cached answers
+  forward. Runs automatically on `initialize()` when a `game_version_id` is configured.
+- **`FlockCache`** — decides when a snapshot may stand in for a call. `read_through(scope, key, fetch)`
+  returns a `FlockRequest`, so it composes with the existing async shape rather than inventing a
+  second one. Writes successful fetches through; serves cache when the server is unreachable.
+- **An error status never falls back to cache.** A 500 means the server answered. Serving a snapshot
+  there would hide a live backend fault behind stale data. Only a failure that never reached the
+  server may fall back.
+- **A disabled cache is a pass-through, not a null**, so a provider never branches on whether caching
+  is switched on.
+
+### Fixed
+
+- **The offline latch could never clear once anything relied on it.** It was a sticky flag cleared
+  only by a completed exchange — but the cache layer serves snapshots *without* making a call while
+  offline, so no exchange would ever happen and the SDK would stay offline permanently after a single
+  connection blip. The latch is now a timestamp that expires after `offline_latch_seconds` (default
+  30) and is re-armed by each new failure, so a long outage keeps extending the window while a
+  recovered one lets exactly one request through to re-probe.
+- **A timeout no longer marks the client offline.** A slow server is not a dead network, and the two
+  mistakes are not symmetric: a false offline serves stale data without ever attempting the network,
+  while a false online costs one attempt and then falls back correctly. The latch under-reports
+  offline on purpose.
+- `FlockHttpClient.is_offline()` is now **`is_likely_offline()`**, named for what it can actually
+  know.
+
+### Added
+
 - **`FlockEvents`** — the SDK's event hub, reached as `Flock.events`. Seventeen signals across
   lifecycle, connectivity, auth, analytics session and notifications, following the same
   declare-the-whole-surface-up-front approach as `FlockConfig`, so nothing has to be discovered
