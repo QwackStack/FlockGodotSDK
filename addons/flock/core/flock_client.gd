@@ -54,6 +54,10 @@ var _http: FlockHttpClient
 var _cache: FlockCache
 var _session: FlockSession
 var _token_store: FlockTokenStore
+
+## True once a game supplied its own store, which then survives re-initialization
+## because the SDK has no business replacing something it did not choose.
+var _token_store_injected: bool = false
 var _initialized: bool = false
 
 
@@ -116,12 +120,12 @@ func initialize(config: FlockConfig) -> FlockResult:
 			snapshots.prune_other_versions(config.game_version_id)
 	_cache = FlockCache.new(snapshots, _http.is_likely_offline, config.verbose_logging)
 
-	# The token store survives re-initialization on purpose: switching
-	# environments should not silently sign the player out of the one they are
-	# still on, and `initialize()` already clears the transport's bearer, so no
-	# stale credential travels. A2 replaces this default with a persistent one.
-	if _token_store == null:
-		_token_store = FlockTokenStore.new()
+	# Rebuilt from config on every initialize(), unless a game injected its own.
+	# The encrypted store derives its key from the API key, so a config change
+	# has to reach it — a store kept from a previous call would keep reading and
+	# writing the previous environment's session.
+	if not _token_store_injected:
+		_token_store = _build_token_store(config)
 	_session = FlockSession.new(_http, events, _token_store)
 	auth = FlockAuthProvider.new(_http, _session, events, _cache)
 
@@ -174,9 +178,22 @@ func session() -> FlockSession:
 ## exercise session restore without touching the disk.
 func set_token_store(store: FlockTokenStore) -> void:
 	_token_store = store
+	_token_store_injected = store != null
 	if _session != null:
 		_session = FlockSession.new(_http, events, _token_store)
 		auth = FlockAuthProvider.new(_http, _session, events, _cache)
+
+
+## The store [method initialize] builds when the game has not supplied one.
+##
+## Persistent by default — a player who signed in last launch expects to still be
+## signed in, and [method FlockAuthProvider.restore_session] has nothing to
+## restore otherwise.
+func _build_token_store(config: FlockConfig) -> FlockTokenStore:
+	if not config.persist_session:
+		return FlockTokenStore.new()
+	return FlockEncryptedTokenStore.new(
+		config.resolved_session_file_path(), config.api_key)
 
 
 ## Reports a rejected initialization to both the caller and the hub, so the two

@@ -86,14 +86,19 @@ static func code_for_status(p_status: int) -> String:
 
 ## Whether the server actually answered.
 ##
-## [b]A timeout counts as "did not answer", and that is engine-driven.[/b] Godot's
-## `HTTPRequest` never reports `RESULT_CANT_CONNECT`: a closed port on loopback,
-## which the OS refuses instantly, still runs the full timeout and comes back as
-## `RESULT_TIMEOUT` (measured on 4.7.1 — 30s configured, 29.99s elapsed). Only a
-## DNS failure is distinguishable. So there is no "connection refused" signal to
-## separate from "slow", and treating a timeout as though the server replied
-## would leave the offline latch unable to arm at all and the whole offline path
-## dead.
+## [b]A timeout counts as "did not answer", and the reason is a timing race.[/b]
+## Godot does report `RESULT_CANT_CONNECT` for an unreachable host — but only
+## once the OS gives up on the TCP connect, which on Windows loopback takes about
+## 30 seconds. `HTTPRequest.timeout` runs its own clock in parallel, so whenever
+## [member FlockConfig.request_timeout_seconds] is shorter than the platform's
+## connect timeout, Godot's timer fires first and the failure surfaces as
+## `RESULT_TIMEOUT` instead. Measured on 4.7.1: the same unreachable port reports
+## `CANT_CONNECT` after ~30s with no timeout set, and `TIMEOUT` at 20s with one.
+##
+## The SDK's default is 30s — right at that boundary — so an unreachable server
+## reaches us as a timeout far more often than not. Treating a timeout as though
+## the server replied would therefore leave the offline latch rarely able to arm
+## and the offline path mostly dead.
 ##
 ## Use this rather than comparing codes by hand — the set of codes that mean
 ## "never arrived" is not obvious and has already been got wrong once.

@@ -92,11 +92,13 @@ func has_bearer() -> bool:
 ## serves cache without calling can still recover.
 ##
 ## [b]Every transport failure latches, timeouts included.[/b] The obvious rule is
-## that a slow server is not a dead network, and on an engine that can tell the
-## two apart it is the right rule. This one cannot: Godot's `HTTPRequest` never
-## reports `RESULT_CANT_CONNECT`, and a refused connection arrives as a timeout
-## after the full configured wait. Excluding timeouts would leave nothing able to
-## arm the latch, making the whole offline path unreachable in production while
+## that a slow server is not a dead network, and where the two can be told apart
+## it is the right rule. Here they mostly cannot: Godot does report
+## `RESULT_CANT_CONNECT`, but only after the OS abandons the TCP connect (~30s on
+## Windows loopback), while `HTTPRequest.timeout` runs its own clock in parallel.
+## With [member FlockConfig.request_timeout_seconds] at its 30s default the two
+## race, and the timer usually wins — so an unreachable server reaches us as a
+## timeout. Excluding timeouts would leave the latch rarely able to arm, while
 ## still passing every test that fakes a connection error.
 ##
 ## What bounds the cost of a false offline is the window, not the exclusion: a
