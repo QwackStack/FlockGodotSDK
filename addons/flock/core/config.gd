@@ -244,6 +244,24 @@ extends Resource
 
 @export_group("Initialization")
 
+## Keep the signed-in session across launches, in an encrypted file under
+## `user://`.
+##
+## On by default: a player who signed in last time expects to still be signed in,
+## and `Flock.auth.restore_session()` has nothing to restore without it.
+##
+## [b]Encryption at rest, not platform-secure storage.[/b] The file is real
+## ciphertext and is bound to the device and the game, so a copy is useless
+## elsewhere — but anyone able to run code on the device can derive the same key.
+## See [FlockEncryptedTokenStore] for the full statement of the guarantee.
+##
+## Turn off to keep the session in memory only, which means signing in every
+## launch. Either way, nothing is written until a player actually signs in.
+@export var persist_session: bool = true
+
+## Where the session file is written. Empty means `user://flock/session.dat`.
+@export_global_file var session_file_path: String = ""
+
 ## Initialize the SDK automatically when the autoload enters the tree, using this
 ## resource if it is found at `res://flock_config.tres`.
 ##
@@ -297,3 +315,11 @@ func resolved_offline_cache_directory() -> String:
 func resolved_asset_cache_directory() -> String:
 	return asset_cache_directory if not asset_cache_directory.is_empty() \
 		else "user://flock/assets"
+
+
+## Deliberately a file rather than a directory, and deliberately not inside the
+## snapshot or asset caches: a session is state, not cache, and must not be
+## swept away by anything that clears cached responses.
+func resolved_session_file_path() -> String:
+	return session_file_path if not session_file_path.is_empty() \
+		else "user://flock/session.dat"

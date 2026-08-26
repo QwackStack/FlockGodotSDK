@@ -25,6 +25,7 @@ const SUITES: Array = [
 	preload("res://tests/test_snapshot_store.gd"),
 	preload("res://tests/test_cache.gd"),
 	preload("res://tests/test_auth.gd"),
+	preload("res://tests/test_token_storage.gd"),
 ]
 
 ## How long a single awaited request may take before the test fails. A handle

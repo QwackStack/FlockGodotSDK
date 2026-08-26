@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- **Sessions now survive a restart.** `FlockEncryptedTokenStore` keeps the signed-in session in an
+  encrypted file under `user://`, and it is the default — a player who signed in last launch is still
+  signed in this one, which is what makes `restore_session()` worth calling.
+- **What the encryption actually protects against, stated plainly.** The file is real ciphertext, and
+  the key is derived from the device and the game, so a copied file is undecryptable on another
+  machine and two Flock games on one device cannot read each other's session. It does **not** protect
+  a session from someone able to run code on the device, who can derive the same key the same way.
+  This is protection against casual inspection and file theft, not a secure enclave.
+- **It is not platform-secure storage, and the docs say so rather than implying otherwise.** Keychain,
+  Keystore and DPAPI all need native bindings Godot does not ship and this SDK deliberately does not
+  add. A short-lived access token and a server-revocable refresh token are what keep the trade
+  acceptable.
+- **`FlockConfig.persist_session`** (default on) and **`session_file_path`** (default
+  `user://flock/session.dat`). The session file sits outside both caches on purpose: a session is
+  state, not cache, so clearing cached responses must never sign a player out.
+- **Every unusable session file is simply "no session".** Missing, corrupt, truncated, wrong key, or
+  written by a future format all mean the player sees a login screen, and the file is removed so the
+  next launch does not pay for it again.
+- Session writes go through the same `.tmp`-then-rename dance as snapshots, so a crash mid-write
+  cannot leave a half-encrypted file that silently signs the player out.
+- The token store is now rebuilt from config on each `initialize()` unless the game injected its own —
+  the encrypted store derives its key from the API key, so a store kept across an environment switch
+  would read and write the wrong environment's session.
+
 - **`Flock.auth`** — the first feature provider. Email and device sign-in and registration, explicit
   token refresh, sign-out, `auth_test()`, and session restore. Every method returns a `FlockRequest`,
   including the ones that fail without sending anything, so a guard failure and a network failure
@@ -52,15 +76,16 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 
-- **The offline latch could never arm, so the entire offline path was unreachable in production.**
+- **The offline latch could rarely arm, leaving the offline path mostly unreachable in production.**
   The transport deliberately did not latch on a timeout, on the reasoning that a slow server is not a
-  dead network. That reasoning needs an engine that can tell the two apart, and this one cannot:
-  Godot's `HTTPRequest` never reports `RESULT_CANT_CONNECT`, and a refused connection arrives as
-  `RESULT_TIMEOUT` after the full configured wait (measured: 30s configured, 29.99s elapsed against a
-  closed loopback port). Only DNS failure was distinguishable, so only a DNS failure could ever have
-  armed the latch. Every transport failure now latches, and `FlockError.reached_server()` owns the
-  distinction so it cannot be got wrong per-call-site. The self-expiring window is what bounds a false
-  offline.
+  dead network. That reasoning holds where a connection error surfaces promptly; here it usually does
+  not. Godot *does* report `RESULT_CANT_CONNECT`, but only once the OS abandons the TCP connect —
+  about 30s on Windows loopback — while `HTTPRequest.timeout` runs a parallel clock. With
+  `request_timeout_seconds` at its 30s default the two race and the timer generally wins, so an
+  unreachable server arrives as `RESULT_TIMEOUT`. Measured both ways: the same port reports
+  `CANT_CONNECT` after ~30s with no timeout set, and `TIMEOUT` at the deadline with one. Every
+  transport failure now latches, and `FlockError.reached_server()` owns the distinction so it cannot be
+  got wrong per-call-site. The self-expiring window bounds a false offline.
 - **The snapshot cache would not have served stale data for the commonest real failure.** It fell back
   only on `NETWORK_UNREACHABLE`, which the above means a dead server rarely produces. It now falls
   back on anything that never reached the server, timeouts included.

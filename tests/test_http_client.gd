@@ -239,12 +239,13 @@ func _offline_latch(t) -> void:
 	t.check(not fresh.is_likely_offline())
 	fresh.queue_free()
 
-	t.test("a TIMEOUT latches, because this engine reports refusal as a timeout")
-	# Measured on 4.7.1: HTTPRequest never returns RESULT_CANT_CONNECT. A closed
-	# port on loopback, refused instantly by the OS, still runs the full timeout
-	# and comes back as RESULT_TIMEOUT. Excluding timeouts here would leave the
-	# latch unable to arm at all — and would still pass a test that fakes a
-	# connection error, which is how it went unnoticed until the live tester.
+	t.test("a TIMEOUT latches, because refusal usually reaches us as a timeout")
+	# Measured on 4.7.1: an unreachable loopback port reports CANT_CONNECT after
+	# ~30s with no timeout set, but TIMEOUT at the deadline when one is. The SDK
+	# sets 30s by default, so the two race and the timer usually wins. Excluding
+	# timeouts here would leave the latch rarely able to arm — while still
+	# passing a test that fakes a connection error, which is how it went
+	# unnoticed until a real server was pointed at.
 	var slow := _make(t, [{"result_code": HTTPRequest.RESULT_TIMEOUT}])
 	slow.max_attempts = 1
 	var timed_out: FlockResult = await t.await_request(slow.send("get_assets"))
