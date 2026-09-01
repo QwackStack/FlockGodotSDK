@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- **OAuth sign-in and registration for Google, Apple and Steam.** `Flock.auth` gains
+  `sign_in_with_google()` / `register_with_google()` and the Apple and Steam equivalents, over the six
+  `/v1/player/{login,register}/{google,apple,steam}` routes. A successful call produces exactly the
+  same session as email or device sign-in, so everything downstream is unchanged.
+- **The SDK carries a provider credential; it does not acquire one.** Godot ships no Google, Apple or
+  Steam sign-in, so the game obtains the token from whichever platform integration it already uses and
+  passes it in. Acquiring one would mean a native plugin per platform, and this plugin ships no
+  binaries — the same boundary the SDK draws for push tokens.
+- **Each provider's credential travels under its own name** — Google `id_token`, Apple
+  `identity_token`, Steam `session_ticket` — and the parameters mirror what each platform hands the
+  caller, so there is nothing to translate at the call site.
+- **All six OAuth routes require a configured `game_version_id`, and they are the only routes that
+  do.** The API declares `X-Game-Version-ID` optional everywhere, so email and device sign-in work
+  without it while these fail. The server names the cause (`player.game_version_id_required`) rather
+  than reporting a generic rejection, and `FlockConfig.game_version_id` is what supplies it.
+- **The provider must also be configured for your game in the dashboard** — a client ID for Google and
+  Apple, a Web API key and App ID for Steam. Without it the server has nothing to verify a credential
+  against and rejects every token, so configure the provider before wiring up a sign-in button.
+- **What is proven against a real server, stated exactly.** Routing, per-provider field names, headers
+  and error handling for all six routes are verified live by a wire check that sends a deliberately
+  invalid credential: the server answers `player.oauth_failed`, having understood the request and
+  rejected only the token. What is **not** proven live is the final step — that a genuine provider
+  token yields a session — because that needs real Google, Apple and Steam credentials that no
+  automated run can hold. Those paths are unit-tested and have hand-run tester buttons, and they are
+  deliberately left out of the automated sweep.
+
 - **Sessions now survive a restart.** `FlockEncryptedTokenStore` keeps the signed-in session in an
   encrypted file under `user://`, and it is the default — a player who signed in last launch is still
   signed in this one, which is what makes `restore_session()` worth calling.
@@ -270,8 +296,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   changes after `add_autoload_singleton` returns and saving immediately would write a file that does not
   contain the autoload yet.
 - **Version pair.** `plugin.cfg`'s `version=` is the source of truth and `FlockVersion.SDK_VERSION`
-  mirrors it, bumped by hand in the same commit. `release.yml` refuses to publish a tag that does not
-  match `plugin.cfg`; **the pair itself is unchecked**, so a drifted `SDK_VERSION` ships silently.
+  mirrors it, bumped by hand in the same commit. **The pair is asserted by the test suite, which CI
+  runs on every pull request**, so the two cannot drift apart unnoticed; `release.yml` separately
+  refuses to publish a tag that does not match `plugin.cfg`.
 - **Headless test harness** and the CI workflows that run it.
 
 ### Notes
