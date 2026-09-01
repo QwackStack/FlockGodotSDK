@@ -6,10 +6,11 @@ extends RefCounted
 ## `plugin.cfg`'s `version=` is the source of truth and `SDK_VERSION` must equal
 ## it. Bump both in the same commit as the CHANGELOG entry.
 ##
-## [b]Nothing checks the pair — keep them in step by hand.[/b] `release.yml`
-## compares the [i]tag[/i] against `plugin.cfg`, so a mismatched tag cannot ship,
-## but a `SDK_VERSION` that drifts from `plugin.cfg` passes every gate and the
-## SDK then reports a version it is not. Worth a CI check; there isn't one yet.
+## [b]The pair is checked — a drift fails the build.[/b] The scaffolding block in
+## `tests/run_tests.gd` reads `plugin.cfg` and asserts its `version=` equals
+## `SDK_VERSION`, and CI runs that suite on every pull request. `release.yml`
+## separately compares the [i]tag[/i] against `plugin.cfg`, so a mismatched tag
+## cannot ship either.
 
 const SDK_VERSION := "0.1.0"
 

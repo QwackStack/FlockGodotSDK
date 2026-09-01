@@ -109,6 +109,84 @@ static func device_type() -> String:
 	return OS.get_name()
 
 
+# ── OAuth providers ──────────────────────────────────────────────────────────
+#
+# [b]The SDK carries a provider credential; it does not acquire one.[/b] Godot
+# ships no Google, Apple or Steam sign-in, so the game obtains the credential
+# from whichever platform integration it already uses and passes it here. That
+# boundary is deliberate: acquisition means a native plugin per platform, and
+# this SDK ships no binaries.
+#
+# [b]Each provider names its credential differently on the wire[/b] — Google
+# sends `id_token`, Apple `identity_token`, Steam `session_ticket` — and the
+# parameter names below mirror what each platform hands the caller, so there is
+# nothing to translate at the call site. Sending the right token under the wrong
+# field is rejected by the server, not by the SDK, which is why the field names
+# are asserted in the unit suite rather than left to a live run.
+#
+# [b]All six routes require a configured `game_version_id`[/b], and they are the
+# only ones that do. The API declares `X-Game-Version-ID` optional everywhere, so
+# email and device sign-in work without it and these fail — with
+# `player.game_version_id_required`, which at least names the cause. Set
+# [member FlockConfig.game_version_id] before offering OAuth. Measured against a
+# live server for every provider, not read off the spec, because the spec says
+# the header is optional here.
+
+
+## Signs in with a Google ID token.
+##
+## [param id_token] is the OpenID Connect ID token from the game's own Google
+## sign-in flow — not an OAuth access token, which this route rejects.
+func sign_in_with_google(id_token: String) -> FlockRequest:
+	return _oauth_sign_in(
+		"login_player_with_google_route", "id_token", id_token,
+		FlockAuthInfo.METHOD_GOOGLE, "Google ID token")
+
+
+## Creates an account from a Google ID token, and signs in as it.
+func register_with_google(id_token: String, display_name: String = "") -> FlockRequest:
+	return _oauth_register(
+		"register_player_with_google_route", "id_token", id_token, display_name,
+		FlockAuthInfo.METHOD_GOOGLE, "Google ID token")
+
+
+## Signs in with an Apple identity token.
+##
+## [param identity_token] is the JWT from Sign in with Apple. Apple returns the
+## player's name only on the very first authorization, so a game that wants one
+## must capture it then and pass it to [method register_with_apple] — it cannot
+## be recovered from a later sign-in.
+func sign_in_with_apple(identity_token: String) -> FlockRequest:
+	return _oauth_sign_in(
+		"login_player_with_apple_route", "identity_token", identity_token,
+		FlockAuthInfo.METHOD_APPLE, "Apple identity token")
+
+
+## Creates an account from an Apple identity token, and signs in as it.
+func register_with_apple(identity_token: String, display_name: String = "") -> FlockRequest:
+	return _oauth_register(
+		"register_player_with_apple_route", "identity_token", identity_token, display_name,
+		FlockAuthInfo.METHOD_APPLE, "Apple identity token")
+
+
+## Signs in with a Steam session ticket.
+##
+## [param session_ticket] is the hex-encoded encrypted app ticket the game
+## obtains from Steam. Tickets are short-lived and single-use — request a fresh
+## one per sign-in rather than caching one.
+func sign_in_with_steam(session_ticket: String) -> FlockRequest:
+	return _oauth_sign_in(
+		"login_player_with_steam_route", "session_ticket", session_ticket,
+		FlockAuthInfo.METHOD_STEAM, "Steam session ticket")
+
+
+## Creates an account from a Steam session ticket, and signs in as it.
+func register_with_steam(session_ticket: String, display_name: String = "") -> FlockRequest:
+	return _oauth_register(
+		"register_player_with_steam_route", "session_ticket", session_ticket, display_name,
+		FlockAuthInfo.METHOD_STEAM, "Steam session ticket")
+
+
 # ── Session lifetime ─────────────────────────────────────────────────────────
 
 ## Restores a session persisted by a previous launch.
@@ -242,3 +320,35 @@ func _no_device_id() -> FlockRequest:
 		FlockError.INVALID_ARGUMENT,
 		"This platform reports no device id (OS.get_unique_id() is unsupported on web and iOS). "
 		+ "Pass a device_id you generate and persist yourself.")
+
+
+## Every OAuth sign-in is the same exchange under a different credential name, so
+## the field name is passed in rather than branched on. It appears exactly once
+## per public method, which is what keeps it greppable against the API.
+func _oauth_sign_in(
+	route: String, field: String, credential: String, method: String, label: String
+) -> FlockRequest:
+	if credential.is_empty():
+		return _no_credential(label)
+	return _authenticate(_send(route, {field: credential}, {}, {}, false), method)
+
+
+func _oauth_register(
+	route: String, field: String, credential: String, display_name: String,
+	method: String, label: String
+) -> FlockRequest:
+	if credential.is_empty():
+		return _no_credential(label)
+
+	var body := {field: credential}
+	if not display_name.is_empty():
+		body["name"] = display_name
+
+	return _authenticate(_send(route, body, {}, {}, false), method)
+
+
+func _no_credential(label: String) -> FlockRequest:
+	return FlockRequest.failed(
+		FlockError.INVALID_ARGUMENT,
+		"A %s is required. Obtain it from the platform's own sign-in flow — the SDK sends the " % label
+		+ "credential to Flock but does not acquire it.")

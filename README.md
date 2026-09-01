@@ -13,6 +13,7 @@ Access to Flock's game backend services from Godot.
 - [Quick start](#quick-start)
 - [How calls work](#how-calls-work)
 - [Events](#events)
+- [Signing in](#signing-in)
 - [Sessions](#sessions)
 - [Working offline](#working-offline)
 - [What's in](#whats-in)
@@ -136,6 +137,50 @@ Some signals are declared ahead of the features that will raise them. Connecting
 a warning at startup naming the signal and what it is waiting on, so a handler that cannot fire yet
 tells you rather than staying silent.
 
+## Signing in
+
+Three kinds of credential, all reaching the same session:
+
+```gdscript
+await Flock.auth.sign_in_with_email(email, password).completed
+await Flock.auth.sign_in_with_device().completed          # anonymous play
+await Flock.auth.sign_in_with_google(id_token).completed
+```
+
+Each has a matching `register_*` call that creates the account and signs in as it, taking an optional
+display name. Device sign-in uses the platform's own identifier by default; on web and iOS, where Godot
+reports none, it fails rather than sending a blank id, and you pass one you generate and persist
+yourself.
+
+### OAuth providers
+
+Google, Apple and Steam are supported. **The SDK sends a provider credential; it does not obtain one.**
+Godot ships no Google, Apple or Steam sign-in, so your game acquires the credential from whichever
+platform integration it already uses and passes it here — acquiring it would mean shipping a native
+plugin per platform, which this addon deliberately does not do.
+
+Each provider names its credential differently, and the parameters mirror what each platform hands you:
+
+```gdscript
+await Flock.auth.sign_in_with_google(id_token).completed          # Google ID token
+await Flock.auth.sign_in_with_apple(identity_token).completed     # Sign in with Apple JWT
+await Flock.auth.sign_in_with_steam(session_ticket).completed     # Steamworks session ticket
+
+await Flock.auth.register_with_google(id_token, "Ada").completed  # display name optional
+```
+
+Two things must be in place before any of these work:
+
+- **The provider must be configured for your game in the dashboard** — its client ID, or for Steam its
+  Web API key and App ID. Without it the server has no credential to verify against and rejects every
+  token.
+- **`game_version_id` must be set in your config.** OAuth is the only surface that requires it; email
+  and device sign-in work without one.
+
+Apple returns the player's name only on the very first authorization, so capture it then and pass it to
+`register_with_apple` — a later sign-in cannot recover it. Steam tickets are short-lived and single-use;
+request a fresh one per sign-in rather than caching one.
+
 ## Sessions
 
 A signed-in session is kept in an encrypted file under `user://` and restored on the next launch:
@@ -181,7 +226,8 @@ Set `enable_offline_cache = false` to turn it off; every call then goes to the n
 | Offline snapshot cache | ✅ |
 | Player auth — email, device, refresh, session restore | ✅ |
 | Encrypted session storage | ✅ |
-| OAuth providers, account linking, account recovery | not yet |
+| OAuth providers — Google, Apple, Steam | ✅ |
+| Account linking, account recovery | not yet |
 | Player data, shop, leaderboards, assets, notifications, analytics | not yet |
 
 ## Language support

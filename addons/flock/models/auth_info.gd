@@ -12,6 +12,9 @@ extends RefCounted
 ## having actually just proven who they are.
 const METHOD_EMAIL := "email"
 const METHOD_DEVICE := "device_id"
+const METHOD_GOOGLE := "google"
+const METHOD_APPLE := "apple"
+const METHOD_STEAM := "steam"
 const METHOD_SESSION_RESTORE := "session_restore"
 
 var player_id: String = ""
