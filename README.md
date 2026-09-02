@@ -222,6 +222,51 @@ revoked. What changes is how they get back in next time, so removing the last re
 takes away the only route to the account. Every call on this surface needs a signed-in player: the
 bearer is what says which account to link to.
 
+## Account recovery
+
+For when the credential itself is what the player lost:
+
+```gdscript
+# Check a display name before spending a registration on it — names are unique per game
+var free := await Flock.auth.check_name_available("Ada").completed
+
+# Two-step password reset: the server emails a code, then you send it back
+await Flock.auth.request_password_reset(email).completed
+await Flock.auth.reset_password(email, code, new_password).completed
+
+# Email verification, for a signed-in player
+await Flock.auth.send_email_verification().completed
+await Flock.auth.verify_email(code).completed
+```
+
+Each completes with a `bool`.
+
+**`request_password_reset` succeeds even for an address with no account.** Answering otherwise would
+let anyone discover which emails are registered, so never use the result to tell a player whether
+their address was recognised — say "if that address has an account, a code is on its way" either way.
+
+**Completing a reset signs the player out everywhere else.** The server clears the stored refresh
+token, so their other devices keep working until the access token lapses and then cannot refresh.
+That is the point of a reset, but it means they may need to sign in again on a device they still hold.
+
+After `verify_email`, read `email_verified` off the matching entry in `list_linked_accounts()` rather
+than assuming — that is the field the server actually sets.
+
+## When something fails
+
+`FlockError` carries the server's `message`, and — for codes the SDK has advice for — a `hint()`
+naming the next step. `describe()` gives you both:
+
+```gdscript
+if not result.ok:
+    push_warning(result.error.describe())
+    # OAuth authentication failed
+    # Fix: The server rejected the provider credential. In the order worth checking: …
+```
+
+Hints are for you, not for players: they name config fields and dashboard settings. `hint()` returns
+an empty string for codes with no advice, which is the normal case — show the message alone then.
+
 ## Sessions
 
 A signed-in session is kept in an encrypted file under `user://` and restored on the next launch:

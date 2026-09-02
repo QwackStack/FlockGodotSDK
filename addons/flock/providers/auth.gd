@@ -225,10 +225,12 @@ func link_device(device_id: String = "") -> FlockRequest:
 	if id.is_empty():
 		return _no_device_id()
 
-	return _accounts_from(_send("player_link_device", {
-		"device_type": device_type(),
-		"device_id": id,
-	}))
+	return _accounts_from(
+		_send("player_link_device", {
+			"device_type": device_type(),
+			"device_id": id,
+		}),
+		_events.account_linked, FlockAuthInfo.METHOD_DEVICE)
 
 
 ## Attaches an email address and password to the signed-in player.
@@ -243,7 +245,9 @@ func link_email(email: String, password: String) -> FlockRequest:
 		return FlockRequest.failed(
 			FlockError.INVALID_ARGUMENT, "Email and password are both required.")
 
-	return _accounts_from(_send("player_link_email", {"email": email, "password": password}))
+	return _accounts_from(
+		_send("player_link_email", {"email": email, "password": password}),
+		_events.account_linked, FlockAuthInfo.METHOD_EMAIL)
 
 
 ## Attaches a provider account — Google, Apple, Steam — to the signed-in player.
@@ -276,7 +280,13 @@ func link_oauth(provider: String, token: String) -> FlockRequest:
 			"A provider token is required. Obtain it from the platform's own sign-in flow — the "
 			+ "SDK sends the credential to Flock but does not acquire it.")
 
-	return _accounts_from(_send("player_link_oauth", {"token": token}, {"provider": provider}))
+	var problem := _credential_problem(token, provider)
+	if not problem.is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, problem)
+
+	return _accounts_from(
+		_send("player_link_oauth", {"token": token}, {"provider": provider}),
+		_events.account_linked, provider)
 
 
 ## Every credential the signed-in player can reach this account through.
@@ -308,7 +318,116 @@ func unlink(provider: String) -> FlockRequest:
 	if provider.is_empty():
 		return _no_provider("unlink")
 
-	return _accounts_from(_send("player_unlink", null, {"provider": provider}))
+	return _accounts_from(
+		_send("player_unlink", null, {"provider": provider}),
+		_events.account_unlinked, provider)
+
+
+# ── Account recovery ─────────────────────────────────────────────────────────
+#
+# [b]The way back in when the credential is the thing that is lost.[/b] Linking
+# adds a way in while the player is signed in; these four exist for when they are
+# not, plus a name check that belongs to registration rather than to recovery.
+#
+# [b]None of the email routes carry a client-side signed-in guard, deliberately.[/b]
+# The bearer rides along whenever there is one and the server decides whether it
+# mattered — it answers 401 when called signed out. Adding a guard here would
+# invent a rule the API does not have and reject calls the server would have
+# accepted. This is the one place on this provider where a missing session is
+# [i]not[/i] the SDK's business.
+
+
+## Asks whether a display name is free before trying to register with it.
+##
+## Completes with a [bool]. Player names are unique per game, so this is what a
+## sign-up form calls to avoid failing a registration on the last step.
+##
+## [b]An answer is a snapshot, not a reservation.[/b] Nothing holds the name
+## between this call and the registration that follows, so handle the conflict on
+## register regardless — this only makes it rare.
+func check_name_available(name: String) -> FlockRequest:
+	if name.is_empty():
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT, "A name is required to check availability.")
+
+	var out := FlockRequest.new()
+	var asking := _send("player_name_available", null, {}, {"name": name}, false)
+
+	var on_done := func(result: FlockResult) -> void:
+		if not result.ok:
+			out.complete(result)
+			return
+		var available: Variant = null
+		if typeof(result.value) == TYPE_DICTIONARY:
+			available = (result.value as Dictionary).get("available")
+		if typeof(available) != TYPE_BOOL:
+			# The API declares `available` required. Guessing either way is worse
+			# than failing: `true` sends the player into a registration that will
+			# be rejected, `false` refuses a name that was free.
+			out.complete(FlockResult.fail(
+				FlockError.INVALID_RESPONSE,
+				"The server answered the name check without saying whether the name is available."))
+			return
+		out.complete(FlockResult.success(available))
+
+	if asking.is_done() and asking.result != null:
+		on_done.call(asking.result)
+		return out
+	asking.completed.connect(on_done, CONNECT_ONE_SHOT)
+	return out
+
+
+## Starts a password reset: the server emails the player a code.
+##
+## Completes with a [bool] — the server's `success` flag. [b]Expect `true` even
+## for an address that has no account.[/b] Answering otherwise would turn this
+## route into a way to discover which emails are registered, so a game must not
+## use the result to tell the player whether their address was recognised.
+func request_password_reset(email: String) -> FlockRequest:
+	if email.is_empty():
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT, "An email address is required to start a password reset.")
+	return _auth_action(_send("player_password_forgot", {"email": email}, {}, {}, false))
+
+
+## Completes a password reset with the code from the email.
+##
+## [b]Every existing session for that player stops working.[/b] The server clears
+## the stored refresh token, so any other device stays signed in only until its
+## access token lapses and then cannot refresh. That is the intended behaviour of
+## a reset — someone who lost control of the account gets everyone else out — but
+## it means the player may need to sign in again on devices they still hold.
+func reset_password(email: String, code: String, new_password: String) -> FlockRequest:
+	if email.is_empty() or code.is_empty() or new_password.is_empty():
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT,
+			"Email, the emailed code, and a new password are all required.")
+
+	return _auth_action(_send("player_password_reset", {
+		"email": email,
+		"code": code,
+		"new_password": new_password,
+	}, {}, {}, false))
+
+
+## Asks the server to email the signed-in player a verification code.
+##
+## Completes with a [bool]. [b]No signed-in guard[/b] — see the section note; the
+## server answers 401 when there is no bearer to identify the player.
+func send_email_verification() -> FlockRequest:
+	return _auth_action(_send("player_send_email_verification"))
+
+
+## Confirms an email address with the code the server sent.
+##
+## Completes with a [bool]. On success the matching entry in
+## [method list_linked_accounts] reports `email_verified` — read it there rather
+## than assuming, since that is the field the server actually set.
+func verify_email(code: String) -> FlockRequest:
+	if code.is_empty():
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT, "The verification code from the email is required.")
+	return _auth_action(_send("player_verify_email", {"code": code}))
 
 
 # ── Session lifetime ─────────────────────────────────────────────────────────
@@ -448,7 +567,13 @@ func _finish_restore(out: FlockRequest, restored: bool) -> void:
 ## account with no way into it, which is the one thing this surface must never
 ## get wrong. An `accounts` array that is genuinely empty is a different matter
 ## and passes through as the empty list it is.
-func _accounts_from(request: FlockRequest) -> FlockRequest:
+## [param changed] is raised with [param provider] once the response has been
+## read, and only on success — a link that failed must not tell a game the
+## account changed. [method list_linked_accounts] passes no signal, because
+## reading the list is not a change.
+func _accounts_from(
+	request: FlockRequest, changed: Signal = Signal(), provider: String = ""
+) -> FlockRequest:
 	var out := FlockRequest.new()
 
 	var on_done := func(result: FlockResult) -> void:
@@ -465,6 +590,8 @@ func _accounts_from(request: FlockRequest) -> FlockRequest:
 				"The server accepted the call but its response carried no account list."))
 			return
 
+		if not changed.is_null():
+			_events.raise(changed, [provider])
 		out.complete(FlockResult.success(FlockLinkedAccount.list_from(accounts)))
 
 	if request.is_done() and request.result != null:
@@ -472,6 +599,69 @@ func _accounts_from(request: FlockRequest) -> FlockRequest:
 		return out
 	request.completed.connect(on_done, CONNECT_ONE_SHOT)
 	return out
+
+
+## Reduces a `PlayerAuthActionResponse` to the `success` flag it carries.
+##
+## [b]An absent `success` is a success, and that is a real difference from the
+## account list.[/b] The API declares `accounts` required, so its absence means a
+## misread — but `success` is optional with a documented default of `true`, so a
+## 200 that omits it is the server saying the action was performed. Treating the
+## two the same way would invent a failure the API does not describe.
+func _auth_action(request: FlockRequest) -> FlockRequest:
+	var out := FlockRequest.new()
+
+	var on_done := func(result: FlockResult) -> void:
+		if not result.ok:
+			out.complete(result)
+			return
+		var success: Variant = true
+		if typeof(result.value) == TYPE_DICTIONARY:
+			var reported: Variant = (result.value as Dictionary).get("success")
+			if typeof(reported) == TYPE_BOOL:
+				success = reported
+		out.complete(FlockResult.success(success))
+
+	if request.is_done() and request.result != null:
+		on_done.call(request.result)
+		return out
+	request.completed.connect(on_done, CONNECT_ONE_SHOT)
+	return out
+
+
+## Whether a provider's credential is a JWT the SDK can read before sending.
+##
+## [b]Only the two that are.[/b] Google and Apple both send signed JWTs, so a
+## malformed or already-expired one can be caught locally. A Steam session ticket
+## is opaque hex and carries no claims — and a provider the server learns about
+## later is unknown by construction, which is why this asks for membership rather
+## than excluding Steam by name.
+static func _expects_jwt(provider: String) -> bool:
+	return provider == FlockAuthInfo.METHOD_GOOGLE or provider == FlockAuthInfo.METHOD_APPLE
+
+
+## Why a credential cannot be worth sending, or "" when it is.
+##
+## [b]Checked locally because the server cannot tell you.[/b] Every reason a
+## provider credential is refused collapses into one `player.oauth_failed`, so a
+## token that was merely stale costs a round trip and returns a message that
+## names nothing. The two failures the SDK [i]can[/i] identify without a key are
+## worth naming here instead.
+##
+## [b]Unreadable is not invalid.[/b] [method FlockJwt.is_expired] reports "not
+## expired" when it cannot read a claim, and that asymmetry is kept deliberately:
+## refusing a token the SDK merely failed to parse would block a sign-in the
+## server would have accepted, which is far worse than spending one request.
+static func _credential_problem(credential: String, provider: String) -> String:
+	if not _expects_jwt(provider):
+		return ""
+	if credential.split(".").size() != 3:
+		return ("This does not look like a %s ID token — a JWT has three dot-separated segments. "
+			+ "An OAuth *access* token is the usual mix-up; this route needs the ID token.") % [provider]
+	if FlockJwt.is_expired(credential):
+		return ("This %s token has already expired. Provider tokens are short-lived — "
+			+ "request a fresh one at sign-in rather than caching one.") % [provider]
+	return ""
 
 
 ## The provider segment is part of the path, so an empty one would silently
@@ -498,6 +688,11 @@ func _oauth_sign_in(
 ) -> FlockRequest:
 	if credential.is_empty():
 		return _no_credential(label)
+
+	var problem := _credential_problem(credential, method)
+	if not problem.is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, problem)
+
 	return _authenticate(_send(route, {field: credential}, {}, {}, false), method)
 
 
@@ -507,6 +702,10 @@ func _oauth_register(
 ) -> FlockRequest:
 	if credential.is_empty():
 		return _no_credential(label)
+
+	var problem := _credential_problem(credential, method)
+	if not problem.is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, problem)
 
 	var body := {field: credential}
 	if not display_name.is_empty():

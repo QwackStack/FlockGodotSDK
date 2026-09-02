@@ -26,6 +26,10 @@ class RouteFake extends FlockHttpClient:
 	## Route key -> the JSON body last sent to it.
 	var bodies: Dictionary = {}
 
+	## The full URL of the most recent call, query string included. Bodies alone
+	## cannot check a GET, whose parameters travel in the query.
+	var last_url: String = ""
+
 	## [b]Answers on a later frame, never inline.[/b] A fake that completes
 	## synchronously cannot exercise single-flight at all: the in-flight handle
 	## would be resolved and cleared before the second caller ever ran, so a
@@ -35,6 +39,7 @@ class RouteFake extends FlockHttpClient:
 		var key := _match(str(state["url"]))
 		calls.append(key)
 		bodies[key] = str(state["body"])
+		last_url = str(state["url"])
 
 		var canned: Dictionary = {}
 		var queue: Array = routes.get(key, [])

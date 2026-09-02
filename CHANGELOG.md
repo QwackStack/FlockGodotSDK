@@ -7,7 +7,46 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-09-02
+
+**Player authentication is complete.** Everything under `Flock.auth` — email, device and provider
+sign-in, session persistence and refresh, account linking, and account recovery — is implemented,
+unit-tested, and exercised against a real server. The version marks that surface being finished
+rather than any single feature; the SDK is still pre-release (`IS_BETA_VERSION` is true) and no
+engine support range is claimed.
+
 ### Added
+
+- **Account recovery.** `Flock.auth` gains `check_name_available()`, `request_password_reset()`,
+  `reset_password()`, `send_email_verification()` and `verify_email()`, over the five
+  `/v1/player/{name-available,password/*,email/*}` routes.
+- **`check_name_available()` answers a plain `bool`**, so a sign-up form can check a display name
+  before spending a registration on it. Names are unique per game. The answer is a snapshot rather
+  than a reservation — nothing holds the name in between — so keep handling the conflict on register.
+- **Password reset is a two-step flow.** `request_password_reset(email)` has the server email a code;
+  `reset_password(email, code, new_password)` completes it. **Expect success even for an address with
+  no account** — answering otherwise would turn the route into a way to discover which emails are
+  registered, so never use the result to tell a player whether their address was recognised.
+- **Completing a password reset signs the player out everywhere else.** The server clears the stored
+  refresh token, so other devices keep working only until their access token lapses and then cannot
+  refresh. That is the point of a reset, but it means the player may have to sign in again on devices
+  they still hold.
+- **The email routes carry no client-side signed-in guard**, deliberately. The bearer rides along when
+  there is one and the server answers 401 when there is not; a guard here would reject calls the
+  server would have accepted.
+- **Provider credentials are now checked locally before a request is spent.** A Google or Apple token
+  that is not a JWT, or that has already expired, fails immediately with a message naming the cause
+  instead of costing a round trip that returns a generic rejection. A Steam session ticket is opaque
+  and is deliberately not validated, and a provider the SDK does not recognise is passed through
+  untouched — the provider set is open. A token whose expiry cannot be read is **sent**, not refused:
+  blocking a sign-in the server would have accepted is the worse mistake.
+- **`FlockErrorHints` — a code-to-next-step table**, surfaced as `FlockError.hint()` and
+  `FlockError.describe()`. An error code names what went wrong and never what to do about it;
+  `player.oauth_failed` alone covers a malformed token, an expired one, a wrong audience, an
+  unconfigured provider and a server-side fault. `FlockError.message` is unchanged — the hint is
+  additive, so existing code that logs or compares the message keeps working.
+- **`account_linked` and `account_unlinked` are now raised** by the linking calls. They were declared
+  in the events hub and left without an emitter when linking shipped.
 
 - **Account linking.** `Flock.auth` gains `link_email()`, `link_device()`, `link_oauth()`,
   `list_linked_accounts()` and `unlink()`, over the five `/v1/player/{link,unlink,accounts}` routes. A
@@ -24,9 +63,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   whichever provider it came from. Pass `link_oauth()` the same value you would pass the matching
   sign-in call — only the name on the wire differs. Both directions are pinned by the unit suite and
   verified live.
-- **The four linking writes are never re-sent after an ambiguous failure.** A link is not idempotent —
-  a retry after a timeout the server had already applied would come back as an already-linked conflict,
-  reporting failure for an operation that succeeded. Listing accounts is a read and stays retryable.
+- **The four linking writes are never re-sent after an ambiguous failure.** A link is not idempotent:
+  a retry after a timeout the server had already applied can come back as an already-linked conflict,
+  reporting failure for an operation that succeeded. (Measured: re-linking a device that belongs to
+  another player conflicts; re-linking your own email is a no-op success — so the risk is real on some
+  of these routes and absent on others, and the safe rule covers all four.) Listing accounts is a read
+  and stays retryable.
 - **`unlink()` names a provider, not one credential**, and it does not end the session: the access
   token stays valid until it expires or is revoked. What changes is how the player gets back in next
   time, so removing the last remaining credential takes away the only route to the account.

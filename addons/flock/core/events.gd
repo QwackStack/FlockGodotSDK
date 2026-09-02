@@ -84,7 +84,7 @@ signal initialization_failed(error: FlockError)
 signal offline_changed(is_offline: bool)
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
-# Wired by FlockAuthProvider, except account_linked / account_unlinked.
+# All wired by FlockAuthProvider.
 
 ## A player signed in, by any route — login, register, or a restored session.
 ##
@@ -157,8 +157,6 @@ signal notification_received(notification)
 ## [b]Delete an entry in the same change that adds its emitter.[/b] A stale entry
 ## warns about a signal that works, which is worse than not warning at all.
 const PENDING_EMITTERS := {
-	"account_linked": "account linking",
-	"account_unlinked": "account linking",
 	"session_started": "the analytics provider",
 	"session_ended": "the analytics provider",
 	"session_paused": "the analytics provider",

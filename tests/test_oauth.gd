@@ -147,13 +147,13 @@ func _routing(t) -> void:
 		http.routes = _routes(p, {"text": JSON.stringify(_payload("p-1"))}, {"text": JSON.stringify(_payload("p-2"))})
 
 		t.test("%s sign-in posts to its own route, not the generic one" % p["name"])
-		var signed: FlockResult = await t.await_request(auth.call(p["sign_in"], "cred-1"))
+		var signed: FlockResult = await t.await_request(auth.call(p["sign_in"], _cred(p, "cred-1")))
 		t.check(signed.ok, "sign-in should have succeeded")
 		t.equal(http.count(p["login_path"]), 1)
 		t.equal(http.count(LOGIN), 0, "the generic login route must not have been used")
 
 		t.test("%s registration posts to its own route, not the generic one" % p["name"])
-		var registered: FlockResult = await t.await_request(auth.call(p["register"], "cred-2"))
+		var registered: FlockResult = await t.await_request(auth.call(p["register"], _cred(p, "cred-2")))
 		t.check(registered.ok, "registration should have succeeded")
 		t.equal(http.count(p["register_path"]), 1)
 		t.equal(http.count(REGISTER), 0, "the generic register route must not have been used")
@@ -170,11 +170,12 @@ func _bodies(t) -> void:
 		var auth := FlockAuthProvider.new(http, kit["session"], kit["events"])
 		http.routes = _routes(p, {"text": JSON.stringify(_payload("p-1"))}, {"text": JSON.stringify(_payload("p-2"))})
 
-		await t.await_request(auth.call(p["sign_in"], "cred-signin"))
+		var signin_cred := _cred(p, "cred-signin")
+		await t.await_request(auth.call(p["sign_in"], signin_cred))
 		var login_body: Dictionary = JSON.parse_string(http.bodies[p["login_path"]])
 
 		t.test("%s sign-in sends its credential as `%s`" % [p["name"], p["field"]])
-		t.equal(login_body.get(p["field"], null), "cred-signin")
+		t.equal(login_body.get(p["field"], null), signin_cred)
 
 		t.test("%s sign-in sends no other provider's field" % p["name"])
 		for other in _providers():
@@ -185,16 +186,17 @@ func _bodies(t) -> void:
 		t.test("%s sign-in carries no display name — the login route takes none" % p["name"])
 		t.check(not login_body.has("name"))
 
-		await t.await_request(auth.call(p["register"], "cred-register"))
+		var register_cred := _cred(p, "cred-register")
+		await t.await_request(auth.call(p["register"], register_cred))
 		var reg_body: Dictionary = JSON.parse_string(http.bodies[p["register_path"]])
 
 		t.test("%s registration sends its credential as `%s`" % [p["name"], p["field"]])
-		t.equal(reg_body.get(p["field"], null), "cred-register")
+		t.equal(reg_body.get(p["field"], null), register_cred)
 
 		t.test("%s registration omits a blank display name rather than sending it empty" % p["name"])
 		t.check(not reg_body.has("name"))
 
-		await t.await_request(auth.call(p["register"], "cred-register", "Ada"))
+		await t.await_request(auth.call(p["register"], register_cred, "Ada"))
 		t.test("%s registration sends a display name when given one" % p["name"])
 		t.equal(JSON.parse_string(http.bodies[p["register_path"]])["name"], "Ada")
 
@@ -215,7 +217,7 @@ func _session_effects(t) -> void:
 		events.authenticated.connect(func(info) -> void: seen["info"] = info)
 
 		t.test("%s sign-in completes on a later frame, never inline" % p["name"])
-		var handle: FlockRequest = auth.call(p["sign_in"], "cred")
+		var handle: FlockRequest = auth.call(p["sign_in"], _cred(p, "cred"))
 		t.check(not handle.is_done(),
 			"a handle resolved before the call returned would be missed by every subscriber")
 
@@ -239,7 +241,7 @@ func _session_effects(t) -> void:
 		http.routes = _routes(p, {"status": 401, "text": '{"detail":"invalid token"}'}, {})
 
 		t.test("%s: a rejected credential leaves the session signed out" % p["name"])
-		var rejected: FlockResult = await t.await_request(auth.call(p["sign_in"], "bad"))
+		var rejected: FlockResult = await t.await_request(auth.call(p["sign_in"], _cred(p, "bad")))
 		t.check(not rejected.ok)
 		t.check(not auth.is_signed_in(), "a failed sign-in must not adopt a session")
 
@@ -271,9 +273,25 @@ func _kit(t) -> Dictionary:
 	}
 
 
+## A credential shaped the way each provider actually sends one.
+##
+## [b]A5 made this matter.[/b] Google and Apple credentials are JWTs, and the SDK
+## now checks shape and expiry locally before spending a request — so an opaque
+## string no longer reaches the transport for those two, and a fixture that used
+## one would be testing a path production cannot take. A Steam session ticket is
+## opaque hex with no claims and is deliberately not validated, which is exactly
+## what makes Steam the control in these tests.
+func _cred(provider: Dictionary, tag: String) -> String:
+	if provider["method"] == FlockAuthInfo.METHOD_STEAM:
+		return tag
+	var claims := {"sub": tag, "exp": Time.get_unix_time_from_system() + 3600.0}
+	var payload := Marshalls.utf8_to_base64(JSON.stringify(claims)) 		.replace("+", "-").replace("/", "_").rstrip("=")
+	return "h.%s.s" % [payload]
+
+
 ## A login response. The access token is an opaque String on purpose: nothing in
-## the OAuth path reads its claims, and a fixture that looked like a JWT would
-## imply otherwise.
+## the OAuth path reads [i]this[/i] token's claims — it is what the server hands
+## back, not what the caller sends.
 func _payload(player_id: String) -> Dictionary:
 	return {
 		"player_id": player_id,
