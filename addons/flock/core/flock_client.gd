@@ -50,6 +50,12 @@ var events: FlockEvents = FlockEvents.new()
 ## is up.
 var auth: FlockAuthProvider
 
+## The game and its versions. See [FlockGameProvider].
+##
+## Needs no signed-in player: these routes are identified by the API key, so a
+## loading screen can read them before anyone signs in.
+var game: FlockGameProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
 var _session: FlockSession
@@ -128,6 +134,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 		_token_store = _build_token_store(config)
 	_session = FlockSession.new(_http, events, _token_store)
 	auth = FlockAuthProvider.new(_http, _session, events, _cache)
+	game = FlockGameProvider.new(_http, _session, events, _cache)
 
 	_initialized = true
 	events.raise(events.initialized)

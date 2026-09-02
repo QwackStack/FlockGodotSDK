@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- **The game and its versions.** `Flock.game` gains `get_game()`, `get_game_version()` and
+  `get_game_version_by_name()`, over the three `/v1/game` and `/v1/game_version` routes, plus
+  `FlockGame` and `FlockGameVersion`.
+- **None of it needs a signed-in player.** These routes are identified by the API key rather than by a
+  bearer, so a loading screen can read them before anyone signs in — which is most of the point.
+- **`get_game_version()` answers the server's view of the configured version**, not the config's. The
+  config holds an id; this is how a build learns the name, environment and release type behind it,
+  which is what a game actually branches on. `FlockGameVersion.is_production()` is deliberately not
+  "not dev" — `preprod` is neither, and an inverted check would ship a debug menu to players.
+- **Release types and environments are string constants, not enums**, the same open-set reasoning the
+  SDK already applies to login types: the server can add a value, and an enum would either throw or
+  silently collapse it onto a wrong one. An unfamiliar value passes through verbatim.
+- **Answers are cached twice, and the layers promise different things.** An in-memory copy makes every
+  repeat read in a launch free. The snapshot underneath is **not** a freshness cache — it serves a read
+  only while the server is unreachable, so a running game stays current with a dashboard edit.
+  `Flock.game.clear_cache()` drops both, for a build that wants to pick up an edit without restarting.
+
+### Fixed
+
+- **Every successful enveloped response was being reported as an error.** The live API sends
+  `{"error": {"code": null}, …}` on success, and the decoder read that present-but-null `code` as a
+  real one — `Dictionary.get(key, default)` returns the stored null when the key exists rather than the
+  default, and `str(null)` is the non-empty string `"<null>"`. Callers saw a failure whose code and
+  message both read `<null>` on a 200. The same slip affected `response.message`.
+  **This affected all 48 enveloped routes**; it went unnoticed because every surface built before this
+  one is root-shaped, and the decoder's fixtures used the two shapes we had guessed (`{}` and `null`)
+  rather than the one the server sends. The fixtures now mirror a response copied off the wire.
+
 ## [0.2.0] - 2026-09-02
 
 **Player authentication is complete.** Everything under `Flock.auth` — email, device and provider
