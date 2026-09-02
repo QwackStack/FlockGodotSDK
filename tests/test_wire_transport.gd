@@ -53,12 +53,30 @@ func _endpoints(t) -> void:
 	t.check(not FlockEndpoints.get_endpoint("perform_transaction")["retryable"])
 	t.check(not FlockEndpoints.get_endpoint("add_game_funds")["retryable"])
 
-	t.test("everything else is retryable")
-	var non_retryable := 0
+	t.test("account-linking writes are flagged non-retryable")
+	# Not money, but still not a no-op on a second send: a link the server
+	# applied and could not acknowledge comes back from a retry as an
+	# already-linked conflict, reporting failure for an operation that succeeded.
+	# The read is deliberately left retryable.
+	for key in ["player_link_device", "player_link_email", "player_link_oauth", "player_unlink"]:
+		t.check(not FlockEndpoints.get_endpoint(key)["retryable"], key + " must not be re-sent")
+	t.check(FlockEndpoints.get_endpoint("player_list_accounts")["retryable"],
+		"listing accounts is a read and stays retryable")
+
+	t.test("the non-retryable set is exactly these six and nothing else")
+	# Named rather than counted: a count would pass just as happily if six
+	# entirely different routes had been flipped.
+	var expected := [
+		"add_game_funds", "perform_transaction",
+		"player_link_device", "player_link_email", "player_link_oauth", "player_unlink",
+	]
+	var non_retryable: Array[String] = []
 	for key in FlockEndpoints.ALL:
 		if not FlockEndpoints.ALL[key]["retryable"]:
-			non_retryable += 1
-	t.equal(non_retryable, 2)
+			non_retryable.append(key)
+	non_retryable.sort()
+	expected.sort()
+	t.equal(non_retryable, expected)
 
 	t.test("nullable routes carry the nullable shape")
 	t.equal(FlockEndpoints.get_endpoint("get_my_party")["shape"],

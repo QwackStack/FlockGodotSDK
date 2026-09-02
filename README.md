@@ -181,6 +181,47 @@ Apple returns the player's name only on the very first authorization, so capture
 `register_with_apple` — a later sign-in cannot recover it. Steam tickets are short-lived and single-use;
 request a fresh one per sign-in rather than caching one.
 
+## Account linking
+
+A player who started anonymously on a device can add an email or a provider account later, so their
+progress survives a new phone. Same player, same id, one more way in:
+
+```gdscript
+await Flock.auth.link_email(email, password).completed
+await Flock.auth.link_device().completed                              # defaults to this device
+await Flock.auth.link_oauth(FlockAuthInfo.METHOD_GOOGLE, token).completed
+```
+
+**Every one of these answers with the player's whole credential list**, so a link or an unlink doubles
+as a re-read and there is never a follow-up call to find out what the account now looks like. Each
+completes with an `Array[FlockLinkedAccount]`:
+
+```gdscript
+var result := await Flock.auth.list_linked_accounts().completed
+for account in result.value:
+    print(account.provider, " ", account.provider_user_id, " ", account.has_email())
+```
+
+`provider` is the API's own vocabulary — `device_id`, `email`, `google`, `apple`, `facebook`, `steam`,
+`discord` — and `FlockAuthInfo.METHOD_*` carries the ones that also have sign-in routes. It is a plain
+string rather than an enum so a provider the server learns about later works without an SDK release.
+
+**The OAuth link body is a bare token, and it is not the field name sign-in uses.** `sign_in_with_google`
+sends `id_token`, `sign_in_with_apple` sends `identity_token`, `sign_in_with_steam` sends
+`session_ticket` — but linking any of them sends `token`. Pass `link_oauth` the same value you would
+pass the matching sign-in call; only the name on the wire differs, and the SDK handles that.
+
+Removing a credential takes the provider, not a credential id:
+
+```gdscript
+await Flock.auth.unlink(FlockAuthInfo.METHOD_GOOGLE).completed
+```
+
+**Unlinking does not sign the player out** — the access token stays valid until it expires or is
+revoked. What changes is how they get back in next time, so removing the last remaining credential
+takes away the only route to the account. Every call on this surface needs a signed-in player: the
+bearer is what says which account to link to.
+
 ## Sessions
 
 A signed-in session is kept in an encrypted file under `user://` and restored on the next launch:
@@ -227,7 +268,8 @@ Set `enable_offline_cache = false` to turn it off; every call then goes to the n
 | Player auth — email, device, refresh, session restore | ✅ |
 | Encrypted session storage | ✅ |
 | OAuth providers — Google, Apple, Steam | ✅ |
-| Account linking, account recovery | not yet |
+| Account linking — link, unlink, list credentials | ✅ |
+| Account recovery — password reset, email verification | not yet |
 | Player data, shop, leaderboards, assets, notifications, analytics | not yet |
 
 ## Language support

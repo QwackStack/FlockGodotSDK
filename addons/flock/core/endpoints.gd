@@ -35,9 +35,19 @@ const SHAPE_EMPTY := "EMPTY"
 
 ## Every operation, keyed by a stable name.
 ##
-## `retryable` is false where a re-send could apply a money mutation twice;
-## the retry policy must honour it even for an otherwise transient failure.
-## `bearer` records whether the route declares an Authorization header.
+## `retryable` is false wherever a re-send could apply a mutation the server has
+## already accepted; the retry policy must honour it even for an otherwise
+## transient failure. `bearer` records whether the route declares an
+## Authorization header.
+##
+## [b]"Money mutation" is too narrow a test, and reading it that way already got
+## one route wrong.[/b] The linking writes are not money, but a link that timed
+## out after the server applied it comes back from a retry as an already-linked
+## conflict — reporting failure for an operation that in fact succeeded. The
+## question to ask is [i]"would a second identical send mean something different
+## to the server than the first?"[/i], not "does this move currency". Reads are
+## always retryable; a write is retryable only when re-sending it is genuinely a
+## no-op.
 const ALL := {
 	"add_game_funds": {"method": "POST", "path": "/v1/game_command/add_game_funds", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"cancel_scheduled_notification": {"method": "DELETE", "path": "/v1/notification/schedule/{scheduled_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
@@ -102,15 +112,15 @@ const ALL := {
 	"mint_relay_credentials": {"method": "POST", "path": "/v1/multiplayer/relay-credentials", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"perform_transaction": {"method": "POST", "path": "/v1/shop/transaction", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"player_auth_test": {"method": "GET", "path": "/v1/player/auth-test", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
-	"player_link_device": {"method": "POST", "path": "/v1/player/link/device", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
-	"player_link_email": {"method": "POST", "path": "/v1/player/link/email", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
-	"player_link_oauth": {"method": "POST", "path": "/v1/player/link/oauth/{provider}", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_link_device": {"method": "POST", "path": "/v1/player/link/device", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
+	"player_link_email": {"method": "POST", "path": "/v1/player/link/email", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
+	"player_link_oauth": {"method": "POST", "path": "/v1/player/link/oauth/{provider}", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"player_list_accounts": {"method": "GET", "path": "/v1/player/accounts", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"player_name_available": {"method": "GET", "path": "/v1/player/name-available", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"player_password_forgot": {"method": "POST", "path": "/v1/player/password/forgot", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"player_password_reset": {"method": "POST", "path": "/v1/player/password/reset", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"player_send_email_verification": {"method": "POST", "path": "/v1/player/email/send-verification", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
-	"player_unlink": {"method": "POST", "path": "/v1/player/unlink/{provider}", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"player_unlink": {"method": "POST", "path": "/v1/player/unlink/{provider}", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
 	"refresh_player_token": {"method": "POST", "path": "/v1/player/token/refresh", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},

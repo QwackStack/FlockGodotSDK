@@ -187,6 +187,130 @@ func register_with_steam(session_ticket: String, display_name: String = "") -> F
 		FlockAuthInfo.METHOD_STEAM, "Steam session ticket")
 
 
+# ── Account linking ──────────────────────────────────────────────────────────
+#
+# [b]Linking attaches another credential to the player who is already signed
+# in.[/b] The usual shape is a player who started anonymously on a device id and
+# later wants their progress to survive a new phone, so they add an email or a
+# Google account — same player, same id, one more way in. Every call here needs a
+# session, because "which account" is answered by the bearer and by nothing else.
+#
+# [b]All five routes answer with the player's whole credential list[/b], so a
+# link or an unlink doubles as a re-read and there is never a follow-up call to
+# find out what the account now looks like. Each completes with an
+# `Array[FlockLinkedAccount]`.
+#
+# [b]The OAuth link body is a bare `token`, and it is the one thing on this
+# surface most likely to be got wrong.[/b] Signing in with Google sends
+# `id_token`, with Apple `identity_token`, with Steam `session_ticket` — but
+# [i]linking[/i] any of them sends `token`, on a route one path segment away from
+# the sign-in one. Two body shapes for the same credential on adjacent routes is
+# exactly the mistake a test fixture cannot catch, because a fixture is written
+# to match whatever the SDK already sends. [method link_oauth] therefore names
+# its parameter after the wire field rather than after the provider's own term,
+# and the unit suite asserts per provider that no sign-in field name leaks in.
+
+
+## Attaches this device's identifier to the signed-in player.
+##
+## The anonymous-play credential, added the other way round: a player who signed
+## in with an email can add a device so the next launch on this machine needs no
+## password. [param device_id] defaults to the platform's own — see
+## [method this_device_id] for where that is unavailable.
+func link_device(device_id: String = "") -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Linking a device")
+
+	var id := device_id if not device_id.is_empty() else this_device_id()
+	if id.is_empty():
+		return _no_device_id()
+
+	return _accounts_from(_send("player_link_device", {
+		"device_type": device_type(),
+		"device_id": id,
+	}))
+
+
+## Attaches an email address and password to the signed-in player.
+##
+## This is how an anonymous player gets a way back in. The password is set by
+## this call — it is a new credential on an existing account, not a check of one
+## the player already had.
+func link_email(email: String, password: String) -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Linking an email address")
+	if email.is_empty() or password.is_empty():
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT, "Email and password are both required.")
+
+	return _accounts_from(_send("player_link_email", {"email": email, "password": password}))
+
+
+## Attaches a provider account — Google, Apple, Steam — to the signed-in player.
+##
+## [param provider] is the API's `LoginType` vocabulary:
+## `device_id`, `email`, `google`, `apple`, `facebook`, `steam`, `discord`.
+## [constant FlockAuthInfo.METHOD_GOOGLE] and its siblings carry the five that
+## also have sign-in routes. [b]The SDK does not check the value against a fixed
+## list[/b], deliberately — a provider the server learns about later then works
+## without waiting for an SDK release.
+##
+## [param token] is the provider credential, and [b]it travels under the wire
+## name `token` whichever provider it came from[/b]. That is not the field name
+## the matching sign-in route uses: `sign_in_with_google` sends `id_token`,
+## `sign_in_with_apple` sends `identity_token`, `sign_in_with_steam` sends
+## `session_ticket`. Pass the same value you would pass to the sign-in call; only
+## the name on the wire differs, and the SDK handles that.
+##
+## [codeblock]
+## await Flock.auth.link_oauth(FlockAuthInfo.METHOD_GOOGLE, id_token).completed
+## [/codeblock]
+func link_oauth(provider: String, token: String) -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Linking a provider account")
+	if provider.is_empty():
+		return _no_provider("link")
+	if token.is_empty():
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT,
+			"A provider token is required. Obtain it from the platform's own sign-in flow — the "
+			+ "SDK sends the credential to Flock but does not acquire it.")
+
+	return _accounts_from(_send("player_link_oauth", {"token": token}, {"provider": provider}))
+
+
+## Every credential the signed-in player can reach this account through.
+##
+## Completes with an `Array[FlockLinkedAccount]`, which is the same value the
+## link and unlink calls answer with — so this is for reading the state without
+## changing it, not for refreshing after a change.
+func list_linked_accounts() -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Listing linked accounts")
+	return _accounts_from(_send("player_list_accounts"))
+
+
+## Detaches a credential from the signed-in player.
+##
+## [param provider] is the same `LoginType` vocabulary [method link_oauth] takes,
+## and covers `email` and `device_id` as well as the OAuth providers. [b]There is
+## no body[/b]: the provider names which credential to drop, and the bearer names
+## whose.
+##
+## [b]The session is unaffected.[/b] Unlinking the very credential this session
+## was created with does not sign the player out — the access token stays valid
+## until it expires or is revoked. What it does change is how they get back in
+## next time, so a game removing the last remaining credential is taking away the
+## only route to the account.
+func unlink(provider: String) -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Unlinking a credential")
+	if provider.is_empty():
+		return _no_provider("unlink")
+
+	return _accounts_from(_send("player_unlink", null, {"provider": provider}))
+
+
 # ── Session lifetime ─────────────────────────────────────────────────────────
 
 ## Restores a session persisted by a previous launch.
@@ -313,6 +437,50 @@ func _announce(method: String) -> void:
 func _finish_restore(out: FlockRequest, restored: bool) -> void:
 	_events.raise(_events.session_restored, [restored])
 	out.complete(FlockResult.success(restored))
+
+
+## Turns a `PlayerAccountsResponse` into the typed list, or passes the failure
+## through — the linking counterpart to [method _authenticate].
+##
+## [b]An absent or non-array `accounts` member is a failure, not an empty
+## list.[/b] The API declares it required, so its absence means the SDK misread
+## the response — and reporting that as an empty list would show a game an
+## account with no way into it, which is the one thing this surface must never
+## get wrong. An `accounts` array that is genuinely empty is a different matter
+## and passes through as the empty list it is.
+func _accounts_from(request: FlockRequest) -> FlockRequest:
+	var out := FlockRequest.new()
+
+	var on_done := func(result: FlockResult) -> void:
+		if not result.ok:
+			out.complete(result)
+			return
+
+		var accounts: Variant = null
+		if typeof(result.value) == TYPE_DICTIONARY:
+			accounts = (result.value as Dictionary).get("accounts")
+		if typeof(accounts) != TYPE_ARRAY:
+			out.complete(FlockResult.fail(
+				FlockError.INVALID_RESPONSE,
+				"The server accepted the call but its response carried no account list."))
+			return
+
+		out.complete(FlockResult.success(FlockLinkedAccount.list_from(accounts)))
+
+	if request.is_done() and request.result != null:
+		on_done.call(request.result)
+		return out
+	request.completed.connect(on_done, CONNECT_ONE_SHOT)
+	return out
+
+
+## The provider segment is part of the path, so an empty one would silently
+## address a different route rather than being rejected as a bad argument.
+func _no_provider(action: String) -> FlockRequest:
+	return FlockRequest.failed(
+		FlockError.INVALID_ARGUMENT,
+		"A provider is required to %s an account — one of the API's login types, " % [action]
+		+ "e.g. FlockAuthInfo.METHOD_GOOGLE or FlockAuthInfo.METHOD_EMAIL.")
 
 
 func _no_device_id() -> FlockRequest:
