@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- **Account linking.** `Flock.auth` gains `link_email()`, `link_device()`, `link_oauth()`,
+  `list_linked_accounts()` and `unlink()`, over the five `/v1/player/{link,unlink,accounts}` routes. A
+  player who started anonymously on a device can add an email or a provider account later and keep the
+  same player id — one account, several ways in.
+- **Every linking call answers with the player's whole credential list**, so a link or an unlink
+  doubles as a re-read and there is no follow-up call to discover what the account now looks like.
+  Each completes with an `Array[FlockLinkedAccount]`.
+- **`FlockLinkedAccount`** — `provider`, `provider_user_id`, `email`, `email_verified`, and
+  `has_email()`. A device credential carries no email at all, so the emptiness has a name on the type
+  rather than being a bare `== ""` check at every call site.
+- **The OAuth link body is a bare `token`, which is not the field name sign-in uses.** Signing in sends
+  `id_token`, `identity_token` or `session_ticket` depending on the provider; linking sends `token`
+  whichever provider it came from. Pass `link_oauth()` the same value you would pass the matching
+  sign-in call — only the name on the wire differs. Both directions are pinned by the unit suite and
+  verified live.
+- **The four linking writes are never re-sent after an ambiguous failure.** A link is not idempotent —
+  a retry after a timeout the server had already applied would come back as an already-linked conflict,
+  reporting failure for an operation that succeeded. Listing accounts is a read and stays retryable.
+- **`unlink()` names a provider, not one credential**, and it does not end the session: the access
+  token stays valid until it expires or is revoked. What changes is how the player gets back in next
+  time, so removing the last remaining credential takes away the only route to the account.
+- **`provider` is a plain string, not an enum** — the API's own `device_id`, `email`, `google`,
+  `apple`, `facebook`, `steam`, `discord` vocabulary, with `FlockAuthInfo.METHOD_*` carrying the ones
+  that also have sign-in routes. The SDK does not check the value against a fixed list, so a provider
+  the server learns about later works without waiting for a release.
+- **Every linking call needs a signed-in player** and is refused locally without spending a request
+  when there is none. The bearer is what says which account to link to, so there is nothing a server
+  could do with the call otherwise.
+- **What is proven against a real server.** All five routes are exercised live every sweep, including a
+  link-then-unlink cycle that leaves the account exactly as it found it. The three OAuth link routes are
+  covered by a wire check that sends a deliberately invalid credential and needs no secret: the server
+  answers `player.oauth_failed`, having understood the request and rejected only the token — where a
+  wrong field name would answer 422 instead. Linking with a genuine provider token has a hand-run
+  button and is deliberately out of the automated sweep.
+
 - **OAuth sign-in and registration for Google, Apple and Steam.** `Flock.auth` gains
   `sign_in_with_google()` / `register_with_google()` and the Apple and Steam equivalents, over the six
   `/v1/player/{login,register}/{google,apple,steam}` routes. A successful call produces exactly the
