@@ -2,8 +2,9 @@
 
 Access to Flock's game backend services from Godot.
 
-> **Pre-release.** The foundation and player authentication are in and tested; the rest of the feature
-> surface is not built yet. See [What's in](#whats-in) below and the [CHANGELOG](CHANGELOG.md).
+> **Pre-release.** The foundation, player authentication and the game/version surface are in and
+> tested; the rest is not built yet. See [What's in](#whats-in) below and the
+> [CHANGELOG](CHANGELOG.md).
 
 ## Contents
 
@@ -14,6 +15,10 @@ Access to Flock's game backend services from Godot.
 - [How calls work](#how-calls-work)
 - [Events](#events)
 - [Signing in](#signing-in)
+- [The game and its versions](#the-game-and-its-versions)
+- [Account linking](#account-linking)
+- [Account recovery](#account-recovery)
+- [When something fails](#when-something-fails)
 - [Sessions](#sessions)
 - [Working offline](#working-offline)
 - [What's in](#whats-in)
@@ -181,6 +186,36 @@ Apple returns the player's name only on the very first authorization, so capture
 `register_with_apple` — a later sign-in cannot recover it. Steam tickets are short-lived and single-use;
 request a fresh one per sign-in rather than caching one.
 
+## The game and its versions
+
+Read what the dashboard knows about this build. **No sign-in needed** — these routes are identified by
+your API key, so a loading screen can call them before anyone signs in:
+
+```gdscript
+var game := await Flock.game.get_game().completed
+var version := await Flock.game.get_game_version().completed
+if version.ok and version.value.is_production():
+    disable_debug_menu()
+```
+
+`get_game_version()` resolves the id in `FlockConfig.game_version_id` into the version's **name,
+environment and release type** — which is what a build actually branches on. `is_production()` is true
+only for `prod`: `preprod` is neither dev nor production, so do not write it as "not dev".
+
+`release_type` and `env` are plain strings (`FlockGameVersion.RELEASE_*`, `ENV_*`) rather than enums,
+because the server can add a value — an unfamiliar one reaches you verbatim instead of being rejected.
+
+To resolve a version you know by name rather than by id:
+
+```gdscript
+var found := await Flock.game.get_game_version_by_name("1.0.0").completed
+```
+
+**Caching.** Every repeat read in a launch is served from memory, so calling these on each scene costs
+nothing. The disk snapshot underneath is an *offline* fallback rather than a freshness cache: while the
+server is reachable the SDK re-reads, so a dashboard edit is picked up rather than masked. Call
+`Flock.game.clear_cache()` to drop both layers and force a re-read.
+
 ## Account linking
 
 A player who started anonymously on a device can add an email or a provider account later, so their
@@ -314,7 +349,8 @@ Set `enable_offline_cache = false` to turn it off; every call then goes to the n
 | Encrypted session storage | ✅ |
 | OAuth providers — Google, Apple, Steam | ✅ |
 | Account linking — link, unlink, list credentials | ✅ |
-| Account recovery — password reset, email verification | not yet |
+| Account recovery — password reset, email verification | ✅ |
+| Game and game versions | ✅ |
 | Player data, shop, leaderboards, assets, notifications, analytics | not yet |
 
 ## Language support

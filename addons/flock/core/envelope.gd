@@ -138,10 +138,19 @@ static func _as_dictionary(body: Variant, status: int) -> Dictionary:
 ## [b]`error` defaults to `{}` in the schema, not to null[/b], so presence alone
 ## means nothing — only a non-empty `code` inside it is an actual error. Treating
 ## `{}` as a failure would make every successful enveloped call fail.
+##
+## [b]And a present-but-null `code` is absent, which is not what
+## `Dictionary.get(key, default)` does.[/b] The default applies only when the key
+## is missing; when it is there holding null, the null comes back and `str()`
+## turns it into the literal `"<null>"` — non-empty, so every successful
+## enveloped response would be reported as an error whose code and message both
+## read `<null>`. The live server sends exactly that shape (`{"code": null}`),
+## which is why this only ever showed up against a real backend.
 static func _embedded_error_code(dict: Dictionary) -> String:
 	var raw: Variant = dict.get(_KEY_ERROR)
 	if typeof(raw) == TYPE_DICTIONARY:
-		return str((raw as Dictionary).get("code", "")).strip_edges()
+		var code: Variant = (raw as Dictionary).get("code")
+		return "" if code == null else str(code).strip_edges()
 	if typeof(raw) == TYPE_STRING:
 		return str(raw).strip_edges()
 	return ""
@@ -151,7 +160,10 @@ static func _embedded_error_code(dict: Dictionary) -> String:
 static func _envelope_message(dict: Dictionary, fallback: String) -> String:
 	var response: Variant = dict.get(_KEY_RESPONSE)
 	if typeof(response) == TYPE_DICTIONARY:
-		var message := str((response as Dictionary).get("message", "")).strip_edges()
+		# Same present-but-null trap as the code above: the server sends
+		# `{"message": null, "code": null}` on a success.
+		var raw: Variant = (response as Dictionary).get("message")
+		var message := "" if raw == null else str(raw).strip_edges()
 		if not message.is_empty():
 			return message
 	return fallback

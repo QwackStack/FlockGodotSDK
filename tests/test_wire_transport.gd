@@ -122,6 +122,33 @@ func _decode_success(t) -> void:
 	t.check(FlockEnvelope.decode(
 		{"error": null, "result": "ok"}, 200, FlockEndpoints.SHAPE_ENVELOPED).ok)
 
+	t.test("a present-but-null `error.code` is NOT an error — the real server's shape")
+	# This is what a live 200 actually looks like, copied off the wire rather
+	# than imagined: `{"error": {"code": null}, "response": {"message": null,
+	# "code": null}, "result": {...}}`.
+	#
+	# It broke every enveloped route and no fixture caught it, because the two
+	# cases above ({} and null) were the shapes we guessed the server used.
+	# `Dictionary.get(key, default)` applies the default only when the key is
+	# MISSING; present-and-null returns the null, and str(null) is "<null>" —
+	# non-empty, so a success was reported as an error whose code read `<null>`.
+	var real_success := {
+		"error": {"code": null},
+		"response": {"message": null, "code": null},
+		"result": {"id": "g-1"},
+	}
+	var live := FlockEnvelope.decode(real_success, 200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(live.ok, "a real 200 must decode as success — got " + str(live.error))
+	t.equal(live.value["id"], "g-1")
+
+	t.test("a present-but-null `response.message` does not become the text \"<null>\"")
+	var null_message := FlockEnvelope.decode(
+		{"error": {"code": "shop.insufficient_funds"}, "response": {"message": null}, "result": null},
+		200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.check(not null_message.ok)
+	t.equal(null_message.error.message, "shop.insufficient_funds",
+		"with no message the code is the fallback, never the literal <null>")
+
 	t.test("a populated `error.code` IS an error")
 	var coded := FlockEnvelope.decode(
 		{"error": {"code": "shop.insufficient_funds"}, "response": {}, "result": null},
