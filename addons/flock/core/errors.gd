@@ -125,7 +125,28 @@ func is_transient() -> bool:
 	return status >= 500
 
 
+## What to do about this failure, or "" when there is no hint for the code.
+##
+## [b]Deliberately not folded into [member message].[/b] `message` is what the
+## server said, and callers log it, compare it and show it — changing it to a
+## composed string would rewrite text that existing code already depends on. A
+## hint is a second, separate thing: advice the SDK adds, which a caller opts
+## into. [method describe] is there for the common case of wanting both.
+func hint() -> String:
+	return FlockErrorHints.for_code(code)
+
+
+## The failure and its next step, as one line a developer can act on.
+##
+## Falls back to the message alone when the code has no hint, so this is always
+## safe to log rather than something to guard.
+func describe() -> String:
+	var advice := hint()
+	return message if advice.is_empty() else "%s\nFix: %s" % [message, advice]
+
+
 func _to_string() -> String:
-	if status > 0:
-		return "FlockError(%s, status=%d): %s" % [code, status, message]
-	return "FlockError(%s): %s" % [code, message]
+	var advice := hint()
+	var head := ("FlockError(%s, status=%d): %s" % [code, status, message]) if status > 0 \
+		else ("FlockError(%s): %s" % [code, message])
+	return head if advice.is_empty() else "%s\nFix: %s" % [head, advice]

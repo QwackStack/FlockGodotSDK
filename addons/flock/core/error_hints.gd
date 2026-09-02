@@ -1,0 +1,123 @@
+class_name FlockErrorHints
+extends RefCounted
+
+## What to actually do about a failure — a code-to-next-step table.
+##
+## [b]This exists because an error code names what went wrong and never what to
+## do next.[/b] `player.oauth_failed` is the case that earned it: the server
+## returns it for a malformed token, an expired token, a wrong `aud`, a provider
+## that is not configured for the game, and a server-side defect — five different
+## problems, one string, nothing logged client-side. Two of those cost this
+## project days to tell apart. A hint cannot make the server more specific, but
+## it can list what to check, in the order worth checking it.
+##
+## [b]Hints are engine-specific and must name symbols that exist here.[/b] Every
+## API named below is a real part of this SDK's public surface — `FlockConfig`
+## fields, `Flock.auth` methods, `Flock.events` signals. A hint that names a
+## symbol from another engine's SDK is worse than no hint, because it sends a
+## developer looking for something they will never find.
+##
+## [b]The text is for a developer, not for a player.[/b] It says "set
+## `FlockConfig.game_version_id`", not "something went wrong". Never show it in a
+## UI: it names internals and assumes access to the dashboard.
+
+## Server-side codes, namespaced by feature, plus the SDK's own `flock.` codes.
+##
+## Kept as one flat table so a code added by the backend is a one-line change
+## here, and so [method has_hint] can be asserted over the whole set.
+const HINTS := {
+	# ── Provider sign-in — the reason this table exists ──────────────────────
+	"player.oauth_failed":
+		"The server rejected the provider credential. In the order worth checking: "
+		+ "the provider must be configured for this game in the dashboard; the token's `aud` must "
+		+ "equal the client ID configured there (watch for whitespace when it was pasted); and the "
+		+ "token must be fresh, since provider tokens last minutes. Decode the token and compare "
+		+ "`aud` before spending another request.",
+	"player.game_version_id_required":
+		"Set `FlockConfig.game_version_id` before offering provider sign-in. The OAuth routes are "
+		+ "the only ones that require it, so email and device sign-in working is not evidence that "
+		+ "it is set.",
+
+	# ── Credentials and registration ────────────────────────────────────────
+	"player.invalid_login_credentials":
+		"The email or password did not match an account. This is the same answer for an unknown "
+		+ "email as for a wrong password, on purpose — do not tell the player which it was.",
+	"player.name_already_registered":
+		"Player names are unique per game. Call `Flock.auth.check_name_available()` before "
+		+ "registering, or leave the display name empty and let the server assign one.",
+	"player.device_already_registered":
+		"This device id already has an account. Use `Flock.auth.sign_in_with_device()` instead of "
+		+ "registering again.",
+	"player.account_already_linked":
+		"That credential is already attached — to this player, or to a different one. Read "
+		+ "`Flock.auth.list_linked_accounts()` to see which credentials this player already has.",
+	"player.cannot_unlink_last_credential":
+		"A player must keep at least one way to sign in. Link a replacement credential before "
+		+ "removing this one.",
+
+	# ── Tokens and session ──────────────────────────────────────────────────
+	"player.missing_token":
+		"This route needs a signed-in player and no bearer was sent. Sign in first, or call "
+		+ "`Flock.auth.restore_session()` on launch to recover a stored session.",
+	"player.expired_token":
+		"The access token has expired. The SDK normally refreshes and retries this automatically, "
+		+ "so seeing it usually means the refresh token was rejected too — handle "
+		+ "`Flock.events.auth_expired` and send the player back to sign-in.",
+	"player.invalid_token":
+		"The server could not read the access token. If it was restored from disk, the stored "
+		+ "session is unusable — clear it by calling `Flock.auth.sign_out()` and sign in again.",
+	"player.invalid_refresh_token":
+		"The refresh token is no longer valid. A password reset and a sign-out both invalidate it "
+		+ "server-side, so every other device is signed out too. The player must sign in again.",
+
+	# ── Game and request ────────────────────────────────────────────────────
+	"game.invalid_api_key":
+		"`FlockConfig.api_key` was rejected. Check it matches the environment in "
+		+ "`FlockConfig.api_url` — a key from another environment fails exactly like a typo.",
+	"game.missing_api_key":
+		"No API key was sent. Set `FlockConfig.api_key` and call `Flock.initialize()` before any "
+		+ "other call.",
+	"request.validation_failed":
+		"The server rejected the request body or headers. The error's `fields` names the offending "
+		+ "member — this is an SDK-side bug rather than something a player can resolve.",
+
+	# ── The SDK's own codes ─────────────────────────────────────────────────
+	FlockError.NOT_INITIALIZED:
+		"Call `Flock.initialize(config)` before using any provider, or commit a "
+		+ "`res://flock_config.tres` so the autoload initializes itself on launch.",
+	FlockError.NOT_SIGNED_IN:
+		"This call needs a signed-in player. Sign in, or call `Flock.auth.restore_session()` and "
+		+ "branch on its value — `false` means there was nothing stored, which is a normal first "
+		+ "launch rather than an error.",
+	FlockError.NETWORK_UNREACHABLE:
+		"The request never reached the server. Check `FlockConfig.api_url`, and treat this as the "
+		+ "offline case rather than as a failure — `Flock.events.offline_changed` reports it.",
+	FlockError.TIMEOUT:
+		"No answer within `FlockConfig.request_timeout_seconds`. On this engine an unreachable "
+		+ "host usually arrives as a timeout rather than as a connection error, so treat it the "
+		+ "same way you treat being offline.",
+	FlockError.INVALID_RESPONSE:
+		"The response could not be read as the shape the route declares. That is an SDK-side bug — "
+		+ "check the route's `shape` in `FlockEndpoints` against the OpenAPI spec.",
+	FlockError.VALIDATION_FAILED:
+		"The server rejected the request as malformed. An SDK-side bug rather than a player one.",
+}
+
+
+## The next step for [param code], or an empty String when there is no hint.
+##
+## An empty answer is the normal case for the long tail of server codes — a
+## caller shows the message alone rather than treating the absence as a fault.
+static func for_code(code: String) -> String:
+	return str(HINTS.get(code, ""))
+
+
+static func has_hint(code: String) -> bool:
+	return HINTS.has(code)
+
+
+## Every code this table covers. Exists so a test can assert coverage over the
+## whole set rather than spot-checking a few entries by hand — the check that
+## catches a hint quietly deleted along with the code it described.
+static func codes() -> Array:
+	return HINTS.keys()

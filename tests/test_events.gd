@@ -18,10 +18,16 @@ extends RefCounted
 ## The five auth signals joined this list in A1, and their `PENDING_EMITTERS`
 ## entries were deleted in the same change — a stale entry warns about a signal
 ## that works, which is worse than not warning at all.
+##
+## `account_linked` / `account_unlinked` joined in A5. **A4 shipped the linking
+## surface without raising them**, which left `PENDING_EMITTERS` telling games
+## those signals were waiting on a feature that already existed — exactly the
+## stale-entry failure the rule above exists to prevent, and this assertion did
+## not catch it because a *missing* emitter keeps the two lists balanced.
 const WIRED := [
 	"initialized", "initialization_failed", "offline_changed",
 	"authenticated", "token_refreshed", "auth_expired", "logged_out",
-	"session_restored",
+	"session_restored", "account_linked", "account_unlinked",
 ]
 
 ## The full declared surface. Listed here so a rename or an accidental deletion
@@ -288,9 +294,12 @@ func _inert(t) -> void:
 	t.check(hub._warned_inert.is_empty(), "nothing connected, so nothing to warn about")
 
 	t.test("connecting to a signal with no emitter is flagged")
-	hub.account_linked.connect(func(_provider) -> void: pass)
+	# Uses a genuinely pending signal, not merely one that was pending when this
+	# test was written: `account_linked` sat here until A5 gave it an emitter,
+	# at which point this assertion started proving the opposite of its name.
+	hub.consent_changed.connect(func(_granted) -> void: pass)
 	hub.check_inert_subscribers()
-	t.check(hub._warned_inert.has("account_linked"))
+	t.check(hub._warned_inert.has("consent_changed"))
 	t.equal(hub._warned_inert.size(), 1)
 
 	t.test("re-running does not re-flag the same signal")

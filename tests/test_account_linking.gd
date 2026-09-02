@@ -121,7 +121,7 @@ func _guards(t) -> void:
 	var signed_out := [
 		{"label": "link_device", "run": func(a): return a.link_device("dev-1")},
 		{"label": "link_email", "run": func(a): return a.link_email("a@b.test", "pw")},
-		{"label": "link_oauth", "run": func(a): return a.link_oauth("google", "tok")},
+		{"label": "link_oauth", "run": func(a): return a.link_oauth("google", _jwt("tok"))},
 		{"label": "list_linked_accounts", "run": func(a): return a.list_linked_accounts()},
 		{"label": "unlink", "run": func(a): return a.unlink("google")},
 	]
@@ -185,7 +185,7 @@ func _routing(t) -> void:
 	t.equal(http.count(LINK_EMAIL), 1)
 
 	t.test("link_oauth puts the provider in the path")
-	var linked_oauth: FlockResult = await t.await_request(auth.link_oauth("google", "tok"))
+	var linked_oauth: FlockResult = await t.await_request(auth.link_oauth("google", _jwt("tok")))
 	t.check(linked_oauth.ok, "link_oauth should have succeeded")
 	t.equal(http.count(LINK_OAUTH + "google"), 1)
 
@@ -288,11 +288,12 @@ func _the_two_body_shapes(t) -> void:
 			LINK_GENERIC: [{"status": 500, "text": ""}],
 		}
 
-		await t.await_request(auth.link_oauth(p["provider"], "cred-link"))
+		var link_cred := _cred(p, "cred-link")
+		await t.await_request(auth.link_oauth(p["provider"], link_cred))
 		var link_body: Dictionary = JSON.parse_string(http.bodies[link_route])
 
 		t.test("linking %s sends the credential as a bare `token`" % [p["name"]])
-		t.equal(link_body.get("token", null), "cred-link")
+		t.equal(link_body.get("token", null), link_cred)
 
 		t.test("linking %s does NOT send `%s` — that is the sign-in name" % [p["name"], p["field"]])
 		t.check(not link_body.has(p["field"]),
@@ -308,12 +309,16 @@ func _the_two_body_shapes(t) -> void:
 
 		# The other half. Same provider, same credential, adjacent route, and the
 		# field name must NOT have converged on the link route's spelling.
-		await t.await_request(auth.call(p["sign_in"], "cred-signin"))
+		# Captured in a variable rather than rebuilt inline: a JWT fixture embeds
+		# `exp`, so calling _cred twice would produce two different strings and
+		# the comparison below would be asserting nothing.
+		var signin_cred := _cred(p, "cred-signin")
+		await t.await_request(auth.call(p["sign_in"], signin_cred))
 		var login_body: Dictionary = JSON.parse_string(
 			http.bodies["/v1/player/login/" + str(p["provider"])])
 
 		t.test("signing in with %s still sends `%s`, not `token`" % [p["name"], p["field"]])
-		t.equal(login_body.get(p["field"], null), "cred-signin")
+		t.equal(login_body.get(p["field"], null), signin_cred)
 		t.check(not login_body.has("token"),
 			"sign-in must not have adopted the link route's field name")
 
@@ -515,6 +520,20 @@ func _route_table() -> Dictionary:
 		UNLINK + "google": [{"text": _accounts_body()}],
 		LINK_GENERIC: [{"status": 500, "text": ""}],
 	}
+
+
+## A JWT-shaped, unexpired credential. A5 validates Google and Apple tokens
+## locally before sending, so an opaque string never reaches the transport.
+func _jwt(tag: String) -> String:
+	var claims := {"sub": tag, "exp": Time.get_unix_time_from_system() + 3600.0}
+	var payload := Marshalls.utf8_to_base64(JSON.stringify(claims)) 		.replace("+", "-").replace("/", "_").rstrip("=")
+	return "h.%s.s" % [payload]
+
+
+## Per-provider credential: a JWT for Google and Apple, opaque hex for Steam,
+## matching what each platform actually hands the caller.
+func _cred(provider: Dictionary, tag: String) -> String:
+	return tag if provider["provider"] == FlockAuthInfo.METHOD_STEAM else _jwt(tag)
 
 
 func _kit(t) -> Dictionary:

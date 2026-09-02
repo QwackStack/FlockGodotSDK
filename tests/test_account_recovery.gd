@@ -1,0 +1,453 @@
+extends RefCounted
+
+## A5 — account recovery, local credential validation, and the error-hint table.
+##
+## Three things land together because they close out auth as a feature, not
+## because they share a mechanism.
+##
+## [b]The recovery routes carry one rule that is easy to "fix" into a bug:[/b]
+## the two email routes have **no** client-side signed-in guard. The bearer rides
+## along when there is one and the server answers 401 when there is not, so a
+## guard here would invent a rule the API does not have and reject calls the
+## server would accept. That absence is asserted below, because an absence is
+## exactly what a later change removes without noticing.
+
+const AuthSuite := preload("res://tests/test_auth.gd")
+
+const NAME_AVAILABLE := "/v1/player/name-available"
+const FORGOT := "/v1/player/password/forgot"
+const RESET := "/v1/player/password/reset"
+const SEND_VERIFY := "/v1/player/email/send-verification"
+const VERIFY := "/v1/player/email/verify"
+const LOGIN_GOOGLE := "/v1/player/login/google"
+
+## Registered last, answering 500. `/v1/player/email` is a prefix of both email
+## routes and the fake matches by substring, so a call landing here means one of
+## them resolved to the wrong path.
+const EMAIL_GENERIC := "/v1/player/email"
+
+
+static func _routes() -> Array:
+	return [
+		{"key": "player_name_available", "path": "/v1/player/name-available", "method": "GET", "bearer": false},
+		{"key": "player_password_forgot", "path": "/v1/player/password/forgot", "method": "POST", "bearer": false},
+		{"key": "player_password_reset", "path": "/v1/player/password/reset", "method": "POST", "bearer": false},
+		{"key": "player_send_email_verification", "path": "/v1/player/email/send-verification", "method": "POST", "bearer": true},
+		{"key": "player_verify_email", "path": "/v1/player/email/verify", "method": "POST", "bearer": true},
+	]
+
+
+func run(t) -> void:
+	_endpoint_table(t)
+	await _guards(t)
+	await _no_sign_in_guard(t)
+	await _routing_and_bodies(t)
+	await _responses(t)
+	await _credential_validation(t)
+	_hints(t)
+
+
+# ── The table this suite trusts ──────────────────────────────────────────────
+
+func _endpoint_table(t) -> void:
+	t.section("A5 — endpoint table")
+
+	for r in _routes():
+		var key: String = r["key"]
+
+		t.test("%s is in the endpoint table" % [key])
+		t.check(FlockEndpoints.has_endpoint(key), "missing endpoint " + key)
+		if not FlockEndpoints.has_endpoint(key):
+			continue
+
+		var endpoint := FlockEndpoints.get_endpoint(key)
+
+		t.test("%s routes to %s as %s" % [key, r["path"], r["method"]])
+		t.equal(endpoint["path"], r["path"])
+		t.equal(endpoint["method"], r["method"])
+		t.equal(endpoint["shape"], FlockEndpoints.SHAPE_ROOT)
+		t.equal(endpoint["bearer"], r["bearer"])
+
+	t.test("the recovery methods exist on FlockAuthProvider")
+	var kit := _kit(t)
+	var auth := FlockAuthProvider.new(kit["http"], kit["session"], kit["events"])
+	for name in ["check_name_available", "request_password_reset", "reset_password",
+			"send_email_verification", "verify_email"]:
+		t.check(auth.has_method(name), "missing " + name)
+
+
+# ── Argument guards ──────────────────────────────────────────────────────────
+
+func _guards(t) -> void:
+	t.section("A5 — argument guards")
+
+	var cases := [
+		{"label": "check_name_available with no name", "run": func(a): return a.check_name_available("")},
+		{"label": "request_password_reset with no email", "run": func(a): return a.request_password_reset("")},
+		{"label": "reset_password with no email", "run": func(a): return a.reset_password("", "c", "pw")},
+		{"label": "reset_password with no code", "run": func(a): return a.reset_password("a@b.test", "", "pw")},
+		{"label": "reset_password with no new password", "run": func(a): return a.reset_password("a@b.test", "c", "")},
+		{"label": "verify_email with no code", "run": func(a): return a.verify_email("")},
+	]
+
+	for c in cases:
+		var kit := _kit(t)
+		var http = kit["http"]
+		var auth := FlockAuthProvider.new(http, kit["session"], kit["events"])
+
+		t.test("%s is refused before anything is sent" % [c["label"]])
+		var refused: FlockResult = await t.await_request(c["run"].call(auth))
+		t.check(not refused.ok)
+		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)
+		t.equal(http.calls.size(), 0)
+
+
+# ── The guard that must NOT exist ────────────────────────────────────────────
+
+## The email routes must reach the network while signed out.
+##
+## [b]Asserting an absence, on purpose.[/b] Every other authenticated call on
+## this provider refuses locally without a session, so adding the same guard here
+## looks like consistency rather than like a regression. These two must not have
+## it: the server decides, and it answers 401.
+func _no_sign_in_guard(t) -> void:
+	t.section("A5 — the email routes have no signed-in guard")
+
+	var cases := [
+		{"label": "send_email_verification", "path": SEND_VERIFY,
+			"run": func(a): return a.send_email_verification()},
+		{"label": "verify_email", "path": VERIFY,
+			"run": func(a): return a.verify_email("code-1")},
+	]
+
+	for c in cases:
+		var kit := _kit(t)
+		var http = kit["http"]
+		var auth := FlockAuthProvider.new(http, kit["session"], kit["events"])
+		http.routes = {
+			c["path"]: [{"status": 401, "text": '{"detail":{"code":"player.missing_token"}}'}],
+			EMAIL_GENERIC: [{"status": 500, "text": ""}],
+		}
+
+		t.test("%s is sent even with no session" % [c["label"]])
+		t.check(not auth.is_signed_in(), "precondition: signed out")
+		var result: FlockResult = await t.await_request(c["run"].call(auth))
+
+		t.equal(http.count(c["path"]), 1,
+			"a client-side signed-in guard here would reject calls the server accepts")
+
+		t.test("%s reports the server's 401, not a local guard failure" % [c["label"]])
+		t.check(not result.ok)
+		t.equal(result.error_code(), "player.missing_token")
+		t.check(result.error_code() != FlockError.NOT_SIGNED_IN,
+			"the SDK must not answer for the server here")
+
+
+# ── Routing and bodies ───────────────────────────────────────────────────────
+
+func _routing_and_bodies(t) -> void:
+	t.section("A5 — routing and request bodies")
+
+	var kit := _kit(t)
+	var http = kit["http"]
+	var auth := FlockAuthProvider.new(http, kit["session"], kit["events"])
+	http.routes = _route_table()
+
+	t.test("check_name_available sends the name as a query parameter")
+	# A GET with a body would be silently dropped by the server, so the name has
+	# to travel in the query string rather than in a payload.
+	var available: FlockResult = await t.await_request(auth.check_name_available("Ada Lovelace"))
+	t.check(available.ok, "the name check should have succeeded")
+	t.equal(http.count(NAME_AVAILABLE), 1)
+	t.equal(http.bodies[NAME_AVAILABLE], "", "a GET carries no body")
+	t.check(http.last_url.contains("name=Ada%20Lovelace"),
+		"the name must be percent-encoded into the query — got: " + http.last_url)
+
+	await t.await_request(auth.request_password_reset("ada@example.test"))
+	var forgot_body: Dictionary = JSON.parse_string(http.bodies[FORGOT])
+	t.test("request_password_reset sends only the email")
+	t.equal(forgot_body.get("email", null), "ada@example.test")
+	t.equal(forgot_body.size(), 1)
+
+	await t.await_request(auth.reset_password("ada@example.test", "code-9", "hunter2"))
+	var reset_body: Dictionary = JSON.parse_string(http.bodies[RESET])
+	t.test("reset_password sends email, code and new_password")
+	t.equal(reset_body.get("email", null), "ada@example.test")
+	t.equal(reset_body.get("code", null), "code-9")
+	t.equal(reset_body.get("new_password", null), "hunter2")
+	t.equal(reset_body.size(), 3, "the route takes exactly these three")
+
+	t.test("send_email_verification sends no body")
+	await t.await_request(auth.send_email_verification())
+	t.equal(http.bodies[SEND_VERIFY], "")
+
+	await t.await_request(auth.verify_email("code-7"))
+	var verify_body: Dictionary = JSON.parse_string(http.bodies[VERIFY])
+	t.test("verify_email sends only the code")
+	t.equal(verify_body.get("code", null), "code-7")
+	t.equal(verify_body.size(), 1)
+
+	t.test("no email call fell through to the generic /v1/player/email route")
+	t.equal(http.count(EMAIL_GENERIC), 0)
+
+
+# ── Responses ────────────────────────────────────────────────────────────────
+
+func _responses(t) -> void:
+	t.section("A5 — response decoding")
+
+	t.test("check_name_available completes with the boolean, not the envelope")
+	for expected in [true, false]:
+		var kit := _kit(t)
+		var http = kit["http"]
+		var auth := FlockAuthProvider.new(http, kit["session"], kit["events"])
+		http.routes = {NAME_AVAILABLE: [{"text": JSON.stringify(
+			{"name": "Ada", "available": expected})}]}
+		var result: FlockResult = await t.await_request(auth.check_name_available("Ada"))
+		t.check(result.ok)
+		t.equal(result.value, expected)
+
+	# `available` is declared required, so its absence means the SDK misread the
+	# response. Guessing is worse either way: true sends the player into a
+	# registration that will be rejected, false refuses a name that was free.
+	for bad in ['{"name":"Ada"}', '{"name":"Ada","available":"yes"}']:
+		var kit2 := _kit(t)
+		var http2 = kit2["http"]
+		var auth2 := FlockAuthProvider.new(http2, kit2["session"], kit2["events"])
+		http2.routes = {NAME_AVAILABLE: [{"text": bad}]}
+
+		t.test("a name check with no usable `available` fails rather than guessing: " + bad)
+		var malformed: FlockResult = await t.await_request(auth2.check_name_available("Ada"))
+		t.check(not malformed.ok)
+		t.equal(malformed.error_code(), FlockError.INVALID_RESPONSE)
+
+	t.test("the auth-action routes complete with the success flag")
+	var kit3 := _kit(t)
+	var http3 = kit3["http"]
+	var auth3 := FlockAuthProvider.new(http3, kit3["session"], kit3["events"])
+	http3.routes = {FORGOT: [{"text": '{"success":false}'}]}
+	var reported: FlockResult = await t.await_request(auth3.request_password_reset("a@b.test"))
+	t.check(reported.ok, "a 200 is still a successful call")
+	t.equal(reported.value, false, "the server said the action did not happen")
+
+	# The opposite of the account list, and deliberately so: `accounts` is
+	# required so its absence is a misread, while `success` is optional with a
+	# documented default of true, so a 200 without it means the action was done.
+	for body in ['{}', '']:
+		var kit4 := _kit(t)
+		var http4 = kit4["http"]
+		var auth4 := FlockAuthProvider.new(http4, kit4["session"], kit4["events"])
+		http4.routes = {FORGOT: [{"text": body}]}
+
+		t.test("an omitted `success` defaults to true, not to a failure: '%s'" % [body])
+		var defaulted: FlockResult = await t.await_request(auth4.request_password_reset("a@b.test"))
+		t.check(defaulted.ok)
+		t.equal(defaulted.value, true)
+
+	t.test("a recovery call completes on a later frame, never inline")
+	var kit5 := _kit(t)
+	var http5 = kit5["http"]
+	var auth5 := FlockAuthProvider.new(http5, kit5["session"], kit5["events"])
+	http5.routes = _route_table()
+	var handle: FlockRequest = auth5.request_password_reset("a@b.test")
+	t.check(not handle.is_done(),
+		"a handle resolved before the call returned would be missed by every subscriber")
+	var settled: FlockResult = await t.await_request(handle)
+	t.check(settled.ok)
+
+
+# ── Local credential validation ──────────────────────────────────────────────
+
+## Catches the two provider-credential failures the SDK can identify without a
+## key, so they cost no request and produce a message that names the cause.
+##
+## Everything else about a credential is the server's to judge, and it collapses
+## every reason into one `player.oauth_failed`.
+func _credential_validation(t) -> void:
+	t.section("A5 — local credential validation")
+
+	var kit := _kit(t)
+	var http = kit["http"]
+	var auth := FlockAuthProvider.new(http, kit["session"], kit["events"])
+	http.routes = {LOGIN_GOOGLE: [{"text": _login_body()}]}
+
+	t.test("a Google credential that is not a JWT is refused without a request")
+	var not_jwt: FlockResult = await t.await_request(auth.sign_in_with_google("ya29.an-access-token"))
+	t.check(not not_jwt.ok)
+	t.equal(not_jwt.error_code(), FlockError.INVALID_ARGUMENT)
+	t.equal(http.calls.size(), 0, "the round trip must not be spent")
+
+	t.test("the message names the likely mistake rather than just 'invalid'")
+	# An OAuth access token where an ID token belongs is the usual mix-up, and
+	# the server answers a generic player.oauth_failed for it.
+	t.check(not_jwt.error.message.to_lower().contains("id token"),
+		"got: " + not_jwt.error.message)
+
+	t.test("an expired Google credential is refused without a request")
+	var expired: FlockResult = await t.await_request(auth.sign_in_with_google(_jwt("x", -3600.0)))
+	t.check(not expired.ok)
+	t.equal(expired.error_code(), FlockError.INVALID_ARGUMENT)
+	t.check(expired.error.message.to_lower().contains("expired"),
+		"got: " + expired.error.message)
+	t.equal(http.calls.size(), 0)
+
+	t.test("a well-formed unexpired Google credential is sent")
+	var good: FlockResult = await t.await_request(auth.sign_in_with_google(_jwt("ok", 3600.0)))
+	t.check(good.ok, "a valid-looking token must reach the server")
+	t.equal(http.count(LOGIN_GOOGLE), 1)
+
+	t.test("an unreadable expiry is sent rather than refused")
+	# FlockJwt reports "not expired" when it cannot read the claim, and that
+	# asymmetry is deliberate: refusing a token the SDK merely failed to parse
+	# would block a sign-in the server would have accepted.
+	var kit2 := _kit(t)
+	var http2 = kit2["http"]
+	var auth2 := FlockAuthProvider.new(http2, kit2["session"], kit2["events"])
+	http2.routes = {LOGIN_GOOGLE: [{"text": _login_body()}]}
+	var opaque: FlockResult = await t.await_request(auth2.sign_in_with_google("h.!!!not-base64!!!.s"))
+	t.check(opaque.ok, "three segments with an unreadable payload must still be sent")
+	t.equal(http2.count(LOGIN_GOOGLE), 1)
+
+	t.test("a Steam ticket is never JWT-validated — it is opaque hex")
+	# The control for the whole check: validating Steam would reject every real
+	# ticket, so the rule has to be membership rather than "not empty".
+	var kit3 := _kit(t)
+	var http3 = kit3["http"]
+	var auth3 := FlockAuthProvider.new(http3, kit3["session"], kit3["events"])
+	http3.routes = {"/v1/player/login/steam": [{"text": _login_body()}]}
+	var steam: FlockResult = await t.await_request(auth3.sign_in_with_steam("140000deadbeef"))
+	t.check(steam.ok, "an opaque Steam ticket must not be rejected as a malformed JWT")
+	t.equal(http3.count("/v1/player/login/steam"), 1)
+
+	t.test("linking validates the same way sign-in does")
+	var kit4 := _sign_in(t)
+	var http4 = kit4["http"]
+	var auth4 := FlockAuthProvider.new(http4, kit4["session"], kit4["events"])
+	var linked: FlockResult = await t.await_request(
+		auth4.link_oauth(FlockAuthInfo.METHOD_GOOGLE, "not-a-jwt"))
+	t.check(not linked.ok)
+	t.equal(linked.error_code(), FlockError.INVALID_ARGUMENT)
+	t.equal(http4.calls.size(), 0)
+
+	t.test("an unknown provider is never JWT-validated")
+	# The provider set is open — the server can learn a new one — so the SDK must
+	# not assume an unfamiliar provider sends a JWT and reject its credential.
+	var kit5 := _sign_in(t)
+	var http5 = kit5["http"]
+	var auth5 := FlockAuthProvider.new(http5, kit5["session"], kit5["events"])
+	http5.routes = {"/v1/player/link/oauth/nintendo": [{"text": _accounts_body()}]}
+	var unknown: FlockResult = await t.await_request(auth5.link_oauth("nintendo", "opaque-ticket"))
+	t.check(unknown.ok, "an unfamiliar provider's credential must be passed through")
+
+
+# ── Error hints ──────────────────────────────────────────────────────────────
+
+func _hints(t) -> void:
+	t.section("A5 — error hints")
+
+	t.test("the code this table exists for has a hint")
+	# player.oauth_failed covers a malformed token, an expired one, a wrong aud,
+	# an unconfigured provider and a server defect. The hint cannot make the
+	# server specific, but it can list what to check.
+	t.check(FlockErrorHints.has_hint("player.oauth_failed"))
+	t.check(FlockErrorHints.for_code("player.oauth_failed").to_lower().contains("aud"),
+		"the hint should name the audience check")
+
+	t.test("an unknown code yields an empty hint rather than a placeholder")
+	# The long tail of server codes has no hint and that is the normal case, so a
+	# caller shows the message alone rather than treating absence as a fault.
+	t.equal(FlockErrorHints.for_code("some.code.we.have.never.seen"), "")
+	t.check(not FlockErrorHints.has_hint("some.code.we.have.never.seen"))
+
+	t.test("every hint is non-empty and ends as a sentence")
+	for code in FlockErrorHints.codes():
+		var text := FlockErrorHints.for_code(code)
+		t.check(not text.strip_edges().is_empty(), "empty hint for " + code)
+		t.check(text.strip_edges().ends_with("."), "hint for %s should end in a period" % [code])
+
+	t.test("no hint mentions another engine's SDK")
+	# Shipped code never names another engine. Hint text is shipped code, and it
+	# is the easiest place for a ported phrase to slip through.
+	for code in FlockErrorHints.codes():
+		var text := FlockErrorHints.for_code(code).to_lower()
+		for foreign in ["unity", "unreal", "monobehaviour", "blueprint", "c#", "uproperty"]:
+			t.check(not text.contains(foreign),
+				"hint for %s mentions %s" % [code, foreign])
+
+	t.test("the SDK's own error codes are all hinted")
+	# A client-side code is raised by this SDK, so if anything can carry advice
+	# it is these — there is no server to blame for the wording.
+	for code in [FlockError.NOT_INITIALIZED, FlockError.NOT_SIGNED_IN,
+			FlockError.NETWORK_UNREACHABLE, FlockError.TIMEOUT,
+			FlockError.INVALID_RESPONSE, FlockError.VALIDATION_FAILED]:
+		t.check(FlockErrorHints.has_hint(code), "no hint for " + code)
+
+	t.test("FlockError surfaces the hint without rewriting its message")
+	# `message` is what the server said, and callers already log and compare it.
+	# The hint is additive; describe() is for wanting both.
+	var err := FlockError.make("player.oauth_failed", "OAuth authentication failed", 400)
+	t.equal(err.message, "OAuth authentication failed", "message must be untouched")
+	t.check(not err.hint().is_empty())
+	t.check(err.describe().begins_with("OAuth authentication failed"))
+	t.check(err.describe().contains("Fix:"))
+
+	t.test("an error with no hint describes as just its message")
+	var plain := FlockError.make("some.unhinted.code", "Something went wrong", 400)
+	t.equal(plain.describe(), "Something went wrong")
+	t.check(not str(plain).contains("Fix:"))
+
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+
+func _route_table() -> Dictionary:
+	return {
+		NAME_AVAILABLE: [{"text": '{"name":"Ada","available":true}'}],
+		FORGOT: [{"text": '{"success":true}'}],
+		RESET: [{"text": '{"success":true}'}],
+		SEND_VERIFY: [{"text": '{"success":true}'}],
+		VERIFY: [{"text": '{"success":true}'}],
+		EMAIL_GENERIC: [{"status": 500, "text": ""}],
+	}
+
+
+func _kit(t) -> Dictionary:
+	var http = AuthSuite.RouteFake.new()
+	http.configure("https://api.example.test", "key-123")
+	http.retry_base_delay_seconds = 0.01
+	t.root.add_child(http)
+	var events := FlockEvents.new()
+	return {
+		"http": http,
+		"events": events,
+		"session": FlockSession.new(http, events, FlockTokenStore.new()),
+	}
+
+
+func _sign_in(t) -> Dictionary:
+	var kit := _kit(t)
+	(kit["session"] as FlockSession).adopt(
+		JSON.parse_string(_login_body()), FlockAuthInfo.METHOD_DEVICE)
+	return kit
+
+
+## A JWT-shaped token expiring [param in_seconds] from now — negative for one
+## that is already dead.
+func _jwt(tag: String, in_seconds: float) -> String:
+	var claims := {"sub": tag, "exp": Time.get_unix_time_from_system() + in_seconds}
+	var payload := Marshalls.utf8_to_base64(JSON.stringify(claims)) \
+		.replace("+", "-").replace("/", "_").rstrip("=")
+	return "h.%s.s" % [payload]
+
+
+func _login_body() -> String:
+	return JSON.stringify({
+		"player_id": "p-1",
+		"access_token": _jwt("p-1", 3600.0),
+		"refresh_token": "r-p-1",
+	})
+
+
+func _accounts_body() -> String:
+	return JSON.stringify({"accounts": [
+		{"provider": "device_id", "provider_user_id": "dev-1", "email": null},
+	]})
