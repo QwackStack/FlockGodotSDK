@@ -56,6 +56,19 @@ var auth: FlockAuthProvider
 ## loading screen can read them before anyone signs in.
 var game: FlockGameProvider
 
+## Remote config, patches and per-player features. See [FlockConfigProvider].
+##
+## Needs no signed-in player either, for the same reason — which is what lets a
+## game read its tuning values while the loading screen is still up.
+##
+## [b]Named [code]game_config[/code] rather than [code]config[/code] on purpose.[/b]
+## [FlockConfig] is the local settings resource a project authors, and a
+## [code]Flock.config[/code] that answered with something else entirely would
+## invite exactly the wrong guess — not least from this provider's own error
+## text, which tells you to set [member FlockConfig.game_version_id]. The wire
+## calls this surface `game_config` too.
+var game_config: FlockConfigProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
 var _session: FlockSession
@@ -135,6 +148,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	_session = FlockSession.new(_http, events, _token_store)
 	auth = FlockAuthProvider.new(_http, _session, events, _cache)
 	game = FlockGameProvider.new(_http, _session, events, _cache)
+	game_config = FlockConfigProvider.new(_http, _session, events, _cache)
 
 	_initialized = true
 	events.raise(events.initialized)
