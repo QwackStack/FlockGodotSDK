@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-09-02
+
+### Added
+
+- **Remote config, patches and per-player features.** `Flock.game_config` reads the configs authored in
+  the dashboard: `get_configs()`, `get_configs_for_version()`, `get_config()`, `get_config_by_name()`,
+  `get_player_features()`, `get_patches()`, `get_patch()` and `get_patches_for_config()`, plus
+  `FlockGameConfig`, `FlockGamePatch` and `FlockConfigData`.
+- **`resolve_config_data()` is the call most games want.** It answers a config's values as they stand
+  right now — patched where a patch applies — in one call, so reading a value does not depend on the
+  caller knowing whether a patch exists. A patch read that *fails* is reported rather than quietly
+  answered from the base config, because silently serving unpatched values is the outcome patches exist
+  to prevent and it would look like success.
+- **`FlockConfigData` hides a wire shape that is not a dictionary.** The server sends a flattened list
+  of typed fields, each carrying its own type, name and value and recursing for lists, dicts and
+  objects; older configs still answer with a plain key/value dictionary. Both are flattened once at
+  parse and read the same way — `data.get_int("Enemy.damage", 10)` — so a call site never learns which
+  one it got.
+- **Reads never fail.** A missing field and a field of the wrong type both answer the fallback the
+  caller supplied, because a value nobody has authored yet must not break a running game. The fallback
+  lives at the call site: a schema can say a field may be absent, but only the game knows what to use
+  instead.
+- **Typed getters absorb an engine detail.** Godot parses every JSON number as a float, so an `integer`
+  field arrives as `1.0`; `get_int()` is where that is resolved rather than at every call site.
+- **A stored null is data, not an absence.** Nullable fields are declared nullable on purpose, so
+  `has_field()` reports true for one, `get_value()` answers the null itself, and a typed getter answers
+  its fallback. Nothing in the flatten or the path walk uses `Dictionary.get(key, default)`, which
+  returns the stored null when the key exists.
+- **Nothing is renamed, at any depth.** Field names are authored in the dashboard and follow no
+  convention — a real config carries `Level` and `QuestModel` beside `download_url` and `size_bytes` —
+  and a dictionary's keys are author data sitting one level from an object's field names in the same
+  payload. There is no casing rule to normalize toward, so no transform is applied.
+- **Tags and field types are string constants, not enums**, the same open-set reasoning already applied
+  to login types and release types: the server can add a value, and an unfamiliar one passes through
+  verbatim rather than being rejected or collapsed onto a known one.
+- **Answers are cached twice**, as elsewhere in the SDK: an in-memory copy per launch, and a snapshot
+  that serves only while the server is unreachable. `Flock.game_config.clear_cache()` drops both.
+  **A player's resolved features are memoized but never written to disk** — they gate access, and
+  serving a stale answer would grant or withhold it on the strength of an old decision.
+- **`FlockGameConfig.schema` is kept verbatim and unparsed.** Nothing reads it today; it is what code
+  generation will consume, and normalizing it would rename author-chosen fields and destroy the only
+  description of them there is.
+- **Two of the routes require `FlockConfig.game_version_id`, and the SDK refuses them locally when it
+  is unset.** Config names are unique per game version rather than per game, so the server resolves
+  `get_config_by_name()` against the version — and without one it answers "config not found", which is
+  indistinguishable from a genuinely wrong name. `get_configs_for_version()` is worse: it answers 200
+  with an empty list, a silent "this game has no configs" that is really a missing setting. Both now
+  fail immediately with an error naming the field instead of spending a request on a misleading answer.
+  The other six routes are unaffected and work with no version configured.
+- **Concurrent reads of the same thing share one exchange.** The in-memory copy is written when a read
+  completes, so two callers starting on the same frame would both miss it and both send — a loading
+  screen resolving several configs at once is exactly that shape. A read already in flight is joined
+  instead, and the entry is released when it settles.
+- **Error hints for the seven coded failures this surface can return**, each probed against a running
+  server rather than read off the spec.
+
+## [0.3.0] - 2026-09-02
+
 ### Added
 
 - **The game and its versions.** `Flock.game` gains `get_game()`, `get_game_version()` and

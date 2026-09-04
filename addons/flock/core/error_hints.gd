@@ -101,6 +101,33 @@ const HINTS := {
 		+ "check the route's `shape` in `FlockEndpoints` against the OpenAPI spec.",
 	FlockError.VALIDATION_FAILED:
 		"The server rejected the request as malformed. An SDK-side bug rather than a player one.",
+
+	# ── Remote config ───────────────────────────────────────────────────────
+	"game_config.config_not_found":
+		"No config with that name or id in this game version. Two very different causes give this "
+		+ "same answer: a name that does not exist, and a `FlockConfig.game_version_id` that was "
+		+ "never set — names are unique per version, so the server has nothing to match against "
+		+ "without one. Check the version first, then list what exists with "
+		+ "`Flock.game_config.get_configs()`.",
+	"game_config.invalid_tag":
+		"That tag is not one the server knows. Pass one of the `FlockGameConfig.TAG_*` constants, "
+		+ "or no tag at all to list everything.",
+	"game_config.player_not_found":
+		"No player with that id. Read it from `Flock.auth.player_id()` rather than storing one "
+		+ "across environments — a player id from another backend will not resolve here.",
+	"game_config.player_no_game_version":
+		"The player has no current game version recorded server-side, so there is no version whose "
+		+ "features could be resolved. The player needs a session on a build that sets "
+		+ "`FlockConfig.game_version_id`.",
+	"game_config.feature_config_not_found":
+		"This game version has no feature-tagged config, so there is nothing to resolve for the "
+		+ "player. Author one in the dashboard, or treat the absence as 'no features gated'.",
+	"game_patch.patch_not_found":
+		"No patch with that id. List them with `Flock.game_config.get_patches()`; a patch deleted "
+		+ "in the dashboard keeps its id in any answer the SDK cached before the deletion.",
+	"game_patch.game_config_not_found":
+		"The config that patch list was asked for does not exist. Check the id against "
+		+ "`Flock.game_config.get_configs()` — this is the config's id, not the patch's.",
 }
 
 
