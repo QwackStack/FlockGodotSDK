@@ -69,6 +69,13 @@ var game: FlockGameProvider
 ## calls this surface `game_config` too.
 var game_config: FlockConfigProvider
 
+## Player data, the templates behind it, and the ban lookup. See
+## [FlockPlayerProvider].
+##
+## Templates need no signed-in player; the reads that answer for "me" do, and
+## say so rather than guessing at a player.
+var player: FlockPlayerProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
 var _session: FlockSession
@@ -149,6 +156,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	auth = FlockAuthProvider.new(_http, _session, events, _cache)
 	game = FlockGameProvider.new(_http, _session, events, _cache)
 	game_config = FlockConfigProvider.new(_http, _session, events, _cache)
+	player = FlockPlayerProvider.new(_http, _session, events, _cache)
 
 	_initialized = true
 	events.raise(events.initialized)

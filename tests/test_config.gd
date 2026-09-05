@@ -111,13 +111,13 @@ func _endpoint_table(t) -> void:
 		t.check(provider.has_method(name), "missing " + name)
 
 
-# ── FlockConfigData ──────────────────────────────────────────────────────────
+# ── FlockStructuredData ──────────────────────────────────────────────────────
 
 func _config_data(t) -> void:
-	t.section("P2 — FlockConfigData, the flatten and the reads")
+	t.section("P2 — FlockStructuredData, the flatten and the reads")
 
 	# Copied verbatim off GET /v1/game_config on the live backend.
-	var quest := FlockConfigData.from_wire(_parse(_QUEST_DATA))
+	var quest := FlockStructuredData.from_wire(_parse(_QUEST_DATA))
 
 	t.test("a nested dict-of-object flattens to plain values")
 	t.equal(quest.get_value("Quest.key_1.Name"), "idk")
@@ -145,7 +145,7 @@ func _config_data(t) -> void:
 
 	# Also copied off the wire — the asset config, which is where the `?` types
 	# and a list-of-objects both appear.
-	var assets := FlockConfigData.from_wire(_parse(_ASSET_DATA))
+	var assets := FlockStructuredData.from_wire(_parse(_ASSET_DATA))
 
 	t.test("a list of objects flattens, and indexes by position")
 	t.equal(assets.get_value("assets.0.name"), "iconTest.jpg")
@@ -165,7 +165,7 @@ func _config_data(t) -> void:
 	t.equal(assets.get_value("assets.name", "fallback"), "fallback")
 
 	# ── null is data, which is where P1's envelope bug lived ──
-	var nullable := FlockConfigData.from_wire(_parse(
+	var nullable := FlockStructuredData.from_wire(_parse(
 		'[{"type":"integer?","field_name":"lives","type_name":"t","value":null}]'))
 
 	t.test("an authored null is present, not missing")
@@ -185,7 +185,7 @@ func _config_data(t) -> void:
 	t.equal(nullable.get_value("nope", "fallback"), "fallback")
 
 	# ── wrong type ──
-	var typed := FlockConfigData.from_wire(_parse(
+	var typed := FlockStructuredData.from_wire(_parse(
 		'[{"type":"string","field_name":"label","type_name":"t","value":"hello"},'
 		+ '{"type":"boolean","field_name":"on","type_name":"t","value":true}]'))
 
@@ -201,7 +201,7 @@ func _config_data(t) -> void:
 	t.check(typed.get_bool("on"))
 
 	# ── the legacy shape ──
-	var legacy := FlockConfigData.from_wire({"features": "list", "Max": 4})
+	var legacy := FlockStructuredData.from_wire({"features": "list", "Max": 4})
 
 	t.test("a legacy dict payload is adopted verbatim")
 	t.equal(legacy.get_string("features"), "list")
@@ -209,7 +209,7 @@ func _config_data(t) -> void:
 	t.check(not legacy.is_empty())
 
 	t.test("a null data member is an empty handle, not a failure")
-	var absent := FlockConfigData.from_wire(null)
+	var absent := FlockStructuredData.from_wire(null)
 	t.check(absent.is_empty())
 	t.equal(absent.get_int("anything", 5), 5)
 	t.check(not absent.has_field("anything"))
@@ -219,26 +219,26 @@ func _config_data(t) -> void:
 
 	# ── type normalisation ──
 	t.test("the nullable marker is stripped from a declared type")
-	t.equal(FlockConfigData.base_type("integer?"), FlockConfigData.FIELD_TYPE_INTEGER)
-	t.equal(FlockConfigData.base_type("string?"), FlockConfigData.FIELD_TYPE_STRING)
-	t.check(FlockConfigData.is_nullable("integer?"))
-	t.check(not FlockConfigData.is_nullable("integer"))
+	t.equal(FlockStructuredData.base_type("integer?"), FlockStructuredData.FIELD_TYPE_INTEGER)
+	t.equal(FlockStructuredData.base_type("string?"), FlockStructuredData.FIELD_TYPE_STRING)
+	t.check(FlockStructuredData.is_nullable("integer?"))
+	t.check(not FlockStructuredData.is_nullable("integer"))
 
 	t.test("`int` normalises to `integer`, as the server does")
-	t.equal(FlockConfigData.base_type("int"), FlockConfigData.FIELD_TYPE_INTEGER)
-	t.equal(FlockConfigData.base_type(" INT "), FlockConfigData.FIELD_TYPE_INTEGER)
+	t.equal(FlockStructuredData.base_type("int"), FlockStructuredData.FIELD_TYPE_INTEGER)
+	t.equal(FlockStructuredData.base_type(" INT "), FlockStructuredData.FIELD_TYPE_INTEGER)
 
 	t.test("an unknown type passes through as itself")
 	# An open set: the server can add a type, and rejecting one it invented
 	# would break a config that is otherwise perfectly readable.
-	t.equal(FlockConfigData.base_type("colour"), "colour")
+	t.equal(FlockStructuredData.base_type("colour"), "colour")
 
 	t.test("the FIELD_TYPE_* constants do not collide with Variant.Type globals")
 	# TYPE_STRING, TYPE_FLOAT and TYPE_OBJECT are engine globals. A class
 	# constant shadows a global, so naming these TYPE_* would have made every
 	# typeof() comparison in this class compare an int against a String.
-	t.equal(FlockConfigData.FIELD_TYPE_STRING, "string")
-	t.equal(FlockConfigData.FIELD_TYPE_OBJECT, "object")
+	t.equal(FlockStructuredData.FIELD_TYPE_STRING, "string")
+	t.equal(FlockStructuredData.FIELD_TYPE_OBJECT, "object")
 	t.check(TYPE_STRING is int, "Variant.Type must still be reachable as an int")
 
 
@@ -409,7 +409,7 @@ func _decoding(t) -> void:
 	t.equal(config.created_at, "2026-06-18T00:00:00Z")
 
 	t.test("data arrives as a usable handle")
-	t.check(config.data is FlockConfigData)
+	t.check(config.data is FlockStructuredData)
 	t.equal(config.data.get_value("Quest.key_1.Name"), "idk")
 
 	t.test("schema is kept verbatim and unparsed")
@@ -439,7 +439,7 @@ func _decoding(t) -> void:
 	var patch: FlockGamePatch = (await t.await_request(provider.get_patch("patch-1"))).value
 	t.equal(patch.id, "patch-1")
 	t.equal(patch.game_config_id, "cfg-patched")
-	t.check(patch.data is FlockConfigData)
+	t.check(patch.data is FlockStructuredData)
 	t.check(not (patch as Object).has_method("has_schema"))
 
 	t.test("a legacy dict `data` decodes as readily as the flattened list")
@@ -487,8 +487,8 @@ func _resolution(t) -> void:
 	# silently ignored — the failure this seam exists to prevent.
 	var patched: FlockResult = await t.await_request(provider.resolve_config_data("cfg-patched"))
 	t.check(patched.ok, _describe(patched))
-	t.check(patched.value is FlockConfigData)
-	t.equal((patched.value as FlockConfigData).get_string("TestName"), "whatPatched")
+	t.check(patched.value is FlockStructuredData)
+	t.equal((patched.value as FlockStructuredData).get_string("TestName"), "whatPatched")
 
 	t.test("an unpatched config resolves to its own values")
 	var kit2 := _kit(t)
@@ -498,7 +498,7 @@ func _resolution(t) -> void:
 	http2.routes[PATCHES_BY_CONFIG] = [{"text": _enveloped_raw("[]")}]
 	var base: FlockResult = await t.await_request(provider2.resolve_config_data("cfg-1"))
 	t.check(base.ok, _describe(base))
-	t.equal((base.value as FlockConfigData).get_value("Quest.key_1.Name"), "idk")
+	t.equal((base.value as FlockStructuredData).get_value("Quest.key_1.Name"), "idk")
 
 	t.test("a failed patch read is reported, not quietly answered from the base config")
 	# Falling through here would hand a game unpatched values and call it

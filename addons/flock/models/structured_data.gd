@@ -1,13 +1,19 @@
-class_name FlockConfigData
+class_name FlockStructuredData
 extends RefCounted
 
-## The values inside a game config or a patch, ready to read.
+## A bag of typed values off the wire, ready to read.
 ##
 ## [codeblock]
 ## var result := await Flock.game_config.resolve_config_data(id).completed
 ## if result.ok:
 ##     var damage := result.value.get_int("Enemy.damage", 10)
 ## [/codeblock]
+##
+## [b]Shared, not config-specific.[/b] A game config's values, a patch's
+## overrides, a player template's defaults and a player's own saved row all
+## arrive in the identical typed-field shape, so they all read through this one
+## handle. That is a property of the API rather than a convenience: the server
+## builds every one of them from the same field type.
 ##
 ## [b]The wire shape is not a dictionary, and this is what hides that.[/b] The
 ## server sends a flattened list of typed fields — each carrying its own
@@ -68,8 +74,8 @@ var _flat: Dictionary = {}
 ## Accepts the flattened field list, the legacy dictionary, and null — the last
 ## of which is an empty handle rather than an error, because a config with no
 ## values is a config, not a malformed response.
-static func from_wire(raw: Variant) -> FlockConfigData:
-	var out := FlockConfigData.new()
+static func from_wire(raw: Variant) -> FlockStructuredData:
+	var out := FlockStructuredData.new()
 	match typeof(raw):
 		TYPE_ARRAY:
 			out._flat = _fields_to_plain(raw)
@@ -272,4 +278,4 @@ static func _unwrap(item: Variant) -> Variant:
 
 
 func _to_string() -> String:
-	return "FlockConfigData(%d field%s)" % [_flat.size(), "" if _flat.size() == 1 else "s"]
+	return "FlockStructuredData(%d field%s)" % [_flat.size(), "" if _flat.size() == 1 else "s"]

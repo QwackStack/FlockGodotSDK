@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-09-05
+
+### Added
+
+- **Player data, the templates behind it, and the ban lookup.** `Flock.player` reads the records a
+  player accumulates: `get_templates()`, `get_template()`, `get_template_by_name()`,
+  `get_template_by_tag()`, `get_template_player_data()`, `get_data()`, `get_all_data()`,
+  `get_my_data()`, `get_my_data_by_template()`, `get_my_data_by_tag()` and `get_ban()`, plus
+  `FlockPlayerTemplate`, `FlockPlayerData`, `FlockPlayerDataPage`, `FlockPlayerBan` and
+  `FlockFeatureBan`.
+- **`get_my_data_by_template()` is the call most games want**, and the one code generation will build
+  on. It answers the signed-in player's row for one template, walking that player's pages once and
+  keeping them for the launch, so asking for a second template costs nothing.
+- **A player with no row yet answers null, not a failure.** Rows are created the first time something
+  writes one, so their absence is the ordinary state of a new player rather than an error.
+- **The listing pages, and the SDK says so on the type.** `FlockPlayerDataPage` carries `page`,
+  `limit`, `total`, `has_more()` and `seen()`. The server's own default page is 10 rows, so a caller
+  that reads the first page and stops would see a fraction of what exists with no error at all —
+  `has_more()` is what makes that visible, and it counts against the total rather than asking whether
+  a page came back full, so a final page that happens to be exactly full is not mistaken for more.
+- **The SDK asks for a larger page than the server's default** so the common case is one request,
+  without pretending paging has gone away.
+- **`get_ban()` treats "not banned" as the success it is.** The server answers a clean 200 carrying a
+  null result for a player with no ban; that becomes an empty `FlockPlayerBan` and
+  `is_banned()` is the only test. `is_banned_from(feature)` answers the narrower question, because a
+  player can be banned from one feature and not others. The ban carries a required `player_id` that
+  defaults to the signed-in player.
+- **The ban is never cached, in memory or on disk.** It is security state the server can change at any
+  moment, and a stale "not banned" is the one answer this surface must never give.
+- **`get_template_by_name()` refuses locally without `FlockConfig.game_version_id`.** Template names
+  are unique per game version, so the server resolves the lookup against the version — and without one
+  it answers "not found by name", which is indistinguishable from a genuinely wrong name. The other
+  template reads are unaffected and work with no version configured.
+- **Two cache layers, and they promise different things.** Templates are memoized per launch and the
+  full list is snapshotted, so an unreachable server still answers it. **A player's own rows are never
+  written to disk** — one player's save is not game-wide content, and the next player to sign in on
+  the device must never be served it. `clear_player_data_cache()` drops the rows and keeps the
+  templates, for sign-out; `clear_cache()` drops everything.
+- **Concurrent reads of the same thing share one exchange**, including the paged walk — the costliest
+  read here, where two callers on the same frame would otherwise each walk every page.
+- **Error hints for the four coded failures this surface can return**, each probed against a running
+  server rather than read off the spec.
+
+### Changed
+
+- **`FlockConfigData` is now `FlockStructuredData`.** Player templates, player rows, game configs and
+  patches all carry the identical typed-field shape, so they all read through one handle — the name
+  had to stop saying "config". Nothing else about it changed: the flatten, the typed getters, the
+  nullable-marker handling and the null-is-data rule are as they were. **Rename the type at any call
+  site that named it explicitly**; code that only reads `.data` off a model needs no change.
+
+### Notes
+
+- **Writing player data is not part of this release.** The two update routes live under the
+  game-command surface, and they arrive with it — together with the offline queue and the retry rules
+  that make a queued write safe to replay.
+
 ## [0.4.0] - 2026-09-02
 
 ### Added

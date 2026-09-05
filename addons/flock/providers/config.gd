@@ -236,7 +236,7 @@ func get_patches_for_config(config_id: String) -> FlockRequest:
 
 ## A config's values as they stand right now — patched where a patch applies.
 ##
-## Completes with [FlockConfigData], not with the config, because the answer to
+## Completes with [FlockStructuredData], not with the config, because the answer to
 ## "what is this value" should not depend on the caller knowing whether a patch
 ## exists.
 ##

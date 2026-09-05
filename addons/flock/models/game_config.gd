@@ -37,7 +37,7 @@ var game_version_id: String = ""
 var tag: String = ""
 
 ## The values, already flattened. Never null; empty when none were authored.
-var data: FlockConfigData = null
+var data: FlockStructuredData = null
 
 ## The field declarations behind [member data], exactly as the server sent them.
 ##
@@ -87,7 +87,7 @@ static func from_dict(dict: Dictionary) -> FlockGameConfig:
 	var version: Variant = dict.get("game_version_id")
 	config.game_version_id = str(version) if version != null else ""
 
-	config.data = FlockConfigData.from_wire(dict.get("data"))
+	config.data = FlockStructuredData.from_wire(dict.get("data"))
 	config.schema = dict.get("schema")
 	return config
 
