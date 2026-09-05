@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-09-05
+
+### Added
+
+- **Writing player data, granting currency and unlocking achievements.** `Flock.commands` covers the
+  four game commands: `update_player_data()`, `update_player_data_key()`, `add_game_funds()` and
+  `unlock_achievement()`. The two that name a row take it directly; the two that do not resolve the
+  player's own wallet or achievements row for you, from the player template tagged `currency` or
+  `achievement`.
+- **An offline write queue.** A write made with no reachable server is kept on disk and replayed when
+  one comes back, so a game can keep saving through a tunnel. `flush_pending_writes()`,
+  `pending_write_count()` and `clear_pending_writes()` are there for a game that wants to drive or
+  show it; the replay happens on its own when the transport reports it is no longer offline and when a
+  player signs in. Queued writes are scoped per player and survive a relaunch.
+- **`FlockCommandResult`**, what all four commands answer with: the row as it now stands,
+  `has_refusals()` for boards that turned the write away, and `was_queued` — which is the only way to
+  tell a write the server accepted from one still waiting to be sent.
+- **`FlockLeaderboardRefusal`.** Writing a player-data field can feed a leaderboard, and the board can
+  refuse the update while the write itself succeeds. That refusal is now surfaced rather than
+  discarded, carrying which board, why, whether it is worth retrying and how long to wait.
+- **Write-through to `Flock.player`.** A command the server accepts replaces the row that surface is
+  holding, so a read straight after a write no longer answers with what the row held before it. A
+  queued write shows the same way, overlaid locally until the real one lands.
+
+### Fixed
+
+- **A balance read after a purchase reported the balance before it.** Buying and consuming both move
+  currency and both report the wallet afterwards, but that wallet was being dropped — while
+  `Flock.player` went on serving its cached copy. Both now hand it over, so the two agree. A purchase
+  that moved no currency still reports no wallet, and that absence changes nothing.
+
+### Changed
+
+- **`Flock.commands` is registered on the client**, alongside `Flock.player`, `Flock.shop`,
+  `Flock.game` and `Flock.game_config`.
+- **A route may now keep the null members in its request body.** The API is told about optional
+  members by leaving them out, so bodies drop their nulls — but the two player-data writes carry the
+  player's own saved values, where a null is what a field holds rather than a member the caller
+  omitted. Those two now send them. Without this, clearing a nullable field was impossible and any row
+  holding one could not be written at all.
+- **Whole numbers are sent as whole numbers.** Every JSON number reaches GDScript as a float, so a row
+  read from the server and written back would have turned each of its integer fields into a float —
+  which the server accepts and stores. Command bodies now normalize those back.
+
+### Notes
+
+- **`add_game_funds()` is never queued and never retried.** A grant that failed ambiguously may
+  already have been applied, so with no reachable server it fails rather than promising to deliver
+  later. The other three commands queue.
+- **`update_player_data()` replaces the whole row.** Every field the template declares is required,
+  nullable ones included — a partial object is a rejected write, not a partial update. Build the
+  dictionary from `row.data.to_dictionary()` and change what you mean to change, or use
+  `update_player_data_key()` for a single field.
+- **A write is queued only when the SDK already knows it cannot reach the server.** The first write
+  after a connection drops is attempted and reported as a failure; the ones after it queue. Queueing
+  that first one would mean queueing a request that may have reached the server and been applied.
+
 ## [0.6.0] - 2026-09-05
 
 ### Added

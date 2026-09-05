@@ -83,6 +83,12 @@ var player: FlockPlayerProvider
 ## reading an inventory do when no player is named.
 var shop: FlockShopProvider
 
+## Writing player data, granting currency and unlocking achievements, with the
+## offline queue behind them. See [FlockCommandProvider].
+##
+## Reading those rows back is [member player]'s job; this one only changes them.
+var commands: FlockCommandProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
 var _session: FlockSession
@@ -164,7 +170,11 @@ func initialize(config: FlockConfig) -> FlockResult:
 	game = FlockGameProvider.new(_http, _session, events, _cache)
 	game_config = FlockConfigProvider.new(_http, _session, events, _cache)
 	player = FlockPlayerProvider.new(_http, _session, events, _cache)
-	shop = FlockShopProvider.new(_http, _session, events, _cache)
+	# Both are built after the player provider because both write through to it:
+	# a command the server accepts, and the wallet a purchase reports, each
+	# update a row that provider may be holding an older copy of.
+	shop = FlockShopProvider.new(_http, _session, events, _cache, player)
+	commands = FlockCommandProvider.new(_http, _session, events, _cache, player)
 
 	_initialized = true
 	events.raise(events.initialized)

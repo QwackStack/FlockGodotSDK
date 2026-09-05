@@ -39,6 +39,10 @@ const INVENTORY := "/v1/player_inventory/player/"
 const CONSUME := "/consume"
 const SHOPS := "/v1/shop"
 
+## The wallet row, read through the player surface. Registered with the rest, and
+## shares nothing with the shop paths above.
+const WALLET_ROW := "/v1/player_data/pd-w"
+
 
 static func _routes() -> Array:
 	return [
@@ -78,6 +82,7 @@ func run(t) -> void:
 	await _in_flight(t)
 	await _snapshot_cache(t)
 	await _never_cached(t)
+	await _wallet_write_through(t)
 	await _clear_cache(t)
 	await _client_wiring(t)
 	_cleanup()
@@ -811,6 +816,63 @@ func _clear_cache(t) -> void:
 
 # ── Client wiring ────────────────────────────────────────────────────────────
 
+## Buying moves the player's balance, and the balance is a row the player surface
+## caches. Nothing else tells it that, so a purchase has to.
+func _wallet_write_through(t) -> void:
+	t.section("P5 — the wallet a purchase reports reaches the player surface")
+
+	var kit := _kit(t, true, false, true)
+	kit["http"].routes = _route_table()
+	kit["http"].routes[WALLET_ROW] = [{"text": _ENVELOPED_WALLET}]
+	var player := FlockPlayerProvider.new(
+		kit["http"], kit["session"], kit["events"], kit["cache"])
+	var provider := FlockShopProvider.new(
+		kit["http"], kit["session"], kit["events"], kit["cache"], player)
+
+	t.test("the player surface starts with the balance the server last gave it")
+	var before: FlockResult = await t.await_request(player.get_data("pd-w"))
+	t.check(before.ok, before.error_code())
+	t.equal((before.value as FlockPlayerData).data.get_int("game_currencies.Gold"), 1000)
+
+	t.test("after a purchase it reports the balance the purchase reported")
+	var bought: FlockResult = await t.await_request(provider.purchase("si-1"))
+	t.check(bought.ok, bought.error_code())
+	t.equal((bought.value as FlockPurchaseResult).wallet.data.get_int("game_currencies.Gold"), 480)
+
+	var reads: int = kit["http"].count(WALLET_ROW)
+	var after: FlockResult = await t.await_request(player.get_data("pd-w"))
+	t.equal((after.value as FlockPlayerData).data.get_int("game_currencies.Gold"), 480,
+		"a balance read after buying something must not be the balance beforehand")
+	t.equal(kit["http"].count(WALLET_ROW), reads,
+		"the new balance came back in the purchase response; refetching it wastes a request")
+
+	t.test("consuming reports its wallet the same way")
+	kit["http"].routes[CONSUME] = [{"text": _CONSUME_WITH_WALLET}]
+	await t.await_request(provider.consume("inv-1"))
+	var consumed: FlockResult = await t.await_request(player.get_data("pd-w"))
+	t.equal((consumed.value as FlockPlayerData).data.get_int("game_currencies.Gold"), 380)
+
+	# A purchase that moved no currency reports no wallet at all, and the balance
+	# already known has to survive that. Note what this does NOT prove: an empty
+	# wallet carries no row id, so it could not overwrite `pd-w` even if it were
+	# written through. What stops it reaching the cache at all is asserted where
+	# that rule lives, in the P4 suite's write-through section.
+	t.test("a purchase reporting no wallet leaves the cached balance alone")
+	kit["http"].routes[TRANSACTION] = [{"text": _PURCHASE_NO_WALLET}]
+	var walletless: FlockResult = await t.await_request(provider.purchase("si-1"))
+	t.check(walletless.ok, walletless.error_code())
+	t.check(not (walletless.value as FlockPurchaseResult).has_wallet())
+	var kept: FlockResult = await t.await_request(player.get_data("pd-w"))
+	t.equal((kept.value as FlockPlayerData).data.get_int("game_currencies.Gold"), 380,
+		"an absent wallet is 'nothing moved', not 'the player now has nothing'")
+
+	t.test("a shop built without the player surface still buys")
+	var alone := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	kit["http"].routes[TRANSACTION] = [{"text": _PURCHASE_PLAIN}]
+	var solo: FlockResult = await t.await_request(alone.purchase("si-1"))
+	t.check(solo.ok, "the write-through is an addition, not a dependency: " + solo.error_code())
+
+
 func _client_wiring(t) -> void:
 	t.section("P5 — FlockClient -> Flock.shop")
 
@@ -894,6 +956,24 @@ const _PURCHASE_PACK := '{"purchase_id":"pur-2","item_type":"currency_pack","inv
 	_WALLET_AFTER_GRANT + '}'
 
 const _CONSUME := '{"inventory":' + _INV_ROW_USED + ',"granted":[],"wallet":null}'
+
+## The same consume, but reporting the balance afterwards — the shape the server
+## sends when the row it consumed actually granted currency.
+const _CONSUME_WITH_WALLET := '{"inventory":' + _INV_ROW_USED + ',"granted":[],"wallet":' + \
+	_WALLET_AFTER_GRANT + '}'
+
+## A purchase that moved no currency, so the member is present and null. What
+## the write-through must NOT treat as an empty wallet.
+const _PURCHASE_NO_WALLET := '{"purchase_id":"pur-3","item_type":"standard","inventory":' + \
+	_INV_ROW_DETAIL + ',"granted":[],"wallet":null}'
+
+## The wallet row as the player surface reads it — enveloped, and holding a
+## balance from before any purchase so a stale one is visible when it survives.
+const _ENVELOPED_WALLET := '{"error":{"code":null},"response":{"message":null,"code":null},' + \
+	'"result":{"id":"pd-w","player_template_id":"tpl-c","game_id":"g-1","player_id":"p-1",' + \
+	'"data":[{"type":"object","field_name":"game_currencies","type_name":"wallet","value":[' + \
+	'{"type":"integer","field_name":"Gold","type_name":"currency","value":1000}]}],' + \
+	'"created_at":"","updated_at":""}}'
 
 const _INVENTORY_PAGE := '{"items":[' + _INV_ROW + '],"total":1,"page":1,"limit":10}'
 

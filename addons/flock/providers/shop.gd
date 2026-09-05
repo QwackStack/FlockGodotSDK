@@ -59,6 +59,17 @@ var _pages: Dictionary = {}
 ## exchange rather than racing to the same answer.
 var _in_flight: Dictionary = {}
 
+## Where a wallet the server sends back is handed on. Buying and consuming both
+## move currency and both report the balance afterwards, and that balance is a
+## player-data row the player surface may already be holding an older copy of.
+var _player: FlockPlayerProvider = null
+
+
+func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
+		cache: FlockCache = null, player: FlockPlayerProvider = null) -> void:
+	super(http, session, events, cache)
+	_player = player
+
 
 # ── The catalogue ────────────────────────────────────────────────────────────
 
@@ -177,8 +188,11 @@ func get_shop_item(shop_item_id: String) -> FlockRequest:
 ## twice, so an ambiguous failure is surfaced rather than repeated. This is the
 ## money rule, and it is enforced by the endpoint table rather than here.
 ##
-## [b]Not cached, and it invalidates nothing.[/b] The catalogue is unchanged by
-## a purchase; only the player's side moves, and that side is never cached.
+## [b]Not cached itself, and it invalidates nothing here.[/b] The catalogue is
+## unchanged by a purchase, and nothing on the player's side of this provider is
+## cached. It does update one thing elsewhere: the wallet it reports is handed to
+## the player surface, which does cache it — so a balance read after a purchase
+## is the balance after the purchase.
 func purchase(shop_item_id: String, player_id: String = "") -> FlockRequest:
 	if shop_item_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A shop item id is required.")
@@ -195,7 +209,11 @@ func purchase(shop_item_id: String, player_id: String = "") -> FlockRequest:
 		func() -> FlockRequest:
 			return _send("perform_transaction",
 				{"shop_item_id": shop_item_id, "player_id": buyer}, {}, {}, false),
-		func(dict: Dictionary) -> Variant: return FlockPurchaseResult.from_dict(dict))
+		func(dict: Dictionary) -> Variant:
+			var bought := FlockPurchaseResult.from_dict(dict)
+			if bought.has_wallet():
+				_apply_wallet(bought.wallet)
+			return bought)
 
 
 ## Consumes something the player owns, granting whatever it carries.
@@ -216,7 +234,11 @@ func consume(inventory_id: String) -> FlockRequest:
 	return _uncached(TYPE_DICTIONARY,
 		func() -> FlockRequest:
 			return _send("consume_inventory_entry", null, {"inventory_id": inventory_id}, {}, false),
-		func(dict: Dictionary) -> Variant: return FlockConsumeResult.from_dict(dict))
+		func(dict: Dictionary) -> Variant:
+			var eaten := FlockConsumeResult.from_dict(dict)
+			if eaten.has_wallet():
+				_apply_wallet(eaten.wallet)
+			return eaten)
 
 
 # ── Inventory ────────────────────────────────────────────────────────────────
@@ -313,6 +335,24 @@ func _read(key: String, expected: int, fetch: Callable, build: Callable) -> Floc
 		return _in_flight[key]
 	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
 	return _share(key, _finish(reading, expected, build))
+
+
+## Hands a wallet the server just sent to the player surface.
+##
+## [b]Buying is the one thing that changes a row this provider does not own.[/b]
+## The wallet is a player-data row, the player surface caches those, and nothing
+## else tells it that a purchase moved the balance — so without this a game that
+## reads the balance after buying something is told what it was beforehand. The
+## server's own copy is used rather than a locally adjusted one: it is
+## authoritative, and it arrived in the response anyway.
+##
+## Only called when the wallet is actually present. A purchase that moved no
+## currency reports none, and treating that absence as an empty wallet would
+## replace a real balance with a blank one.
+func _apply_wallet(wallet: FlockPlayerData) -> void:
+	if _player == null:
+		return
+	_player._apply_server_player_data(wallet)
 
 
 ## A read that never touches either cache layer, and never coalesces.

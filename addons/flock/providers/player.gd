@@ -349,6 +349,71 @@ func clear_player_data_cache() -> void:
 			_in_flight.erase(key)
 
 
+# ── Write-through seams ──────────────────────────────────────────────────────
+#
+# Called by the command surface when a write changes a row this provider may be
+# holding a copy of. Underscored because they are SDK-internal: a game changes a
+# row through `Flock.commands`, never by handing this provider a new one.
+
+
+## Records [param row] as the current state of the row it identifies.
+##
+## Called after a command the server accepted, so a read that follows does not
+## answer with what the row held before the write.
+##
+## [b]Writes through to the snapshot as well as memory.[/b] Leaving the disk copy
+## alone would let an offline read serve a value the SDK already knows is out of
+## date, which is worse than having no snapshot at all.
+func _apply_server_player_data(row: FlockPlayerData) -> void:
+	if row == null or row.id.is_empty():
+		return
+	_data_by_id[row.id] = row
+
+	# Only when that player's rows have already been walked. The map is
+	# all-or-nothing — a hit means every row is present — so seeding it with a
+	# single row here would make a partial set look complete and hide the rest
+	# for the whole launch.
+	if _rows_by_player.has(row.player_id) and not row.player_template_id.is_empty():
+		(_rows_by_player[row.player_id] as Dictionary)[row.player_template_id] = row
+
+	if _cache != null and _cache.is_enabled():
+		_cache.put(_scope(), _KEY_DATA + row.id, row.data.to_dictionary())
+
+
+## The cached copy of one row, or null when there is none.
+##
+## Only the in-memory copy: the offline path uses this to overlay a change the
+## player can see immediately, and a snapshot read would need to go to disk for
+## something that is about to be replaced anyway.
+func _try_get_cached_row(player_data_id: String) -> FlockPlayerData:
+	if player_data_id.is_empty() or not _data_by_id.has(player_data_id):
+		return null
+	return _data_by_id[player_data_id]
+
+
+## Forgets one row everywhere it is held, so the next read refetches it.
+##
+## For a write the server rejected after the SDK had already shown the player the
+## change: the optimistic copy is not what the row holds, and no local value can
+## be substituted for what the server actually has.
+func _evict_player_cache_by_row(player_data_id: String) -> void:
+	if player_data_id.is_empty():
+		return
+	_data_by_id.erase(player_data_id)
+	_in_flight.erase(_KEY_DATA + player_data_id)
+
+	# The walked map cannot lose one row and stay all-or-nothing, so the player
+	# it belonged to is dropped whole and walked again on the next ask.
+	for player in _rows_by_player.keys():
+		if (_rows_by_player[player] as Dictionary).values().any(
+				func(row: FlockPlayerData) -> bool: return row.id == player_data_id):
+			_rows_by_player.erase(player)
+			_in_flight.erase(_KEY_MY_ROWS + str(player))
+
+	if _cache != null and _cache.is_enabled():
+		_cache.store().delete(_scope(), _KEY_DATA + player_data_id)
+
+
 # ── Internals ────────────────────────────────────────────────────────────────
 
 func _scope() -> String:

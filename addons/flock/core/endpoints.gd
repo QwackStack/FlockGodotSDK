@@ -48,6 +48,17 @@ const SHAPE_EMPTY := "EMPTY"
 ## to the server than the first?"[/i], not "does this move currency". Reads are
 ## always retryable; a write is retryable only when re-sending it is genuinely a
 ## no-op.
+##
+## `strip_nulls` defaults to true and is the wire convention that optional
+## members are omitted rather than sent empty. [b]A route carrying
+## author-supplied data has to opt out[/b], because there a null is the value
+## being written rather than an absence. Measured against the running backend on
+## the two player-data writes: sending `update_player_data_key` without `value`
+## answers `request.validation_failed` ("body.value: Field required"), and
+## leaving a nullable field out of `update_player_data`'s `data` answers
+## `game_command.template_validation_failed` — [b]every field a template
+## declares is required, nullable ones included[/b]. So stripping would make a
+## row holding an authored null impossible to write at all.
 const ALL := {
 	"add_game_funds": {"method": "POST", "path": "/v1/game_command/add_game_funds", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"cancel_scheduled_notification": {"method": "DELETE", "path": "/v1/notification/schedule/{scheduled_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
@@ -144,8 +155,12 @@ const ALL := {
 	"unlock_achievement": {"method": "POST", "path": "/v1/game_command/unlock_achievement", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"unregister_device_token": {"method": "POST", "path": "/v1/device_token/unregister", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"update_party": {"method": "PATCH", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
-	"update_player_data": {"method": "POST", "path": "/v1/game_command/update_player_data", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"update_player_data_key": {"method": "POST", "path": "/v1/game_command/update_player_data_key", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	# strip_nulls off on both: `data`'s members and `value` are the player's own
+	# saved values, where a null is what the field holds rather than a member the
+	# caller left out. See the note on this table for what the server answers
+	# when either is dropped.
+	"update_player_data": {"method": "POST", "path": "/v1/game_command/update_player_data", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
+	"update_player_data_key": {"method": "POST", "path": "/v1/game_command/update_player_data_key", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
 }
 
 

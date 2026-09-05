@@ -138,7 +138,7 @@ func send(
 		"request": request,
 		"endpoint": endpoint,
 		"url": api_url + FlockEndpoints.build_path(endpoint["path"], path_params) + _query_string(query),
-		"body": _encode_body(body),
+		"body": _encode_body(body, bool(endpoint.get("strip_nulls", true))),
 		"attempt": 0,
 	}
 
@@ -319,10 +319,18 @@ func _build_headers(has_body: bool) -> PackedStringArray:
 
 ## Encodes a request body, [b]omitting null members rather than sending them
 ## empty[/b]. An explicit null and an absent key mean different things to the API.
-func _encode_body(body: Variant) -> String:
+##
+## [b]Unless the route says otherwise.[/b] That convention holds for members the
+## SDK itself composes, where a null means "the caller did not supply this". It
+## is wrong for a body that carries author-supplied data, where a null is a
+## value the player's row is meant to hold — and dropping it there does not
+## produce a smaller request, it produces a rejected one. A route opts out with
+## `strip_nulls: false` in [constant FlockEndpoints.ALL]; see the note on that
+## table for the two that do and what the server answers otherwise.
+func _encode_body(body: Variant, strip_nulls: bool = true) -> String:
 	if body == null:
 		return ""
-	if typeof(body) == TYPE_DICTIONARY:
+	if typeof(body) == TYPE_DICTIONARY and strip_nulls:
 		return JSON.stringify(_strip_nulls(body))
 	return JSON.stringify(body)
 
