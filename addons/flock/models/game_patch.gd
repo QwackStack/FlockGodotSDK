@@ -27,7 +27,7 @@ var game_config_id: String = ""
 ##
 ## A patch carries no schema of its own — it borrows the shape of the config it
 ## patches, so [member FlockGameConfig.schema] is the only declaration there is.
-var data: FlockConfigData = null
+var data: FlockStructuredData = null
 
 var created_at: String = ""
 var updated_at: String = ""
@@ -40,7 +40,7 @@ static func from_dict(dict: Dictionary) -> FlockGamePatch:
 	patch.game_config_id = str(dict.get("game_config_id", ""))
 	patch.created_at = str(dict.get("created_at", ""))
 	patch.updated_at = str(dict.get("updated_at", ""))
-	patch.data = FlockConfigData.from_wire(dict.get("data"))
+	patch.data = FlockStructuredData.from_wire(dict.get("data"))
 	return patch
 
 

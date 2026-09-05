@@ -128,6 +128,22 @@ const HINTS := {
 	"game_patch.game_config_not_found":
 		"The config that patch list was asked for does not exist. Check the id against "
 		+ "`Flock.game_config.get_configs()` — this is the config's id, not the patch's.",
+
+	# ── Player data and templates ───────────────────────────────────────────
+	"player_template.not_found":
+		"No player template with that id. List them with `Flock.player.get_templates()`; a template "
+		+ "deleted in the dashboard keeps its id in any answer the SDK cached before the deletion.",
+	"player_template.not_found_by_name":
+		"No player template with that name in this game version. Template names are unique per "
+		+ "version, so check `FlockConfig.game_version_id` as well as the spelling — "
+		+ "`Flock.player.get_templates()` lists what this version actually has.",
+	"player_data.not_found":
+		"No player data row with that id. Rows are created by writing to them, so a player who has "
+		+ "never saved has none — `Flock.player.get_my_data_by_template()` answers null for that "
+		+ "case rather than failing.",
+	"player_ban.player_not_found":
+		"No player with that id. Leave the argument off `Flock.player.get_ban()` to ask about the "
+		+ "signed-in player, rather than passing an id stored from another environment.",
 }
 
 
