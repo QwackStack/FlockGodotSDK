@@ -56,6 +56,11 @@ const ALL := {
 	"create_log_events": {"method": "POST", "path": "/v1/log_event", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
 	"create_party": {"method": "POST", "path": "/v1/party", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"create_ticket": {"method": "POST", "path": "/v1/matchmaking/ticket", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	# Not retryable: consuming grants currency, so a re-send after an ambiguous
+	# failure can spend a row the server already used. Same double-spend risk as
+	# a purchase, and the server answers a second consume with a 409 rather than
+	# repeating the first one's result.
+	"consume_inventory_entry": {"method": "POST", "path": "/v1/player_inventory/{inventory_id}/consume", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"disband_party": {"method": "DELETE", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"end_session": {"method": "PATCH", "path": "/v1/analytics/sessions/{session_id}", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
 	"get_around_me": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/around-me", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},

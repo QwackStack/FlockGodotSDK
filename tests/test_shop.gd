@@ -1,0 +1,986 @@
+extends RefCounted
+
+## P5 — shops, items, buying, consuming and inventory.
+##
+## [b]Every fixture here is copied off the running backend, nulls included.[/b]
+## That matters more on this surface than on any before it: a purchase answers
+## [code]"inventory": null[/code] with the [i]key present[/i], which is exactly
+## the shape that broke every enveloped route in P1 — `Dictionary.get(key,
+## default)` hands back the stored null rather than the default, and `str(null)`
+## is the non-empty `"<null>"`. A fixture that omitted the member instead of
+## sending null would agree with a wrong implementation.
+##
+## The three failures worth fearing here:
+##
+## - [b]The nested optional.[/b] `inventory` and `wallet` are legitimately
+##   absent, and absent means null-in-place, not missing.
+## - [b]The one enveloped route among six.[/b] `get_shop_items` is enveloped and
+##   carries a [i]list[/i]; its five siblings are bare. Picking the shape from
+##   the path prefix passes every fixture and fails against a real server.
+## - [b]Route shadowing.[/b] `/v1/shop` is a substring of `/v1/shop/by-name/…`,
+##   `/v1/shop/transaction` and `/v1/shop_item/…` alike, so a general-first
+##   route table silently swallows five of the eight routes.
+##
+## The store is real (a throwaway directory under `user://`); the network is not.
+
+const AuthSuite := preload("res://tests/test_auth.gd")
+
+const ROOT := "user://flock_test/shop"
+
+# Route substrings for the fake. Order matters — see _route_table(). Every key
+# below that begins "/v1/shop" is shadowed by the bare "/v1/shop" listing route,
+# so the listing must be registered last.
+const SHOP_BY_NAME := "/v1/shop/by-name/"
+const TRANSACTION := "/v1/shop/transaction"
+const ITEMS_BY_SHOP := "/v1/shop_item/shop/"
+const ITEM_ONE := "/v1/shop_item/si-1"
+const SHOP_ONE := "/v1/shop/shop-1"
+const INVENTORY := "/v1/player_inventory/player/"
+const CONSUME := "/consume"
+const SHOPS := "/v1/shop"
+
+
+static func _routes() -> Array:
+	return [
+		{"key": "get_shops", "path": "/v1/shop", "method": "GET",
+			"shape": FlockEndpoints.SHAPE_PAGINATED, "retryable": true},
+		{"key": "get_shop", "path": "/v1/shop/{shop_id}", "method": "GET",
+			"shape": FlockEndpoints.SHAPE_ROOT, "retryable": true},
+		{"key": "get_shop_by_name", "path": "/v1/shop/by-name/{name}", "method": "GET",
+			"shape": FlockEndpoints.SHAPE_ROOT, "retryable": true},
+		{"key": "get_shop_items", "path": "/v1/shop_item/shop/{shop_id}", "method": "GET",
+			"shape": FlockEndpoints.SHAPE_ENVELOPED, "retryable": true},
+		{"key": "get_shop_item", "path": "/v1/shop_item/{shop_item_id}", "method": "GET",
+			"shape": FlockEndpoints.SHAPE_ROOT, "retryable": true},
+		{"key": "perform_transaction", "path": "/v1/shop/transaction", "method": "POST",
+			"shape": FlockEndpoints.SHAPE_ROOT, "retryable": false},
+		{"key": "get_player_inventory_by_player",
+			"path": "/v1/player_inventory/player/{player_id}", "method": "GET",
+			"shape": FlockEndpoints.SHAPE_PAGINATED, "retryable": true},
+		{"key": "consume_inventory_entry",
+			"path": "/v1/player_inventory/{inventory_id}/consume", "method": "POST",
+			"shape": FlockEndpoints.SHAPE_ROOT, "retryable": false},
+	]
+
+
+func run(t) -> void:
+	_cleanup()
+	_endpoint_table(t)
+	_models(t)
+	await _guards(t)
+	await _routing(t)
+	await _shadowing(t)
+	await _decoding(t)
+	await _purchase(t)
+	await _consume(t)
+	await _inventory(t)
+	await _memory_cache(t)
+	await _in_flight(t)
+	await _snapshot_cache(t)
+	await _never_cached(t)
+	await _clear_cache(t)
+	await _client_wiring(t)
+	_cleanup()
+
+
+# ── The table this suite trusts ──────────────────────────────────────────────
+
+func _endpoint_table(t) -> void:
+	t.section("P5 — endpoint table")
+
+	for r in _routes():
+		var key: String = r["key"]
+
+		t.test("%s is in the endpoint table" % [key])
+		t.check(FlockEndpoints.has_endpoint(key), "missing endpoint " + key)
+		if not FlockEndpoints.has_endpoint(key):
+			continue
+
+		var endpoint := FlockEndpoints.get_endpoint(key)
+
+		t.test("%s routes to %s" % [key, r["path"]])
+		t.equal(endpoint["path"], r["path"])
+		t.equal(endpoint["method"], r["method"])
+
+		# Three shapes across eight routes, and one of them is the odd one out.
+		t.test("%s declares the shape the server actually sends" % [key])
+		t.equal(endpoint["shape"], r["shape"])
+		t.equal(endpoint["bearer"], false, "the API key identifies the game, not a bearer")
+
+		t.test("%s carries the retry rule its side effects demand" % [key])
+		t.equal(endpoint["retryable"], r["retryable"])
+
+	t.test("the one enveloped route is the items list, and only it")
+	# Measured against the running server: five of the six shop routes answer
+	# their model at the root and this one wraps it. Deciding from the path
+	# prefix would get five right and this one wrong, which no fixture catches.
+	t.equal(FlockEndpoints.get_endpoint("get_shop_items")["shape"],
+		FlockEndpoints.SHAPE_ENVELOPED)
+	for key in ["get_shop", "get_shop_by_name", "get_shop_item", "perform_transaction"]:
+		t.equal(FlockEndpoints.get_endpoint(key)["shape"], FlockEndpoints.SHAPE_ROOT,
+			key + " answers its model at the root")
+
+	t.test("buying and consuming are the two writes that must never be re-sent")
+	# Both move currency. A re-send after an ambiguous failure charges or spends
+	# twice, and the server answers a second consume with a conflict rather than
+	# repeating the first result.
+	t.check(not FlockEndpoints.get_endpoint("perform_transaction")["retryable"])
+	t.check(not FlockEndpoints.get_endpoint("consume_inventory_entry")["retryable"])
+	t.check(FlockEndpoints.get_endpoint("get_player_inventory_by_player")["retryable"],
+		"reading an inventory is a read and stays retryable")
+
+	t.test("add_game_funds is NOT part of this surface")
+	# It lives under game_command with the offline queue and the rest of the
+	# money rules. The shop provider must not reach for it to fund a purchase.
+	var source := FileAccess.get_file_as_string("res://addons/flock/providers/shop.gd")
+	t.check(FlockEndpoints.has_endpoint("add_game_funds"),
+		"the route should still be in the table")
+	t.check(not source.contains('"add_game_funds"'),
+		"the shop provider must not call add_game_funds")
+
+	t.test("the shop methods exist on FlockShopProvider")
+	var kit := _kit(t)
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	for name in [
+		"get_shops", "get_shop", "get_shop_by_name", "get_shop_items", "get_shop_item",
+		"purchase", "consume", "get_inventory", "get_my_inventory", "clear_cache",
+	]:
+		t.check(provider.has_method(name), "missing " + name)
+
+
+# ── Models ───────────────────────────────────────────────────────────────────
+
+func _models(t) -> void:
+	t.section("P5 — models")
+
+	var shop := FlockShop.from_dict(_parse(_SHOP))
+	t.test("a shop decodes, items and all")
+	t.equal(shop.id, "shop-1")
+	t.equal(shop.name, "TestShop")
+	t.equal(shop.status, "active")
+	t.equal(shop.game_version_id, "gv-1")
+	t.equal(shop.shop_items.size(), 2)
+	t.check(shop.shop_items[0] is FlockShopItem)
+
+	t.test("a shop's null storefront URLs do not become \"<null>\"")
+	# The wire sends web_shop_url and pwa_shop_url as explicit nulls on a shop
+	# that sells in-game only, so the key exists and holds null.
+	t.equal(shop.data.web_shop_url, "")
+	t.equal(shop.data.pwa_shop_url, "")
+	t.check(not shop.data.has_web_shop())
+	t.check(not shop.data.has_pwa_shop())
+
+	t.test("a shop that does name a storefront says so")
+	var web := FlockShopData.from_dict(_parse(
+		'{"stats":{},"web_shop_url":"https://example.test/s","pwa_shop_url":null}'))
+	t.check(web.has_web_shop())
+	t.check(not web.has_pwa_shop())
+
+	t.test("a shop finds its own items without another call")
+	t.equal(shop.find_item("si-1").name, "GoldItem")
+	t.equal(shop.find_item_by_name("RewardTest").id, "si-2")
+	t.equal(shop.find_item("nope"), null, "an item this shop does not sell is null, not an error")
+
+	# ── items ──
+	var plain: FlockShopItem = shop.shop_items[0]
+	t.test("a plain item decodes and grants nothing")
+	t.equal(plain.id, "si-1")
+	t.equal(plain.price, 20)
+	t.equal(plain.currency, "Gold")
+	t.equal(plain.type, FlockShopItem.ITEM_TYPE_STANDARD)
+	t.check(not plain.has_rewards())
+	t.equal(plain.patch_id, "", "an unpatched item sends a null patch_id, not an absent one")
+
+	var pack: FlockShopItem = shop.shop_items[1]
+	t.test("a reward-bearing item decodes its rewards")
+	t.equal(pack.type, FlockShopItem.ITEM_TYPE_CURRENCY_PACK)
+	t.check(pack.has_rewards())
+	t.equal(pack.rewards.size(), 1)
+	t.equal(pack.rewards[0].type, FlockShopItemReward.REWARD_TYPE_CURRENCY)
+	t.equal(pack.rewards[0].code, "200")
+	t.equal(pack.rewards[0].amount, 50)
+
+	t.test("an unfamiliar item type passes through rather than being rejected")
+	# The API declares this field as a plain string with no vocabulary at all,
+	# so the two constants are what has been seen, not what is allowed.
+	var future := FlockShopItem.from_dict(_parse(
+		'{"id":"x","name":"n","status":"active","shop_id":"s","price":1,' +
+		'"currency":"Gold","type":"bundle","patch_id":null,"rewards":[],"data":{},' +
+		'"created_at":"","updated_at":""}'))
+	t.equal(future.type, "bundle")
+
+	t.test("an unfamiliar reward type passes through too")
+	# Measured: the API declares this field's own enum as ["currency"] while the
+	# server already carries ["currency","item","achievement"] elsewhere. The
+	# field is expected to widen, which is why it is a string and not an enum.
+	var reward := FlockShopItemReward.from_dict(_parse('{"type":"item","code":"sword","amount":1}'))
+	t.equal(reward.type, "item")
+	t.equal(reward.amount, 1)
+
+	t.test("a reward with no type falls back to the documented default")
+	var bare := FlockShopItemReward.from_dict(_parse('{"code":"200","amount":5}'))
+	t.equal(bare.type, FlockShopItemReward.REWARD_TYPE_CURRENCY)
+
+	# ── inventory rows ──
+	var unused := FlockPlayerInventory.from_dict(_parse(_INV_ROW))
+	t.test("an unused inventory row decodes, and its null used_at stays empty")
+	t.equal(unused.id, "inv-1")
+	t.equal(unused.shop_item_id, "si-1")
+	t.equal(unused.status, FlockPlayerInventory.STATUS_UNUSED)
+	t.equal(unused.used_at, "", "a null used_at must not read as \"<null>\"")
+	t.check(not unused.is_used())
+	t.check(unused.exists())
+
+	t.test("a consumed row reports itself used")
+	var used := FlockPlayerInventory.from_dict(_parse(_INV_ROW_USED))
+	t.check(used.is_used())
+	t.equal(used.status, FlockPlayerInventory.STATUS_USED)
+
+	t.test("an absent row is an empty record rather than null")
+	var none := FlockPlayerInventory.from_wire(null)
+	t.check(not none.exists())
+	t.equal(none.id, "")
+
+
+# ── Guards ───────────────────────────────────────────────────────────────────
+
+func _guards(t) -> void:
+	t.section("P5 — guards")
+
+	var kit := _kit(t)
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("every id-taking read refuses an empty id without spending a request")
+	for call in [
+		provider.get_shop(""), provider.get_shop_by_name(""),
+		provider.get_shop_items(""), provider.get_shop_item(""),
+		provider.purchase(""), provider.consume(""),
+	]:
+		var result: FlockResult = await t.await_request(call)
+		t.equal(result.error_code(), FlockError.INVALID_ARGUMENT)
+	t.equal(kit["http"].calls.size(), 0, "no request should have been sent")
+
+	t.test("a page below 1 is refused")
+	var bad_page: FlockResult = await t.await_request(provider.get_shops(0))
+	t.equal(bad_page.error_code(), FlockError.INVALID_ARGUMENT)
+	var bad_limit: FlockResult = await t.await_request(provider.get_shops(1, 0))
+	t.equal(bad_limit.error_code(), FlockError.INVALID_ARGUMENT)
+
+	t.test("buying without a signed-in player and without naming one is refused")
+	var no_buyer: FlockResult = await t.await_request(provider.purchase("si-1"))
+	t.equal(no_buyer.error_code(), FlockError.NOT_SIGNED_IN)
+
+	t.test("reading an inventory without a player is refused the same way")
+	var no_owner: FlockResult = await t.await_request(provider.get_inventory())
+	t.equal(no_owner.error_code(), FlockError.NOT_SIGNED_IN)
+	var no_mine: FlockResult = await t.await_request(provider.get_my_inventory())
+	t.equal(no_mine.error_code(), FlockError.NOT_SIGNED_IN)
+	t.equal(kit["http"].calls.size(), 0, "still no request")
+
+	# ── the version is a client-wide requirement, not a per-route guard ──
+	t.test("a config missing game_version_id will not validate")
+	# get_shop_by_name briefly carried a local guard, because without the header
+	# the server answers `shop.shop_not_found` — the SAME code a genuinely wrong
+	# name returns, so the two are indistinguishable from outside. That is the
+	# third route in this SDK with that shape (configs and player templates are
+	# the others), which is what made a per-route guard the wrong answer: it has
+	# to be remembered once per feature, forever. The client now refuses to
+	# initialize without a version, so the ambiguity is unreachable.
+	var no_version := FlockConfig.new()
+	no_version.api_url = "https://api.example.test"
+	no_version.api_key = "key-123"
+	t.check(not no_version.is_valid())
+	t.check(no_version.validation_error().contains("game_version_id"),
+		"the refusal must name the field to set")
+
+	t.test("the provider therefore carries no per-route version guard")
+	var guard_source := FileAccess.get_file_as_string("res://addons/flock/providers/shop.gd")
+	t.check(not guard_source.contains("_require_game_version"),
+		"the guard is dead code once initialization requires a version")
+
+	t.test("the catalogue reads need no signed-in player")
+	var kit2 := _kit(t)
+	kit2["http"].routes = {SHOPS: [{"text": _SHOPS_PAGE}]}
+	var signed_out := FlockShopProvider.new(
+		kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
+	var listed: FlockResult = await t.await_request(signed_out.get_shops())
+	t.check(listed.ok, "the listing works signed out")
+
+
+# ── Routing ──────────────────────────────────────────────────────────────────
+
+func _routing(t) -> void:
+	t.section("P5 — routing")
+
+	var kit := _kit(t, true, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("each read reaches its own route")
+	await t.await_request(provider.get_shops())
+	t.check(kit["http"].calls.has(SHOPS), "the listing must reach /v1/shop")
+
+	# A fresh provider each time: reading a shop warms the item maps, so reusing
+	# one would prove the cache rather than the route.
+	var p2 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(p2.get_shop("shop-1"))
+	t.check(kit["http"].calls.has(SHOP_ONE))
+
+	var p3 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(p3.get_shop_by_name("TestShop"))
+	t.check(kit["http"].calls.has(SHOP_BY_NAME))
+
+	var p4 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(p4.get_shop_items("shop-1"))
+	t.check(kit["http"].calls.has(ITEMS_BY_SHOP))
+
+	var p5 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(p5.get_shop_item("si-1"))
+	t.check(kit["http"].calls.has(ITEM_ONE))
+
+	t.test("the listing sends the page it was asked for, in the query")
+	var p6 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(p6.get_shops(2, 25))
+	t.check(kit["http"].last_url.contains("page=2"), "page must travel in the query")
+	t.check(kit["http"].last_url.contains("limit=25"))
+
+	t.test("buying sends both members the API requires, in the body")
+	# The server identifies the buyer from the body rather than from a bearer,
+	# so an omitted player_id is a 422 rather than a defaulted call.
+	var p7 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(p7.purchase("si-1"))
+	var body: String = kit["http"].bodies[TRANSACTION]
+	t.check(body.contains('"shop_item_id"'), "the body must name the item")
+	t.check(body.contains('"si-1"'))
+	t.check(body.contains('"player_id"'), "the body must name the buyer")
+	t.check(body.contains('"p-1"'), "the buyer defaults to the signed-in player")
+
+	t.test("a named buyer overrides the signed-in one")
+	var p8 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(p8.purchase("si-1", "other-player"))
+	t.check(str(kit["http"].bodies[TRANSACTION]).contains("other-player"))
+
+	t.test("consuming names the row in the path and sends no body")
+	# The route declares no request body at all, and the live server answers 200
+	# without one.
+	var p9 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(p9.consume("inv-1"))
+	t.check(kit["http"].last_url.contains("/v1/player_inventory/inv-1/consume"),
+		"the row travels in the path")
+	t.equal(str(kit["http"].bodies[CONSUME]), "", "no body should be sent")
+
+
+# ── Route shadowing ──────────────────────────────────────────────────────────
+
+func _shadowing(t) -> void:
+	t.section("P5 — route shadowing")
+
+	# `/v1/shop` is a substring of every other shop route AND of `/v1/shop_item`,
+	# so a first-match table registered general-first swallows five of the eight.
+	# This is the same trap `/v1/player/login` sets for the device login, and it
+	# is why _route_table() registers the specific paths first.
+	t.test("the listing route is a substring of every other shop route")
+	for specific in [SHOP_BY_NAME, TRANSACTION, SHOP_ONE, ITEMS_BY_SHOP, ITEM_ONE]:
+		t.check(specific.contains(SHOPS) or specific.begins_with("/v1/shop"),
+			specific + " shares the listing's prefix")
+
+	t.test("with the table registered general-first, the specific routes are swallowed")
+	# Proves the ordering is load-bearing rather than incidental: the same calls
+	# against a general-first table all land on the listing's canned answer.
+	var kit := _kit(t, false, false, true)
+	var general_first := {SHOPS: [{"text": _SHOPS_PAGE}]}
+	for key in _route_table():
+		if key != SHOPS:
+			general_first[key] = _route_table()[key]
+	kit["http"].routes = general_first
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	await t.await_request(provider.get_shop_by_name("TestShop"))
+	t.equal(kit["http"].calls[0], SHOPS,
+		"the by-name call landed on the listing — this is the trap")
+
+	t.test("with the specific routes registered first, each call lands correctly")
+	var kit2 := _kit(t, false, false, true)
+	kit2["http"].routes = _route_table()
+	var ordered := FlockShopProvider.new(
+		kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
+	await t.await_request(ordered.get_shop_by_name("TestShop"))
+	t.equal(kit2["http"].calls[0], SHOP_BY_NAME)
+
+
+# ── Decoding ─────────────────────────────────────────────────────────────────
+
+func _decoding(t) -> void:
+	t.section("P5 — decoding")
+
+	var kit := _kit(t, false, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("the paginated listing decodes at the root, not inside an envelope")
+	var page: FlockResult = await t.await_request(provider.get_shops())
+	t.check(page.ok, page.error.message if not page.ok else "")
+	t.check(page.value is FlockShopPage)
+	t.equal(page.value.total, 1)
+	t.equal(page.value.page, 1)
+	t.equal(page.value.limit, 10)
+	t.equal(page.value.items.size(), 1)
+	t.equal(page.value.items[0].name, "TestShop")
+
+	t.test("has_more counts against the reported total, not against fullness")
+	var short_page := FlockShopPage.from_dict(_parse(
+		'{"items":[],"page":1,"limit":10,"total":64}'))
+	t.check(short_page.has_more())
+	t.equal(short_page.seen(), 10)
+	var last := FlockShopPage.from_dict(_parse('{"items":[],"page":6,"limit":10,"total":60}'))
+	t.check(not last.has_more(), "a final page that is exactly full is still final")
+
+	t.test("the items list decodes out of its envelope, and it is a LIST")
+	# The only enveloped route here, and its payload is an array rather than an
+	# object — a read helper that hardcoded a dictionary payload would fail here
+	# and nowhere else.
+	var p2 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	var items: FlockResult = await t.await_request(p2.get_shop_items("shop-1"))
+	t.check(items.ok, items.error.message if not items.ok else "")
+	t.check(items.value is Array)
+	t.equal(items.value.size(), 2)
+	t.check(items.value[0] is FlockShopItem)
+
+	t.test("a bare shop decodes at the root")
+	var p3 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	var one: FlockResult = await t.await_request(p3.get_shop("shop-1"))
+	t.check(one.ok)
+	t.check(one.value is FlockShop)
+	t.equal(one.value.id, "shop-1")
+
+
+# ── Purchase ─────────────────────────────────────────────────────────────────
+
+func _purchase(t) -> void:
+	t.section("P5 — purchase, where the optional members are the whole story")
+
+	var kit := _kit(t, false, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("buying a plain item yields a row, no grants, and the wallet")
+	var bought: FlockResult = await t.await_request(provider.purchase("si-1"))
+	t.check(bought.ok, bought.error.message if not bought.ok else "")
+	var result: FlockPurchaseResult = bought.value
+	t.equal(result.purchase_id, "pur-1")
+	t.equal(result.item_type, FlockShopItem.ITEM_TYPE_STANDARD)
+	t.check(result.has_inventory_row(), "a standard item creates a row")
+	t.equal(result.inventory.id, "inv-1")
+	t.check(not result.has_grants())
+	t.check(result.has_wallet(), "the charge moved currency, so the wallet is reported")
+	t.equal(result.wallet.data.get_int("game_currencies.Gold"), 480)
+
+	t.test("buying a currency pack yields NO row, grants, and the wallet")
+	# The decisive fixture. The wire sends `"inventory": null` with the key
+	# PRESENT, so `get("inventory", {})` returns the stored null. Reading that as
+	# a row — or as a malformed response — is the failure this whole type exists
+	# to prevent.
+	var kit2 := _kit(t, false, false, true)
+	kit2["http"].routes = {TRANSACTION: [{"text": _PURCHASE_PACK}]}
+	var p2 := FlockShopProvider.new(kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
+	var packed: FlockResult = await t.await_request(p2.purchase("si-2"))
+	t.check(packed.ok, packed.error.message if not packed.ok else "")
+	var pack: FlockPurchaseResult = packed.value
+	t.equal(pack.item_type, FlockShopItem.ITEM_TYPE_CURRENCY_PACK)
+	t.check(not pack.has_inventory_row(),
+		"a null inventory is a meaningful answer, not a row and not a failure")
+	t.check(pack.inventory != null, "it becomes an empty record rather than staying null")
+	t.equal(pack.inventory.id, "", "and the empty id must not read as \"<null>\"")
+	t.check(pack.has_grants())
+	t.equal(pack.granted.size(), 1)
+	t.equal(pack.granted[0].code, "200")
+	t.equal(pack.granted[0].amount, 50)
+	t.check(pack.has_wallet())
+	t.equal(pack.wallet.data.get_int("real_currencies.200"), 50,
+		"the granted currency lands in the wallet the response carries")
+
+	t.test("a purchase that moved no currency reports no wallet")
+	var kit3 := _kit(t, false, false, true)
+	kit3["http"].routes = {TRANSACTION: [{"text":
+		'{"purchase_id":"pur-3","item_type":"standard","inventory":' + _INV_ROW +
+		',"granted":[],"wallet":null}'}]}
+	var p3 := FlockShopProvider.new(kit3["http"], kit3["session"], kit3["events"], kit3["cache"])
+	var free: FlockResult = await t.await_request(p3.purchase("si-1"))
+	t.check(free.ok)
+	t.check(not free.value.has_wallet(), "a null wallet is absent, not an error")
+	t.check(free.value.wallet != null, "and it is an empty record, never null")
+	t.check(free.value.has_inventory_row())
+
+	t.test("the server's refusal is reported with its own code")
+	# Measured live: buying without funds answers 422 `shop.insufficient_funds`.
+	var kit4 := _kit(t, false, false, true)
+	kit4["http"].routes = {TRANSACTION: [{"status": 422, "text":
+		'{"detail":{"code":"shop.insufficient_funds","message":"Insufficient funds: have 0 Gold, need 20"}}'}]}
+	var p4 := FlockShopProvider.new(kit4["http"], kit4["session"], kit4["events"], kit4["cache"])
+	var broke: FlockResult = await t.await_request(p4.purchase("si-1"))
+	t.check(not broke.ok)
+	t.equal(broke.error_code(), "shop.insufficient_funds")
+
+	t.test("a purchase that meets a transient failure is sent exactly once")
+	# The money rule, proven behaviourally rather than by reading the flag: the
+	# transport must honour retryable=false even for a failure it would normally
+	# retry.
+	var kit5 := _kit(t, false, false, true)
+	kit5["http"].routes = {TRANSACTION: [{"status": 500, "text": "{}"}]}
+	var p5 := FlockShopProvider.new(kit5["http"], kit5["session"], kit5["events"], kit5["cache"])
+	await t.await_request(p5.purchase("si-1"))
+	t.equal(kit5["http"].count(TRANSACTION), 1, "a purchase must never be re-sent")
+
+	t.test("but a read still exhausts its attempts")
+	var kit6 := _kit(t, false, false, true)
+	kit6["http"].routes = {SHOPS: [{"status": 500, "text": "{}"}]}
+	var p6 := FlockShopProvider.new(kit6["http"], kit6["session"], kit6["events"], kit6["cache"])
+	await t.await_request(p6.get_shops())
+	t.check(kit6["http"].count(SHOPS) > 1, "a read is retryable and should have retried")
+
+
+# ── Consume ──────────────────────────────────────────────────────────────────
+
+func _consume(t) -> void:
+	t.section("P5 — consume")
+
+	var kit := _kit(t, false, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("consuming returns the updated row rather than removing it")
+	var eaten: FlockResult = await t.await_request(provider.consume("inv-1"))
+	t.check(eaten.ok, eaten.error.message if not eaten.ok else "")
+	var result: FlockConsumeResult = eaten.value
+	t.check(result.inventory.is_used(), "the row comes back marked used")
+	t.equal(result.inventory.status, FlockPlayerInventory.STATUS_USED)
+	t.check(not result.inventory.used_at.is_empty(), "and stamped with a time")
+
+	t.test("consuming something that grants nothing reports no wallet")
+	# Measured live: the wire sends `"wallet": null` with the key present.
+	t.check(not result.has_grants())
+	t.check(not result.has_wallet())
+	t.check(result.wallet != null, "still an empty record, never null")
+
+	t.test("consuming something that grants currency reports both")
+	var kit2 := _kit(t, false, false, true)
+	kit2["http"].routes = {CONSUME: [{"text":
+		'{"inventory":' + _INV_ROW_USED + ',"granted":[{"type":"currency","code":"200",' +
+		'"amount":50}],"wallet":' + _WALLET + '}'}]}
+	var p2 := FlockShopProvider.new(kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
+	var granted: FlockResult = await t.await_request(p2.consume("inv-1"))
+	t.check(granted.ok)
+	t.check(granted.value.has_grants())
+	t.equal(granted.value.granted[0].amount, 50)
+	t.check(granted.value.has_wallet())
+
+	t.test("consuming a row twice is refused with the server's own code")
+	# Measured live: 409 `player_inventory.already_used`.
+	var kit3 := _kit(t, false, false, true)
+	kit3["http"].routes = {CONSUME: [{"status": 409, "text":
+		'{"detail":{"code":"player_inventory.already_used","message":"Already used"}}'}]}
+	var p3 := FlockShopProvider.new(kit3["http"], kit3["session"], kit3["events"], kit3["cache"])
+	var again: FlockResult = await t.await_request(p3.consume("inv-1"))
+	t.check(not again.ok)
+	t.equal(again.error_code(), "player_inventory.already_used")
+
+	t.test("a consume that meets a transient failure is sent exactly once")
+	var kit4 := _kit(t, false, false, true)
+	kit4["http"].routes = {CONSUME: [{"status": 500, "text": "{}"}]}
+	var p4 := FlockShopProvider.new(kit4["http"], kit4["session"], kit4["events"], kit4["cache"])
+	await t.await_request(p4.consume("inv-1"))
+	t.equal(kit4["http"].count(CONSUME), 1, "consuming grants currency and must not be re-sent")
+
+
+# ── Inventory ────────────────────────────────────────────────────────────────
+
+func _inventory(t) -> void:
+	t.section("P5 — inventory")
+
+	var kit := _kit(t, false, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("an inventory page decodes at the root")
+	var page: FlockResult = await t.await_request(provider.get_my_inventory())
+	t.check(page.ok, page.error.message if not page.ok else "")
+	t.check(page.value is FlockPlayerInventoryPage)
+	t.equal(page.value.total, 1)
+	t.equal(page.value.items.size(), 1)
+	t.equal(page.value.items[0].id, "inv-1")
+
+	t.test("the listing route carries NO rewards, and that is not an empty item")
+	# Measured: the API keeps two shapes for this record. The listing answers a
+	# plain row with no rewards member at all; only purchase and consume answer
+	# the detail row. An empty list here means "not sent", not "grants nothing".
+	t.check(not _INV_ROW.contains("rewards"),
+		"the listing fixture must mirror the wire and omit the member entirely")
+	t.equal(page.value.items[0].rewards.size(), 0)
+
+	t.test("the read reaches the player's own route and pages in the query")
+	t.check(kit["http"].last_url.contains("/v1/player_inventory/player/p-1"))
+	t.check(kit["http"].last_url.contains("page=1"))
+
+	t.test("naming another player reads theirs instead")
+	await t.await_request(provider.get_inventory("other-player", 2, 5))
+	t.check(kit["http"].last_url.contains("/v1/player_inventory/player/other-player"))
+	t.check(kit["http"].last_url.contains("page=2"))
+	t.check(kit["http"].last_url.contains("limit=5"))
+
+
+# ── Caching ──────────────────────────────────────────────────────────────────
+
+func _memory_cache(t) -> void:
+	t.section("P5 — in-memory cache")
+
+	var kit := _kit(t, false, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("a second listing costs nothing")
+	# The entry-point call, and the one a game makes on a loading screen. It was
+	# the only catalogue read here WITHOUT an in-memory layer until the live
+	# tester caught it — this suite tested a repeat `get_shop` and never a repeat
+	# `get_shops`, so the gap sat one method away from what was covered.
+	await t.await_request(provider.get_shops())
+	await t.await_request(provider.get_shops())
+	t.equal(kit["http"].count(SHOPS), 1)
+
+	t.test("a different page is a different answer and does call")
+	await t.await_request(provider.get_shops(2))
+	t.equal(kit["http"].count(SHOPS), 2, "page 2 must not be served from page 1's memo")
+
+	t.test("a second read of the same shop costs nothing")
+	var fresh := _kit(t, false, false, true)
+	fresh["http"].routes = _route_table()
+	var p_shop := FlockShopProvider.new(
+		fresh["http"], fresh["session"], fresh["events"], fresh["cache"])
+	await t.await_request(p_shop.get_shop("shop-1"))
+	await t.await_request(p_shop.get_shop("shop-1"))
+	t.equal(fresh["http"].count(SHOP_ONE), 1)
+
+	t.test("reading a shop warms its items too")
+	# A shop arrives with its items nested, so asking for one of them afterwards
+	# should not cost a request.
+	var item: FlockResult = await t.await_request(provider.get_shop_item("si-1"))
+	t.check(item.ok)
+	t.equal(item.value.name, "GoldItem")
+	t.equal(kit["http"].count(ITEM_ONE), 0, "the item came from the shop that carried it")
+
+	t.test("a by-name hit is answered from the by-id map")
+	var named: FlockResult = await t.await_request(provider.get_shop_by_name("TestShop"))
+	t.check(named.ok)
+	t.equal(kit["http"].count(SHOP_BY_NAME), 0)
+
+
+func _in_flight(t) -> void:
+	t.section("P5 — concurrent reads share one exchange")
+
+	var kit := _kit(t, false, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("two callers on the same frame send one request")
+	# Only testable because the fake answers on a later frame: a synchronous fake
+	# would resolve the first handle before the second caller ran, and a provider
+	# that started one exchange per caller would pass anyway.
+	var first := provider.get_shops()
+	var second := provider.get_shops()
+	var a: FlockResult = await t.await_request(first)
+	var b: FlockResult = await t.await_request(second)
+	t.check(a.ok)
+	t.check(b.ok)
+	t.equal(kit["http"].count(SHOPS), 1, "the second caller joined the first exchange")
+
+	t.test("two purchases on the same frame are two purchases")
+	# Deliberately NOT coalesced. Sharing one handle between them would silently
+	# drop a charge the caller asked for — the opposite of the reads' behaviour,
+	# and the reason _uncached() does not register anything in flight.
+	var kit2 := _kit(t, false, false, true)
+	kit2["http"].routes = _route_table()
+	var p2 := FlockShopProvider.new(kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
+	var buy_a := p2.purchase("si-1")
+	var buy_b := p2.purchase("si-1")
+	await t.await_request(buy_a)
+	await t.await_request(buy_b)
+	t.equal(kit2["http"].count(TRANSACTION), 2, "both purchases must reach the server")
+
+
+func _snapshot_cache(t) -> void:
+	t.section("P5 — snapshot cache")
+
+	t.test("the catalogue is served from disk while the server is unreachable")
+	var kit := _kit(t, true, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	var live: FlockResult = await t.await_request(provider.get_shops())
+	t.check(live.ok)
+
+	# A second provider with a cold memory cache, and a transport that believes
+	# it is offline. The snapshot is what answers.
+	var offline_kit := _kit(t, true, true, true)
+	offline_kit["http"].routes = {}
+	var offline := FlockShopProvider.new(
+		offline_kit["http"], offline_kit["session"], offline_kit["events"], offline_kit["cache"])
+	var cached: FlockResult = await t.await_request(offline.get_shops())
+	t.check(cached.ok, "the snapshot should have answered")
+	t.equal(cached.value.items[0].name, "TestShop")
+	t.equal(offline_kit["http"].calls.size(), 0, "and it should not have called")
+
+	t.test("the snapshot is scoped to the game version")
+	var scoped := ProjectSettings.globalize_path(ROOT).path_join("gv-1").path_join("shop")
+	t.check(DirAccess.dir_exists_absolute(scoped),
+		"a build shipping a new version must not read the previous one's catalogue")
+
+
+func _never_cached(t) -> void:
+	t.section("P5 — the player's side is never cached")
+
+	var kit := _kit(t, true, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("a second inventory read always calls again")
+	# Inventory changes on every purchase and every consume. Serving a stale copy
+	# would tell a game the player owns something they have already spent — the
+	# same rule the ban lookup follows.
+	await t.await_request(provider.get_my_inventory())
+	await t.await_request(provider.get_my_inventory())
+	t.equal(kit["http"].count(INVENTORY), 2)
+
+	t.test("nothing player-side reaches disk")
+	# Counted, not pattern-matched. An earlier version of this test looked for
+	# file NAMES containing "inventory" and passed happily while the inventory
+	# was in fact being snapshotted under a key spelled "inv_" — a check that
+	# cannot see the bug it exists to catch. Reading the count before and after
+	# leaves the key naming out of it entirely.
+	var before := _files_in(scope_of(ROOT)).size()
+	await t.await_request(provider.get_my_inventory())
+	await t.await_request(provider.purchase("si-1"))
+	await t.await_request(provider.consume("inv-1"))
+	t.equal(_files_in(scope_of(ROOT)).size(), before,
+		"buying, consuming and reading an inventory must write nothing to disk")
+
+	t.test("while offline a shop read is served but an inventory read fails")
+	# The decisive one. Being "never cached" is only observable where a cached
+	# read would differ: with the transport offline, the catalogue answers from
+	# its snapshot and the player's side must refuse rather than hand back a
+	# page the player may already have spent.
+	var warm := _kit(t, true, false, true)
+	warm["http"].routes = _route_table()
+	var warming := FlockShopProvider.new(
+		warm["http"], warm["session"], warm["events"], warm["cache"])
+	await t.await_request(warming.get_shops())
+	await t.await_request(warming.get_my_inventory())
+
+	var dark := _kit(t, true, true, true)
+	dark["http"].routes = {}
+	var offline := FlockShopProvider.new(
+		dark["http"], dark["session"], dark["events"], dark["cache"])
+	var catalogue: FlockResult = await t.await_request(offline.get_shops())
+	t.check(catalogue.ok, "the catalogue should still answer from its snapshot")
+	var owned: FlockResult = await t.await_request(offline.get_my_inventory())
+	t.check(not owned.ok, "an inventory read must never be answered from a snapshot")
+
+
+func _clear_cache(t) -> void:
+	t.section("P5 — clear_cache")
+
+	var kit := _kit(t, true, false, true)
+	kit["http"].routes = _route_table()
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	await t.await_request(provider.get_shops())
+
+	t.test("the listing warms the by-id map, so a shop read costs nothing first")
+	# Stated explicitly because it is what makes the next assertion meaningful:
+	# without it, "fetched once after clearing" could just as well mean the read
+	# was never cached at all.
+	await t.await_request(provider.get_shop("shop-1"))
+	t.equal(kit["http"].count(SHOP_ONE), 0, "the listing already carried this shop")
+
+	t.test("clearing drops the in-memory copy")
+	provider.clear_cache()
+	await t.await_request(provider.get_shop("shop-1"))
+	t.equal(kit["http"].count(SHOP_ONE), 1, "the shop should have been fetched again")
+
+	t.test("clearing removes the snapshots too")
+	provider.clear_cache()
+	var scope := ProjectSettings.globalize_path(ROOT).path_join("gv-1").path_join("shop")
+	t.equal(_files_in(scope).size(), 0, "no snapshot should be left behind")
+
+
+# ── Client wiring ────────────────────────────────────────────────────────────
+
+func _client_wiring(t) -> void:
+	t.section("P5 — FlockClient -> Flock.shop")
+
+	var client = preload("res://addons/flock/core/flock_client.gd").new()
+	t.root.add_child(client)
+
+	t.test("shop is null before initialize")
+	t.equal(client.shop, null)
+
+	var config := FlockConfig.new()
+	config.api_url = "https://api.example.test"
+	config.api_key = "key-123"
+	config.game_version_id = "gv-1"
+	config.persist_session = false
+	t.check(client.initialize(config).ok)
+
+	t.test("initialize builds the shop provider")
+	t.check(client.shop is FlockShopProvider)
+
+	t.test("it shares the client's transport, session and cache")
+	t.check(client.shop._http == client.http())
+	t.check(client.shop._session != null)
+	t.check(client.shop._cache != null)
+
+	client.free()
+
+
+# ── Fixtures — every one copied off the running backend ──────────────────────
+
+const _ITEM_PLAIN := '{"id":"si-1","name":"GoldItem","status":"active","type":"standard",' + \
+	'"shop_id":"shop-1","patch_id":null,"price":20,"currency":"Gold","rewards":[],"data":{},' + \
+	'"created_at":"2026-06-19T12:24:37.354307","updated_at":"2026-06-24T11:21:37.528697"}'
+
+const _ITEM_PACK := '{"id":"si-2","name":"RewardTest","status":"active","type":"currency_pack",' + \
+	'"shop_id":"shop-1","patch_id":null,"price":100,"currency":"Gold",' + \
+	'"rewards":[{"type":"currency","code":"200","amount":50}],"data":{},' + \
+	'"created_at":"2026-06-19T12:24:37.354307","updated_at":"2026-06-24T11:21:37.528697"}'
+
+const _SHOP := '{"id":"shop-1","name":"TestShop","status":"active","game_id":"g-1",' + \
+	'"game_version_id":"gv-1","data":{"stats":{},"web_shop_url":null,"pwa_shop_url":null},' + \
+	'"shop_items":[' + _ITEM_PLAIN + ',' + _ITEM_PACK + '],' + \
+	'"created_at":"2026-06-19T12:20:00.000000","updated_at":"2026-06-24T11:21:37.528697"}'
+
+const _SHOPS_PAGE := '{"items":[' + _SHOP + '],"total":1,"page":1,"limit":10}'
+
+## The listing shape: no `rewards` member at all. See _inventory().
+const _INV_ROW := '{"id":"inv-1","player_id":"p-1","shop_item_id":"si-1","status":"unused",' + \
+	'"created_at":"2026-09-05T11:38:59.086759","used_at":null}'
+
+## The detail shape, as purchase and consume send it: `rewards` present.
+const _INV_ROW_DETAIL := '{"id":"inv-1","player_id":"p-1","shop_item_id":"si-1",' + \
+	'"status":"unused","created_at":"2026-09-05T11:38:59.086759","used_at":null,"rewards":[]}'
+
+const _INV_ROW_USED := '{"id":"inv-1","player_id":"p-1","shop_item_id":"si-1","status":"used",' + \
+	'"created_at":"2026-09-05T11:38:59.086759","used_at":"2026-09-05T11:39:37.329433",' + \
+	'"rewards":[]}'
+
+const _WALLET := '{"id":"pd-w","player_template_id":"tpl-c","game_id":"g-1","player_id":"p-1",' + \
+	'"data":[{"type":"object","field_name":"game_currencies","type_name":"wallet","value":[' + \
+	'{"type":"integer","field_name":"Shard","type_name":"currency","value":0},' + \
+	'{"type":"integer","field_name":"Gold","type_name":"currency","value":480},' + \
+	'{"type":"integer","field_name":"Coins","type_name":"currency","value":0}]},' + \
+	'{"type":"object","field_name":"real_currencies","type_name":"wallet","value":[' + \
+	'{"type":"integer","field_name":"200","type_name":"currency","value":0}]}],' + \
+	'"created_at":"2026-09-05T00:00:00","updated_at":"2026-09-05T11:38:59"}'
+
+const _WALLET_AFTER_GRANT := '{"id":"pd-w","player_template_id":"tpl-c","game_id":"g-1",' + \
+	'"player_id":"p-1","data":[{"type":"object","field_name":"game_currencies",' + \
+	'"type_name":"wallet","value":[' + \
+	'{"type":"integer","field_name":"Gold","type_name":"currency","value":380}]},' + \
+	'{"type":"object","field_name":"real_currencies","type_name":"wallet","value":[' + \
+	'{"type":"integer","field_name":"200","type_name":"currency","value":50}]}],' + \
+	'"created_at":"2026-09-05T00:00:00","updated_at":"2026-09-05T11:39:00"}'
+
+const _PURCHASE_PLAIN := '{"purchase_id":"pur-1","item_type":"standard","inventory":' + \
+	_INV_ROW_DETAIL + ',"granted":[],"wallet":' + _WALLET + '}'
+
+## The decisive fixture: `inventory` is present AND null.
+const _PURCHASE_PACK := '{"purchase_id":"pur-2","item_type":"currency_pack","inventory":null,' + \
+	'"granted":[{"type":"currency","code":"200","amount":50}],"wallet":' + \
+	_WALLET_AFTER_GRANT + '}'
+
+const _CONSUME := '{"inventory":' + _INV_ROW_USED + ',"granted":[],"wallet":null}'
+
+const _INVENTORY_PAGE := '{"items":[' + _INV_ROW + '],"total":1,"page":1,"limit":10}'
+
+
+## Specific routes first — see _shadowing() for why this ordering is the test.
+func _route_table() -> Dictionary:
+	return {
+		SHOP_BY_NAME: [{"text": _SHOP}],
+		TRANSACTION: [{"text": _PURCHASE_PLAIN}],
+		ITEMS_BY_SHOP: [{"text": _enveloped_raw("[" + _ITEM_PLAIN + "," + _ITEM_PACK + "]")}],
+		ITEM_ONE: [{"text": _ITEM_PLAIN}],
+		SHOP_ONE: [{"text": _SHOP}],
+		INVENTORY: [{"text": _INVENTORY_PAGE}],
+		CONSUME: [{"text": _CONSUME}],
+		SHOPS: [{"text": _SHOPS_PAGE}],
+	}
+
+
+func _enveloped_raw(result_json: String) -> String:
+	return '{"error": {"code": null}, "response": {"message": null, "code": null}, "result": %s}' % [
+		result_json]
+
+
+func _parse(json: String) -> Variant:
+	var reader := JSON.new()
+	reader.parse(json)
+	return reader.data
+
+
+func _kit(t, caching: bool = true, offline: bool = false, signed_in: bool = false) -> Dictionary:
+	var http = AuthSuite.RouteFake.new()
+	http.configure("https://api.example.test", "key-123", "gv-1")
+	http.retry_base_delay_seconds = 0.01
+	t.root.add_child(http)
+	var events := FlockEvents.new()
+	var cache := FlockCache.new(
+		FlockSnapshotStore.new(ROOT) if caching else null,
+		func() -> bool: return offline)
+	var session := FlockSession.new(http, events, FlockTokenStore.new())
+	if signed_in:
+		session.adopt({
+			"player_id": "p-1",
+			"access_token": "access-token",
+			"refresh_token": "refresh-token",
+		}, "email")
+	return {"http": http, "events": events, "cache": cache, "session": session}
+
+
+func scope_of(root: String) -> String:
+	return ProjectSettings.globalize_path(root).path_join("gv-1").path_join("shop")
+
+
+func _files_in(absolute: String) -> Array:
+	if not DirAccess.dir_exists_absolute(absolute):
+		return []
+	var names: Array = []
+	var dir := DirAccess.open(absolute)
+	if dir == null:
+		return names
+	dir.list_dir_begin()
+	var entry := dir.get_next()
+	while entry != "":
+		if not dir.current_is_dir():
+			names.append(entry)
+		entry = dir.get_next()
+	dir.list_dir_end()
+	return names
+
+
+func _cleanup() -> void:
+	var absolute := ProjectSettings.globalize_path(ROOT)
+	if DirAccess.dir_exists_absolute(absolute):
+		_delete_tree(absolute)
+
+
+func _delete_tree(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var entry := dir.get_next()
+	while entry != "":
+		var child := path.path_join(entry)
+		if dir.current_is_dir():
+			_delete_tree(child)
+		else:
+			DirAccess.remove_absolute(child)
+		entry = dir.get_next()
+	dir.list_dir_end()
+	DirAccess.remove_absolute(path)

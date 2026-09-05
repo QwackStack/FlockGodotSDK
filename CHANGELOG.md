@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-09-05
+
+### Added
+
+- **Shops, what they sell, buying it, consuming it and what a player owns.** `Flock.shop` covers the
+  surface in nine calls: `get_shops()`, `get_shop()`, `get_shop_by_name()`, `get_shop_items()`,
+  `get_shop_item()`, `purchase()`, `consume()`, `get_inventory()` and `get_my_inventory()`, plus
+  `FlockShop`, `FlockShopData`, `FlockShopItem`, `FlockShopItemReward`, `FlockPlayerInventory`,
+  `FlockPurchaseResult`, `FlockConsumeResult`, `FlockShopPage` and `FlockPlayerInventoryPage`.
+- **`purchase()` answers what the purchase actually produced**, not just a row: the inventory entry it
+  created, whatever it granted outright, and the wallet afterwards. Which of those are present depends
+  on what was bought, so `has_inventory_row()`, `has_wallet()` and `has_grants()` are on the type
+  rather than left as emptiness checks at each call site.
+- **An item that hands its contents over outright creates no inventory row, and that is a success.**
+  The server answers with the row set to null; the SDK reads that as "no row" and
+  `has_inventory_row()` is the test. Treating the null as a malformed response — or as a row — is the
+  failure this shape exists to prevent.
+- **`consume()` grants what an owned item carries** and answers the updated row, which comes back
+  marked used and stamped with a time rather than removed. Its inventory entry is always present,
+  unlike a purchase's.
+- **Reward kinds and item types are string constants, not enums.** `FlockShopItemReward.REWARD_TYPE_*`
+  and `FlockShopItem.ITEM_TYPE_*` name the values seen in practice; an unfamiliar value passes through
+  verbatim. The server's reward vocabulary is already wider than this field currently sends, so an
+  enum would reject or silently collapse the first reward of a new kind.
+- **Both listings page, and the SDK says so on the type.** `FlockShopPage` and
+  `FlockPlayerInventoryPage` carry `page`, `limit`, `total`, `has_more()` and `seen()`. The server's
+  own default page is 10, so a caller that reads the first page and stops would see a fraction with no
+  error at all; `has_more()` counts against the total rather than asking whether a page came back full.
+- **`get_shop_by_name()` resolves against `FlockConfig.game_version_id`.** Shop names are unique per
+  game version rather than per game. Without the header the server answers the *same* "not found" it
+  gives a name that does not exist — which is why that field became a requirement of `initialize()`
+  rather than something this route checks for itself. See **Changed**.
+- **The catalogue is cached; the player's side never is.** Shops and items are kept in memory for the
+  launch and snapshotted for offline reads. Inventory, purchases and consumes always reach the server:
+  a stale "you own this" is the one answer this surface must never give.
+- **Buying and consuming are never retried.** Both move currency, so a re-send after a failure the SDK
+  could not classify may charge or spend twice. An ambiguous failure is surfaced rather than repeated,
+  and concurrent purchases are deliberately not coalesced — two purchases are two purchases.
+
+### Changed
+
+- **BREAKING: `FlockConfig.game_version_id` is now required.** `initialize()` refuses a config without
+  one, and `X-Game-Version-ID` is sent on every request rather than only when set. A project without a
+  resolved game version will no longer start — resolve it from the dashboard and bake it into your
+  `FlockConfig`.
+
+  The header was previously treated as optional because the API spec describes it that way. The server
+  does not behave that way: OAuth sign-in fails outright without it, and the by-name lookups for
+  configs, player templates and shops each answer the *same* "not found" they give a name that does not
+  exist — so a missing setting was indistinguishable from missing content, on three separate surfaces.
+  Requiring it once is what makes every route honest, including the ones added later.
+
+- **The per-route game-version guards are gone**, replaced by that single requirement.
+  `get_config_by_name()`, `get_configs_for_version()` and `get_template_by_name()` no longer refuse
+  locally, because the state they were guarding against can no longer exist.
+
+### Fixed
+
+- **`get_shops()` now has an in-memory layer like every other catalogue read.** It was the only one
+  without one, so a repeat listing — the call a game makes on a loading screen — went back to the
+  network every time.
+
 ## [0.5.0] - 2026-09-05
 
 ### Added

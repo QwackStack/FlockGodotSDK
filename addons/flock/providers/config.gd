@@ -22,11 +22,12 @@ extends FlockProviderBase
 ## API key, so they work on a loading screen before sign-in — which is why none
 ## carries a session guard.
 ##
-## [b]Two of them do need [member FlockConfig.game_version_id][/b], and the
-## server does not say so kindly: a by-name lookup without it answers
+## [b]Two of them are resolved against [member FlockConfig.game_version_id][/b],
+## and the server does not fail kindly without it: a by-name lookup answers
 ## [code]game_config.config_not_found[/code], which reads as "that name is
-## wrong". Both are guarded here so the SDK names the real cause instead of
-## spending a request on a misleading answer.
+## wrong", and the version-scoped list answers an empty 200. Neither is guarded
+## here — the SDK refuses to initialize without a version at all, which makes
+## both answers unreachable rather than merely explained.
 ##
 ## [b]Answers are cached twice, and the layers promise different things.[/b] An
 ## in-memory copy makes a repeat read free within a launch. The snapshot
@@ -98,14 +99,11 @@ func get_configs(tag: String = "") -> FlockRequest:
 
 ## The configs belonging to [member FlockConfig.game_version_id].
 ##
-## [b]Needs that version to be set.[/b] Without it the server answers 200 with an
-## empty list — a silent, entirely plausible "this game has no configs" that is
-## really a missing setting, so the SDK refuses the call instead.
+## [b]Answers nothing useful without a configured version.[/b] The server
+## replies 200 with an empty list — a silent, entirely plausible "this game has
+## no configs" that is really a missing setting. Initialization refuses without
+## one, so that answer cannot be reached.
 func get_configs_for_version(tag: String = "") -> FlockRequest:
-	var missing := _require_game_version("list this version's configs")
-	if missing != null:
-		return missing
-
 	var key := _KEY_CONFIGS_VERSION + (tag if not tag.is_empty() else _TAG_ANY)
 	if _configs_by_version_tag.has(key):
 		return FlockRequest.succeeded(_configs_by_version_tag[key])
@@ -136,17 +134,15 @@ func get_config(config_id: String) -> FlockRequest:
 
 ## One config by the name the dashboard shows.
 ##
-## [b]Needs [member FlockConfig.game_version_id].[/b] Names are unique per
+## [b]Resolved against [member FlockConfig.game_version_id].[/b] Names are unique per
 ## version rather than per game, so the server resolves this against the version
 ## header — and without one it answers
 ## [code]game_config.config_not_found[/code], which is indistinguishable from a
-## genuinely wrong name. The guard below is what keeps those two apart.
+## genuinely wrong name. The SDK refuses to initialize without a version, so
+## that ambiguity is unreachable rather than guarded here.
 func get_config_by_name(name: String) -> FlockRequest:
 	if name.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A config name is required.")
-	var missing := _require_game_version("look a config up by name")
-	if missing != null:
-		return missing
 	if _configs_by_name.has(name):
 		return FlockRequest.succeeded(_configs_by_name[name])
 
@@ -309,21 +305,6 @@ func clear_cache() -> void:
 func _scope() -> String:
 	var version := _http.game_version_id if _http != null else ""
 	return "%s/%s" % [version if not version.is_empty() else "_", _SCOPE_LEAF]
-
-
-## Refuses a call that needs a configured game version, naming the field.
-##
-## Returns null when the version is set, so a caller reads it as a guard rather
-## than as a result to unpack.
-func _require_game_version(action: String) -> FlockRequest:
-	var version := _http.game_version_id if _http != null else ""
-	if not version.is_empty():
-		return null
-	return FlockRequest.failed(
-		FlockError.INVALID_ARGUMENT,
-		("Set `FlockConfig.game_version_id` before trying to %s. " % [action])
-			+ "The server resolves this route against that version, and without it "
-			+ "answers as though nothing matched.")
 
 
 func _tag_query(tag: String) -> Dictionary:

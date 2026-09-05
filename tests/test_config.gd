@@ -268,45 +268,40 @@ func _guards(t) -> void:
 	var listed: FlockResult = await t.await_request(provider.get_configs())
 	t.check(listed.ok, "a signed-out read should still succeed")
 
-	# ── the two routes that need a game version ──
+	# ── the version is now a client-wide requirement, not a per-route guard ──
+	t.test("a config missing game_version_id will not validate")
+	# These two routes used to carry local guards, because the server's answer
+	# without the header is misleading: by-name reports config_not_found (which
+	# reads as a wrong name) and the version-scoped list reports an empty 200
+	# (which reads as "this game has no configs"). Both are now unreachable —
+	# the client refuses to initialize without a version at all, which is what
+	# both reference engines do and what makes the fourth such route safe too.
+	var no_version := FlockConfig.new()
+	no_version.api_url = "https://api.example.test"
+	no_version.api_key = "key-123"
+	t.check(not no_version.is_valid())
+	t.check(no_version.validation_error().contains("game_version_id"))
+
+	t.test("the provider therefore carries no per-route version guard")
+	var source := FileAccess.get_file_as_string("res://addons/flock/providers/config.gd")
+	t.check(not source.contains("_require_game_version"),
+		"the guard is dead code once initialization requires a version")
+
+	t.test("none of the reads needs a signed-in player, version aside")
 	var bare := _kit(t)
 	var bare_http = bare["http"]
-	bare_http.configure("https://api.example.test", "key-123", "")
 	bare_http.routes = _route_table()
 	var bare_provider := FlockConfigProvider.new(
 		bare_http, bare["session"], bare["events"], bare["cache"])
-
-	t.test("by-name is refused locally when no game version is configured")
-	# Measured live: without the header the server answers
-	# game_config.config_not_found, which is indistinguishable from a wrong
-	# name. Spending a request to be told the wrong thing helps nobody.
-	var unnamed: FlockResult = await t.await_request(bare_provider.get_config_by_name("gameplay"))
-	t.check(not unnamed.ok)
-	t.equal(unnamed.error_code(), FlockError.INVALID_ARGUMENT)
-	t.check(unnamed.error.message.contains("game_version_id"),
-		"the error must name the field to set, got: " + unnamed.error.message)
-
-	t.test("the version-scoped list is refused the same way")
-	# Measured live: without the header this one answers 200 with an empty
-	# list — a silent "no configs" that is really a missing setting.
-	var unversioned: FlockResult = await t.await_request(bare_provider.get_configs_for_version())
-	t.check(not unversioned.ok)
-	t.equal(unversioned.error_code(), FlockError.INVALID_ARGUMENT)
-
-	t.test("neither guard spent a request")
-	t.equal(bare_http.calls.size(), 0)
-
-	t.test("the other six still work without a game version")
-	# Measured live: they are indifferent to the header. Guarding them too would
-	# refuse calls the server answers perfectly well.
 	for call in [
 		bare_provider.get_configs(), bare_provider.get_patches(),
 		bare_provider.get_config("cfg-1"), bare_provider.get_patch("patch-1"),
 		bare_provider.get_patches_for_config("cfg-1"),
 		bare_provider.get_player_features("p-1"),
+		bare_provider.get_configs_for_version(),
 	]:
 		var result: FlockResult = await t.await_request(call)
-		t.check(result.ok, "should not need a game version: " + _describe(result))
+		t.check(result.ok, "should work signed out: " + _describe(result))
 
 
 # ── Routing ──────────────────────────────────────────────────────────────────

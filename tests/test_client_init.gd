@@ -25,6 +25,7 @@ func _config(t) -> void:
 	var good := FlockConfig.new()
 	good.api_url = "https://api.example.test"
 	good.api_key = "key-123"
+	good.game_version_id = "gv-1"
 	t.check(good.is_valid())
 	t.equal(good.validation_error(), "")
 
@@ -42,6 +43,7 @@ func _config(t) -> void:
 	var no_url := FlockConfig.new()
 	no_url.api_url = ""
 	no_url.api_key = "key-123"
+	no_url.game_version_id = "gv-1"
 	t.check(no_url.validation_error().to_lower().contains("api_url"))
 
 	t.test("a missing api_key is reported specifically")
@@ -53,6 +55,7 @@ func _config(t) -> void:
 	var no_scheme := FlockConfig.new()
 	no_scheme.api_url = "api.example.test"
 	no_scheme.api_key = "key-123"
+	no_scheme.game_version_id = "gv-1"
 	t.check(not no_scheme.is_valid())
 	t.check(no_scheme.validation_error().to_lower().contains("scheme"))
 
@@ -61,6 +64,7 @@ func _config(t) -> void:
 	var local := FlockConfig.new()
 	local.api_url = "http://localhost:8001"
 	local.api_key = "key-123"
+	local.game_version_id = "gv-1"
 	t.check(local.is_valid())
 
 	t.test("defaults are sane without any config at all")
@@ -77,14 +81,29 @@ func _config(t) -> void:
 	var no_identity := FlockConfig.new()
 	no_identity.api_url = "https://api.example.test"
 	no_identity.api_key = "key-123"
+	no_identity.game_version_id = "gv-1"
 	t.check(no_identity.game_id.is_empty())
 	t.check(no_identity.game_version.is_empty())
 	t.check(no_identity.is_valid(), "identity metadata must not be required")
 
-	t.test("an unset game_version_id is allowed")
-	# The header is simply omitted; the backend applies its own default.
-	t.check(no_identity.game_version_id.is_empty())
-	t.check(no_identity.is_valid())
+	t.test("but game_version_id IS required, because it is the one that travels")
+	# The distinction the first version of this rule missed: game_id and
+	# game_version are edit-time bookkeeping, while game_version_id is a wire
+	# field sent on every request. All three were excluded from validation
+	# together; only the first two should have been.
+	#
+	# Measured against a live backend, an unset version is not benign. The six
+	# OAuth routes reject the request outright, and the by-name lookups for
+	# configs, player templates and shops answer the SAME "not found" they give a
+	# name that does not exist -- so a missing setting reads as missing content,
+	# on three surfaces, with nothing to tell them apart. Both reference engines
+	# refuse to initialize without it for exactly this reason.
+	var no_version := FlockConfig.new()
+	no_version.api_url = "https://api.example.test"
+	no_version.api_key = "key-123"
+	t.check(not no_version.is_valid(), "an unset game_version_id must not validate")
+	t.check(no_version.validation_error().contains("game_version_id"),
+		"the refusal must name the field")
 
 	t.test("every planned feature group has its fields declared")
 	# Declared ahead of their consumers on purpose, so no later ticket reopens
@@ -170,6 +189,7 @@ func _client(t) -> void:
 	var config2 := FlockConfig.new()
 	config2.api_url = "https://api2.example.test"
 	config2.api_key = "key-456"
+	config2.game_version_id = "gv-1"
 	client.initialize(config2)
 	t.check(client.http() == http, "should reconfigure the existing transport, not replace it")
 	t.equal(http.api_url, "https://api2.example.test")
@@ -255,6 +275,7 @@ func _retry_policy(t) -> void:
 	var config := FlockConfig.new()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
+	config.game_version_id = "gv-1"
 	config.retry_use_jitter = false
 	config.retry_max_delay_seconds = 12.0
 	config.retry_backoff_multiplier = 3.0

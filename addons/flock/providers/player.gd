@@ -109,17 +109,15 @@ func get_template(template_id: String) -> FlockRequest:
 
 ## One template by the name the dashboard shows.
 ##
-## [b]Needs [member FlockConfig.game_version_id].[/b] Names are unique per
+## [b]Resolved against [member FlockConfig.game_version_id].[/b] Names are unique per
 ## version rather than per game, so the server resolves this against the version
 ## header — and without one it answers
 ## [code]player_template.not_found_by_name[/code], which is indistinguishable
-## from a genuinely wrong name. The guard below is what keeps those apart.
+## from a genuinely wrong name. The SDK refuses to initialize without a version,
+## so that ambiguity is unreachable rather than guarded here.
 func get_template_by_name(name: String) -> FlockRequest:
 	if name.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template name is required.")
-	var missing := _require_game_version("look a player template up by name")
-	if missing != null:
-		return missing
 	if _template_id_by_name.has(name) and _templates_by_id.has(_template_id_by_name[name]):
 		return FlockRequest.succeeded(_templates_by_id[_template_id_by_name[name]])
 
@@ -358,16 +356,6 @@ func _scope() -> String:
 	return "%s/%s" % [version if not version.is_empty() else "_", _SCOPE_LEAF]
 
 
-## Refuses a call that needs a configured game version, naming the field.
-func _require_game_version(action: String) -> FlockRequest:
-	var version := _http.game_version_id if _http != null else ""
-	if not version.is_empty():
-		return null
-	return FlockRequest.failed(
-		FlockError.INVALID_ARGUMENT,
-		("Set `FlockConfig.game_version_id` before trying to %s. " % [action])
-			+ "The server resolves this route against that version, and without it "
-			+ "answers as though nothing matched.")
 
 
 ## The signed-in player's rows, keyed by template id, fetched once per launch.

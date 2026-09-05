@@ -48,10 +48,20 @@ extends Resource
 
 ## The resolved game version id.
 ##
-## This is the only one of the three identity fields that reaches the server,
-## sent as the optional `X-Game-Version-ID` header. Resolved from
-## [member game_version] at edit time and baked here; when empty, the header is
-## simply omitted and the backend applies its own default.
+## [b]Required.[/b] This is the only one of the three identity fields that
+## reaches the server, sent as `X-Game-Version-ID` on [b]every[/b] request, and
+## [method validation_error] refuses without it. Resolved from
+## [member game_version] at edit time and baked here; runtime initialization
+## never contacts the server to find it.
+##
+## [b]The spec calls this header optional, and the server does not agree.[/b]
+## Measured against a live backend: all six OAuth routes reject a request
+## without it outright, and the by-name lookups for configs, player templates
+## and shops answer the same "not found" they give a name that genuinely does
+## not exist — so a missing version reads as missing content, on three surfaces,
+## with nothing to distinguish the two. Requiring it once here is what keeps
+## every route honest, rather than guarding each one and hoping the next feature
+## remembers to.
 @export var game_version_id: String = ""
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
@@ -300,6 +310,10 @@ func validation_error() -> String:
 		return "api_url must include a scheme (http:// or https://)."
 	if api_key.is_empty():
 		return "api_key is not set."
+	if game_version_id.is_empty():
+		return ("game_version_id is not set. Resolve it from the dashboard and bake it into "
+			+ "your FlockConfig — it is sent on every request, and several routes answer a "
+			+ "misleading \"not found\" without it rather than saying what is wrong.")
 	return ""
 
 
