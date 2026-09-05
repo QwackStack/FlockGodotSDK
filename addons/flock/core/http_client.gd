@@ -30,7 +30,8 @@ const _USER_AGENT_FORMAT := "FlockGodotSDK/%s (Godot %s)"
 var api_url: String = ""
 ## Public API key. Identifies the game, not the player. Sent on every request.
 var api_key: String = ""
-## Optional game version, sent as `X-Game-Version-ID` when set.
+## Game version, sent as `X-Game-Version-ID` on every request. The client
+## refuses to initialize without one.
 var game_version_id: String = ""
 
 var timeout_seconds: float = 30.0
@@ -302,10 +303,13 @@ func _build_headers(has_body: bool) -> PackedStringArray:
 	headers.append("User-Agent: " + _USER_AGENT_FORMAT % [
 		FlockVersion.SDK_VERSION, Engine.get_version_info().get("string", "unknown")])
 
-	# Required on every operation in the API.
+	# Both are required on every operation in the API. The version header is sent
+	# unconditionally rather than when set: the SDK refuses to initialize without
+	# one, so an empty value here would mean the transport was built by hand, and
+	# omitting the header would turn that into a misleading "not found" from the
+	# server instead of the obvious empty value.
 	headers.append("X-Flock-API-Key: " + api_key)
-	if not game_version_id.is_empty():
-		headers.append("X-Game-Version-ID: " + game_version_id)
+	headers.append("X-Game-Version-ID: " + game_version_id)
 	# The bearer rides along whenever there is one; the server decides if it
 	# matters. Gating client-side would only invent rules the API does not have.
 	if not _bearer.is_empty():

@@ -218,6 +218,7 @@ func _client_wiring(t) -> void:
 	var config := FlockConfig.new()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
+	config.game_version_id = "gv-1"
 	client.initialize(config)
 	await t.settle()
 	t.equal(seen["init"], 1)

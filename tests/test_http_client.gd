@@ -95,8 +95,12 @@ func _headers_and_encoding(t) -> void:
 	await t.await_request(client.send("get_assets"))
 	t.equal(client.header_value("X-Flock-API-Key: "), "key-123")
 
-	t.test("the game version header is omitted when unset")
-	t.check(not client.has_header("X-Game-Version-ID: "))
+	t.test("the game version header is ALWAYS sent, never conditionally")
+	# It used to be appended only when set, which quietly turned a missing
+	# setting into the server's misleading "not found". The client refuses to
+	# initialize without a version, so the header is unconditional here and both
+	# reference engines do the same.
+	t.check(client.has_header("X-Game-Version-ID: "))
 
 	t.test("no bearer header when signed out")
 	t.check(not client.has_header("Authorization: "))

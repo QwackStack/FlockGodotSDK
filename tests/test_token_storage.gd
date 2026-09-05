@@ -194,6 +194,7 @@ func _config_and_client(t) -> void:
 	var live := FlockConfig.new()
 	live.api_url = "https://api.example.test"
 	live.api_key = "key-123"
+	live.game_version_id = "gv-1"
 	live.session_file_path = _fresh_path()
 	client.initialize(live)
 	t.check(client.session().store().is_persistent())

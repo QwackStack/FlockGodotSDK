@@ -76,6 +76,13 @@ var game_config: FlockConfigProvider
 ## say so rather than guessing at a player.
 var player: FlockPlayerProvider
 
+## Shops, what they sell, buying it and what a player owns. See
+## [FlockShopProvider].
+##
+## Reading the catalogue needs no signed-in player; buying, consuming and
+## reading an inventory do when no player is named.
+var shop: FlockShopProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
 var _session: FlockSession
@@ -157,6 +164,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	game = FlockGameProvider.new(_http, _session, events, _cache)
 	game_config = FlockConfigProvider.new(_http, _session, events, _cache)
 	player = FlockPlayerProvider.new(_http, _session, events, _cache)
+	shop = FlockShopProvider.new(_http, _session, events, _cache)
 
 	_initialized = true
 	events.raise(events.initialized)

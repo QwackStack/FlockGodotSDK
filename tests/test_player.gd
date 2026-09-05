@@ -253,34 +253,36 @@ func _guards(t) -> void:
 	var explicit: FlockResult = await t.await_request(provider.get_ban("p-1"))
 	t.check(explicit.ok, _describe(explicit))
 
-	# ── the version-guarded route ──
+	# ── the version is a client-wide requirement, not a per-route guard ──
+	t.test("a config missing game_version_id will not validate")
+	# get_template_by_name used to carry a local guard: without the header the
+	# server answers player_template.not_found_by_name, which is
+	# indistinguishable from a genuinely wrong name. The client now refuses to
+	# initialize without a version, so that answer is unreachable.
+	var no_version := FlockConfig.new()
+	no_version.api_url = "https://api.example.test"
+	no_version.api_key = "key-123"
+	t.check(not no_version.is_valid())
+
+	t.test("the provider therefore carries no per-route version guard")
+	var guard_source := FileAccess.get_file_as_string("res://addons/flock/providers/player.gd")
+	t.check(not guard_source.contains("_require_game_version"),
+		"the guard is dead code once initialization requires a version")
+
 	var bare := _kit(t)
 	var bare_http = bare["http"]
-	bare_http.configure("https://api.example.test", "key-123", "")
 	bare_http.routes = _route_table()
 	var bare_provider := FlockPlayerProvider.new(
 		bare_http, bare["session"], bare["events"], bare["cache"])
 
-	t.test("by-name is refused locally when no game version is configured")
-	# Measured live: without the header the server answers
-	# player_template.not_found_by_name, which is indistinguishable from a
-	# genuinely wrong name.
-	var unnamed: FlockResult = await t.await_request(bare_provider.get_template_by_name("currencies"))
-	t.check(not unnamed.ok)
-	t.equal(unnamed.error_code(), FlockError.INVALID_ARGUMENT)
-	t.check(unnamed.error.message.contains("game_version_id"),
-		"the error must name the field to set, got: " + unnamed.error.message)
-	t.equal(bare_http.calls.size(), 0, "the guard must not spend a request")
-
-	t.test("the other template reads still work without a game version")
-	# Measured live: they are indifferent to the header, so guarding them too
-	# would refuse calls the server answers perfectly well.
+	t.test("the template reads need no signed-in player")
 	for call in [
 		bare_provider.get_templates(), bare_provider.get_template("tpl-1"),
+		bare_provider.get_template_by_name("currencies"),
 		bare_provider.get_template_player_data("tpl-1"), bare_provider.get_data("pd-1"),
 	]:
 		var result: FlockResult = await t.await_request(call)
-		t.check(result.ok, "should not need a game version: " + _describe(result))
+		t.check(result.ok, "should work signed out: " + _describe(result))
 
 
 # ── Routing ──────────────────────────────────────────────────────────────────
