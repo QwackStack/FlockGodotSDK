@@ -259,11 +259,11 @@ func _guards(t) -> void:
 	t.test("a write with no row id is refused before anything is sent")
 	var no_id: FlockResult = await t.await_request(provider.update_player_data("", {"a": 1}))
 	t.equal(no_id.error_code(), FlockError.INVALID_ARGUMENT)
-	var no_id_key: FlockResult = await t.await_request(provider.update_player_data_key("", "k", 1))
+	var no_id_key: FlockResult = await t.await_request(provider.update_player_data_field("", "k", 1))
 	t.equal(no_id_key.error_code(), FlockError.INVALID_ARGUMENT)
 
 	t.test("a single-field write with no field name is refused")
-	var no_key: FlockResult = await t.await_request(provider.update_player_data_key("row-1", "", 1))
+	var no_key: FlockResult = await t.await_request(provider.update_player_data_field("row-1", "", 1))
 	t.equal(no_key.error_code(), FlockError.INVALID_ARGUMENT)
 
 	t.test("a grant with no currency is refused")
@@ -299,7 +299,7 @@ func _guards(t) -> void:
 	# The row id is the whole address, and the server takes no bearer — so
 	# demanding a session here would refuse a call the API accepts.
 	t.test("a write naming its own row is sent while signed out")
-	var direct: FlockResult = await t.await_request(out_provider.update_player_data_key("row-1", "test", "v"))
+	var direct: FlockResult = await t.await_request(out_provider.update_player_data_field("row-1", "test", "v"))
 	t.check(direct.ok, "a row-addressed write needs no session: " + direct.error_code())
 	t.check(signed_out["http"].calls.has(KEY_WRITE))
 
@@ -319,7 +319,7 @@ func _shadowing(t) -> void:
 		KEY_WRITE: [{"text": _KEY_RESPONSE}],
 	}
 	var wrong_provider := _provider(wrong, null)
-	await t.await_request(wrong_provider.update_player_data_key("row-1", "test", "v"))
+	await t.await_request(wrong_provider.update_player_data_field("row-1", "test", "v"))
 	t.equal(wrong["http"].calls[0], BULK_WRITE,
 		"this is the defect the ordering below prevents, demonstrated on purpose")
 
@@ -327,7 +327,7 @@ func _shadowing(t) -> void:
 	var right := _kit(t)
 	right["http"].routes = _route_table()
 	var provider := _provider(right, null)
-	await t.await_request(provider.update_player_data_key("row-1", "test", "v"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "v"))
 	t.equal(right["http"].calls[0], KEY_WRITE)
 	await t.await_request(provider.update_player_data("row-1", {"test": "v"}))
 	t.equal(right["http"].calls[1], BULK_WRITE)
@@ -352,7 +352,7 @@ func _bodies(t) -> void:
 	t.check(not bulk.has("key"), "the bulk route takes no field name")
 
 	t.test("a single-field write sends key and value, not a data object")
-	await t.await_request(provider.update_player_data_key("row-1", "test", "v"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "v"))
 	var one := _parse(kit["http"].bodies[KEY_WRITE])
 	t.equal(one["player_data_id"], "row-1")
 	t.equal(one["key"], "test")
@@ -396,7 +396,7 @@ func _nulls(t) -> void:
 	var provider := _provider(kit, null)
 
 	t.test("a null value reaches the wire as null, not as an omitted member")
-	await t.await_request(provider.update_player_data_key("ach-1", "YouSuck", null))
+	await t.await_request(provider.update_player_data_field("ach-1", "YouSuck", null))
 	var sent: String = kit["http"].bodies[KEY_WRITE]
 	t.check(sent.contains("\"value\":null"), "encoded body was: " + sent)
 	var decoded := _parse(sent)
@@ -447,13 +447,13 @@ func _numbers(t) -> void:
 	t.check(body.contains("[3,4]"), body)
 
 	t.test("a single-field write normalizes its value the same way")
-	await t.await_request(provider.update_player_data_key("row-1", "Stage", 7.0))
+	await t.await_request(provider.update_player_data_field("row-1", "Stage", 7.0))
 	t.check(str(kit["http"].bodies[KEY_WRITE]).contains("\"value\":7"))
 
 	# The counter-case: a value with a real fractional part is not an integer
 	# that Godot happened to widen, and rounding it would change what was written.
 	t.test("a genuine fraction is left alone")
-	await t.await_request(provider.update_player_data_key("row-1", "Ratio", 2.5))
+	await t.await_request(provider.update_player_data_field("row-1", "Ratio", 2.5))
 	t.check(str(kit["http"].bodies[KEY_WRITE]).contains("2.5"))
 
 	t.test("strings, bools and nulls are untouched")
@@ -509,18 +509,18 @@ func _write_through(t) -> void:
 	var provider := _provider(kit, player)
 
 	t.test("the row a command answers replaces the one the player surface holds")
-	var before: FlockResult = await t.await_request(player.get_data("row-1"))
+	var before: FlockResult = await t.await_request(player.get_data_by_id("row-1"))
 	t.equal((before.value as FlockPlayerData).data.get_string("test"), "test")
 
-	await t.await_request(provider.update_player_data_key("row-1", "test", "written"))
-	var after: FlockResult = await t.await_request(player.get_data("row-1"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "written"))
+	var after: FlockResult = await t.await_request(player.get_data_by_id("row-1"))
 	t.equal((after.value as FlockPlayerData).data.get_string("test"), "written",
 		"a read after a write must not answer with what the row held before it")
 
 	t.test("evicting a row makes the next read fetch it again")
 	var reads: int = kit["http"].count(ROW_ONE)
 	player._evict_player_cache_by_row("row-1")
-	await t.await_request(player.get_data("row-1"))
+	await t.await_request(player.get_data_by_id("row-1"))
 	t.check(kit["http"].count(ROW_ONE) > reads, "the evicted row was still served from memory")
 
 	# The seam is reached by the shop surface too, which hands it the wallet a
@@ -564,11 +564,11 @@ func _queueing(t) -> void:
 	var provider := _provider(kit, player)
 
 	# Warm the row so there is something to overlay.
-	await t.await_request(player.get_data("row-1"))
+	await t.await_request(player.get_data_by_id("row-1"))
 	kit["http"].offline_override = true
 
 	t.test("a write with no reachable server is queued rather than failed")
-	var queued: FlockResult = await t.await_request(provider.update_player_data_key("row-1", "test", "offline-1"))
+	var queued: FlockResult = await t.await_request(provider.update_player_data_field("row-1", "test", "offline-1"))
 	t.check(queued.ok, "a queued write is a success the caller can act on")
 	t.check((queued.value as FlockCommandResult).was_queued)
 	t.equal(provider.pending_write_count(), 1)
@@ -576,12 +576,12 @@ func _queueing(t) -> void:
 
 	t.test("the queued change is visible to a read that follows it")
 	t.equal((queued.value as FlockCommandResult).row.data.get_string("test"), "offline-1")
-	var read: FlockResult = await t.await_request(player.get_data("row-1"))
+	var read: FlockResult = await t.await_request(player.get_data_by_id("row-1"))
 	t.equal((read.value as FlockPlayerData).data.get_string("test"), "offline-1",
 		"a read-after-write must show the player what they just did")
 
 	t.test("queued writes keep the order they were made in")
-	await t.await_request(provider.update_player_data_key("row-1", "test", "offline-2"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "offline-2"))
 	await t.await_request(provider.unlock_achievement("YouRock"))
 	t.equal(provider.pending_write_count(), 3)
 	t.equal(provider._pending[0].body["value"], "offline-1")
@@ -635,7 +635,7 @@ func _money_rule(t) -> void:
 	t.check(not kit["http"].calls.has(FUNDS))
 
 	t.test("the other three still queue while it does not")
-	await t.await_request(provider.update_player_data_key("row-1", "test", "v"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "v"))
 	await t.await_request(provider.update_player_data("row-1", {"test": "v"}))
 	await t.await_request(provider.unlock_achievement("YouRock"))
 	t.equal(provider.pending_write_count(), 3)
@@ -653,8 +653,8 @@ func _flushing(t) -> void:
 	kit["http"].routes = _route_table()
 	var provider := _provider(kit, _player_of(kit))
 	kit["http"].offline_override = true
-	await t.await_request(provider.update_player_data_key("row-1", "test", "a"))
-	await t.await_request(provider.update_player_data_key("row-1", "test", "b"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "a"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "b"))
 	kit["http"].offline_override = false
 
 	t.test("a flush delivers every queued write, oldest first")
@@ -672,7 +672,7 @@ func _flushing(t) -> void:
 	halt["http"].routes = _route_table()
 	var halt_provider := _provider(halt, _player_of(halt))
 	halt["http"].offline_override = true
-	await t.await_request(halt_provider.update_player_data_key("row-1", "test", "first"))
+	await t.await_request(halt_provider.update_player_data_field("row-1", "test", "first"))
 	await t.await_request(halt_provider.update_player_data("row-1", {"test": "second"}))
 	halt["http"].offline_override = false
 	halt["http"].routes[KEY_WRITE] = [{"result_code": HTTPRequest.RESULT_CANT_CONNECT, "status": 0}]
@@ -690,9 +690,9 @@ func _flushing(t) -> void:
 	drop["http"].routes = _route_table()
 	var drop_player := _player_of(drop)
 	var drop_provider := _provider(drop, drop_player)
-	await t.await_request(drop_player.get_data("row-1"))
+	await t.await_request(drop_player.get_data_by_id("row-1"))
 	drop["http"].offline_override = true
-	await t.await_request(drop_provider.update_player_data_key("row-1", "test", "doomed"))
+	await t.await_request(drop_provider.update_player_data_field("row-1", "test", "doomed"))
 	await t.await_request(drop_provider.unlock_achievement("YouRock"))
 	drop["http"].offline_override = false
 	# Measured: an unknown field answers 422 game_command.template_validation_failed.
@@ -706,7 +706,7 @@ func _flushing(t) -> void:
 
 	t.test("the optimistic value a refused write showed is evicted")
 	var refetched: int = drop["http"].count(ROW_ONE)
-	await t.await_request(drop_player.get_data("row-1"))
+	await t.await_request(drop_player.get_data_by_id("row-1"))
 	t.check(drop["http"].count(ROW_ONE) > refetched,
 		"a value the server refused must not keep being served from memory")
 
@@ -761,7 +761,7 @@ func _budget(t) -> void:
 	kit["http"].routes = _route_table()
 	var provider := _provider(kit, _player_of(kit))
 	kit["http"].offline_override = true
-	await t.await_request(provider.update_player_data_key("row-1", "test", "v"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "v"))
 	kit["http"].offline_override = false
 
 	# The premise, re-measured for this engine rather than borrowed: the offline
@@ -804,7 +804,7 @@ func _player_scoping(t) -> void:
 	kit["http"].routes = _route_table()
 	var provider := _provider(kit, _player_of(kit))
 	kit["http"].offline_override = true
-	await t.await_request(provider.update_player_data_key("row-1", "test", "player-a"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "player-a"))
 	t.equal(provider.pending_write_count(), 1)
 
 	t.test("signing in as someone else shows their queue, not the first player's")
@@ -813,7 +813,7 @@ func _player_scoping(t) -> void:
 		"the server takes no bearer on these routes, so nothing else would refuse it")
 
 	t.test("the first player's writes are still on disk, waiting for them")
-	await t.await_request(provider.update_player_data_key("row-2", "test", "player-b"))
+	await t.await_request(provider.update_player_data_field("row-2", "test", "player-b"))
 	kit["session"].adopt({"player_id": "p-1", "access_token": "a", "refresh_token": "r"}, "email")
 	t.equal(provider.pending_write_count(), 1)
 	t.equal(provider._pending[0].body["value"], "player-a")
@@ -834,7 +834,7 @@ func _player_scoping(t) -> void:
 	mid["http"].routes = _route_table()
 	var mid_provider := _provider(mid, _player_of(mid))
 	mid["http"].offline_override = true
-	await t.await_request(mid_provider.update_player_data_key("row-1", "test", "one"))
+	await t.await_request(mid_provider.update_player_data_field("row-1", "test", "one"))
 	await t.await_request(mid_provider.update_player_data("row-1", {"test": "two"}))
 	mid["http"].offline_override = false
 	mid["http"].routes[KEY_WRITE] = [{"text": _KEY_RESPONSE}]
@@ -856,7 +856,7 @@ func _triggers(t) -> void:
 	kit["http"].routes = _route_table()
 	var provider := _provider(kit, _player_of(kit))
 	kit["http"].offline_override = true
-	await t.await_request(provider.update_player_data_key("row-1", "test", "v"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "v"))
 	kit["http"].offline_override = false
 
 	t.test("the transport reporting it is back online replays the queue")
@@ -868,7 +868,7 @@ func _triggers(t) -> void:
 
 	t.test("going offline does not")
 	kit["http"].offline_override = true
-	await t.await_request(provider.update_player_data_key("row-1", "test", "v2"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "v2"))
 	kit["events"].raise(kit["events"].offline_changed, [true])
 	await t.settle()
 	t.equal(provider.pending_write_count(), 1)
@@ -885,7 +885,7 @@ func _triggers(t) -> void:
 	out["http"].routes = _route_table()
 	var out_provider := _provider(out, null)
 	out["http"].offline_override = true
-	await t.await_request(out_provider.update_player_data_key("row-1", "test", "v"))
+	await t.await_request(out_provider.update_player_data_field("row-1", "test", "v"))
 	out["http"].offline_override = false
 	out["events"].raise(out["events"].offline_changed, [false])
 	await t.settle()
@@ -912,7 +912,7 @@ func _not_a_cache(t) -> void:
 	var player := _player_of(kit)
 	var provider := _provider(kit, player)
 	kit["http"].offline_override = true
-	await t.await_request(provider.update_player_data_key("row-1", "test", "v"))
+	await t.await_request(provider.update_player_data_field("row-1", "test", "v"))
 
 	t.test("clearing the player surface's cache leaves the queue alone")
 	player.clear_cache()
@@ -935,14 +935,14 @@ func _latch_arms_offline(t) -> void:
 	var provider := _provider(kit, null)
 
 	t.test("the first write fails and arms the latch")
-	var failed: FlockResult = await t.await_request(provider.update_player_data_key("row-1", "test", "v"))
+	var failed: FlockResult = await t.await_request(provider.update_player_data_field("row-1", "test", "v"))
 	t.check(not failed.ok)
 	t.check(kit["http"].is_likely_offline(), "a connection failure must arm the offline window")
 	t.equal(provider.pending_write_count(), 0, "a write already in flight is not queued behind itself")
 
 	t.test("the next one is queued instead of sent")
 	var sends: int = kit["http"].count(KEY_WRITE)
-	var queued: FlockResult = await t.await_request(provider.update_player_data_key("row-1", "test", "v2"))
+	var queued: FlockResult = await t.await_request(provider.update_player_data_field("row-1", "test", "v2"))
 	t.check(queued.ok and (queued.value as FlockCommandResult).was_queued)
 	t.equal(kit["http"].count(KEY_WRITE), sends, "nothing should have left the client")
 	t.equal(provider.pending_write_count(), 1)

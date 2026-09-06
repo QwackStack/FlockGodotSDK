@@ -410,7 +410,7 @@ func _auth_provider(t) -> void:
 	var kit := _kit(t)
 	var auth := FlockAuthProvider.new(kit["http"], kit["session"], kit["events"])
 	for bad in [["", "pw"], ["a@b.c", ""], ["", ""]]:
-		var refused: FlockResult = await t.await_request(auth.sign_in_with_email(bad[0], bad[1]))
+		var refused: FlockResult = await t.await_request(auth.login_with_email(bad[0], bad[1]))
 		t.check(not refused.ok)
 		t.equal(refused.error.code, FlockError.INVALID_ARGUMENT)
 	t.equal(kit["http"].calls.size(), 0, "a guard failure must not reach the network")
@@ -422,7 +422,7 @@ func _auth_provider(t) -> void:
 	var seen := {"info": null}
 	kit2["events"].authenticated.connect(func(info) -> void: seen["info"] = info)
 	http2.routes = {LOGIN_DEVICE: [{}], LOGIN: [{"text": JSON.stringify(_login_payload("p-7", 3600.0))}]}
-	var ok: FlockResult = await t.await_request(auth2.sign_in_with_email("a@b.c", "pw"))
+	var ok: FlockResult = await t.await_request(auth2.login_with_email("a@b.c", "pw"))
 	await t.settle()
 	t.check(ok.ok)
 	t.check(auth2.is_signed_in())
@@ -446,7 +446,7 @@ func _auth_provider(t) -> void:
 		LOGIN_DEVICE: [{"text": JSON.stringify(_login_payload("p-8", 3600.0))}],
 		LOGIN: [{"status": 500, "text": ""}],
 	}
-	var device: FlockResult = await t.await_request(auth3.sign_in_with_device("dev-123"))
+	var device: FlockResult = await t.await_request(auth3.login_with_device("dev-123"))
 	t.check(device.ok)
 	t.equal(http3.count(LOGIN_DEVICE), 1)
 	t.equal(http3.count(LOGIN), 0)
@@ -473,7 +473,7 @@ func _auth_provider(t) -> void:
 	var auth5 := FlockAuthProvider.new(kit5["http"], kit5["session"], kit5["events"])
 	var restored := {"value": null}
 	kit5["events"].session_restored.connect(func(v: bool) -> void: restored["value"] = v)
-	var none: FlockResult = await t.await_request(auth5.restore_session())
+	var none: FlockResult = await t.await_request(auth5.try_restore_session())
 	await t.settle()
 	t.check(none.ok, "an absent session is not an error")
 	t.equal(none.value, false)
@@ -486,7 +486,7 @@ func _auth_provider(t) -> void:
 	var announced := {"info": null}
 	kit6["events"].authenticated.connect(func(info) -> void: announced["info"] = info)
 	kit6["store"].write_tokens(_stored("p-5", 3600.0))
-	var live: FlockResult = await t.await_request(auth6.restore_session())
+	var live: FlockResult = await t.await_request(auth6.try_restore_session())
 	await t.settle()
 	t.check(live.ok)
 	t.equal(live.value, true)
@@ -502,7 +502,7 @@ func _auth_provider(t) -> void:
 	var auth7 := FlockAuthProvider.new(http7, kit7["session"], kit7["events"])
 	kit7["store"].write_tokens(_stored("p-6", -60.0))
 	http7.routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-6", 3600.0))}]}
-	var renewed: FlockResult = await t.await_request(auth7.restore_session())
+	var renewed: FlockResult = await t.await_request(auth7.try_restore_session())
 	await t.settle()
 	t.check(renewed.ok)
 	t.equal(renewed.value, true)
@@ -516,7 +516,7 @@ func _auth_provider(t) -> void:
 	kit8["store"].write_tokens(_stored("p-6", -60.0))
 	http8.max_attempts = 1
 	http8.routes = {REFRESH: [{"status": 401, "text": ""}]}
-	var dead: FlockResult = await t.await_request(auth8.restore_session())
+	var dead: FlockResult = await t.await_request(auth8.try_restore_session())
 	await t.settle()
 	t.check(dead.ok, "a dead stored session is still an answer, not an error")
 	t.equal(dead.value, false)
@@ -560,7 +560,7 @@ func _auth_provider(t) -> void:
 	var auth12 := FlockAuthProvider.new(kit12["http"], kit12["session"], kit12["events"])
 	# Passing a blank id with none available is what web and iOS produce.
 	if FlockAuthProvider.this_device_id().is_empty():
-		var blank: FlockResult = await t.await_request(auth12.sign_in_with_device())
+		var blank: FlockResult = await t.await_request(auth12.login_with_device())
 		t.check(not blank.ok)
 		t.equal(blank.error.code, FlockError.INVALID_ARGUMENT)
 	else:

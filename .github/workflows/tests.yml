@@ -45,3 +45,27 @@ jobs:
 
       - name: Run tests
         run: ./godot --headless --path . --script res://tests/run_tests.gd
+
+  facade:
+    # The C# bindings are generated from the GDScript surface and COMMITTED, because the generator is
+    # a maintainer tool that never ships — so what a customer reads is the committed output. Nothing
+    # else would notice it going stale: a GDScript change compiles fine, the suite stays green, and the
+    # facade silently describes a surface that no longer exists.
+    name: C# facade matches the GDScript surface
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Every async method resolves to a completion type
+        # Checked before the drift check, and it is the half that catches a NEW method. An
+        # unresolvable one still generates — as an untyped result — so regenerating would make the
+        # drift check pass while C# had quietly lost a model.
+        run: python Tooling/generate_facade.py --strict
+
+      - name: The committed bindings match what the source generates
+        run: python Tooling/generate_facade.py --check

@@ -147,8 +147,11 @@ func _endpoint_table(t) -> void:
 	var kit := _kit(t)
 	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 	for name in [
-		"get_shops", "get_shop", "get_shop_by_name", "get_shop_items", "get_shop_item",
-		"purchase", "consume", "get_inventory", "get_my_inventory", "clear_cache",
+		# Method names, NOT endpoint-table keys — several of these read the same on both sides of
+		# that boundary (`get_shop` is a method here and a route key there) and they are no longer
+		# spelled alike. The keys are asserted separately, in _endpoint_table.
+		"get_all", "get_by_id", "get_by_name", "get_items_by_shop", "get_item",
+		"purchase", "consume", "get_player_inventory", "get_my_inventory", "clear_cache",
 	]:
 		t.check(provider.has_method(name), "missing " + name)
 
@@ -257,8 +260,8 @@ func _guards(t) -> void:
 
 	t.test("every id-taking read refuses an empty id without spending a request")
 	for call in [
-		provider.get_shop(""), provider.get_shop_by_name(""),
-		provider.get_shop_items(""), provider.get_shop_item(""),
+		provider.get_by_id(""), provider.get_by_name(""),
+		provider.get_items_by_shop(""), provider.get_item(""),
 		provider.purchase(""), provider.consume(""),
 	]:
 		var result: FlockResult = await t.await_request(call)
@@ -266,9 +269,9 @@ func _guards(t) -> void:
 	t.equal(kit["http"].calls.size(), 0, "no request should have been sent")
 
 	t.test("a page below 1 is refused")
-	var bad_page: FlockResult = await t.await_request(provider.get_shops(0))
+	var bad_page: FlockResult = await t.await_request(provider.get_all(0))
 	t.equal(bad_page.error_code(), FlockError.INVALID_ARGUMENT)
-	var bad_limit: FlockResult = await t.await_request(provider.get_shops(1, 0))
+	var bad_limit: FlockResult = await t.await_request(provider.get_all(1, 0))
 	t.equal(bad_limit.error_code(), FlockError.INVALID_ARGUMENT)
 
 	t.test("buying without a signed-in player and without naming one is refused")
@@ -276,7 +279,7 @@ func _guards(t) -> void:
 	t.equal(no_buyer.error_code(), FlockError.NOT_SIGNED_IN)
 
 	t.test("reading an inventory without a player is refused the same way")
-	var no_owner: FlockResult = await t.await_request(provider.get_inventory())
+	var no_owner: FlockResult = await t.await_request(provider.get_player_inventory())
 	t.equal(no_owner.error_code(), FlockError.NOT_SIGNED_IN)
 	var no_mine: FlockResult = await t.await_request(provider.get_my_inventory())
 	t.equal(no_mine.error_code(), FlockError.NOT_SIGNED_IN)
@@ -308,7 +311,7 @@ func _guards(t) -> void:
 	kit2["http"].routes = {SHOPS: [{"text": _SHOPS_PAGE}]}
 	var signed_out := FlockShopProvider.new(
 		kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
-	var listed: FlockResult = await t.await_request(signed_out.get_shops())
+	var listed: FlockResult = await t.await_request(signed_out.get_all())
 	t.check(listed.ok, "the listing works signed out")
 
 
@@ -322,30 +325,30 @@ func _routing(t) -> void:
 	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 
 	t.test("each read reaches its own route")
-	await t.await_request(provider.get_shops())
+	await t.await_request(provider.get_all())
 	t.check(kit["http"].calls.has(SHOPS), "the listing must reach /v1/shop")
 
 	# A fresh provider each time: reading a shop warms the item maps, so reusing
 	# one would prove the cache rather than the route.
 	var p2 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	await t.await_request(p2.get_shop("shop-1"))
+	await t.await_request(p2.get_by_id("shop-1"))
 	t.check(kit["http"].calls.has(SHOP_ONE))
 
 	var p3 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	await t.await_request(p3.get_shop_by_name("TestShop"))
+	await t.await_request(p3.get_by_name("TestShop"))
 	t.check(kit["http"].calls.has(SHOP_BY_NAME))
 
 	var p4 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	await t.await_request(p4.get_shop_items("shop-1"))
+	await t.await_request(p4.get_items_by_shop("shop-1"))
 	t.check(kit["http"].calls.has(ITEMS_BY_SHOP))
 
 	var p5 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	await t.await_request(p5.get_shop_item("si-1"))
+	await t.await_request(p5.get_item("si-1"))
 	t.check(kit["http"].calls.has(ITEM_ONE))
 
 	t.test("the listing sends the page it was asked for, in the query")
 	var p6 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	await t.await_request(p6.get_shops(2, 25))
+	await t.await_request(p6.get_all(2, 25))
 	t.check(kit["http"].last_url.contains("page=2"), "page must travel in the query")
 	t.check(kit["http"].last_url.contains("limit=25"))
 
@@ -400,7 +403,7 @@ func _shadowing(t) -> void:
 	kit["http"].routes = general_first
 	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 
-	await t.await_request(provider.get_shop_by_name("TestShop"))
+	await t.await_request(provider.get_by_name("TestShop"))
 	t.equal(kit["http"].calls[0], SHOPS,
 		"the by-name call landed on the listing — this is the trap")
 
@@ -409,7 +412,7 @@ func _shadowing(t) -> void:
 	kit2["http"].routes = _route_table()
 	var ordered := FlockShopProvider.new(
 		kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
-	await t.await_request(ordered.get_shop_by_name("TestShop"))
+	await t.await_request(ordered.get_by_name("TestShop"))
 	t.equal(kit2["http"].calls[0], SHOP_BY_NAME)
 
 
@@ -423,7 +426,7 @@ func _decoding(t) -> void:
 	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 
 	t.test("the paginated listing decodes at the root, not inside an envelope")
-	var page: FlockResult = await t.await_request(provider.get_shops())
+	var page: FlockResult = await t.await_request(provider.get_all())
 	t.check(page.ok, page.error.message if not page.ok else "")
 	t.check(page.value is FlockShopPage)
 	t.equal(page.value.total, 1)
@@ -445,7 +448,7 @@ func _decoding(t) -> void:
 	# object — a read helper that hardcoded a dictionary payload would fail here
 	# and nowhere else.
 	var p2 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	var items: FlockResult = await t.await_request(p2.get_shop_items("shop-1"))
+	var items: FlockResult = await t.await_request(p2.get_items_by_shop("shop-1"))
 	t.check(items.ok, items.error.message if not items.ok else "")
 	t.check(items.value is Array)
 	t.equal(items.value.size(), 2)
@@ -453,7 +456,7 @@ func _decoding(t) -> void:
 
 	t.test("a bare shop decodes at the root")
 	var p3 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	var one: FlockResult = await t.await_request(p3.get_shop("shop-1"))
+	var one: FlockResult = await t.await_request(p3.get_by_id("shop-1"))
 	t.check(one.ok)
 	t.check(one.value is FlockShop)
 	t.equal(one.value.id, "shop-1")
@@ -540,7 +543,7 @@ func _purchase(t) -> void:
 	var kit6 := _kit(t, false, false, true)
 	kit6["http"].routes = {SHOPS: [{"status": 500, "text": "{}"}]}
 	var p6 := FlockShopProvider.new(kit6["http"], kit6["session"], kit6["events"], kit6["cache"])
-	await t.await_request(p6.get_shops())
+	await t.await_request(p6.get_all())
 	t.check(kit6["http"].count(SHOPS) > 1, "a read is retryable and should have retried")
 
 
@@ -627,7 +630,7 @@ func _inventory(t) -> void:
 	t.check(kit["http"].last_url.contains("page=1"))
 
 	t.test("naming another player reads theirs instead")
-	await t.await_request(provider.get_inventory("other-player", 2, 5))
+	await t.await_request(provider.get_player_inventory("other-player", 2, 5))
 	t.check(kit["http"].last_url.contains("/v1/player_inventory/player/other-player"))
 	t.check(kit["http"].last_url.contains("page=2"))
 	t.check(kit["http"].last_url.contains("limit=5"))
@@ -647,12 +650,12 @@ func _memory_cache(t) -> void:
 	# the only catalogue read here WITHOUT an in-memory layer until the live
 	# tester caught it — this suite tested a repeat `get_shop` and never a repeat
 	# `get_shops`, so the gap sat one method away from what was covered.
-	await t.await_request(provider.get_shops())
-	await t.await_request(provider.get_shops())
+	await t.await_request(provider.get_all())
+	await t.await_request(provider.get_all())
 	t.equal(kit["http"].count(SHOPS), 1)
 
 	t.test("a different page is a different answer and does call")
-	await t.await_request(provider.get_shops(2))
+	await t.await_request(provider.get_all(2))
 	t.equal(kit["http"].count(SHOPS), 2, "page 2 must not be served from page 1's memo")
 
 	t.test("a second read of the same shop costs nothing")
@@ -660,20 +663,20 @@ func _memory_cache(t) -> void:
 	fresh["http"].routes = _route_table()
 	var p_shop := FlockShopProvider.new(
 		fresh["http"], fresh["session"], fresh["events"], fresh["cache"])
-	await t.await_request(p_shop.get_shop("shop-1"))
-	await t.await_request(p_shop.get_shop("shop-1"))
+	await t.await_request(p_shop.get_by_id("shop-1"))
+	await t.await_request(p_shop.get_by_id("shop-1"))
 	t.equal(fresh["http"].count(SHOP_ONE), 1)
 
 	t.test("reading a shop warms its items too")
 	# A shop arrives with its items nested, so asking for one of them afterwards
 	# should not cost a request.
-	var item: FlockResult = await t.await_request(provider.get_shop_item("si-1"))
+	var item: FlockResult = await t.await_request(provider.get_item("si-1"))
 	t.check(item.ok)
 	t.equal(item.value.name, "GoldItem")
 	t.equal(kit["http"].count(ITEM_ONE), 0, "the item came from the shop that carried it")
 
 	t.test("a by-name hit is answered from the by-id map")
-	var named: FlockResult = await t.await_request(provider.get_shop_by_name("TestShop"))
+	var named: FlockResult = await t.await_request(provider.get_by_name("TestShop"))
 	t.check(named.ok)
 	t.equal(kit["http"].count(SHOP_BY_NAME), 0)
 
@@ -689,8 +692,8 @@ func _in_flight(t) -> void:
 	# Only testable because the fake answers on a later frame: a synchronous fake
 	# would resolve the first handle before the second caller ran, and a provider
 	# that started one exchange per caller would pass anyway.
-	var first := provider.get_shops()
-	var second := provider.get_shops()
+	var first := provider.get_all()
+	var second := provider.get_all()
 	var a: FlockResult = await t.await_request(first)
 	var b: FlockResult = await t.await_request(second)
 	t.check(a.ok)
@@ -718,7 +721,7 @@ func _snapshot_cache(t) -> void:
 	var kit := _kit(t, true, false, true)
 	kit["http"].routes = _route_table()
 	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	var live: FlockResult = await t.await_request(provider.get_shops())
+	var live: FlockResult = await t.await_request(provider.get_all())
 	t.check(live.ok)
 
 	# A second provider with a cold memory cache, and a transport that believes
@@ -727,7 +730,7 @@ func _snapshot_cache(t) -> void:
 	offline_kit["http"].routes = {}
 	var offline := FlockShopProvider.new(
 		offline_kit["http"], offline_kit["session"], offline_kit["events"], offline_kit["cache"])
-	var cached: FlockResult = await t.await_request(offline.get_shops())
+	var cached: FlockResult = await t.await_request(offline.get_all())
 	t.check(cached.ok, "the snapshot should have answered")
 	t.equal(cached.value.items[0].name, "TestShop")
 	t.equal(offline_kit["http"].calls.size(), 0, "and it should not have called")
@@ -775,14 +778,14 @@ func _never_cached(t) -> void:
 	warm["http"].routes = _route_table()
 	var warming := FlockShopProvider.new(
 		warm["http"], warm["session"], warm["events"], warm["cache"])
-	await t.await_request(warming.get_shops())
+	await t.await_request(warming.get_all())
 	await t.await_request(warming.get_my_inventory())
 
 	var dark := _kit(t, true, true, true)
 	dark["http"].routes = {}
 	var offline := FlockShopProvider.new(
 		dark["http"], dark["session"], dark["events"], dark["cache"])
-	var catalogue: FlockResult = await t.await_request(offline.get_shops())
+	var catalogue: FlockResult = await t.await_request(offline.get_all())
 	t.check(catalogue.ok, "the catalogue should still answer from its snapshot")
 	var owned: FlockResult = await t.await_request(offline.get_my_inventory())
 	t.check(not owned.ok, "an inventory read must never be answered from a snapshot")
@@ -794,18 +797,18 @@ func _clear_cache(t) -> void:
 	var kit := _kit(t, true, false, true)
 	kit["http"].routes = _route_table()
 	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	await t.await_request(provider.get_shops())
+	await t.await_request(provider.get_all())
 
 	t.test("the listing warms the by-id map, so a shop read costs nothing first")
 	# Stated explicitly because it is what makes the next assertion meaningful:
 	# without it, "fetched once after clearing" could just as well mean the read
 	# was never cached at all.
-	await t.await_request(provider.get_shop("shop-1"))
+	await t.await_request(provider.get_by_id("shop-1"))
 	t.equal(kit["http"].count(SHOP_ONE), 0, "the listing already carried this shop")
 
 	t.test("clearing drops the in-memory copy")
 	provider.clear_cache()
-	await t.await_request(provider.get_shop("shop-1"))
+	await t.await_request(provider.get_by_id("shop-1"))
 	t.equal(kit["http"].count(SHOP_ONE), 1, "the shop should have been fetched again")
 
 	t.test("clearing removes the snapshots too")
@@ -830,7 +833,7 @@ func _wallet_write_through(t) -> void:
 		kit["http"], kit["session"], kit["events"], kit["cache"], player)
 
 	t.test("the player surface starts with the balance the server last gave it")
-	var before: FlockResult = await t.await_request(player.get_data("pd-w"))
+	var before: FlockResult = await t.await_request(player.get_data_by_id("pd-w"))
 	t.check(before.ok, before.error_code())
 	t.equal((before.value as FlockPlayerData).data.get_int("game_currencies.Gold"), 1000)
 
@@ -840,7 +843,7 @@ func _wallet_write_through(t) -> void:
 	t.equal((bought.value as FlockPurchaseResult).wallet.data.get_int("game_currencies.Gold"), 480)
 
 	var reads: int = kit["http"].count(WALLET_ROW)
-	var after: FlockResult = await t.await_request(player.get_data("pd-w"))
+	var after: FlockResult = await t.await_request(player.get_data_by_id("pd-w"))
 	t.equal((after.value as FlockPlayerData).data.get_int("game_currencies.Gold"), 480,
 		"a balance read after buying something must not be the balance beforehand")
 	t.equal(kit["http"].count(WALLET_ROW), reads,
@@ -849,7 +852,7 @@ func _wallet_write_through(t) -> void:
 	t.test("consuming reports its wallet the same way")
 	kit["http"].routes[CONSUME] = [{"text": _CONSUME_WITH_WALLET}]
 	await t.await_request(provider.consume("inv-1"))
-	var consumed: FlockResult = await t.await_request(player.get_data("pd-w"))
+	var consumed: FlockResult = await t.await_request(player.get_data_by_id("pd-w"))
 	t.equal((consumed.value as FlockPlayerData).data.get_int("game_currencies.Gold"), 380)
 
 	# A purchase that moved no currency reports no wallet at all, and the balance
@@ -862,7 +865,7 @@ func _wallet_write_through(t) -> void:
 	var walletless: FlockResult = await t.await_request(provider.purchase("si-1"))
 	t.check(walletless.ok, walletless.error_code())
 	t.check(not (walletless.value as FlockPurchaseResult).has_wallet())
-	var kept: FlockResult = await t.await_request(player.get_data("pd-w"))
+	var kept: FlockResult = await t.await_request(player.get_data_by_id("pd-w"))
 	t.equal((kept.value as FlockPlayerData).data.get_int("game_currencies.Gold"), 380,
 		"an absent wallet is 'nothing moved', not 'the player now has nothing'")
 

@@ -71,7 +71,7 @@ func _endpoint_table(t) -> void:
 	t.test("the recovery methods exist on FlockAuthProvider")
 	var kit := _kit(t)
 	var auth := FlockAuthProvider.new(kit["http"], kit["session"], kit["events"])
-	for name in ["check_name_available", "request_password_reset", "reset_password",
+	for name in ["is_name_available", "forgot_password", "reset_password",
 			"send_email_verification", "verify_email"]:
 		t.check(auth.has_method(name), "missing " + name)
 
@@ -82,8 +82,8 @@ func _guards(t) -> void:
 	t.section("A5 — argument guards")
 
 	var cases := [
-		{"label": "check_name_available with no name", "run": func(a): return a.check_name_available("")},
-		{"label": "request_password_reset with no email", "run": func(a): return a.request_password_reset("")},
+		{"label": "check_name_available with no name", "run": func(a): return a.is_name_available("")},
+		{"label": "request_password_reset with no email", "run": func(a): return a.forgot_password("")},
 		{"label": "reset_password with no email", "run": func(a): return a.reset_password("", "c", "pw")},
 		{"label": "reset_password with no code", "run": func(a): return a.reset_password("a@b.test", "", "pw")},
 		{"label": "reset_password with no new password", "run": func(a): return a.reset_password("a@b.test", "c", "")},
@@ -156,14 +156,14 @@ func _routing_and_bodies(t) -> void:
 	t.test("check_name_available sends the name as a query parameter")
 	# A GET with a body would be silently dropped by the server, so the name has
 	# to travel in the query string rather than in a payload.
-	var available: FlockResult = await t.await_request(auth.check_name_available("Ada Lovelace"))
+	var available: FlockResult = await t.await_request(auth.is_name_available("Ada Lovelace"))
 	t.check(available.ok, "the name check should have succeeded")
 	t.equal(http.count(NAME_AVAILABLE), 1)
 	t.equal(http.bodies[NAME_AVAILABLE], "", "a GET carries no body")
 	t.check(http.last_url.contains("name=Ada%20Lovelace"),
 		"the name must be percent-encoded into the query — got: " + http.last_url)
 
-	await t.await_request(auth.request_password_reset("ada@example.test"))
+	await t.await_request(auth.forgot_password("ada@example.test"))
 	var forgot_body: Dictionary = JSON.parse_string(http.bodies[FORGOT])
 	t.test("request_password_reset sends only the email")
 	t.equal(forgot_body.get("email", null), "ada@example.test")
@@ -203,7 +203,7 @@ func _responses(t) -> void:
 		var auth := FlockAuthProvider.new(http, kit["session"], kit["events"])
 		http.routes = {NAME_AVAILABLE: [{"text": JSON.stringify(
 			{"name": "Ada", "available": expected})}]}
-		var result: FlockResult = await t.await_request(auth.check_name_available("Ada"))
+		var result: FlockResult = await t.await_request(auth.is_name_available("Ada"))
 		t.check(result.ok)
 		t.equal(result.value, expected)
 
@@ -217,7 +217,7 @@ func _responses(t) -> void:
 		http2.routes = {NAME_AVAILABLE: [{"text": bad}]}
 
 		t.test("a name check with no usable `available` fails rather than guessing: " + bad)
-		var malformed: FlockResult = await t.await_request(auth2.check_name_available("Ada"))
+		var malformed: FlockResult = await t.await_request(auth2.is_name_available("Ada"))
 		t.check(not malformed.ok)
 		t.equal(malformed.error_code(), FlockError.INVALID_RESPONSE)
 
@@ -226,7 +226,7 @@ func _responses(t) -> void:
 	var http3 = kit3["http"]
 	var auth3 := FlockAuthProvider.new(http3, kit3["session"], kit3["events"])
 	http3.routes = {FORGOT: [{"text": '{"success":false}'}]}
-	var reported: FlockResult = await t.await_request(auth3.request_password_reset("a@b.test"))
+	var reported: FlockResult = await t.await_request(auth3.forgot_password("a@b.test"))
 	t.check(reported.ok, "a 200 is still a successful call")
 	t.equal(reported.value, false, "the server said the action did not happen")
 
@@ -240,7 +240,7 @@ func _responses(t) -> void:
 		http4.routes = {FORGOT: [{"text": body}]}
 
 		t.test("an omitted `success` defaults to true, not to a failure: '%s'" % [body])
-		var defaulted: FlockResult = await t.await_request(auth4.request_password_reset("a@b.test"))
+		var defaulted: FlockResult = await t.await_request(auth4.forgot_password("a@b.test"))
 		t.check(defaulted.ok)
 		t.equal(defaulted.value, true)
 
@@ -249,7 +249,7 @@ func _responses(t) -> void:
 	var http5 = kit5["http"]
 	var auth5 := FlockAuthProvider.new(http5, kit5["session"], kit5["events"])
 	http5.routes = _route_table()
-	var handle: FlockRequest = auth5.request_password_reset("a@b.test")
+	var handle: FlockRequest = auth5.forgot_password("a@b.test")
 	t.check(not handle.is_done(),
 		"a handle resolved before the call returned would be missed by every subscriber")
 	var settled: FlockResult = await t.await_request(handle)
@@ -272,7 +272,7 @@ func _credential_validation(t) -> void:
 	http.routes = {LOGIN_GOOGLE: [{"text": _login_body()}]}
 
 	t.test("a Google credential that is not a JWT is refused without a request")
-	var not_jwt: FlockResult = await t.await_request(auth.sign_in_with_google("ya29.an-access-token"))
+	var not_jwt: FlockResult = await t.await_request(auth.login_with_google("ya29.an-access-token"))
 	t.check(not not_jwt.ok)
 	t.equal(not_jwt.error_code(), FlockError.INVALID_ARGUMENT)
 	t.equal(http.calls.size(), 0, "the round trip must not be spent")
@@ -284,7 +284,7 @@ func _credential_validation(t) -> void:
 		"got: " + not_jwt.error.message)
 
 	t.test("an expired Google credential is refused without a request")
-	var expired: FlockResult = await t.await_request(auth.sign_in_with_google(_jwt("x", -3600.0)))
+	var expired: FlockResult = await t.await_request(auth.login_with_google(_jwt("x", -3600.0)))
 	t.check(not expired.ok)
 	t.equal(expired.error_code(), FlockError.INVALID_ARGUMENT)
 	t.check(expired.error.message.to_lower().contains("expired"),
@@ -292,7 +292,7 @@ func _credential_validation(t) -> void:
 	t.equal(http.calls.size(), 0)
 
 	t.test("a well-formed unexpired Google credential is sent")
-	var good: FlockResult = await t.await_request(auth.sign_in_with_google(_jwt("ok", 3600.0)))
+	var good: FlockResult = await t.await_request(auth.login_with_google(_jwt("ok", 3600.0)))
 	t.check(good.ok, "a valid-looking token must reach the server")
 	t.equal(http.count(LOGIN_GOOGLE), 1)
 
@@ -304,7 +304,7 @@ func _credential_validation(t) -> void:
 	var http2 = kit2["http"]
 	var auth2 := FlockAuthProvider.new(http2, kit2["session"], kit2["events"])
 	http2.routes = {LOGIN_GOOGLE: [{"text": _login_body()}]}
-	var opaque: FlockResult = await t.await_request(auth2.sign_in_with_google("h.!!!not-base64!!!.s"))
+	var opaque: FlockResult = await t.await_request(auth2.login_with_google("h.!!!not-base64!!!.s"))
 	t.check(opaque.ok, "three segments with an unreadable payload must still be sent")
 	t.equal(http2.count(LOGIN_GOOGLE), 1)
 
@@ -315,7 +315,7 @@ func _credential_validation(t) -> void:
 	var http3 = kit3["http"]
 	var auth3 := FlockAuthProvider.new(http3, kit3["session"], kit3["events"])
 	http3.routes = {"/v1/player/login/steam": [{"text": _login_body()}]}
-	var steam: FlockResult = await t.await_request(auth3.sign_in_with_steam("140000deadbeef"))
+	var steam: FlockResult = await t.await_request(auth3.login_with_steam("140000deadbeef"))
 	t.check(steam.ok, "an opaque Steam ticket must not be rejected as a malformed JWT")
 	t.equal(http3.count("/v1/player/login/steam"), 1)
 

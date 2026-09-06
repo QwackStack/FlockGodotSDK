@@ -4,7 +4,7 @@ extends FlockProviderBase
 ## Writing to a player's saved data — reached as [code]Flock.commands[/code].
 ##
 ## [codeblock]
-## var result := await Flock.commands.update_player_data_key(row_id, "Level", 7).completed
+## var result := await Flock.commands.update_player_data_field(row_id, "Level", 7).completed
 ## if result.ok:
 ##     print("saved" if not result.value.was_queued else "queued until reconnect")
 ## [/codeblock]
@@ -92,7 +92,7 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 ## it, whether or not the template says it may be null. So build [param fields]
 ## from [method FlockStructuredData.to_dictionary] on the row you read, as above,
 ## and change what you mean to change. Writing a partial object is not a partial
-## update — it is a rejected one. Use [method update_player_data_key] to set a
+## update — it is a rejected one. Use [method update_player_data_field] to set a
 ## single field without reading first.
 ##
 ## Keys are the template's field names, kept exactly as authored. Values keep
@@ -116,7 +116,7 @@ func update_player_data(player_data_id: String, fields: Dictionary) -> FlockRequ
 ##
 ## [param value] may be null, and that means the field is set to null rather than
 ## left unwritten. Nullable fields exist to hold one.
-func update_player_data_key(player_data_id: String, key: String, value: Variant) -> FlockRequest:
+func update_player_data_field(player_data_id: String, key: String, value: Variant) -> FlockRequest:
 	if player_data_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
 	if key.is_empty():
@@ -146,6 +146,8 @@ func update_player_data_key(player_data_id: String, key: String, value: Variant)
 ## [param currency_template_id] skips resolving the template by tag when the id
 ## is already known. Generated code passes the id baked at sync time; an empty
 ## value resolves it at runtime.
+##
+## Completes with a [FlockCommandResult] carrying the wallet afterwards.
 func add_game_funds(currency: String, amount: int, currency_template_id: String = "") -> FlockRequest:
 	if currency.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A currency name is required.")
@@ -190,6 +192,8 @@ func add_game_funds(currency: String, amount: int, currency_template_id: String 
 ## [b]Unlocking twice is not an error.[/b] Measured: a second unlock answers the
 ## row unchanged, keeping the first unlock's timestamp — which is what makes this
 ## safe to queue and replay.
+##
+## Completes with a [FlockCommandResult] carrying the achievements row.
 func unlock_achievement(achievement_name: String) -> FlockRequest:
 	if achievement_name.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "An achievement name is required.")
@@ -222,6 +226,8 @@ func unlock_achievement(achievement_name: String) -> FlockRequest:
 ## Called for you when the transport stops believing it is offline and when a
 ## player signs in, so a game rarely needs this. Single-flight: a second call
 ## while one is running completes immediately with zero.
+##
+## Completes with an [int] — how many queued commands were delivered.
 func flush_pending_writes() -> FlockRequest:
 	if _flush_in_flight:
 		return FlockRequest.succeeded(0)

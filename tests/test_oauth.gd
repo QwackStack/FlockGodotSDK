@@ -32,7 +32,7 @@ static func _providers() -> Array:
 	return [
 		{
 			"name": "Google",
-			"sign_in": "sign_in_with_google",
+			"sign_in": "login_with_google",
 			"register": "register_with_google",
 			"login_key": "login_player_with_google_route",
 			"login_path": "/v1/player/login/google",
@@ -43,7 +43,7 @@ static func _providers() -> Array:
 		},
 		{
 			"name": "Apple",
-			"sign_in": "sign_in_with_apple",
+			"sign_in": "login_with_apple",
 			"register": "register_with_apple",
 			"login_key": "login_player_with_apple_route",
 			"login_path": "/v1/player/login/apple",
@@ -54,7 +54,7 @@ static func _providers() -> Array:
 		},
 		{
 			"name": "Steam",
-			"sign_in": "sign_in_with_steam",
+			"sign_in": "login_with_steam",
 			"register": "register_with_steam",
 			"login_key": "login_player_with_steam_route",
 			"login_path": "/v1/player/login/steam",

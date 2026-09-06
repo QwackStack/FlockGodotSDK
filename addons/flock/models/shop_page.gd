@@ -4,7 +4,7 @@ extends RefCounted
 ## One page of shops, plus enough to know whether there are more.
 ##
 ## [codeblock]
-## var result := await Flock.shop.get_shops().completed
+## var result := await Flock.shop.get_all().completed
 ## if result.ok and result.value.has_more():
 ##     # ask for result.value.page + 1
 ## [/codeblock]

@@ -114,7 +114,7 @@ func _endpoint_table(t) -> void:
 	var provider := FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 	for name in [
 		"get_templates", "get_template", "get_template_by_name", "get_template_by_tag",
-		"get_template_player_data", "get_data", "get_all_data", "get_my_data",
+		"get_template_player_data", "get_data_by_id", "get_all_data", "get_my_data",
 		"get_my_data_by_template", "get_my_data_by_tag", "get_ban",
 		"clear_cache", "clear_player_data_cache",
 	]:
@@ -215,7 +215,7 @@ func _guards(t) -> void:
 	for call in [
 		provider.get_template(""), provider.get_template_by_name(""),
 		provider.get_template_by_tag(""), provider.get_template_player_data(""),
-		provider.get_data(""), provider.get_my_data_by_template(""),
+		provider.get_data_by_id(""), provider.get_my_data_by_template(""),
 		provider.get_my_data_by_tag(""),
 	]:
 		var refused: FlockResult = await t.await_request(call)
@@ -279,7 +279,7 @@ func _guards(t) -> void:
 	for call in [
 		bare_provider.get_templates(), bare_provider.get_template("tpl-1"),
 		bare_provider.get_template_by_name("currencies"),
-		bare_provider.get_template_player_data("tpl-1"), bare_provider.get_data("pd-1"),
+		bare_provider.get_template_player_data("tpl-1"), bare_provider.get_data_by_id("pd-1"),
 	]:
 		var result: FlockResult = await t.await_request(call)
 		t.check(result.ok, "should work signed out: " + _describe(result))
@@ -328,7 +328,7 @@ func _routing(t) -> void:
 	t.check(http.last_url.ends_with("/player-data"), "got: " + http.last_url)
 
 	t.test("a player-data id does not fall through to the listing")
-	var row: FlockResult = await t.await_request(provider.get_data("pd-1"))
+	var row: FlockResult = await t.await_request(provider.get_data_by_id("pd-1"))
 	t.check(row.ok, _describe(row))
 	t.equal((row.value as FlockPlayerData).id, "pd-1")
 

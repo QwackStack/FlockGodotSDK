@@ -258,7 +258,7 @@ extends Resource
 ## `user://`.
 ##
 ## On by default: a player who signed in last time expects to still be signed in,
-## and `Flock.auth.restore_session()` has nothing to restore without it.
+## and `Flock.auth.try_restore_session()` has nothing to restore without it.
 ##
 ## [b]Encryption at rest, not platform-secure storage.[/b] The file is real
 ## ciphertext and is bound to the device and the game, so a copy is useless
