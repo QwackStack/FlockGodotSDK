@@ -76,6 +76,8 @@ var _in_flight: Dictionary = {}
 # ── Templates ────────────────────────────────────────────────────────────────
 
 ## Every player template this game's key can see.
+##
+## Completes with an [Array] of [FlockPlayerTemplate].
 func get_templates() -> FlockRequest:
 	if _all_templates_fetched:
 		return FlockRequest.succeeded(_all_templates)
@@ -139,6 +141,8 @@ func get_template_by_name(name: String) -> FlockRequest:
 ##
 ## Completes with null when no template carries the tag: a game asking "is there
 ## a currency template" is asking a question, not making a mistake.
+##
+## Completes with a [FlockPlayerTemplate], or a null value when no template carries the tag.
 func get_template_by_tag(tag: String) -> FlockRequest:
 	if tag.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template tag is required.")
@@ -160,6 +164,8 @@ func get_template_by_tag(tag: String) -> FlockRequest:
 ##
 ## An admin-shaped read: it spans players. For the signed-in player's own row,
 ## use [method get_my_data_by_template].
+##
+## Completes with an [Array] of [FlockPlayerData].
 func get_template_player_data(template_id: String) -> FlockRequest:
 	if template_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template id is required.")
@@ -179,7 +185,7 @@ func get_template_player_data(template_id: String) -> FlockRequest:
 # ── Player data ──────────────────────────────────────────────────────────────
 
 ## One row by its id.
-func get_data(player_data_id: String) -> FlockRequest:
+func get_data_by_id(player_data_id: String) -> FlockRequest:
 	if player_data_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
 	if _data_by_id.has(player_data_id):
@@ -240,6 +246,8 @@ func get_my_data(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
 ##
 ## Walks the player's rows once and keeps them for the launch, so asking for a
 ## second template costs nothing.
+##
+## Completes with a [FlockPlayerData], or a null value when the player has no row yet.
 func get_my_data_by_template(template_id: String) -> FlockRequest:
 	if template_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template id is required.")
@@ -260,6 +268,8 @@ func get_my_data_by_template(template_id: String) -> FlockRequest:
 ##
 ## Completes with null when no template carries the tag, or when the player has
 ## no row against the one that does.
+##
+## Completes with a [FlockPlayerData], or a null value when there is no such row.
 func get_my_data_by_tag(tag: String) -> FlockRequest:
 	if tag.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template tag is required.")

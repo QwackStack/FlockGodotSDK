@@ -173,7 +173,7 @@ func _config_and_client(t) -> void:
 	t.section("FlockClient -> token storage")
 
 	t.test("persistence is on by default")
-	# Off by default would make restore_session() pointless out of the box.
+	# Off by default would make try_restore_session() pointless out of the box.
 	t.check(FlockConfig.new().persist_session)
 
 	t.test("the session file defaults outside the caches")

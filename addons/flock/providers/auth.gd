@@ -4,7 +4,7 @@ extends FlockProviderBase
 ## Sign-in, registration, and session lifetime — reached as `Flock.auth`.
 ##
 ## [codeblock]
-## var result := await Flock.auth.sign_in_with_device().completed
+## var result := await Flock.auth.login_with_device().completed
 ## if result.ok:
 ##     print("signed in as ", Flock.auth.player_id())
 ## [/codeblock]
@@ -26,7 +26,9 @@ extends FlockProviderBase
 ## The generic `/v1/player/login` route is used rather than a dedicated one
 ## because that is what the API provides for email: a `login_type` discriminator
 ## selects which of its optional credential fields apply.
-func sign_in_with_email(email: String, password: String) -> FlockRequest:
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
+func login_with_email(email: String, password: String) -> FlockRequest:
 	if email.is_empty() or password.is_empty():
 		return FlockRequest.failed(
 			FlockError.INVALID_ARGUMENT, "Email and password are both required.")
@@ -44,6 +46,8 @@ func sign_in_with_email(email: String, password: String) -> FlockRequest:
 ##
 ## [param display_name] is optional; omitted rather than sent empty when blank,
 ## which is the SDK's rule for every optional member.
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
 func register_with_email(email: String, password: String, display_name: String = "") -> FlockRequest:
 	if email.is_empty() or password.is_empty():
 		return FlockRequest.failed(
@@ -65,7 +69,9 @@ func register_with_email(email: String, password: String, display_name: String =
 ## [param device_id] defaults to the platform's own id. See
 ## [method this_device_id] for the platforms where that is unavailable and what
 ## happens there.
-func sign_in_with_device(device_id: String = "") -> FlockRequest:
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
+func login_with_device(device_id: String = "") -> FlockRequest:
 	var id := device_id if not device_id.is_empty() else this_device_id()
 	if id.is_empty():
 		return _no_device_id()
@@ -79,6 +85,8 @@ func sign_in_with_device(device_id: String = "") -> FlockRequest:
 
 
 ## Creates an account bound to this device, and signs in as it.
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
 func register_with_device(device_id: String = "", display_name: String = "") -> FlockRequest:
 	var id := device_id if not device_id.is_empty() else this_device_id()
 	if id.is_empty():
@@ -137,13 +145,17 @@ static func device_type() -> String:
 ##
 ## [param id_token] is the OpenID Connect ID token from the game's own Google
 ## sign-in flow — not an OAuth access token, which this route rejects.
-func sign_in_with_google(id_token: String) -> FlockRequest:
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
+func login_with_google(id_token: String) -> FlockRequest:
 	return _oauth_sign_in(
 		"login_player_with_google_route", "id_token", id_token,
 		FlockAuthInfo.METHOD_GOOGLE, "Google ID token")
 
 
 ## Creates an account from a Google ID token, and signs in as it.
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
 func register_with_google(id_token: String, display_name: String = "") -> FlockRequest:
 	return _oauth_register(
 		"register_player_with_google_route", "id_token", id_token, display_name,
@@ -156,13 +168,17 @@ func register_with_google(id_token: String, display_name: String = "") -> FlockR
 ## player's name only on the very first authorization, so a game that wants one
 ## must capture it then and pass it to [method register_with_apple] — it cannot
 ## be recovered from a later sign-in.
-func sign_in_with_apple(identity_token: String) -> FlockRequest:
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
+func login_with_apple(identity_token: String) -> FlockRequest:
 	return _oauth_sign_in(
 		"login_player_with_apple_route", "identity_token", identity_token,
 		FlockAuthInfo.METHOD_APPLE, "Apple identity token")
 
 
 ## Creates an account from an Apple identity token, and signs in as it.
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
 func register_with_apple(identity_token: String, display_name: String = "") -> FlockRequest:
 	return _oauth_register(
 		"register_player_with_apple_route", "identity_token", identity_token, display_name,
@@ -174,13 +190,17 @@ func register_with_apple(identity_token: String, display_name: String = "") -> F
 ## [param session_ticket] is the hex-encoded encrypted app ticket the game
 ## obtains from Steam. Tickets are short-lived and single-use — request a fresh
 ## one per sign-in rather than caching one.
-func sign_in_with_steam(session_ticket: String) -> FlockRequest:
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
+func login_with_steam(session_ticket: String) -> FlockRequest:
 	return _oauth_sign_in(
 		"login_player_with_steam_route", "session_ticket", session_ticket,
 		FlockAuthInfo.METHOD_STEAM, "Steam session ticket")
 
 
 ## Creates an account from a Steam session ticket, and signs in as it.
+##
+## Completes with a [Dictionary] carrying the player id and the session tokens.
 func register_with_steam(session_ticket: String, display_name: String = "") -> FlockRequest:
 	return _oauth_register(
 		"register_player_with_steam_route", "session_ticket", session_ticket, display_name,
@@ -345,7 +365,7 @@ func unlink(provider: String) -> FlockRequest:
 ## [b]An answer is a snapshot, not a reservation.[/b] Nothing holds the name
 ## between this call and the registration that follows, so handle the conflict on
 ## register regardless — this only makes it rare.
-func check_name_available(name: String) -> FlockRequest:
+func is_name_available(name: String) -> FlockRequest:
 	if name.is_empty():
 		return FlockRequest.failed(
 			FlockError.INVALID_ARGUMENT, "A name is required to check availability.")
@@ -383,7 +403,7 @@ func check_name_available(name: String) -> FlockRequest:
 ## for an address that has no account.[/b] Answering otherwise would turn this
 ## route into a way to discover which emails are registered, so a game must not
 ## use the result to tell the player whether their address was recognised.
-func request_password_reset(email: String) -> FlockRequest:
+func forgot_password(email: String) -> FlockRequest:
 	if email.is_empty():
 		return FlockRequest.failed(
 			FlockError.INVALID_ARGUMENT, "An email address is required to start a password reset.")
@@ -397,6 +417,8 @@ func request_password_reset(email: String) -> FlockRequest:
 ## access token lapses and then cannot refresh. That is the intended behaviour of
 ## a reset — someone who lost control of the account gets everyone else out — but
 ## it means the player may need to sign in again on devices they still hold.
+##
+## Completes with a [bool] reporting whether the server accepted the reset.
 func reset_password(email: String, code: String, new_password: String) -> FlockRequest:
 	if email.is_empty() or code.is_empty() or new_password.is_empty():
 		return FlockRequest.failed(
@@ -442,7 +464,9 @@ func verify_email(code: String) -> FlockRequest:
 ## A stored access token that has already expired is refreshed before the session
 ## is reported as restored. This is the one place the SDK reads the token's `exp`
 ## claim: everywhere else an expired token is discovered by the server saying so.
-func restore_session() -> FlockRequest:
+##
+## Completes with a [bool]: true when a stored session was restored.
+func try_restore_session() -> FlockRequest:
 	var out := FlockRequest.new()
 
 	if not _session.restore_from_store():
@@ -476,6 +500,8 @@ func restore_session() -> FlockRequest:
 ## Rarely needed — [FlockProviderBase] refreshes automatically when the server
 ## rejects a token. Exposed for a game that wants to warm a session before a
 ## burst of calls.
+##
+## Completes with nothing — the new token is applied to the session for you.
 func refresh_token() -> FlockRequest:
 	return _session.refresh()
 
@@ -487,6 +513,8 @@ func refresh_token() -> FlockRequest:
 ## could not be reached does not get to veto that. The result reports what the
 ## server said, so a game can surface "signed out locally, token may still be
 ## live" if it cares.
+##
+## Completes with nothing; the local session is cleared either way.
 func sign_out() -> FlockRequest:
 	if not _session.is_signed_in():
 		return FlockRequest.succeeded()
@@ -508,6 +536,8 @@ func sign_out() -> FlockRequest:
 
 ## Asks the server who it thinks is calling. Useful for verifying a token end to
 ## end rather than trusting the client's own view of it.
+##
+## Completes with a [Dictionary] describing who the server thinks is calling.
 func auth_test() -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in("Checking authentication")

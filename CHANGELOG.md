@@ -7,12 +7,96 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-09-05
+
+### Added
+
+- **A C# API.** The SDK can now be used from C# without reaching for `Call("method_name", …)` and
+  unpacking a `Variant`:
+
+  ```csharp
+  FlockResult signedIn = await FlockClient.Auth.SignInWithEmailAsync(email, password);
+  if (!signedIn.Ok)
+      GD.PrintErr(signedIn.Error);
+
+  FlockResult<FlockPlayerData> row = await FlockClient.Player.GetMyDataByTagAsync("currency");
+  int gold = row.Value.Data.GetInt("game_currencies.Gold");
+  ```
+
+  Every provider, every model, and both result shapes are covered. Nothing to install and nothing to
+  run: enable the plugin in a .NET project and the bindings compile with it.
+- **`FlockResult` and `FlockResult<T>`**, with `Ok` as the only success test and `ErrorCode` safe to
+  compare without a null check. **Failures are results, not exceptions**, matching the GDScript surface —
+  a wrong password is `Ok == false` with a code, not a throw.
+- **`FlockError`** carrying the code, message, HTTP status and the hint that names the fix.
+- **Events.** All 17 of them as C# events, plus `WhenInitialized` / `WhenInitializationFailed`:
+
+  ```csharp
+  FlockClient.Events.AuthExpired += () => ShowSignInScreen();
+  FlockClient.Events.OfflineChanged += offline => _banner.Visible = offline;
+  ```
+
+  **Prefer `WhenInitialized` over the `Initialized` event.** The SDK's autoload runs before any other
+  node, so under auto-initialization it is already up before your first `_Ready` — an ordinary
+  subscription would attach too late and never fire. `WhenInitialized` replays.
+- **`FlockConfig` and `FlockClient.Initialize()`.** Configure and start the SDK from C#:
+
+  ```csharp
+  FlockResult started = FlockClient.Initialize();          // reads flock_config.tres
+  ```
+
+  It wraps the config resource rather than copying it, so the file the inspector edits is the file C#
+  reads. `FlockConfig.Create()` is there for projects that would rather configure in code.
+- **The wire vocabularies**, as constants: `FlockShopItem.ITEM_TYPE_CURRENCY_PACK`,
+  `FlockAuthInfo.METHOD_EMAIL`, `FlockLeaderboardRefusal.REASON_GAIN_LIMIT` and the rest. They keep
+  their GDScript names so the same identifier works in both languages, and so a value the server can
+  widen never has to be typed out as a bare string.
+- **Cancellation.** Every async method takes an optional `CancellationToken`:
+
+  ```csharp
+  FlockResult<FlockPlayerData> row =
+      await FlockClient.Player.GetMyDataByTagAsync("currency", token);
+  ```
+
+  A cancelled call comes back as a failed result with `flock.cancelled`, not an exception — the same
+  shape as any other failure. It asks the SDK to abandon the call; it does not undo anything the
+  server already accepted, and a call that has already answered stays answered.
+
+### Changed
+
+- **Sixteen methods renamed to match the canonical SDK.** `sign_in_with_email` is now
+  `login_with_email` (and the same for device, Google, Apple and Steam), `restore_session` is
+  `try_restore_session`, `request_password_reset` is `forgot_password`, `check_name_available` is
+  `is_name_available`, `Flock.player.get_data` is `get_data_by_id`, and the shop's redundant
+  `get_shop` / `get_shops` / `get_shop_by_name` / `get_shop_item` / `get_shop_items` are `get_by_id`,
+  `get_all`, `get_by_name`, `get_item` and `get_items_by_shop`. `update_player_data_key` is
+  `update_player_data_field`.
+
+  **Why:** a studio arriving from another Flock SDK had to relearn a different verb for the same call
+  on the first screen they built. Most of these read better here too — `shop.get_by_id()` says what
+  `shop.get_shop()` was trying to. **`sign_out` is deliberately unchanged**: it revokes the token *and*
+  clears the local session, which is two operations elsewhere, so borrowing that name would promise
+  something narrower than it does.
+- **Several methods now document what they answer.** Around two dozen said only what they did, not what
+  came back. Each now names it — "Completes with a `FlockPlayerData`", "Completes with an `Array` of
+  `FlockShopItem`" — which is also what lets the C# signatures be typed rather than handing back an
+  untyped result.
+
+### Notes
+
+- **A null value is an answer, not a failure.** A player with no row against a template, a player with
+  no ban: both are successes carrying null. Check `Ok` first, then the value.
+- **The C# side is a facade over the one GDScript client, not a second client.** One session, one token
+  store, one cache and one offline queue, whichever language you call from — which is what makes a mixed
+  C#/GDScript project behave.
+- **GDScript-only projects are unaffected.** Verified on the standard (non-.NET) Godot build: the C# files are not merely tolerated, they are never looked at.
+
 ## [0.7.0] - 2026-09-05
 
 ### Added
 
 - **Writing player data, granting currency and unlocking achievements.** `Flock.commands` covers the
-  four game commands: `update_player_data()`, `update_player_data_key()`, `add_game_funds()` and
+  four game commands: `update_player_data()`, `update_player_data_field()`, `add_game_funds()` and
   `unlock_achievement()`. The two that name a row take it directly; the two that do not resolve the
   player's own wallet or achievements row for you, from the player template tagged `currency` or
   `achievement`.
@@ -59,7 +143,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - **`update_player_data()` replaces the whole row.** Every field the template declares is required,
   nullable ones included — a partial object is a rejected write, not a partial update. Build the
   dictionary from `row.data.to_dictionary()` and change what you mean to change, or use
-  `update_player_data_key()` for a single field.
+  `update_player_data_field()` for a single field.
 - **A write is queued only when the SDK already knows it cannot reach the server.** The first write
   after a connection drops is attempted and reported as a failure; the ones after it queue. Queueing
   that first one would mean queueing a request that may have reached the server and been applied.
@@ -69,8 +153,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
 
 - **Shops, what they sell, buying it, consuming it and what a player owns.** `Flock.shop` covers the
-  surface in nine calls: `get_shops()`, `get_shop()`, `get_shop_by_name()`, `get_shop_items()`,
-  `get_shop_item()`, `purchase()`, `consume()`, `get_inventory()` and `get_my_inventory()`, plus
+  surface in nine calls: `get_all()`, `get_by_id()`, `get_by_name()`, `get_items_by_shop()`,
+  `get_item()`, `purchase()`, `consume()`, `get_player_inventory()` and `get_my_inventory()`, plus
   `FlockShop`, `FlockShopData`, `FlockShopItem`, `FlockShopItemReward`, `FlockPlayerInventory`,
   `FlockPurchaseResult`, `FlockConsumeResult`, `FlockShopPage` and `FlockPlayerInventoryPage`.
 - **`purchase()` answers what the purchase actually produced**, not just a row: the inventory entry it
@@ -92,7 +176,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `FlockPlayerInventoryPage` carry `page`, `limit`, `total`, `has_more()` and `seen()`. The server's
   own default page is 10, so a caller that reads the first page and stops would see a fraction with no
   error at all; `has_more()` counts against the total rather than asking whether a page came back full.
-- **`get_shop_by_name()` resolves against `FlockConfig.game_version_id`.** Shop names are unique per
+- **`get_by_name()` resolves against `FlockConfig.game_version_id`.** Shop names are unique per
   game version rather than per game. Without the header the server answers the *same* "not found" it
   gives a name that does not exist — which is why that field became a requirement of `initialize()`
   rather than something this route checks for itself. See **Changed**.
@@ -122,7 +206,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 
-- **`get_shops()` now has an in-memory layer like every other catalogue read.** It was the only one
+- **`get_all()` now has an in-memory layer like every other catalogue read.** It was the only one
   without one, so a repeat listing — the call a game makes on a loading screen — went back to the
   network every time.
 
@@ -132,7 +216,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 - **Player data, the templates behind it, and the ban lookup.** `Flock.player` reads the records a
   player accumulates: `get_templates()`, `get_template()`, `get_template_by_name()`,
-  `get_template_by_tag()`, `get_template_player_data()`, `get_data()`, `get_all_data()`,
+  `get_template_by_tag()`, `get_template_player_data()`, `get_data_by_id()`, `get_all_data()`,
   `get_my_data()`, `get_my_data_by_template()`, `get_my_data_by_tag()` and `get_ban()`, plus
   `FlockPlayerTemplate`, `FlockPlayerData`, `FlockPlayerDataPage`, `FlockPlayerBan` and
   `FlockFeatureBan`.
@@ -281,13 +365,13 @@ engine support range is claimed.
 
 ### Added
 
-- **Account recovery.** `Flock.auth` gains `check_name_available()`, `request_password_reset()`,
+- **Account recovery.** `Flock.auth` gains `is_name_available()`, `forgot_password()`,
   `reset_password()`, `send_email_verification()` and `verify_email()`, over the five
   `/v1/player/{name-available,password/*,email/*}` routes.
-- **`check_name_available()` answers a plain `bool`**, so a sign-up form can check a display name
+- **`is_name_available()` answers a plain `bool`**, so a sign-up form can check a display name
   before spending a registration on it. Names are unique per game. The answer is a snapshot rather
   than a reservation — nothing holds the name in between — so keep handling the conflict on register.
-- **Password reset is a two-step flow.** `request_password_reset(email)` has the server email a code;
+- **Password reset is a two-step flow.** `forgot_password(email)` has the server email a code;
   `reset_password(email, code, new_password)` completes it. **Expect success even for an address with
   no account** — answering otherwise would turn the route into a way to discover which emails are
   registered, so never use the result to tell a player whether their address was recognised.
@@ -351,7 +435,7 @@ engine support range is claimed.
   button and is deliberately out of the automated sweep.
 
 - **OAuth sign-in and registration for Google, Apple and Steam.** `Flock.auth` gains
-  `sign_in_with_google()` / `register_with_google()` and the Apple and Steam equivalents, over the six
+  `login_with_google()` / `register_with_google()` and the Apple and Steam equivalents, over the six
   `/v1/player/{login,register}/{google,apple,steam}` routes. A successful call produces exactly the
   same session as email or device sign-in, so everything downstream is unchanged.
 - **The SDK carries a provider credential; it does not acquire one.** Godot ships no Google, Apple or
@@ -378,7 +462,7 @@ engine support range is claimed.
 
 - **Sessions now survive a restart.** `FlockEncryptedTokenStore` keeps the signed-in session in an
   encrypted file under `user://`, and it is the default — a player who signed in last launch is still
-  signed in this one, which is what makes `restore_session()` worth calling.
+  signed in this one, which is what makes `try_restore_session()` worth calling.
 - **What the encryption actually protects against, stated plainly.** The file is real ciphertext, and
   the key is derived from the device and the game, so a copied file is undecryptable on another
   machine and two Flock games on one device cannot read each other's session. It does **not** protect

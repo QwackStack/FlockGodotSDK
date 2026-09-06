@@ -55,9 +55,9 @@ static func _routes() -> Array:
 ## The providers whose sign-in field name must never leak into a link body.
 static func _providers() -> Array:
 	return [
-		{"name": "Google", "provider": FlockAuthInfo.METHOD_GOOGLE, "sign_in": "sign_in_with_google", "field": "id_token"},
-		{"name": "Apple", "provider": FlockAuthInfo.METHOD_APPLE, "sign_in": "sign_in_with_apple", "field": "identity_token"},
-		{"name": "Steam", "provider": FlockAuthInfo.METHOD_STEAM, "sign_in": "sign_in_with_steam", "field": "session_ticket"},
+		{"name": "Google", "provider": FlockAuthInfo.METHOD_GOOGLE, "sign_in": "login_with_google", "field": "id_token"},
+		{"name": "Apple", "provider": FlockAuthInfo.METHOD_APPLE, "sign_in": "login_with_apple", "field": "identity_token"},
+		{"name": "Steam", "provider": FlockAuthInfo.METHOD_STEAM, "sign_in": "login_with_steam", "field": "session_ticket"},
 	]
 
 

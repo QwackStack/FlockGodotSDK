@@ -32,6 +32,11 @@ jobs:
       - name: Package the addon
         # Only addons/flock ships. The archive keeps the addons/ prefix so it
         # unpacks straight into a consumer project.
+        #
+        # This line is also what enforces the C# arrangement, so it is load-bearing beyond its size:
+        # the GENERATED bindings under addons/flock/bindings/csharp/ are included, while
+        # Tooling/generate_facade.py sits outside addons/ and is not. A customer gets working C#
+        # with no toolchain and nothing to run; the generator stays a maintainer tool.
         run: zip -r "flock-godot-sdk-${GITHUB_REF_NAME}.zip" addons/flock -x "*.gitkeep"
 
       - name: Publish

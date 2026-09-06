@@ -43,10 +43,10 @@ const HINTS := {
 		"The email or password did not match an account. This is the same answer for an unknown "
 		+ "email as for a wrong password, on purpose — do not tell the player which it was.",
 	"player.name_already_registered":
-		"Player names are unique per game. Call `Flock.auth.check_name_available()` before "
+		"Player names are unique per game. Call `Flock.auth.is_name_available()` before "
 		+ "registering, or leave the display name empty and let the server assign one.",
 	"player.device_already_registered":
-		"This device id already has an account. Use `Flock.auth.sign_in_with_device()` instead of "
+		"This device id already has an account. Use `Flock.auth.login_with_device()` instead of "
 		+ "registering again.",
 	"player.account_already_linked":
 		"That credential is already attached — to this player, or to a different one. Read "
@@ -58,7 +58,7 @@ const HINTS := {
 	# ── Tokens and session ──────────────────────────────────────────────────
 	"player.missing_token":
 		"This route needs a signed-in player and no bearer was sent. Sign in first, or call "
-		+ "`Flock.auth.restore_session()` on launch to recover a stored session.",
+		+ "`Flock.auth.try_restore_session()` on launch to recover a stored session.",
 	"player.expired_token":
 		"The access token has expired. The SDK normally refreshes and retries this automatically, "
 		+ "so seeing it usually means the refresh token was rejected too — handle "
@@ -86,7 +86,7 @@ const HINTS := {
 		"Call `Flock.initialize(config)` before using any provider, or commit a "
 		+ "`res://flock_config.tres` so the autoload initializes itself on launch.",
 	FlockError.NOT_SIGNED_IN:
-		"This call needs a signed-in player. Sign in, or call `Flock.auth.restore_session()` and "
+		"This call needs a signed-in player. Sign in, or call `Flock.auth.try_restore_session()` and "
 		+ "branch on its value — `false` means there was nothing stored, which is a normal first "
 		+ "launch rather than an error.",
 	FlockError.NETWORK_UNREACHABLE:

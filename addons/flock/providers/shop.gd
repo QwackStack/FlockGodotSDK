@@ -5,7 +5,7 @@ extends FlockProviderBase
 ## [code]Flock.shop[/code].
 ##
 ## [codeblock]
-## var shop := await Flock.shop.get_shop_by_name("TestShop").completed
+## var shop := await Flock.shop.get_by_name("TestShop").completed
 ## if shop.ok:
 ##     var buying := await Flock.shop.purchase(shop.value.shop_items[0].id).completed
 ##     if buying.ok and buying.value.has_wallet():
@@ -78,7 +78,7 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 ## Each shop arrives with its items nested inside it, so this one call is
 ## normally the whole catalogue. Completes with a [FlockShopPage]; check
 ## [method FlockShopPage.has_more] before assuming the list is whole.
-func get_shops(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
+func get_all(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
 	if page < 1:
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "Pages are numbered from 1.")
 	if limit < 1:
@@ -100,7 +100,7 @@ func get_shops(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
 
 
 ## One shop by its dashboard id, with everything it sells.
-func get_shop(shop_id: String) -> FlockRequest:
+func get_by_id(shop_id: String) -> FlockRequest:
 	if shop_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A shop id is required.")
 	if _shops_by_id.has(shop_id):
@@ -119,7 +119,7 @@ func get_shop(shop_id: String) -> FlockRequest:
 ## is the [i]same[/i] code a genuinely wrong name returns. The two are
 ## indistinguishable from the outside. The SDK refuses to initialize without a
 ## version, so that ambiguity is unreachable rather than guarded here.
-func get_shop_by_name(name: String) -> FlockRequest:
+func get_by_name(name: String) -> FlockRequest:
 	if name.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A shop name is required.")
 	if _shop_id_by_name.has(name) and _shops_by_id.has(_shop_id_by_name[name]):
@@ -132,9 +132,11 @@ func get_shop_by_name(name: String) -> FlockRequest:
 
 ## Everything one shop sells.
 ##
-## A shop read through [method get_shop] already carries its items, so this is
+## A shop read through [method get_by_id] already carries its items, so this is
 ## for refreshing the list on its own or for a caller that holds only an id.
-func get_shop_items(shop_id: String) -> FlockRequest:
+##
+## Completes with an [Array] of [FlockShopItem].
+func get_items_by_shop(shop_id: String) -> FlockRequest:
 	if shop_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A shop id is required.")
 	if _item_ids_by_shop.has(shop_id):
@@ -156,7 +158,7 @@ func get_shop_items(shop_id: String) -> FlockRequest:
 
 
 ## One item by its dashboard id.
-func get_shop_item(shop_item_id: String) -> FlockRequest:
+func get_item(shop_item_id: String) -> FlockRequest:
 	if shop_item_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A shop item id is required.")
 	if _items_by_id.has(shop_item_id):
@@ -253,7 +255,7 @@ func consume(inventory_id: String) -> FlockRequest:
 ##
 ## The rows here carry no rewards — that member is only sent by the purchase and
 ## consume routes. See [FlockPlayerInventory].
-func get_inventory(player_id: String = "", page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
+func get_player_inventory(player_id: String = "", page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
 	if page < 1:
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "Pages are numbered from 1.")
 	if limit < 1:
@@ -276,7 +278,7 @@ func get_inventory(player_id: String = "", page: int = 1, limit: int = DEFAULT_P
 func get_my_inventory(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in("Reading your own inventory")
-	return get_inventory(_session.player_id(), page, limit)
+	return get_player_inventory(_session.player_id(), page, limit)
 
 
 # ── Cache ────────────────────────────────────────────────────────────────────
@@ -308,7 +310,7 @@ func _scope() -> String:
 ## Files a shop and its items in memory, and answers it.
 ##
 ## A shop arrives with its items nested, so reading one shop warms the item maps
-## too — which is what makes a later [method get_shop_item] free.
+## too — which is what makes a later [method get_item] free.
 func _remember(shop: FlockShop) -> FlockShop:
 	_shops_by_id[shop.id] = shop
 	_shop_id_by_name[shop.name] = shop.id

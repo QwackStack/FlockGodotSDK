@@ -4,10 +4,10 @@ extends RefCounted
 ## The handle every SDK call returns.
 ##
 ## [codeblock]
-## var result := await Flock.auth.sign_in_with_device().completed
+## var result := await Flock.auth.login_with_device().completed
 ##
 ## # or, without awaiting:
-## Flock.auth.sign_in_with_device().completed.connect(_on_signed_in)
+## Flock.auth.login_with_device().completed.connect(_on_signed_in)
 ## [/codeblock]
 ##
 ## This is the same shape as the engine's own async APIs — `create_timer().timeout`,

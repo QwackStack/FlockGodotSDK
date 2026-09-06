@@ -84,6 +84,8 @@ var _in_flight: Dictionary = {}
 ## [param tag] takes one of [FlockGameConfig]'s [code]TAG_*[/code] constants. An
 ## unknown tag is refused by the server with
 ## [code]game_config.invalid_tag[/code] rather than answering an empty list.
+##
+## Completes with an [Array] of [FlockGameConfig].
 func get_configs(tag: String = "") -> FlockRequest:
 	var key := _KEY_CONFIGS + (tag if not tag.is_empty() else _TAG_ANY)
 	if _configs_by_tag.has(key):
@@ -103,6 +105,8 @@ func get_configs(tag: String = "") -> FlockRequest:
 ## replies 200 with an empty list — a silent, entirely plausible "this game has
 ## no configs" that is really a missing setting. Initialization refuses without
 ## one, so that answer cannot be reached.
+##
+## Completes with an [Array] of [FlockGameConfig].
 func get_configs_for_version(tag: String = "") -> FlockRequest:
 	var key := _KEY_CONFIGS_VERSION + (tag if not tag.is_empty() else _TAG_ANY)
 	if _configs_by_version_tag.has(key):
@@ -179,6 +183,8 @@ func get_player_features(player_id: String) -> FlockRequest:
 # ── Patches ──────────────────────────────────────────────────────────────────
 
 ## Every patch this game's key can see.
+##
+## Completes with an [Array] of [FlockGamePatch].
 func get_patches() -> FlockRequest:
 	if _all_patches_fetched:
 		return FlockRequest.succeeded(_all_patches)
@@ -213,6 +219,8 @@ func get_patch(patch_id: String) -> FlockRequest:
 ## [b]The SDK calls [code]game_patch/config/{id}[/code], never
 ## [code]game_config/{id}/patches[/code].[/b] The two are the same route behind
 ## two names — measured, byte-identical bodies — so only one is wired.
+##
+## Completes with an [Array] of [FlockGamePatch].
 func get_patches_for_config(config_id: String) -> FlockRequest:
 	if config_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A config id is required.")
