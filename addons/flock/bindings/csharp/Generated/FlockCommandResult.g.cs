@@ -22,6 +22,12 @@ namespace Flock
         /// </remarks>
         public FlockPlayerData Row { get; }
 
+        /// <summary>Boards that turned away an update derived from this write.</summary>
+        /// <remarks>
+        /// <para><b>Empty is the ordinary case, and the write succeeded either way.</b> See <see cref="FlockLeaderboardRefusal"/> — a refusal is a partial outcome, not a failure.</para>
+        /// </remarks>
+        public FlockLeaderboardRefusal[] Refusals { get; }
+
         /// <summary>True when the SDK could not reach the server and queued this command instead of sending it.</summary>
         /// <remarks>
         /// <para><b>The one thing a caller cannot infer.</b> A queued write completes successfully, carrying the value the game just wrote, and is otherwise indistinguishable from one the server accepted. Games that show "saved" want to show something else here.</para>
@@ -36,6 +42,7 @@ namespace Flock
                 return;
             }
             Row = FlockConvert.Model(handle.Get("row"), o => new FlockPlayerData(o));
+            Refusals = FlockConvert.Array(handle.Get("refusals"), o => new FlockLeaderboardRefusal(o));
             WasQueued = handle.Get("was_queued").AsBool();
         }
 

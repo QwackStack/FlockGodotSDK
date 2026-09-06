@@ -48,6 +48,18 @@ DOC_COMPLETES = re.compile(
 BODY_MODEL = re.compile(r"\b(Flock[A-Z]\w+)\.(?:from_dict|from_wire|list_from|make|queued)\s*\(")
 DELEGATES = re.compile(r"^\treturn ([a-z_][a-z0-9_]*)\(", re.M)
 
+# `Array[FlockShopItem]` and friends — a typed array of models.
+TYPED_ARRAY = re.compile(r"^Array\[(Flock\w+)\]$")
+
+# Every public member this run could NOT express in C#, as (file, member, gdscript type).
+#
+# **The point is that it is a LEDGER rather than a bare `continue`.** Each skip used to be silent,
+# which is how `FlockCommandResult.refusals` — the one member neither reference SDK models — reached
+# C# as nothing at all while every gate stayed green. A type the generator does not know now fails
+# --strict instead of vanishing.
+DROPPED = []
+
+
 # GDScript type -> (C# type, how to read it out of a Variant).
 SCALARS = {
     "String": ("string", "AsString()"),
@@ -393,6 +405,14 @@ def emit_model(path):
         elif ptype.startswith("Flock"):
             props.append((doc, f"        public {ptype} {pascal(pname)} {{ get; }}",
                           f"            {pascal(pname)} = FlockConvert.Model(handle.Get(\"{pname}\"), o => new {ptype}(o));"))
+        elif TYPED_ARRAY.match(ptype):
+            # `Array[FlockLeaderboardRefusal]` and friends. Missing this dropped the refusals from
+            # FlockCommandResult entirely — C# could ask WHETHER a board refused and never which one.
+            element = TYPED_ARRAY.match(ptype).group(1)
+            props.append((doc, f"        public {element}[] {pascal(pname)} {{ get; }}",
+                          f"            {pascal(pname)} = FlockConvert.Array(handle.Get(\"{pname}\"), o => new {element}(o));"))
+        else:
+            DROPPED.append((os.path.basename(path), f"var {pname}", ptype))
 
     for doc, decl, _ in props:
         out.append("\n")
@@ -408,12 +428,30 @@ def emit_model(path):
 
     for m, _ in bodies(src):
         mname, raw, ret = m.group(1), m.group(2), m.group(3)
-        if mname.startswith("_") or ret not in SCALARS:
+        if mname.startswith("_"):
             continue
-        cs, reader = SCALARS[ret]
-        suffix = f".{reader}" if reader else ""
         sig, args = params_of(raw, {})
         call_args = "".join(f", {a}" for a in args)
+
+        if ret in SCALARS:
+            cs, reader = SCALARS[ret]
+            suffix = f".{reader}" if reader else ""
+            body = f"_handle == null ? default : _handle.Call(\"{mname}\"{call_args}){suffix}"
+        elif ret.startswith("Flock"):
+            # A lookup that answers a model — `ban_for(feature)`, `find_item(id)`. Skipping these
+            # meant a C# caller could see that a player was banned but not from what.
+            cs = ret
+            body = (f"_handle == null ? null : FlockConvert.Model("
+                    f"_handle.Call(\"{mname}\"{call_args}), o => new {ret}(o))")
+        elif TYPED_ARRAY.match(ret):
+            element = TYPED_ARRAY.match(ret).group(1)
+            cs = f"{element}[]"
+            body = (f"_handle == null ? System.Array.Empty<{element}>() : FlockConvert.Array("
+                    f"_handle.Call(\"{mname}\"{call_args}), o => new {element}(o))")
+        else:
+            DROPPED.append((os.path.basename(path), f"func {mname}", ret))
+            continue
+
         out.append("\n")
         out.append(doc_block(doc_above(src, m.start())))
         # Same rule as the providers: a zero-argument reader of state is a property, not a method.
@@ -423,7 +461,7 @@ def emit_model(path):
             out.append(f"        public {cs} {pascal(mname)}({sig}) =>\n")
         else:
             out.append(f"        public {cs} {pascal(mname)} =>\n")
-        out.append(f"            _handle == null ? default : _handle.Call(\"{mname}\"{call_args}){suffix};\n")
+        out.append(f"            {body};\n")
 
     model_statics = emit_statics(src, "_handle")
     if model_statics:
@@ -731,6 +769,7 @@ def emit_events():
 # ── driver ───────────────────────────────────────────────────────────────────
 
 def build():
+    DROPPED.clear()
     report = []
     files = {}
     for member, class_name, filename, blurb in PROVIDERS:
@@ -763,6 +802,16 @@ def main():
     # still generates cleanly — as an untyped FlockResult — so regenerating makes --check pass while
     # the C# surface has quietly lost a model. This is the half that notices.
     if args.strict:
+        # The other kind of silence. A completion type the generator cannot resolve at least emits an
+        # untyped result; a MEMBER whose type it cannot express emits nothing at all, which is how the
+        # leaderboard refusals reached C# as an absence while every gate stayed green.
+        if DROPPED:
+            print("These public members have a type the generator cannot express, so C# never sees them:")
+            for where, member, gd_type in DROPPED:
+                print(f"    {where:<28} {member:<26} : {gd_type}")
+            print("\nTeach generate_facade.py that type, or the C# surface silently loses them.")
+            return 1
+
         unresolved = [name for name, _, source in report if source == "default"]
         if unresolved:
             print("These methods have no resolvable completion type, so C# would get an untyped result:")
@@ -773,7 +822,7 @@ def main():
             print('    ## Completes with an [Array] of [FlockShopItem].')
             print('    ## Completes with nothing.')
             return 1
-        print(f"all {len(report)} async methods resolve to a completion type.")
+        print(f"all {len(report)} async methods resolve to a completion type, and every public member is expressible.")
         if not (args.write or args.check or args.report):
             return 0
 

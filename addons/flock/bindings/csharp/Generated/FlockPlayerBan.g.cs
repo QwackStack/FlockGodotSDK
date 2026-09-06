@@ -63,6 +63,10 @@ namespace Flock
         public Godot.Collections.Array Features =>
             _handle == null ? default : _handle.Call("features").AsGodotArray();
 
+        /// <summary>The ban on one feature, or null when the player is not banned from it.</summary>
+        public FlockFeatureBan BanFor(string feature) =>
+            _handle == null ? null : FlockConvert.Model(_handle.Call("ban_for", feature), o => new FlockFeatureBan(o));
+
         /// <summary>True when this player is banned from <paramref name="feature"/> specifically.</summary>
         /// <remarks>
         /// <para>A player can be banned from one feature and not others, so <c>is_banned</c> alone is not enough to gate a particular action.</para>

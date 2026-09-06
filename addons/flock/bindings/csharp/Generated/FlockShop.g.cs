@@ -59,5 +59,19 @@ namespace Flock
             CreatedAt = handle.Get("created_at").AsString();
             UpdatedAt = handle.Get("updated_at").AsString();
         }
+
+        /// <summary>The item with this id, or null when this shop does not sell it.</summary>
+        /// <remarks>
+        /// <para>A local lookup over <c>shop_items</c> — no request. Returning null rather than failing keeps "does this shop carry X" a question a caller can ask.</para>
+        /// </remarks>
+        public FlockShopItem FindItem(string shopItemId) =>
+            _handle == null ? null : FlockConvert.Model(_handle.Call("find_item", shopItemId), o => new FlockShopItem(o));
+
+        /// <summary>The first item with this name, or null when this shop sells nothing by it.</summary>
+        /// <remarks>
+        /// <para>Names are author-chosen and the API does not promise they are unique within a shop, so this answers the first match rather than pretending there is only one.</para>
+        /// </remarks>
+        public FlockShopItem FindItemByName(string itemName) =>
+            _handle == null ? null : FlockConvert.Model(_handle.Call("find_item_by_name", itemName), o => new FlockShopItem(o));
     }
 }
