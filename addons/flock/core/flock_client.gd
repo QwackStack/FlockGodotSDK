@@ -163,6 +163,11 @@ func initialize(config: FlockConfig) -> FlockResult:
 	if config.enable_offline_cache:
 		snapshots = FlockSnapshotStore.new(
 			config.resolved_offline_cache_directory(), config.verbose_logging)
+		# Order matters and is the whole fix: rescue state out of the
+		# version-scoped tree BEFORE pruning it. A queue left where 0.9.0 put it
+		# would already be deleted by the time its provider went looking, which
+		# is exactly how a version bump used to lose a player's unsent writes.
+		snapshots.migrate_legacy_state([FlockCommandProvider.STATE_LEAF])
 		if not config.game_version_id.is_empty():
 			snapshots.prune_other_versions(config.game_version_id)
 	_cache = FlockCache.new(snapshots, _http.is_likely_offline, config.verbose_logging)

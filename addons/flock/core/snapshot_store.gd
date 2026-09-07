@@ -36,6 +36,24 @@ extends RefCounted
 ## answer is to refetch.
 const ENVELOPE_VERSION := 1
 
+## Reserved first scope segment for STATE, as opposed to cache.
+##
+## [b]The store's layout puts the game version first and prunes every other
+## version at startup, which is right for a cached response and catastrophic for
+## anything that is not refetchable.[/b] A queued write, a seen-watermark or a
+## pending-schedule list exists nowhere else — deleting it does not cost a
+## request, it loses the player's data or replays history at them. Nothing under
+## this segment is ever touched by [method prune_other_versions].
+##
+## Compose a state scope with this as the first segment and the owning player
+## after the feature: `"_state/command/{player_id}"`. Cache keeps the version
+## first, unchanged: `"{version}/leaderboard"`.
+##
+## Safe as a reserved name because a game version id is a ULID — `[0-9A-Z]` only,
+## so it can never sanitize to this — and an unset version sanitizes to `"_"`
+## rather than to this. Both are asserted by the suite.
+const STATE_SCOPE := "_state"
+
 const _EXTENSION := ".json"
 
 ## Longest a single sanitized path segment may be, so a long key cannot push the
@@ -196,6 +214,10 @@ func delete_scope_except(scope: String, keep_key_prefixes: Array) -> void:
 ## Relies on the game version being the [b]first[/b] scope segment — the one
 ## documented constraint on how providers compose a scope. A build that ships a
 ## new version should not carry the previous one's cached answers forward.
+##
+## [b][constant STATE_SCOPE] is never pruned[/b], whatever the version. That is
+## the whole reason it exists: everything else here is a copy of something the
+## server can re-answer, and state is not.
 func prune_other_versions(keep_version: String) -> void:
 	var dir := DirAccess.open(_root)
 	if dir == null:
@@ -203,9 +225,75 @@ func prune_other_versions(keep_version: String) -> void:
 
 	var keep := _sanitize(keep_version)
 	for directory_name in dir.get_directories():
-		if directory_name == keep:
+		if directory_name == keep or directory_name == STATE_SCOPE:
 			continue
 		_delete_tree(_root.path_join(directory_name))
+
+
+## Moves pre-0.10.0 state out of the version-scoped tree and under
+## [constant STATE_SCOPE]. Answers how many files were rescued.
+##
+## [b]One-time, legacy-only, and deliberately not a general mechanism.[/b] Up to
+## 0.9.0 the offline write queue was stored at `{version}/command/{player}`, so
+## shipping a build with a new `game_version_id` had [method prune_other_versions]
+## delete the player's unsent writes — silently, with no error and no log. State
+## now lives outside that tree by construction, so nothing written by this version
+## or later needs rescuing.
+##
+## [b]It has to run before the prune, not after[/b], which is why it is a separate
+## call the client makes rather than something a provider does when it loads its
+## own queue: by then the directory is already gone.
+##
+## Delete this method once no install predating 0.10.0 can still be upgraded.
+func migrate_legacy_state(leaves: Array) -> int:
+	var dir := DirAccess.open(_root)
+	if dir == null:
+		return 0
+
+	var moved := 0
+	for directory_name in dir.get_directories():
+		if directory_name == STATE_SCOPE:
+			continue
+		for leaf in leaves:
+			var sanitized := _sanitize(str(leaf))
+			var legacy := _root.path_join(directory_name).path_join(sanitized)
+			if DirAccess.dir_exists_absolute(legacy):
+				moved += _move_tree(legacy, _root.path_join(STATE_SCOPE).path_join(sanitized))
+	if moved > 0:
+		_log("rescued %d legacy state file(s) into %s" % [moved, STATE_SCOPE])
+	return moved
+
+
+## Moves every file under [param from] into [param to], merging rather than
+## replacing, and removes what it empties. Answers the number of files moved.
+##
+## Merges because two game versions can each hold a queue for the same player —
+## one from before the upgrade and one from a build that was rolled back — and
+## losing either is the bug this whole change exists to fix. A file already at the
+## destination wins: it belongs to the newer layout.
+func _move_tree(from: String, to: String) -> int:
+	var dir := DirAccess.open(from)
+	if dir == null:
+		return 0
+	if DirAccess.make_dir_recursive_absolute(to) != OK:
+		_log("could not create %s" % [to])
+		return 0
+
+	var moved := 0
+	for file_name in dir.get_files():
+		var destination := to.path_join(file_name)
+		if FileAccess.file_exists(destination):
+			DirAccess.remove_absolute(from.path_join(file_name))
+			continue
+		if DirAccess.rename_absolute(from.path_join(file_name), destination) == OK:
+			moved += 1
+	for directory_name in dir.get_directories():
+		moved += _move_tree(from.path_join(directory_name), to.path_join(directory_name))
+
+	# Only ever removes what it has just emptied, so a file it could not move
+	# keeps its directory alive rather than being orphaned.
+	DirAccess.remove_absolute(from)
+	return moved
 
 
 # ── Paths ────────────────────────────────────────────────────────────────────

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-09-06
+
+### Fixed
+
+- **Shipping a build with a new game version no longer discards the player's queued offline writes.**
+  A write made with no reachable server is kept on disk and replayed when one comes back — but the
+  queue was stored under the game version, and the SDK deletes every *other* version's stored data at
+  startup. So a player who saved on a plane and then took an app update lost those writes: no error, no
+  log, nothing to look at. The queue now lives outside the version-scoped tree, where that cleanup
+  cannot reach it.
+
+  **A queue written by an older build is moved for you, once, on the next start** — nothing is lost by
+  upgrading.
+
+  A write queued against an older version still routes correctly and still addresses the right row. If
+  the row's template changed underneath it in the meantime, the server refuses the replay and the queue
+  reports that and drops it — which is a far better outcome than deleting the write unasked.
+
+### Added
+
+- **`FlockSnapshotStore.STATE_SCOPE`**, the reserved place for things that are not re-fetchable. The
+  offline cache is scoped by game version and pruned when that version changes, which is right for a
+  cached response and wrong for anything the server has never seen. Anything written under this scope
+  survives a version change. `FlockCommandProvider.STATE_LEAF` names the queue's own segment.
+
+### Notes
+
+- **Cached answers still behave exactly as before**: a new game version drops the previous one's
+  snapshots, so a running build picks up dashboard changes rather than serving stale content.
+
 ## [0.9.0] - 2026-09-06
 
 ### Added

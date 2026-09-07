@@ -1025,8 +1025,14 @@ func _player_dir() -> String:
 	return ProjectSettings.globalize_path(ROOT).path_join("gv-1").path_join("player_template")
 
 
+## Where the queue lives on disk.
+##
+## [b]Outside the version-scoped tree, which is the point.[/b] Up to 0.9.0 this
+## read `.../gv-1/command/{player}`, and a build shipping a new game version had
+## the pruner delete it. State does not live under a version.
 func _queue_dir(player_id: String) -> String:
-	return ProjectSettings.globalize_path(ROOT).path_join("gv-1").path_join("command").path_join(player_id)
+	return ProjectSettings.globalize_path(ROOT) \
+		.path_join(FlockSnapshotStore.STATE_SCOPE).path_join("command").path_join(player_id)
 
 
 func _files_in(absolute: String) -> Array:

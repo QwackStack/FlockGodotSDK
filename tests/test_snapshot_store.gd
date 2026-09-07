@@ -15,6 +15,8 @@ func run(t) -> void:
 	_corruption(t)
 	_layout(t)
 	_eviction(t)
+	_state_survives_pruning(t)
+	_legacy_migration(t)
 	_failure_reporting(t)
 
 
@@ -213,6 +215,121 @@ func _eviction(t) -> void:
 
 
 # ── Honest failure reporting ─────────────────────────────────────────────────
+
+# ── State vs cache ───────────────────────────────────────────────────────────
+
+func _state_survives_pruning(t) -> void:
+	t.section("FlockSnapshotStore (state survives a version bump)")
+
+	var store := _fresh()
+
+	t.test("the pruner still clears other versions' CACHE")
+	store.write("gv-old/leaderboard", "board", {"n": 1})
+	store.write("gv-new/leaderboard", "board", {"n": 2})
+	store.prune_other_versions("gv-new")
+	t.check(not store.read("gv-old/leaderboard", "board").found,
+		"an old version's cached answer should not survive")
+	t.check(store.read("gv-new/leaderboard", "board").found,
+		"the current version's should")
+
+	t.test("but it never touches STATE, whatever the version")
+	# The defect this fixes: up to 0.9.0 the offline write queue lived at
+	# `{version}/command/{player}`, so shipping a build with a new
+	# `game_version_id` deleted the player's unsent writes — no error, no log.
+	var state_scope := "%s/command/p-1" % [FlockSnapshotStore.STATE_SCOPE]
+	store.write(state_scope, "pending_writes", [{"endpoint": "update_player_data"}])
+	store.prune_other_versions("gv-new")
+	t.check(store.read(state_scope, "pending_writes").found,
+		"queued writes must survive a version bump")
+	store.prune_other_versions("something-else-entirely")
+	t.check(store.read(state_scope, "pending_writes").found,
+		"and must survive every subsequent one too")
+
+	t.test("the reserved segment cannot collide with a real game version")
+	# A version id is a ULID — [0-9A-Z] only — so it can never sanitize to the
+	# reserved name, and an unset version sanitizes to "_" rather than to it.
+	# Without both of those the pruner would either eat state or spare a version.
+	t.check(FlockSnapshotStore.STATE_SCOPE.begins_with("_"),
+		"the reserved name must not look like a ULID")
+	t.check(FlockSnapshotStore._sanitize("01KZ3ZY8RQHTXRK9VS8H89P296")
+		!= FlockSnapshotStore.STATE_SCOPE)
+	t.check(FlockSnapshotStore._sanitize("") != FlockSnapshotStore.STATE_SCOPE,
+		"an unset version must not land in the state scope")
+
+
+func _legacy_migration(t) -> void:
+	t.section("FlockSnapshotStore (migrating a pre-0.10.0 queue)")
+
+	var store := _fresh()
+
+	t.test("a queue left in the version tree is rescued, not pruned")
+	# Exactly what a 0.9.0 install has on disk. The migration has to run BEFORE
+	# the prune, which is why it is a separate call the client makes rather than
+	# something the provider does when it loads its own queue.
+	store.write("gv-old/command/p-1", "pending_writes", [{"endpoint": "update_player_data"}])
+	t.equal(store.migrate_legacy_state(["command"]), 1)
+	store.prune_other_versions("gv-new")
+
+	var rescued := store.read("%s/command/p-1" % [FlockSnapshotStore.STATE_SCOPE],
+		"pending_writes")
+	t.check(rescued.found, "the queued write should have survived the upgrade")
+	t.equal((rescued.data as Array).size(), 1)
+	t.check(not store.read("gv-old/command/p-1", "pending_writes").found,
+		"and should no longer be in the version tree")
+
+	t.test("it rescues every player, not just the first")
+	store = _fresh()
+	store.write("gv-old/command/p-1", "pending_writes", [{"a": 1}])
+	store.write("gv-old/command/p-2", "pending_writes", [{"b": 2}])
+	t.equal(store.migrate_legacy_state(["command"]), 2)
+	for player in ["p-1", "p-2"]:
+		t.check(store.read("%s/command/%s" % [FlockSnapshotStore.STATE_SCOPE, player],
+			"pending_writes").found, "lost " + player)
+
+	t.test("cache sitting beside it is left alone for the pruner")
+	# The migration must move state and nothing else, or it would resurrect
+	# stale cached answers a version bump is supposed to drop.
+	store = _fresh()
+	store.write("gv-old/command/p-1", "pending_writes", [{"a": 1}])
+	store.write("gv-old/leaderboard", "board", {"n": 1})
+	store.migrate_legacy_state(["command"])
+	t.check(store.read("gv-old/leaderboard", "board").found,
+		"the cached board should still be where the pruner will find it")
+	store.prune_other_versions("gv-new")
+	t.check(not store.read("gv-old/leaderboard", "board").found)
+
+	t.test("running it twice moves nothing the second time")
+	# It runs on every initialize(), so it has to be idempotent rather than
+	# merely correct once.
+	store = _fresh()
+	store.write("gv-old/command/p-1", "pending_writes", [{"a": 1}])
+	t.equal(store.migrate_legacy_state(["command"]), 1)
+	t.equal(store.migrate_legacy_state(["command"]), 0)
+	t.check(store.read("%s/command/p-1" % [FlockSnapshotStore.STATE_SCOPE],
+		"pending_writes").found)
+
+	t.test("an already-migrated queue wins over a legacy one for the same player")
+	# Two versions can each hold a queue for one player — one from before the
+	# upgrade, one from a build that was rolled back. The newer layout is the
+	# one to keep; the point is that neither is left behind in the version tree
+	# for the pruner to eat.
+	store = _fresh()
+	store.write("%s/command/p-1" % [FlockSnapshotStore.STATE_SCOPE],
+		"pending_writes", [{"new": true}])
+	store.write("gv-old/command/p-1", "pending_writes", [{"old": true}])
+	store.migrate_legacy_state(["command"])
+	var kept := store.read("%s/command/p-1" % [FlockSnapshotStore.STATE_SCOPE],
+		"pending_writes")
+	t.check(kept.found)
+	t.check((kept.data as Array)[0].has("new"), "the newer layout should win")
+	t.check(not store.read("gv-old/command/p-1", "pending_writes").found,
+		"and the legacy copy must not be left for the pruner")
+
+	t.test("nothing to migrate is silent and answers zero")
+	store = _fresh()
+	store.write("gv-new/leaderboard", "board", {})
+	t.equal(store.migrate_legacy_state(["command"]), 0)
+
 
 func _failure_reporting(t) -> void:
 	t.section("FlockSnapshotStore (write failure is reported)")
