@@ -89,6 +89,14 @@ var shop: FlockShopProvider
 ## Reading those rows back is [member player]'s job; this one only changes them.
 var commands: FlockCommandProvider
 
+## Boards, standings and where the player stands. See [FlockLeaderboardProvider].
+##
+## Reading a board's configuration or its standings needs no signed-in player;
+## the two reads that answer for "me" do. Nothing here writes a score — a score
+## changes by writing the player-data field the board watches, through
+## [member commands].
+var leaderboard: FlockLeaderboardProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
 var _session: FlockSession
@@ -175,6 +183,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	# update a row that provider may be holding an older copy of.
 	shop = FlockShopProvider.new(_http, _session, events, _cache, player)
 	commands = FlockCommandProvider.new(_http, _session, events, _cache, player)
+	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 
 	_initialized = true
 	events.raise(events.initialized)

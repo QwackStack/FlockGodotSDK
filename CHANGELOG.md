@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-09-06
+
+### Added
+
+- **Leaderboards.** `Flock.leaderboard` covers the four read routes: `get_by_name()` for a board's
+  configuration, `get_standings()` for a page of it, `get_my_rank()` for where the signed-in player
+  stands, and `get_around_me()` for the entries either side of them.
+
+  ```gdscript
+  var page := await Flock.leaderboard.get_standings("HighScores").completed
+  for entry in page.value.items:
+      print(entry.rank, " ", entry.player_id, " ", entry.score)
+  ```
+
+  **Boards are addressed by name, and only by name** — this API has no id-addressed read.
+- **`FlockLeaderboard`**, a board's configuration: what its scores measure, which end of the scale
+  wins, how repeated writes fold into one score, how it buckets over time and whether it ranks
+  globally or per country. `is_higher_better()` for labelling and sorting, and `has_known_direction()`
+  so a direction added after your build shipped can be told from a genuine "lower is better".
+- **`FlockLeaderboard.format_score()`**, which is where the SDK's knowledge of what a score *means*
+  lives. Every JSON number arrives as a float, so an integer board's 42 renders as "42" rather than
+  "42.0"; a duration board's scores are in seconds, which nothing on the wire says, and render as a
+  clock (`1:31.500`). A score that is not there renders as nothing rather than as zero, so an unranked
+  player's score can be passed straight in.
+- **`FlockStandings`**, a slice of a board for one window: the entries, the window the server
+  actually served, and `total` — the board's full size, not the size of the page. `has_more()` and
+  `seen()` for paging, `is_paged()` because an around-me read is not a page, and `contains_player()`
+  for finding yourself in a list.
+- **`FlockStandingEntry`**, one row: rank, player, score, country and when it was set.
+  `has_player_name()` and `has_country()` name the two documented-absent cases rather than leaving a
+  caller to test for an empty string.
+- **`FlockPlayerRank`**, where one player stands. **`is_ranked()` is the only test** — a player with no
+  entry is the ordinary state of anyone new, not an error, and neither the rank nor the score can carry
+  its own absence (a score of exactly 0 is legitimate on any board, and a negative one is legitimate
+  on a lower-is-better board).
+- **`FlockLeaderboardWindow`**, which builds the `window` key a read is scoped to: `LIVE` for the
+  board's current window, `season()` for a finished season and `period()` for a raw key. Worth using
+  rather than typing the key: a window the board has nothing under answers an empty board rather than
+  an error, so a typo reads as "nobody has scored yet".
+- **A hint for `leaderboard.not_found`**, which also names the failure that does *not* look like this
+  one — a wrong window, which answers an empty board instead.
+
+### Notes
+
+- **Only a board's configuration is cached.** It is authored in the dashboard, so it is kept in memory
+  for the launch and snapshotted for offline reads, exactly like the shop catalogue. Standings and
+  placements are never cached at either layer: they change continuously through other players, so a
+  stored copy is not a slightly old version of the truth but a picture of a race that has since moved
+  on. **Reading standings while the server is unreachable fails** rather than answering a stale board,
+  and `clear_cache()` is for a dashboard edit rather than for signing out — nothing it holds belongs
+  to a player.
+- **There is no write here.** A score is written by writing the player-data field the board projects
+  over, through `Flock.commands`; a board that then turns the update away reports it on that write, as
+  a `FlockLeaderboardRefusal`. **That refusal is the only client-visible part of a board's anti-cheat**
+  — score bounds, the rolling gain window and shadow-blocks are all decided server-side and no read
+  exposes them. It is now verified against a real board with a real gain limit: the write succeeds, the
+  refusal names the board and the reason, and a climb larger than the board's whole allowance reports
+  `retryable` false with no wait, because waiting could not help.
+- **Pages are numbered from 1, and the SDK enforces it.** `page = 0` is refused locally rather than
+  sent.
+- **The C# bindings cover the new surface**, generated from the GDScript as usual: `Leaderboard` on
+  the client, with `GetByNameAsync`, `GetStandingsAsync`, `GetMyRankAsync` and `GetAroundMeAsync`.
+  `FlockLeaderboardWindow` is hand-written rather than generated — it is a namespace of static helpers
+  with no instance behind it, which the generated wrapper shape cannot express.
+
 ## [0.8.0] - 2026-09-05
 
 ### Added

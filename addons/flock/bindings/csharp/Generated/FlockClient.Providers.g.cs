@@ -20,6 +20,7 @@ namespace Flock
         private static FlockPlayerProvider _player;
         private static FlockShopProvider _shop;
         private static FlockCommandProvider _commands;
+        private static FlockLeaderboardProvider _leaderboard;
 
         /// <summary>Signing a player in and out, and their credentials.</summary>
         public static FlockAuthProvider Auth =>
@@ -44,6 +45,10 @@ namespace Flock
         /// <summary>Writing player data, with the offline queue behind it.</summary>
         public static FlockCommandProvider Commands =>
             _commands ??= new FlockCommandProvider(Provider("commands"));
+
+        /// <summary>Boards, standings and where the player stands.</summary>
+        public static FlockLeaderboardProvider Leaderboard =>
+            _leaderboard ??= new FlockLeaderboardProvider(Provider("leaderboard"));
 
         private static FlockEvents _events;
 
@@ -81,6 +86,7 @@ namespace Flock
             _player = null;
             _shop = null;
             _commands = null;
+            _leaderboard = null;
             _events = null;
         }
     }
