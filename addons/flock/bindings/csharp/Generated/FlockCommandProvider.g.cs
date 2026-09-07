@@ -20,6 +20,11 @@ namespace Flock
 
         internal FlockCommandProvider(GodotObject provider) => _provider = provider;
 
+        /// <summary>The feature segment of the scope this provider writes.</summary>
+        /// <remarks>
+        /// <para><b>Public because the client names it when migrating a pre-0.10.0 queue</b> — see <c>FlockSnapshotStore.migrate_legacy_state</c>. One source of truth, so the migration cannot drift from the location it is migrating to.</para>
+        /// </remarks>
+        public const string STATE_LEAF = "command";
         /// <summary>How many answered failures a queued write may collect before it is dropped.</summary>
         /// <remarks>
         /// <para><b>A backstop, not a policy</b> — see <c>FlockPendingCommand.attempts</c> for why it exists and why only an answered exchange counts. High enough that a multi-day outage keeps a player's writes; low enough that one the classifier misread eventually stops holding up everything behind it.</para>

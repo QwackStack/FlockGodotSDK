@@ -24,8 +24,12 @@ extends FlockProviderBase
 ## `player_data_id` alone. That is also why the queue is scoped per player by the
 ## SDK — the server would not refuse a replay made under a different sign-in.
 
-## First segment after the game version in every scope this provider writes.
-const _SCOPE_LEAF := "command"
+## The feature segment of the scope this provider writes.
+##
+## [b]Public because the client names it when migrating a pre-0.10.0 queue[/b] —
+## see [method FlockSnapshotStore.migrate_legacy_state]. One source of truth, so
+## the migration cannot drift from the location it is migrating to.
+const STATE_LEAF := "command"
 
 ## The one key it stores. Not a cached response — see [method clear_pending_writes].
 const _PENDING_KEY := "pending_writes"
@@ -532,11 +536,27 @@ func _persist_queue() -> bool:
 ##
 ## Uses the id the queue was loaded for rather than the live one, so a write back
 ## always lands in the scope it was read from.
+##
+## [b]NOT version-scoped, and that is the point.[/b] Every other scope in this SDK
+## starts with the game version so a new build drops the previous one's cached
+## answers. A queued write is not a cached answer — it exists nowhere else, and
+## the server has never seen it. Up to 0.9.0 this scope did start with the
+## version, so shipping a build with a new `game_version_id` had
+## [method FlockSnapshotStore.prune_other_versions] delete the player's unsent
+## writes: no error, no log, and the player simply lost what they did on the
+## plane. It now lives under [constant FlockSnapshotStore.STATE_SCOPE], which the
+## pruner never touches.
+##
+## A write queued against an older version still routes, because
+## [FlockPendingCommand] stores the endpoint [i]key[/i] rather than a URL, and
+## still addresses the right row, because `player_data_id` is version-independent.
+## If a template changed underneath it the server refuses the replay — an
+## [i]answered[/i] failure, which the queue drops and reports. That is a far
+## better outcome than deleting the write unasked.
 func _queue_scope() -> String:
-	var version := _http.game_version_id if _http != null else ""
 	return "%s/%s/%s" % [
-		version if not version.is_empty() else "_",
-		_SCOPE_LEAF,
+		FlockSnapshotStore.STATE_SCOPE,
+		STATE_LEAF,
 		_queue_player_id if not _queue_player_id.is_empty() else "_"]
 
 
