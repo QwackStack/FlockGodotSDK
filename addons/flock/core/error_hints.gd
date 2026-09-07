@@ -144,6 +144,13 @@ const HINTS := {
 	"player_ban.player_not_found":
 		"No player with that id. Leave the argument off `Flock.player.get_ban()` to ask about the "
 		+ "signed-in player, rather than passing an id stored from another environment.",
+
+	# ── Leaderboards ────────────────────────────────────────────────────────
+	"leaderboard.not_found":
+		"No leaderboard with that name in this game. Boards are addressed by name only — there is "
+		+ "no id-addressed read on this API — so check the spelling against the dashboard. Note "
+		+ "that a wrong *window* does not fail this way: it answers an empty board, so an unranked "
+		+ "result with `FlockStandings.total` of 0 is the symptom to look for there.",
 }
 
 
