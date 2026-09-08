@@ -34,27 +34,27 @@ namespace Flock
         /// <summary>Replaces the values in one player-data row.</summary>
         /// <remarks>
         /// <para><b>This replaces the whole row, and every field the template declares is required — nullable ones included.</b> Measured against the running server: leaving a field out answers <c>game_command.template_validation_failed</c> naming it, whether or not the template says it may be null. So build <paramref name="fields"/> from <c>FlockStructuredData.to_dictionary</c> on the row you read, as above, and change what you mean to change. Writing a partial object is not a partial update — it is a rejected one. Use <c>update_player_data_field</c> to set a single field without reading first.</para>
-        /// <para>Keys are the template's field names, kept exactly as authored. Values keep their own shape: a nested object is a <c>Dictionary</c>, and a null is the value the field will hold rather than a field being left out.</para>
+        /// <para>Keys are the template's field names, kept exactly as authored. Values keep their own shape: a nested object is a <c>Dictionary</c>, and a null is the value the field will hold rather than a field being left out. Completes with a <see cref="FlockCommandResult"/> carrying the row the server stored, and any leaderboard refusals the write provoked.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockError>> UpdatePlayerDataAsync(string playerDataId, Godot.Collections.Dictionary fields, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockCommandResult>> UpdatePlayerDataAsync(string playerDataId, Godot.Collections.Dictionary fields, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("update_player_data", playerDataId, fields).AsGodotObject();
-            return new FlockResult<FlockError>(
+            return new FlockResult<FlockCommandResult>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockError(o)));
+                v => FlockConvert.Model(v, o => new FlockCommandResult(o)));
         }
 
         /// <summary>Writes one field of a player-data row, leaving the rest alone.</summary>
         /// <remarks>
         /// <para><paramref name="key"/> is a <b>top-level field name, not a path</b>: the server stores it as the literal key it is given, so "Level.Stage" would be written under that exact string and then refused by template validation. Write the whole nested object instead — pass a <c>Dictionary</c> as <paramref name="value"/>.</para>
-        /// <para><paramref name="value"/> may be null, and that means the field is set to null rather than left unwritten. Nullable fields exist to hold one.</para>
+        /// <para><paramref name="value"/> may be null, and that means the field is set to null rather than left unwritten. Nullable fields exist to hold one. Completes with a <see cref="FlockCommandResult"/> carrying the row the server stored, and any leaderboard refusals the write provoked.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockError>> UpdatePlayerDataFieldAsync(string playerDataId, string key, Variant value, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockCommandResult>> UpdatePlayerDataFieldAsync(string playerDataId, string key, Variant value, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("update_player_data_field", playerDataId, key, value).AsGodotObject();
-            return new FlockResult<FlockError>(
+            return new FlockResult<FlockCommandResult>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockError(o)));
+                v => FlockConvert.Model(v, o => new FlockCommandResult(o)));
         }
 
         /// <summary>Credits <paramref name="amount"/> of <paramref name="currency"/> to the signed-in player's wallet.</summary>

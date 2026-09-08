@@ -1,0 +1,253 @@
+class_name FlockAssetDownloader
+extends Node
+
+## Streams asset bytes to disk, one presigned URL at a time.
+##
+## Separate from [FlockHttpClient] on purpose, because almost nothing about an
+## asset transfer matches an API call: it goes to object storage rather than to
+## the API, carries none of the Flock headers, has no envelope to decode, no
+## bearer to refresh, its own concurrency cap so a big download cannot starve
+## the API, and — by default — [b]no timeout at all[/b].
+##
+## [b]Downloads stream to disk rather than buffering into memory.[/b]
+## [member HTTPRequest.download_file] writes as bytes arrive, so a 200 MB asset
+## costs a file handle instead of 200 MB of RAM.
+##
+## [b]The trap this class exists to absorb, measured on 4.7.1.[/b] When
+## `download_file` is set and the server answers a non-2xx, [HTTPRequest] reports
+## [constant HTTPRequest.RESULT_SUCCESS] — because the HTTP exchange did succeed
+## — and [b]writes the error body into the destination file[/b]. The body does
+## not arrive through `request_completed` at all (it comes back as zero bytes),
+## so the file on disk is the only place the failure can be read. A naive
+## implementation therefore caches a 490-byte XML error where a texture should
+## be, and reports success. Every download here lands on a `.part` file that is
+## only renamed into place on a real 2xx, and the error body is read back off
+## that temp file to classify the failure before it is deleted.
+##
+## [b]Concurrency is a pending queue, not a semaphore.[/b] Requests beyond the
+## cap wait in FIFO order and start as earlier ones finish.
+
+## Marker MinIO/S3 puts in the body of an expired presigned GET. Measured: an
+## expired link answers 403 with `<Code>AccessDenied</Code>` and this message,
+## while a bad signature answers 403 with `<Code>SignatureDoesNotMatch</Code>`.
+## The two are indistinguishable by status, and only one is worth retrying.
+const _EXPIRED_MARKER := "Request has expired"
+
+const _EXPIRED_CODE := "AccessDenied"
+
+## Suffix a download occupies while it is still arriving. Never renamed into
+## place unless the transfer really succeeded.
+const PART_SUFFIX := ".part"
+
+## Seconds before a transfer is abandoned. `0` — the default — means no timeout.
+##
+## Deliberately different from the API client's 30s. A hung API call is broken; a
+## large asset on a slow connection that takes longer is not, and killing it
+## would make the SDK unable to fetch exactly the assets that matter most.
+##
+## Measured consequence worth knowing: against a dead host, `0` reports
+## [constant HTTPRequest.RESULT_CANT_CONNECT] after the OS gives up (~30s on
+## Windows loopback), whereas a short timeout reports
+## [constant HTTPRequest.RESULT_TIMEOUT] first. So the asset path names an
+## unreachable host honestly, where the API path cannot.
+var timeout_seconds: int = 0
+
+## Total attempts per download, including the first. `1` disables retrying.
+var max_attempts: int = 3
+
+## Transfers allowed to run at once. Beyond this, downloads queue.
+var max_concurrent_downloads: int = 3
+
+var verbose_logging: bool = false
+
+var _in_flight: int = 0
+var _queue: Array[Dictionary] = []
+
+
+## Downloads [param url] to [param dest_path], answering the path on success.
+##
+## The handle completes with the destination path as its value. On failure the
+## destination is left untouched — there is never a partial or error-body file
+## under the final name.
+func download(url: String, dest_path: String) -> FlockRequest:
+	var out := FlockRequest.new()
+	if url.is_empty():
+		out.complete(FlockResult.fail(
+			FlockError.INVALID_ARGUMENT, "An asset download URL is required."))
+		return out
+	if dest_path.is_empty():
+		out.complete(FlockResult.fail(
+			FlockError.INVALID_ARGUMENT, "A destination path is required."))
+		return out
+
+	var state := {
+		"url": url,
+		"dest": dest_path,
+		"part": dest_path + PART_SUFFIX,
+		"attempt": 1,
+		"out": out,
+	}
+
+	if _in_flight >= max_concurrent_downloads:
+		_queue.append(state)
+		_log("queued (%d in flight, %d waiting)" % [_in_flight, _queue.size()])
+		return out
+
+	_start(state)
+	return out
+
+
+## Transfers currently running.
+func in_flight_count() -> int:
+	return _in_flight
+
+
+## Transfers waiting on the concurrency cap.
+func queued_count() -> int:
+	return _queue.size()
+
+
+# ── internals ────────────────────────────────────────────────────────────────
+
+func _start(state: Dictionary) -> void:
+	_in_flight += 1
+
+	var part: String = state["part"]
+	# A leftover .part from a killed process would otherwise be appended to.
+	if FileAccess.file_exists(part):
+		DirAccess.remove_absolute(part)
+
+	var http := HTTPRequest.new()
+	http.timeout = timeout_seconds
+	http.download_file = part
+	add_child(http)
+
+	http.request_completed.connect(
+		func(result_code: int, status: int, _headers: PackedStringArray, _raw: PackedByteArray) -> void:
+			http.queue_free()
+			_handle(state, result_code, status),
+		CONNECT_ONE_SHOT)
+
+	var started := http.request(state["url"])
+	if started != OK:
+		http.queue_free()
+		# The request never left the client, so nothing reached the server. An
+		# HTTPRequest that returns non-OK never emits request_completed, so
+		# awaiting it here would hang forever rather than fail.
+		_handle(state, HTTPRequest.RESULT_CANT_CONNECT, 0)
+
+
+func _handle(state: Dictionary, result_code: int, status: int) -> void:
+	_in_flight -= 1
+	_admit_next()
+
+	var part: String = state["part"]
+
+	if result_code != HTTPRequest.RESULT_SUCCESS:
+		_cleanup(part)
+		var timed_out := result_code == HTTPRequest.RESULT_TIMEOUT
+		var code := FlockError.TIMEOUT if timed_out else FlockError.NETWORK_UNREACHABLE
+		_fail_or_retry(state, FlockError.make(
+			code, "Asset transfer failed (%d)" % [result_code]))
+		return
+
+	if status >= 200 and status < 300:
+		if not FileAccess.file_exists(part):
+			_fail_or_retry(state, FlockError.make(
+				FlockError.INVALID_RESPONSE,
+				"The download reported success but wrote no file.", status))
+			return
+		if DirAccess.rename_absolute(part, state["dest"]) != OK:
+			_cleanup(part)
+			_fail_or_retry(state, FlockError.make(
+				FlockError.INVALID_RESPONSE,
+				"Downloaded bytes could not be moved into place.", status))
+			return
+		_complete(state, FlockResult.success(state["dest"]))
+		return
+
+	# Non-2xx with download_file set: the error body is in the part file and
+	# nowhere else, so it is read back before being deleted.
+	var body := _read_head(part)
+	_cleanup(part)
+
+	if status == 403 and _looks_expired(body):
+		# Not retried here: a fresh URL has to come from the API, which is the
+		# provider's job. Retrying this same URL could only fail again.
+		_complete(state, FlockResult.failure(FlockError.make(
+			FlockError.ASSET_URL_EXPIRED,
+			"The asset download link had expired.", status)))
+		return
+
+	_fail_or_retry(state, FlockError.from_status(
+		status, "Asset download refused (%d)%s" % [status, _detail_of(body)]))
+
+
+## Whether a 403 body is an expiry rather than a genuine refusal.
+##
+## Both answers are 403. Only the body separates them, and only an expiry is
+## worth refetching a record for — a signature mismatch would fail identically
+## the second time.
+static func _looks_expired(body: String) -> bool:
+	return body.contains(_EXPIRED_MARKER) and body.contains(_EXPIRED_CODE)
+
+
+## First bytes of a failed download, as text, for classification and messages.
+##
+## Capped: an error body is small, and a non-2xx that somehow streamed megabytes
+## must not be pulled into memory to look at.
+static func _read_head(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return ""
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return ""
+	var head := file.get_buffer(mini(file.get_length(), 2048)).get_string_from_utf8()
+	file.close()
+	return head
+
+
+## The storage service's own error code, when the body carries one, so a failure
+## message names what happened rather than only its status.
+static func _detail_of(body: String) -> String:
+	var open_tag := body.find("<Code>")
+	if open_tag < 0:
+		return ""
+	var close_tag := body.find("</Code>", open_tag)
+	if close_tag < 0:
+		return ""
+	return ": " + body.substr(open_tag + 6, close_tag - open_tag - 6)
+
+
+func _fail_or_retry(state: Dictionary, error: FlockError) -> void:
+	var attempt := int(state["attempt"])
+	if attempt >= max_attempts or not error.is_transient():
+		_complete(state, FlockResult.failure(error))
+		return
+
+	state["attempt"] = attempt + 1
+	_log("retrying (attempt %d of %d)" % [state["attempt"], max_attempts])
+
+	if _in_flight >= max_concurrent_downloads:
+		_queue.append(state)
+		return
+	_start(state)
+
+
+func _complete(state: Dictionary, result: FlockResult) -> void:
+	(state["out"] as FlockRequest).complete(result)
+
+
+func _admit_next() -> void:
+	while _in_flight < max_concurrent_downloads and not _queue.is_empty():
+		_start(_queue.pop_front())
+
+
+static func _cleanup(path: String) -> void:
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+
+
+func _log(message: String) -> void:
+	if verbose_logging:
+		print("[Flock] asset download: ", message)

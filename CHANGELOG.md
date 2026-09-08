@@ -7,6 +7,118 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-09-08
+
+### Added
+
+- **Assets — `Flock.assets`.** The game's uploaded files: list the library, read one record, and
+  fetch the bytes.
+
+  ```gdscript
+  var listing := await Flock.assets.get_all().completed
+  for asset in listing.value:
+      print(asset.name, " ", asset.size_bytes)
+
+  var icon := await Flock.assets.get_texture(asset_id).completed
+  if icon.ok:
+      $Sprite2D.texture = icon.value
+  ```
+
+  Neither read needs a signed-in player — the API key identifies the game, so a title screen can
+  fetch its own artwork before anyone signs in.
+
+- **`get_bytes()`, `get_texture()` and `get_audio_stream()`.** Bytes as a `PackedByteArray`, images
+  as an `ImageTexture`, and audio as an `AudioStream`.
+
+  The format is worked out from the file's own leading bytes first, because the server's
+  `extension_type` is optional and can be absent — so `jpg`, `png`, `webp`, `bmp`, `mp3`, `ogg` and
+  `wav` all decode with no help. `tga`, `dds`, `ktx` and `svg` carry no signature the SDK
+  recognises, so those four need the server to have reported an extension.
+
+  Asking for the wrong kind fails with `flock.asset_decode_failed` rather than returning a blank
+  texture, and a corrupt image fails rather than decoding to an empty one.
+
+- **`FlockAssetProvider.IMAGE_EXTENSIONS` and `AUDIO_EXTENSIONS`**, so a game can check what is worth
+  asking for before it asks. Compare against `FlockAsset.normalized_extension()`.
+
+- **`get_file_path()`**, for handing an asset to something that reads files itself instead of
+  pulling the bytes through memory.
+
+- **Downloads stream to disk.** A large asset costs a file handle rather than its own size in RAM,
+  and lands directly in the cache so nothing is written twice.
+
+- **A binary cache with a size budget.** Asset bytes are kept on disk under
+  `FlockConfig.asset_cache_directory`, capped by `asset_cache_max_size_mb` (100 MB by default, `0`
+  for unlimited), and the least recently used entries are evicted at the cap. It is a separate store
+  from the offline snapshot cache, which holds JSON and is unbudgeted.
+
+  Entries are keyed by asset id **and** its `updated_at`, so replacing a file in the dashboard makes
+  the old bytes unreachable rather than stale — there is no invalidation step to remember.
+
+- **A cached asset is available with no connection.** The cache is consulted before the network, so a
+  file downloaded once opens again offline. An asset never downloaded on that device still fails,
+  which is the honest answer.
+
+- **An expired download link is handled for you.** Links are signed for about eight minutes, which is
+  easily shorter than the gap between listing assets and downloading one. When storage refuses an
+  expired link the SDK re-reads the record for a freshly signed URL and retries once.
+
+- **`clear_cache(keep_bytes := false)`**, plus `cached_bytes()`, `cached_count()`,
+  `cache_budget_bytes()`, `cache_directory()` and `is_caching()` — enough to build a "clear
+  downloaded content" screen. Clearing metadata and clearing the bytes are separable, so refreshing
+  the library does not force a re-download.
+
+- **`FlockAsset`**, with `has_extension_type()` and `has_size()` naming the two members the server may
+  send as null. A size of `0` and a size that was never reported are different things, and only
+  `has_size()` can tell them apart.
+
+- **Two error codes with hints**: `flock.asset_url_expired` and `flock.asset_decode_failed`.
+
+- **The C# facade covers all of it** — `FlockClient.Assets`, with `byte[]`, `ImageTexture` and
+  `AudioStream` crossing the language boundary as themselves.
+
+### Changed
+
+- **All six `Assets` settings on `FlockConfig` now do something.** They were declared ahead of this
+  feature and documented as inert; `enable_asset_cache`, `asset_cache_directory`,
+  `asset_cache_max_size_mb`, `asset_download_timeout_seconds`, `asset_download_retry_count` and
+  `asset_max_concurrent_downloads` are all wired and tested.
+
+  `asset_download_timeout_seconds` defaults to `0`, meaning no timeout, so a large asset on a slow
+  connection is not cut off by a limit meant for API calls.
+
+- **A page's `items` is now typed.** `FlockStandings`, `FlockPlayerDataPage`, `FlockShopPage` and
+  `FlockPlayerInventoryPage` declare `Array[FlockStandingEntry]` and friends rather than a bare
+  `Array`, so GDScript type-checks a loop over them and **C# gets `FlockStandingEntry[]` instead of
+  an untyped array**. The C# side was effectively unusable before: the row type's constructor is
+  internal, so there was no way to get a typed entry out of a page.
+
+### Fixed
+
+- **`UpdatePlayerDataAsync` and `UpdatePlayerDataFieldAsync` reported the wrong C# type.** Both were
+  generated as `FlockResult<FlockError>` instead of `FlockResult<FlockCommandResult>`, so a C#
+  caller could not reach the row the write produced, or the leaderboard refusals it carried. The
+  GDScript side was always correct.
+
+- **README examples called methods that do not exist.** Nine of them, left behind by the 0.8.0
+  rename — `sign_in_with_email`, `restore_session`, `check_name_available` and others. Every code
+  sample in the documentation is now checked against the real surface.
+
+### Documentation
+
+- **Per-topic guides under `docs/`.** The README keeps installation, configuration, the quick start
+  and how calls work; everything else moved to its own guide — authentication, events, game and
+  remote config, player data, shop, leaderboards, assets, error handling, working offline, and the
+  GDScript/C# layer. The README links to all of them from a Feature guides table.
+
+- **Every feature is documented in both languages**, with paired GDScript and C# examples, plus a
+  guide describing how the two share one client and how names map between them.
+
+- **The docs, README, CHANGELOG and licence now ship inside the release archive**, under
+  `addons/flock/`, so they are available offline after an install rather than only on the repo
+  page. They are nested inside the addon deliberately: the archive unpacks over your project, and a
+  top-level `README.md` would overwrite yours.
+
 ## [0.10.0] - 2026-09-06
 
 ### Fixed

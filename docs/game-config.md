@@ -1,0 +1,50 @@
+# The game, its versions, and remote config
+
+Reading the game's own metadata, and the configuration authored in the dashboard.
+
+← [Back to the README](../README.md)
+
+## The game and its versions
+
+
+No sign-in needed; the API key identifies the game.
+
+```gdscript
+var game := await Flock.game.get_game().completed
+var version := await Flock.game.get_game_version(version_id).completed
+var by_name := await Flock.game.get_game_version_by_name("1.4.0").completed
+
+if version.value.is_production():
+    disable_debug_menu()
+```
+
+`is_production()` is exactly "prod" — `preprod` is neither production nor development, so testing for
+"not dev" would point a debug build at live data.
+
+## Remote config
+
+
+Dashboard-authored configuration, with per-version patches on top:
+
+```gdscript
+var configs := await Flock.game_config.get_configs().completed
+var one := await Flock.game_config.get_config_by_name("Gameplay").completed
+
+# patch-else-config, resolved for you — this is the call to reach for
+var data := await Flock.game_config.resolve_config_data(config_id).completed
+print(data.value.get_int("MaxLives", 3))
+```
+
+Config values are read through typed getters, each taking the fallback you want when a field is
+missing or the wrong type. **The fallback is yours, always** — a schema saying a field is nullable
+means it may be absent, not that the SDK may invent a value for it.
+
+Getters: `get_string`, `get_int`, `get_float`, `get_bool`, `get_dict`,
+`get_array` and `get_value`. `get_int()` exists for a real reason — every JSON number
+arrives as a float, so an `integer` field would otherwise never be one.
+
+Per-player feature flags:
+
+```gdscript
+var features := await Flock.game_config.get_player_features().completed
+```

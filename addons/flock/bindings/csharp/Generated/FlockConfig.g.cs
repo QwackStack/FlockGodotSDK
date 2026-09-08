@@ -188,7 +188,8 @@ namespace Flock
 
         /// <summary>Cache downloaded assets on disk, keyed by asset id and last-updated time.</summary>
         /// <remarks>
-        /// <para>No consumer yet — the asset provider is not built.</para>
+        /// <para>Keying on <c>updated_at</c> as well as the id is what makes a replaced file correct rather than merely fresh: new bytes land under a new key, so the old ones become unreachable instead of being served in their place.</para>
+        /// <para>Turning this off does not stop downloads — it only stops them being kept, so every read costs a transfer and nothing is available offline.</para>
         /// </remarks>
         public bool EnableAssetCache
         {
@@ -223,9 +224,10 @@ namespace Flock
             set => Resource.Set("asset_download_timeout_seconds", Variant.From(value));
         }
 
-        /// <summary>Retry attempts for a failed asset download.</summary>
+        /// <summary>Retry attempts for a failed asset download, <b>after</b> the first.</summary>
         /// <remarks>
-        /// <para>Independent of the API retry policy, because the failure modes differ: only transient failures retry, while a permanent 4xx such as an expired presigned URL fails immediately so the record can be refetched.</para>
+        /// <para><c>0</c> means try once and report. Note this counts differently from <c>max_attempts</c>, which is a total — the names are the guide, and the SDK adds one when it configures the downloader.</para>
+        /// <para>Independent of the API retry policy, because the failure modes differ: only transient failures retry, while a permanent 4xx such as an expired presigned URL fails immediately so the record can be refetched — see <c>FlockError.ASSET_URL_EXPIRED</c>, which the asset provider handles by re-reading the record for a freshly signed URL and retrying once.</para>
         /// </remarks>
         public int AssetDownloadRetryCount
         {

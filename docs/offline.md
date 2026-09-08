@@ -1,0 +1,23 @@
+# Working offline
+
+What is cached, what deliberately is not, and how writes queue.
+
+← [Back to the README](../README.md)
+
+Read-only responses are snapshotted to disk. When the server cannot be reached, a call that has been
+made successfully before is served from that snapshot rather than failing, so a game that has been
+online once still starts offline.
+
+Three rules make that trustworthy rather than merely convenient:
+
+- **A server that answers with an error is not offline.** Only a request that never reached the
+  server counts, so a live backend fault is reported rather than hidden behind stale data.
+- **Live state is never cached.** Standings, inventory, purchases and the ban lookup all reach the
+  network or fail. A stale "not banned" is the one wrong answer this SDK must never give.
+- **Player-scoped data never outlives its player.** Signing out drops it, so one player's save can
+  never be served to the next on a shared device.
+
+Writes are different from reads: they **queue** rather than falling back, and replay when a
+connection returns. See [Writing player data](player-data.md#writing-player-data).
+
+Set `enable_offline_cache = false` to turn snapshots off; every read then goes to the network.

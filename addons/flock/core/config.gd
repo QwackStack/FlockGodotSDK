@@ -134,7 +134,12 @@ extends Resource
 
 ## Cache downloaded assets on disk, keyed by asset id and last-updated time.
 ##
-## No consumer yet — the asset provider is not built.
+## Keying on `updated_at` as well as the id is what makes a replaced file
+## correct rather than merely fresh: new bytes land under a new key, so the old
+## ones become unreachable instead of being served in their place.
+##
+## Turning this off does not stop downloads — it only stops them being kept, so
+## every read costs a transfer and nothing is available offline.
 @export var enable_asset_cache: bool = true
 
 ## Where cached asset binaries are written. Empty means `user://flock/assets`.
@@ -155,11 +160,17 @@ extends Resource
 ## 200 MB download that takes longer is not.
 @export_range(0, 3600) var asset_download_timeout_seconds: int = 0
 
-## Retry attempts for a failed asset download.
+## Retry attempts for a failed asset download, [b]after[/b] the first.
+##
+## `0` means try once and report. Note this counts differently from
+## [member max_attempts], which is a total — the names are the guide, and the
+## SDK adds one when it configures the downloader.
 ##
 ## Independent of the API retry policy, because the failure modes differ: only
 ## transient failures retry, while a permanent 4xx such as an expired presigned
-## URL fails immediately so the record can be refetched.
+## URL fails immediately so the record can be refetched — see
+## [constant FlockError.ASSET_URL_EXPIRED], which the asset provider handles by
+## re-reading the record for a freshly signed URL and retrying once.
 @export_range(0, 10) var asset_download_retry_count: int = 3
 
 ## Asset downloads allowed in flight at once; the rest queue.
