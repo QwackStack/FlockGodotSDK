@@ -19,7 +19,7 @@ extends RefCounted
 ## things they bought — silently, with no error. [method has_more] is the test.
 
 ## The rows on this page, in the order the server sent them.
-var items: Array = []
+var items: Array[FlockPlayerInventory] = []
 
 ## Which page this is, 1-based, as the server numbered it.
 var page: int = 1

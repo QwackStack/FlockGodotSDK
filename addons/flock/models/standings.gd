@@ -16,7 +16,7 @@ extends RefCounted
 
 ## The rows on this slice, in the order the server ranked them.
 ## [Array] of [FlockStandingEntry].
-var items: Array = []
+var items: Array[FlockStandingEntry] = []
 
 ## The window the server actually served, which is what it resolved a
 ## [constant FlockLeaderboardWindow.LIVE] read to — `"all"` on a board that

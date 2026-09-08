@@ -1,0 +1,25 @@
+# Shop and inventory
+
+The catalogue, buying, consuming, and what a player owns.
+
+← [Back to the README](../README.md)
+
+```gdscript
+var shops := await Flock.shop.get_all().completed
+var items := await Flock.shop.get_items_by_shop(shop_id).completed
+
+var bought := await Flock.shop.purchase(shop_item_id).completed
+if bought.ok:
+    if bought.value.has_wallet():
+        show_balance(bought.value.wallet)
+    for grant in bought.value.granted:
+        print("granted ", grant.amount, " ", grant.code)
+
+await Flock.shop.consume(inventory_entry_id).completed
+var inventory := await Flock.shop.get_my_inventory().completed
+```
+
+A purchase can legitimately create no inventory row (a currency pack) and move no currency, which is
+why `has_inventory_row()` and `has_wallet()` exist rather than leaving you to test for an empty id.
+The catalogue is cached; **nothing player-side is** — an inventory read while offline fails rather
+than answering a stale one.

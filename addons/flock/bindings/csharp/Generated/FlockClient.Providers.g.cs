@@ -21,6 +21,7 @@ namespace Flock
         private static FlockShopProvider _shop;
         private static FlockCommandProvider _commands;
         private static FlockLeaderboardProvider _leaderboard;
+        private static FlockAssetProvider _assets;
 
         /// <summary>Signing a player in and out, and their credentials.</summary>
         public static FlockAuthProvider Auth =>
@@ -49,6 +50,10 @@ namespace Flock
         /// <summary>Boards, standings and where the player stands.</summary>
         public static FlockLeaderboardProvider Leaderboard =>
             _leaderboard ??= new FlockLeaderboardProvider(Provider("leaderboard"));
+
+        /// <summary>The game's asset library, its bytes, and the cache behind them.</summary>
+        public static FlockAssetProvider Assets =>
+            _assets ??= new FlockAssetProvider(Provider("assets"));
 
         private static FlockEvents _events;
 
@@ -87,6 +92,7 @@ namespace Flock
             _shop = null;
             _commands = null;
             _leaderboard = null;
+            _assets = null;
             _events = null;
         }
     }

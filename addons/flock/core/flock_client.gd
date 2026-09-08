@@ -97,8 +97,16 @@ var commands: FlockCommandProvider
 ## [member commands].
 var leaderboard: FlockLeaderboardProvider
 
+## The game's asset library and its bytes. See [FlockAssetProvider].
+##
+## Needs no signed-in player — the API key identifies the game, so a title
+## screen can fetch its own artwork before anyone has signed in.
+var assets: FlockAssetProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
+var _asset_cache: FlockAssetCache
+var _asset_downloader: FlockAssetDownloader
 var _session: FlockSession
 var _token_store: FlockTokenStore
 
@@ -189,6 +197,36 @@ func initialize(config: FlockConfig) -> FlockResult:
 	shop = FlockShopProvider.new(_http, _session, events, _cache, player)
 	commands = FlockCommandProvider.new(_http, _session, events, _cache, player)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
+
+	# Asset bytes get their own store and their own transport, both rebuilt per
+	# initialize() for the same reason the snapshot store is: the directory, the
+	# budget and the enabled flag all come from config.
+	#
+	# The downloader is a Node because it owns HTTPRequest children, so it is
+	# parented here the way the transport is. Reparented rather than recreated
+	# when initialize() runs twice, so an environment switch does not leak the
+	# previous one's node.
+	_asset_cache = FlockAssetCache.new(
+		config.resolved_asset_cache_directory(),
+		config.enable_asset_cache,
+		config.asset_cache_max_size_mb,
+		config.verbose_logging)
+	if _asset_downloader == null:
+		_asset_downloader = FlockAssetDownloader.new()
+		_asset_downloader.name = "FlockAssetDownloader"
+		add_child(_asset_downloader)
+	_asset_downloader.timeout_seconds = config.asset_download_timeout_seconds
+	# +1 because the two count different things, and the names say so: the config
+	# field is a count of RETRIES (its range starts at 0, meaning "try once"),
+	# while both transports here count TOTAL attempts. Mapping it straight
+	# through would silently make the default 3 attempts where the field
+	# promises 3 retries. Note this is the opposite convention from
+	# `config.max_attempts`, which is already a total and maps directly.
+	_asset_downloader.max_attempts = maxi(1, config.asset_download_retry_count + 1)
+	_asset_downloader.max_concurrent_downloads = maxi(1, config.asset_max_concurrent_downloads)
+	_asset_downloader.verbose_logging = config.verbose_logging
+	assets = FlockAssetProvider.new(
+		_http, _session, events, _cache, _asset_cache, _asset_downloader)
 
 	_initialized = true
 	events.raise(events.initialized)

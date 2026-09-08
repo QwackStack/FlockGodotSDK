@@ -17,7 +17,7 @@ namespace Flock
         private readonly GodotObject _handle;
 
         /// <summary>The shops on this page, in the order the server sent them.</summary>
-        public Godot.Collections.Array Items { get; }
+        public FlockShop[] Items { get; }
 
         /// <summary>Which page this is, 1-based, as the server numbered it.</summary>
         public int Page { get; }
@@ -35,7 +35,7 @@ namespace Flock
             {
                 return;
             }
-            Items = handle.Get("items").AsGodotArray();
+            Items = FlockConvert.Array(handle.Get("items"), o => new FlockShop(o));
             Page = handle.Get("page").AsInt32();
             Limit = handle.Get("limit").AsInt32();
             Total = handle.Get("total").AsInt32();

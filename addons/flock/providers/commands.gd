@@ -102,6 +102,8 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 ## Keys are the template's field names, kept exactly as authored. Values keep
 ## their own shape: a nested object is a [Dictionary], and a null is the value
 ## the field will hold rather than a field being left out.
+## Completes with a [FlockCommandResult] carrying the row the server stored,
+## and any leaderboard refusals the write provoked.
 func update_player_data(player_data_id: String, fields: Dictionary) -> FlockRequest:
 	if player_data_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
@@ -120,6 +122,8 @@ func update_player_data(player_data_id: String, fields: Dictionary) -> FlockRequ
 ##
 ## [param value] may be null, and that means the field is set to null rather than
 ## left unwritten. Nullable fields exist to hold one.
+## Completes with a [FlockCommandResult] carrying the row the server stored,
+## and any leaderboard refusals the write provoked.
 func update_player_data_field(player_data_id: String, key: String, value: Variant) -> FlockRequest:
 	if player_data_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")

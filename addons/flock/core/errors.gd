@@ -30,6 +30,22 @@ const CANCELLED := "flock.cancelled"
 ## Anything not otherwise classified.
 const UNKNOWN := "flock.unknown"
 
+## An asset's presigned download link had expired before the transfer ran.
+##
+## Distinct from [constant FORBIDDEN] on purpose, and the distinction cannot be
+## made from the status: object storage answers 403 both for an expired link and
+## for a bad signature, and only the response body separates them. The asset
+## provider refetches the record and retries once on this code, which is exactly
+## what a genuine refusal must not do.
+const ASSET_URL_EXPIRED := "flock.asset_url_expired"
+
+## Asset bytes arrived intact but are not the kind that was asked for.
+##
+## Not [constant INVALID_RESPONSE]: the server's answer was well-formed and the
+## file is whatever it is — a caller asked a `.mp3` for a texture, or the bytes
+## are corrupt. Nothing about re-sending would change it.
+const ASSET_DECODE_FAILED := "flock.asset_decode_failed"
+
 # ── Status-derived codes, for error responses carrying no coded body ─────────
 
 const UNAUTHORIZED := "flock.unauthorized"        # 401

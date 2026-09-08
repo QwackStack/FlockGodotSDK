@@ -18,7 +18,7 @@ extends RefCounted
 ## common case one request without pretending paging has gone away.
 
 ## The shops on this page, in the order the server sent them.
-var items: Array = []
+var items: Array[FlockShop] = []
 
 ## Which page this is, 1-based, as the server numbered it.
 var page: int = 1

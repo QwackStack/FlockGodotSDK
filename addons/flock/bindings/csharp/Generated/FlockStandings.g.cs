@@ -17,7 +17,7 @@ namespace Flock
         private readonly GodotObject _handle;
 
         /// <summary>The rows on this slice, in the order the server ranked them. <c>Array</c> of <see cref="FlockStandingEntry"/>.</summary>
-        public Godot.Collections.Array Items { get; }
+        public FlockStandingEntry[] Items { get; }
 
         /// <summary>The window the server actually served, which is what it resolved a <c>FlockLeaderboardWindow.LIVE</c> read to — <c>"all"</c> on a board that never buckets, a period key on one that does.</summary>
         /// <remarks>
@@ -44,7 +44,7 @@ namespace Flock
             {
                 return;
             }
-            Items = handle.Get("items").AsGodotArray();
+            Items = FlockConvert.Array(handle.Get("items"), o => new FlockStandingEntry(o));
             Window = handle.Get("window").AsString();
             Total = handle.Get("total").AsInt32();
             Page = handle.Get("page").AsInt32();

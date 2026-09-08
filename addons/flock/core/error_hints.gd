@@ -151,6 +151,22 @@ const HINTS := {
 		+ "no id-addressed read on this API — so check the spelling against the dashboard. Note "
 		+ "that a wrong *window* does not fail this way: it answers an empty board, so an unranked "
 		+ "result with `FlockStandings.total` of 0 is the symptom to look for there.",
+
+	# ── Assets ──────────────────────────────────────────────────────────────
+	"asset.asset_not_found":
+		"No asset with that id in this game. Assets are addressed by id — read the ids from "
+		+ "`Flock.assets.get_all()` rather than hardcoding one, since a re-upload through the "
+		+ "dashboard keeps the id but a delete-and-re-add does not.",
+	"flock.asset_url_expired":
+		"The download link had expired. Links are signed for about eight minutes, and the SDK "
+		+ "already refetches the record and retries once — seeing this means the second link "
+		+ "expired too, which points at a clock skew or a very slow connection. If you drove the "
+		+ "transfer yourself from `FlockAsset.download_url`, re-read the asset for a fresh one.",
+	"flock.asset_decode_failed":
+		"The bytes are not the kind that was asked for. Check `FlockAsset.extension_type` before "
+		+ "calling `Flock.assets.get_texture()` or `get_audio_stream()` — images decode from jpg, "
+		+ "png, webp, bmp, tga, svg, ktx and dds, and audio from mp3, ogg and wav. Use "
+		+ "`Flock.assets.get_bytes()` for anything else.",
 }
 
 

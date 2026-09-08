@@ -83,8 +83,8 @@ static func from_dict(dict: Dictionary) -> FlockShop:
 
 
 ## Builds a shop list from a wire array, skipping anything that is not an object.
-static func list_from_wire(raw: Variant) -> Array:
-	var shops: Array = []
+static func list_from_wire(raw: Variant) -> Array[FlockShop]:
+	var shops: Array[FlockShop] = []
 	if typeof(raw) != TYPE_ARRAY:
 		return shops
 	for entry in raw:
