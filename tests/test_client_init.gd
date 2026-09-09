@@ -76,15 +76,37 @@ func _config(t) -> void:
 	t.check(defaults.retry_backoff_multiplier >= 1.0)
 
 	t.test("edit-time identity metadata does NOT gate initialization")
-	# game_id and game_version never reach the wire -- no API operation takes a
-	# game id. Requiring them would block a project that only wants API calls.
+	# game_name, game_id and game_version never reach the wire -- no API operation
+	# takes a game id, and the API KEY is what identifies the game. Requiring them
+	# would block a project that only wants API calls.
 	var no_identity := FlockConfig.new()
 	no_identity.api_url = "https://api.example.test"
 	no_identity.api_key = "key-123"
 	no_identity.game_version_id = "gv-1"
-	t.check(no_identity.game_id.is_empty())
+	t.check(str(no_identity.get("game_name")).is_empty())
+	t.check(str(no_identity.get("game_id")).is_empty())
 	t.check(no_identity.game_version.is_empty())
 	t.check(no_identity.is_valid(), "identity metadata must not be required")
+
+	t.test("the name and the id are separate fields, and each says what it is")
+	# game_id held the NAME until 0.12.0, which is why the setup window could only
+	# ever show the game rather than resolve it: there was nowhere to put an
+	# answer. Both now exist, so a name is something the server's reply can be
+	# checked against and the id has a home.
+	#
+	# Reached by NAME rather than by typed access on purpose: a field that has been
+	# renamed away would abort this suite mid-run instead of failing an assertion,
+	# and a break that stops the harness reports zero failures — which reads as a
+	# pass. Presence is asserted first, and everything below is guarded on it.
+	var named := FlockConfig.new()
+	t.check("game_name" in named, "FlockConfig must declare game_name")
+	t.check("game_id" in named, "FlockConfig must declare game_id")
+	if "game_name" in named and "game_id" in named:
+		named.set("game_name", "New")
+		named.set("game_id", "01KVCSANMD9V0CRW85ADE1WJA1")
+		t.equal(str(named.get("game_name")), "New")
+		t.equal(str(named.get("game_id")), "01KVCSANMD9V0CRW85ADE1WJA1",
+			"the id field must not be where the name lives")
 
 	t.test("but game_version_id IS required, because it is the one that travels")
 	# The distinction the first version of this rule missed: game_id and
