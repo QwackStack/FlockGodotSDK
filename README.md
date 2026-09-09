@@ -26,7 +26,7 @@ foreach (var entry in board.Value.Items)
 - [Quick start](#quick-start)
 - [How calls work](#how-calls-work)
 - [GDScript and C#](#gdscript-and-c) — the two-language layer
-- [Feature guides](#feature-guides) — the per-topic docs
+- [Feature guides](#feature-guides) — the per-topic docs, starting with [Setup](docs/setup.md)
 - [What's in](#whats-in)
 - [Licence](#licence)
 
@@ -73,7 +73,15 @@ default.
 
 > **`game_version_id` is required and the SDK will not start without it.** Several routes answer a
 > *content-not-found* error rather than a *missing-header* error when it is absent, so a missing
-> setting would otherwise look like missing content. Copy the version's id from the dashboard.
+> setting would otherwise look like missing content.
+>
+> **You do not have to find it yourself.** Open `Project > Tools > Flock > Open Flock setup`, type
+> the version name as it appears in the dashboard, and press **Resolve version** — the id is looked
+> up and written into your config.
+
+That window also edits every setting on this page, and resolves **which game your API key opens** —
+type the name alongside the version, and a key pointing at the wrong game is caught there instead
+of silently succeeding against the wrong project. See the [setup guide](docs/setup.md).
 
 > **Do not commit a production API key.** A `.tres` under `res://` ships inside your exported game
 > and is readable. Keep the committed resource pointed at development and override the key at build
@@ -208,6 +216,7 @@ in the [GDScript and C# guide](docs/csharp.md).**
 
 | Guide | Covers |
 |---|---|
+| [Setup window](docs/setup.md) | `Project > Tools > Flock` — setup checklist, every config setting, resolving the game version, the play guard |
 | [GDScript and C#](docs/csharp.md) | The two-language layer, what crosses the boundary, naming rules, cancellation |
 | [Authentication](docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; sessions and token refresh |
 | [Events](docs/events.md) | The `Flock.events` hub, deferred emission, and replay for late subscribers |
@@ -241,7 +250,7 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | Assets — library, downloads, textures, audio, binary cache | ✅ | ✅ |
 | Notifications | not yet | not yet |
 | Analytics and session lifecycle | not yet | not yet |
-| Editor setup panel | not yet | — |
+| Editor setup window — config editing, version resolution, checklist, play guard | ✅ | — |
 | Content codegen | not yet | not yet |
 
 Every shipped surface is exercised against a live backend, not only unit-tested.

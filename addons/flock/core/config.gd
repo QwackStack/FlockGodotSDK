@@ -1,3 +1,4 @@
+@tool
 class_name FlockConfig
 extends Resource
 
@@ -13,6 +14,14 @@ extends Resource
 ## features will use, so no later ticket has to reopen this file and no project
 ## has to re-author its `.tres` mid-way through the SDK's development. Only the
 ## Connection and HTTP groups are wired today.
+##
+## [b]`@tool` is required, not decorative.[/b] The editor loads this resource to
+## show it in the Flock tab, and a resource whose script is not tool-mode is
+## handed to the editor as a [i]placeholder[/i]: its properties are readable and
+## its methods are not callable at all. So [method validation_error] — which the
+## setup checklist is built from — fails with "Attempt to call a method on a
+## placeholder instance" and takes the whole panel down with it. Anything the
+## editor must be able to ask this resource depends on this line.
 ##
 ## [b]Do not commit a production API key.[/b] A `.tres` under `res://` ships
 ## inside the exported package and is readable. Keep the committed resource
@@ -32,11 +41,24 @@ extends Resource
 ## it, so a missing key fails validation rather than producing a 401 per call.
 @export var api_key: String = ""
 
-## The game's name, from the Flock dashboard.
+## The game's name, as it appears in the Flock dashboard.
+##
+## [b]Edit-time metadata — never sent on the wire.[/b] It is what the setup
+## window resolves [member game_id] from, and it is the only thing that can catch
+## an API key pointing at the wrong game: every call succeeds against the wrong
+## project, and neither the key nor [member game_version_id] says which game it
+## belongs to. Leaving it empty does not block initialization.
+@export var game_name: String = ""
+
+## The resolved game id.
 ##
 ## [b]Edit-time metadata — never sent on the wire.[/b] No API operation takes a
-## game id; it exists so editor tooling can resolve [member game_version_id] from
-## a dashboard lookup. Leaving it empty does not block initialization.
+## game id — the API key is what identifies the game — so this is bookkeeping:
+## the id the dashboard addresses this game by, resolved from the key in the
+## setup window and written here. Leaving it empty does not block initialization.
+##
+## [b]This held the game's NAME before 0.12.0.[/b] The name now has its own field
+## ([member game_name]), so both say what they are.
 @export var game_id: String = ""
 
 ## Human-readable game version name, e.g. `"1.4.0"`.
@@ -311,7 +333,8 @@ func is_valid() -> bool:
 ##
 ## [b]Only what the wire genuinely requires is checked here.[/b] `api_url` and
 ## `api_key` are needed for any request at all. The identity metadata
-## ([member game_id], [member game_version]) is edit-time only and deliberately
+## ([member game_name], [member game_id], [member game_version]) is edit-time
+## only and deliberately
 ## does not block initialization — a project that only wants to make API calls
 ## should not have to fill in dashboard bookkeeping first.
 func validation_error() -> String:
@@ -322,9 +345,10 @@ func validation_error() -> String:
 	if api_key.is_empty():
 		return "api_key is not set."
 	if game_version_id.is_empty():
-		return ("game_version_id is not set. Resolve it from the dashboard and bake it into "
-			+ "your FlockConfig — it is sent on every request, and several routes answer a "
-			+ "misleading \"not found\" without it rather than saying what is wrong.")
+		return ("game_version_id is not set. Open Project > Tools > Flock Setup and press "
+			+ "Resolve version — it is looked up by name and baked in for you. It is sent on "
+			+ "every request, and several routes answer a misleading \"not found\" without it "
+			+ "rather than saying what is wrong.")
 	return ""
 
 

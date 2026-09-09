@@ -7,6 +7,93 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-09-08
+
+### Added
+
+- **A setup window, under `Project > Tools > Flock`.** One submenu holding every edit-time action —
+  open the window, resolve the game version, test the connection, open the guide. Three tabs inside:
+
+  - **Setup** — the first-run checklist and the buttons that satisfy it: create the config, resolve
+    the game version, test the connection.
+  - **Configuration** — the settings a project must get right: Connection, HTTP, Initialization.
+  - **Advanced** — offline cache, assets, analytics, codegen, editor and diagnostics.
+
+- **The game your API key opens is resolved and checked.** Type your game's name into **Game** and
+  press **Resolve version** — one action settles both names: the **Game id** row fills in, then the
+  version is looked up. The game is read first, and a disagreement stops there, because a version id
+  resolved out of a game you did not name is what the check exists to prevent.
+
+  There is no by-name game lookup on this API, because the key already identifies exactly one game.
+  So the name is not a search: it is a **claim, and the resolve checks it**. Type nothing and it is
+  filled in from the server; type the game the key opens and the id is saved; type a different one
+  and neither field is written, because **an API key from the wrong game is otherwise completely
+  silent** — every call succeeds, against the wrong project, and neither the key nor the version id
+  tells you which game it belongs to.
+
+- **Test connection reads that same game**, which needs only the API URL and key. It therefore tests
+  exactly what it claims to and works before you know a version name; the proof is the server naming
+  your game rather than a status code, and a refused key reports the server's own words instead of
+  "HTTP 401".
+
+- **Every `FlockConfig` setting is editable in the window**, grouped exactly as the resource declares
+  them, so you no longer have to find the `.tres` in the filesystem dock to change a timeout. The
+  fields are **generated from the resource**, so a setting added to the SDK appears without anyone
+  having to remember it — and cannot silently go missing. Edits save as you make them.
+
+  The two **resolved** values are the exception. `game_version_id` is shown but not typeable, and
+  `game_id` is not offered at all — it is simply the answer to the game name. An id edited by hand
+  no longer matches the name beside it, and nothing can report that: a config cannot see the
+  dashboard.
+
+- **The Setup tab's credentials are the Connection settings, not copies of them.** They commit as you
+  leave each field — there is no Save button anywhere in the window — and a change on either tab
+  appears on the other immediately. Previously they only reached the resource when a button happened
+  to be pressed, so typing a key and switching tab left the Connection row looking empty: two views
+  of one setting, disagreeing, with nothing to say which one the SDK would use.
+
+- **The game version is resolved for you.** `game_version_id` is required and is a ULID nobody can
+  type from memory — previously you read it off the dashboard and pasted it in. Now you type the
+  version *name*, press **Resolve version**, and the id is looked up and written into your config.
+
+  The lookup happens in the editor and the answer is baked into the resource. **Starting the game
+  still contacts no server** — that has always been true and stays true.
+
+- **A checklist that says what is missing and what to do about it.** Six rows, each either done, a
+  hard blocker, advisory, or waiting on you:
+
+  | Row | Blocks the SDK? |
+  |---|---|
+  | Flock autoload registered | yes — every `Flock.` call would be null |
+  | Config resource | yes |
+  | API URL and key | yes |
+  | Game version | yes — `initialize()` refuses without it |
+  | Connection | no — untested is an unknown, not a failure |
+  | Initialization | no — calling `initialize()` yourself is fine |
+
+  An unresolved version no longer also reports your API key as wrong. The two fail validation
+  together but are fixed in completely different ways, and sending you to check a key that was fine
+  wastes the time this panel exists to save.
+
+- **A warning before running with an incomplete setup.** Pressing Play with no resolved version used
+  to start a game whose SDK refused to initialize, and several routes answer a misleading "not
+  found" rather than saying what is missing — so the debugging went to the wrong question. The
+  editor now says so first, with the panel one click away.
+
+  It blocks only where the SDK provably cannot start, warns where it can, and does neither when you
+  turn it off. Untick **Warn me before running with an incomplete setup** in the panel; the setting
+  is per project, so a team shares the decision.
+
+### Changed
+
+- **The `game_version_id` error now names the window that fixes it** rather than telling you to go
+  to the dashboard.
+
+- **`FlockConfig` is a `@tool` script.** The editor has to be able to read a resource it is showing,
+  and a resource whose script is not tool-mode reaches the editor as a *placeholder* — its
+  properties readable, its methods not callable at all. Without this the setup window could not
+  validate your config.
+
 ## [0.11.0] - 2026-09-08
 
 ### Added

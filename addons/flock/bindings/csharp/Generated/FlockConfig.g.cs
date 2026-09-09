@@ -70,9 +70,20 @@ namespace Flock
             set => Resource.Set("api_key", Variant.From(value));
         }
 
-        /// <summary>The game's name, from the Flock dashboard.</summary>
+        /// <summary>The game's name, as it appears in the Flock dashboard.</summary>
         /// <remarks>
-        /// <para><b>Edit-time metadata — never sent on the wire.</b> No API operation takes a game id; it exists so editor tooling can resolve <c>game_version_id</c> from a dashboard lookup. Leaving it empty does not block initialization.</para>
+        /// <para><b>Edit-time metadata — never sent on the wire.</b> It is what the setup window resolves <c>game_id</c> from, and it is the only thing that can catch an API key pointing at the wrong game: every call succeeds against the wrong project, and neither the key nor <c>game_version_id</c> says which game it belongs to. Leaving it empty does not block initialization.</para>
+        /// </remarks>
+        public string GameName
+        {
+            get => Resource.Get("game_name").AsString();
+            set => Resource.Set("game_name", Variant.From(value));
+        }
+
+        /// <summary>The resolved game id.</summary>
+        /// <remarks>
+        /// <para><b>Edit-time metadata — never sent on the wire.</b> No API operation takes a game id — the API key is what identifies the game — so this is bookkeeping: the id the dashboard addresses this game by, resolved from the key in the setup window and written here. Leaving it empty does not block initialization.</para>
+        /// <para><b>This held the game's NAME before 0.12.0.</b> The name now has its own field (<c>game_name</c>), so both say what they are.</para>
         /// </remarks>
         public string GameId
         {
