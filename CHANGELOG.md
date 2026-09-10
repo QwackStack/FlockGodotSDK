@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-09-09
+
+### Added
+
+- **Analytics — `Flock.analytics`.** Sessions, events, transactions and crash reports, over all
+  seven `/v1` analytics and log_event routes.
+
+  - **Recording is local; sending is separate.** `track_event()`, `record_screen()` and the three
+    log calls write to an on-disk spool and return immediately — safe on a hot path, safe while the
+    server is unreachable, and safe before anyone has signed in. Draining happens on an interval, on
+    reconnect, on authentication and at session end.
+  - **Sessions.** `start_session()` / `end_session()`, with duration that does not accrue while the
+    game is backgrounded, screen counts, pause counts, frame-rate min/max/mean, and bounce
+    classification. A session number persists across launches.
+  - **A session interrupted by a crash is still reported.** A marker on disk records the live
+    session; a launch that finds one knows the previous process never reached its quit path, and
+    reports that session before starting a new one.
+  - **Transactions** answer a server-issued `transaction_id`, so a purchase has something to
+    reconcile a receipt against.
+  - **Consent.** `grant_consent()` / `withdraw_consent()` / `is_collecting()`. With
+    `analytics_require_explicit_consent` on, nothing is collected — including to disk — until the
+    player agrees. Withdrawing deletes what was already spooled, under either policy.
+  - **`FlockAnalyticsAck`**, **`FlockSpooledEvent`**, and the pure `FlockAnalyticsSession`.
+  - All 14 `analytics_*` settings in `FlockConfig` are now consumed; the five analytics signals on
+    `Flock.events` (`session_started`, `session_ended`, `session_paused`, `session_resumed`,
+    `consent_changed`) are raised.
+
+- **`FlockError.is_permanently_refused()`** — whether the server authoritatively refused a request,
+  as opposed to whether another attempt is worth making. The offline write queue and the analytics
+  spool both need that verdict, and a second copy of the reasoning would drift.
+
+### Changed
+
+- **Signing out now ends the analytics session**, so a session cannot outlive the player it belongs
+  to and attribute the next player's play to them.
+- **A session end carries why it ended** — manual, logout, timeout, quit or restarted.
+- **An app killed by the OS while backgrounded is reported as `background_kill`, not a crash.**
+  Reclaiming a backgrounded process is routine on mobile, and counting it as a fault inflates a
+  crash rate with events nobody can act on.
+- **Withdrawing consent stops collection but no longer deletes what was already collected.** Those
+  are two different requests; `clear_local_data()` is the erasure.
+- **Recording a transaction is no longer gated on analytics consent.** A transaction record is part
+  of the commercial record of a purchase rather than behavioural telemetry. The master switch
+  (`analytics_enabled`) still applies.
+- **`record_transaction()` gained `status`, `payment_provider`, `external_transaction_id` and
+  `currency_id`**, and refuses a negative amount.
+- **`log_exception()` accepts a caller-supplied stack trace**, and both log methods now take
+  `error_data` and `extra_data` separately rather than folding them into one.
+
+- **The six analytics and log_event routes now read their response body.** The spec declares no 200
+  schema for them; the server answers `{"ok": true, …}` on every one, and
+  `/v1/analytics/transactions` adds a `transaction_id` a game cannot derive. An absent body is still
+  a plain success, so the spec's position stays true. No route uses the EMPTY shape any more.
+
+### Fixed
+
+- **A crash marker left armed by re-initializing** made the next launch report a crash that never
+  happened. `initialize()` now ends a live session before replacing the provider.
+- **A marker written by the running process** could be read back as a crash by a second provider over
+  the same files.
+- **A session end that failed to send was lost entirely.** The crash marker was cleared before the
+  request rather than after it, so a transient failure left the session recorded nowhere. It is now
+  kept until the server has taken it, and delivered on the next launch if it never was.
+- **Nothing was flushed when the game was backgrounded**, so a mobile app killed while in the
+  background lost everything recorded since the last interval tick.
+
+
 ## [0.12.0] - 2026-09-08
 
 ### Added

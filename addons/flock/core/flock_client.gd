@@ -103,10 +103,19 @@ var leaderboard: FlockLeaderboardProvider
 ## screen can fetch its own artwork before anyone has signed in.
 var assets: FlockAssetProvider
 
+## Sessions, events, transactions and crash reports. See [FlockAnalyticsProvider].
+##
+## Recording is local and always safe to call — events are spooled to disk and
+## drained on their own schedule, so a hot path never waits on the network and
+## nothing is lost while the server is unreachable. Collection can be gated on
+## the player's consent; see [member FlockConfig.analytics_require_explicit_consent].
+var analytics: FlockAnalyticsProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
 var _asset_cache: FlockAssetCache
 var _asset_downloader: FlockAssetDownloader
+var _lifecycle_pump: FlockLifecyclePump
 var _session: FlockSession
 var _token_store: FlockTokenStore
 
@@ -228,9 +237,62 @@ func initialize(config: FlockConfig) -> FlockResult:
 	assets = FlockAssetProvider.new(
 		_http, _session, events, _cache, _asset_cache, _asset_downloader)
 
+	# A previous initialize() may have left a live analytics session, and
+	# replacing the provider would orphan it: the old one holds the session, the
+	# new one starts empty, and the crash marker armed by the old session is
+	# never disarmed — so the NEXT launch reports a crash that never happened.
+	# Measured on the live sweep, which re-initializes to reach a dead port and
+	# duly reported one on every subsequent run.
+	if analytics != null:
+		analytics.shutdown()
+
+	# Analytics owns three pieces of persisted state (the spool, the consent
+	# decision, the crash marker) and one Node. The pump is parented here for the
+	# same reason the downloader is — it needs _process and _notification, which
+	# a RefCounted provider cannot have, and parenting during _init hangs this
+	# engine outright.
+	if _lifecycle_pump == null:
+		_lifecycle_pump = FlockLifecyclePump.new()
+		_lifecycle_pump.name = "FlockLifecyclePump"
+		add_child(_lifecycle_pump)
+	_lifecycle_pump.heartbeat_interval_seconds = config.analytics_heartbeat_interval_seconds
+	_lifecycle_pump.flush_interval_seconds = config.analytics_event_buffer_flush_interval_seconds
+	analytics = FlockAnalyticsProvider.new(
+		_http, _session, events, _cache, config,
+		FlockEventSpool.new(
+			_cache,
+			config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
+			config.verbose_logging),
+		FlockConsentStore.new(_cache, config.analytics_require_explicit_consent),
+		FlockTerminationTracker.new(_cache),
+		_lifecycle_pump)
+	# Before anything can arm a marker of its own: a marker found after arming
+	# would be this process's, and reporting it would invent a crash.
+	analytics.report_lost_session()
+
 	_initialized = true
 	events.raise(events.initialized)
 	return FlockResult.success()
+
+
+## Ends a live analytics session on the way out.
+##
+## [b]Here rather than only on the pump, because teardown order is not
+## guaranteed.[/b] The analytics provider is a [RefCounted] this node holds, and
+## this engine drops a signal connection as soon as either end is freed — so the
+## pump raising `quitting` from its own `_exit_tree` can be delivered to a
+## provider that has already gone, leaving the crash marker armed and making the
+## next launch report a crash that never happened. This node owns the reference,
+## so calling it from here is the one path that cannot lose the race.
+## [method FlockAnalyticsProvider.shutdown] is idempotent, so both firing is fine.
+func _exit_tree() -> void:
+	if analytics != null:
+		analytics.shutdown()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and analytics != null:
+		analytics.shutdown()
 
 
 ## True once [method initialize] has succeeded at least once. Reads served from
