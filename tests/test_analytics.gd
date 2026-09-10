@@ -1,0 +1,1232 @@
+extends RefCounted
+
+## C2/C3 — analytics: the seven routes, the disk spool, sessions and crash recovery.
+##
+## [b]Every fixture here is copied off the running backend[/b] (2026-09-09), and
+## for this feature that mattered more than usual: the spec declares no 200
+## schema for six of the seven routes, and all six answer with a real body. A
+## fixture invented from the document would have been an empty object and would
+## have agreed with an SDK that read nothing.
+##
+## The failures worth fearing on this surface, each with its own section:
+##
+## - [b]A spool in the version tree.[/b] It would be deleted by the next build's
+##   prune — silently, with no error, exactly as the write queue was until
+##   0.10.0. Asserted structurally rather than by behaviour, because the bug only
+##   shows up across two launches of different builds.
+## - [b]A heartbeat that quietly becomes a poll.[/b] The claim is that an idle
+##   game with an empty spool issues no request at all. On another engine that
+##   claim was guarded by `Requests.Num() >= CallsBefore`, which cannot fail.
+##   Here it is exact equality.
+## - [b]"Reported once" tested against a fresh directory.[/b] The same engine's
+##   termination test built its second fixture over a new temp dir, so it passed
+##   whether or not the marker was ever cleared. Here the second and third
+##   trackers reuse the same files.
+## - [b]Session accounting that reads right and counts wrong.[/b] Duration
+##   accruing while paused, an inverted bounce comparison, a minimum seeded to
+##   zero — each shipped somewhere, each is one assertion here.
+
+const AuthSuite := preload("res://tests/test_auth.gd")
+
+const ROOT := "user://flock_test/analytics"
+
+const EVENTS_BATCH := "/v1/analytics/events"
+const EVENTS_SINGLE := "/v1/analytics/events/single"
+const SESSIONS := "/v1/analytics/sessions"
+const TRANSACTIONS := "/v1/analytics/transactions"
+const LOGS_BATCH := "/v1/log_event"
+const LOGS_SINGLE := "/v1/log_event/single"
+
+## The seven, with what the table must say about each.
+const EXPECTED := {
+	"start_session": ["POST", "/v1/analytics/sessions", "ROOT"],
+	"end_session": ["PATCH", "/v1/analytics/sessions/{session_id}", "ROOT"],
+	"track_event": ["POST", "/v1/analytics/events/single", "ROOT"],
+	"track_events": ["POST", "/v1/analytics/events", "ROOT"],
+	"record_transaction": ["POST", "/v1/analytics/transactions", "ROOT"],
+	"create_log_event": ["POST", "/v1/log_event/single", "ROOT"],
+	"create_log_events": ["POST", "/v1/log_event", "ROOT"],
+}
+
+
+class AnalyticsFake extends AuthSuite.RouteFake:
+	## true/false forces the verdict; null defers to the real latch. Forced, so a
+	## failed exchange arming the real 30-second window cannot turn a later
+	## assertion into a measurement of the latch.
+	var offline_override: Variant = false
+
+	func is_likely_offline() -> bool:
+		return super() if offline_override == null else bool(offline_override)
+
+
+func run(t) -> void:
+	t.section("C2/C3 — analytics")
+	_endpoint_table(t)
+	_shape_census(t)
+	_ack_model(t)
+	_spooled_entries(t)
+	await _spool_on_disk(t)
+	_session_accounting(t)
+	_pump(t)
+	await _consent(t)
+	await _termination(t)
+	await _heartbeat_makes_no_call(t)
+	await _draining(t)
+	await _numbers(t)
+	await _client_wiring(t)
+	_cleanup()
+
+
+# ── The table ────────────────────────────────────────────────────────────────
+
+func _endpoint_table(t) -> void:
+	t.test("C2 — the seven analytics routes")
+	for key in EXPECTED:
+		var spec: Array = EXPECTED[key]
+		var ep: Dictionary = FlockEndpoints.ALL.get(key, {})
+		t.check(not ep.is_empty(), "endpoint '%s' is missing from the table" % [key])
+		if ep.is_empty():
+			continue
+		t.equal(ep["method"], spec[0], "%s method" % [key])
+		t.equal(ep["path"], spec[1], "%s path" % [key])
+		t.equal(ep["shape"], spec[2], "%s shape" % [key])
+		# Measured: none of the seven declares an Authorization header, and all
+		# seven answer 200 without one. A bearer requirement invented here would
+		# make every pre-sign-in log entry fail for a reason the server does not
+		# have.
+		t.equal(ep["bearer"], false, "%s must not require a bearer" % [key])
+
+	t.test("C2 — no analytics route is addressed anywhere but under /v1")
+	# The spec also carries 33 studio/backoffice analytics and log_event routes
+	# (dau, ltv, retention, /log_event/stats …). None of them belongs to a game
+	# client, and adding one is how a dead read surface gets shipped — which is
+	# exactly what an id-addressed leaderboard read did on two other engines.
+	var stray := 0
+	for key in FlockEndpoints.ALL:
+		var path := str(FlockEndpoints.ALL[key]["path"])
+		if (path.contains("analytics") or path.contains("log_event")) \
+				and not path.begins_with("/v1/"):
+			stray += 1
+	t.equal(stray, 0, "a non-/v1 analytics route reached the endpoint table")
+
+	t.test("C2 — every analytics route is retryable")
+	# Safe, and worth pinning against a future edit: all seven are idempotent in
+	# the sense that matters. Re-sending a batch the server already took records
+	# the events twice, but the failure being defended against is the opposite
+	# one — dropping telemetry nobody can recover. The classifier, not this flag,
+	# is what stops an endlessly-retried batch.
+	for key in EXPECTED:
+		t.equal(FlockEndpoints.ALL[key]["retryable"], true, "%s retryable" % [key])
+
+
+## The header's shape census has to match the table it describes.
+##
+## [b]Added because a real change went unnoticed.[/b] Moving the six analytics
+## routes from EMPTY to ROOT took the EMPTY count from 6 to 0, and the whole
+## suite stayed green: the census lives in a doc comment and nothing read it. A
+## number in prose that nothing checks is a number that drifts, and this one is
+## the first thing a person reads about the table.
+func _shape_census(t) -> void:
+	t.test("C2 — the header's shape census matches the table")
+	var counted := {}
+	for key in FlockEndpoints.ALL:
+		var shape := str(FlockEndpoints.ALL[key]["shape"])
+		counted[shape] = int(counted.get(shape, 0)) + 1
+
+	var source := FileAccess.get_file_as_string("res://addons/flock/core/endpoints.gd")
+	t.check(not source.is_empty(), "could not read endpoints.gd to check its census")
+
+	# Found by shape rather than by surrounding prose: the census line is the one
+	# whose every comma-separated part reads "SHAPE <number>". Matching on a
+	# sentence instead makes this stop finding the line the moment the wording is
+	# edited — a check that quietly disables itself.
+	var claimed := {}
+	for line in source.split("
+"):
+		if not line.begins_with("## ") or not line.contains(","):
+			continue
+		var candidate := {}
+		var usable := true
+		for part in line.substr(3).split(","):
+			var bits := part.strip_edges().trim_suffix(".").split(" ")
+			if bits.size() == 2 and bits[1].is_valid_int() 					and FlockEndpoints.ALL_SHAPES.has(bits[0]):
+				candidate[bits[0]] = int(bits[1])
+			else:
+				usable = false
+				break
+		if usable and not candidate.is_empty():
+			claimed = candidate
+			break
+
+	t.check(not claimed.is_empty(), "no census line found in the endpoints header")
+	for shape in claimed:
+		t.equal(int(claimed[shape]), int(counted.get(shape, 0)),
+			"the header claims %s %s; the table has %d" % [claimed[shape], shape, counted.get(shape, 0)])
+
+	t.test("C2 — SHAPE_EMPTY is currently unused, deliberately")
+	# Every route that used to carry it was an analytics one, and all six now
+	# read their body. The constant and its decoder branch stay, because a route
+	# that genuinely declares no schema is still something the API can add — this
+	# asserts the next one is added on purpose rather than drifting back in.
+	t.equal(int(counted.get(FlockEndpoints.SHAPE_EMPTY, 0)), 0,
+		"a route uses SHAPE_EMPTY again; if that is intended, update this assertion and the census")
+	t.check(FlockEnvelope.decode(null, 200, FlockEndpoints.SHAPE_EMPTY).ok,
+		"the EMPTY branch must keep working even with no route using it")
+
+
+# ── The ack ──────────────────────────────────────────────────────────────────
+
+func _ack_model(t) -> void:
+	t.test("C2 — the ack reads what the server actually sends")
+	# Copied off the wire, 2026-09-09.
+	var events := FlockAnalyticsAck.from_wire({"ok": true, "count": 1})
+	t.check(events.ok, "ok")
+	t.equal(events.count, 1, "count")
+	t.check(events.has_count(), "has_count")
+	t.check(not events.has_transaction_id(), "an events ack carries no transaction id")
+
+	var txn := FlockAnalyticsAck.from_wire(
+		{"ok": true, "transaction_id": "01M22VTYAA7RV5HCTH852TRM56"})
+	t.equal(txn.transaction_id, "01M22VTYAA7RV5HCTH852TRM56", "transaction id")
+	t.check(txn.has_transaction_id(), "has_transaction_id")
+	t.check(not txn.has_count(), "a transaction ack reports no count")
+
+	t.test("C2 — an absent body is still a success")
+	# The spec's position, which reading the body must not quietly overturn.
+	for empty in [null, {}, [], "", 0]:
+		var ack := FlockAnalyticsAck.from_wire(empty)
+		t.check(ack.ok, "a %s body must still read as ok" % [type_string(typeof(empty))])
+		t.check(not ack.has_count(), "nothing to count in an empty body")
+		t.check(not ack.has_transaction_id(), "nothing to reconcile in an empty body")
+
+	t.test("C2 — count 0 and count-not-reported are different answers")
+	t.equal(FlockAnalyticsAck.from_wire({"ok": true, "count": 0}).count, 0, "an explicit zero")
+	t.check(FlockAnalyticsAck.from_wire({"ok": true, "count": 0}).has_count(),
+		"an explicit zero IS a reported count")
+	t.check(not FlockAnalyticsAck.from_wire({"ok": true}).has_count(),
+		"an absent count is not a zero")
+
+	t.test("C2 — a present-but-null member is absent, not a value")
+	# The P1 trap: Dictionary.get(key, default) hands back a stored null, and
+	# int(null)/str(null) then produce 0 and "<null>". Pinned in both directions
+	# so a naive get() cannot pass.
+	var nulled := FlockAnalyticsAck.from_wire(
+		{"ok": null, "count": null, "transaction_id": null})
+	t.check(nulled.ok, "a null ok falls back to the documented success")
+	t.check(not nulled.has_count(), "a null count is not a count of zero")
+	t.equal(nulled.count, -1, "a null count stays unreported")
+	t.equal(nulled.transaction_id, "", "a null transaction id is empty, never \"<null>\"")
+	t.check(not nulled.has_transaction_id(), "a null transaction id is absent")
+
+	t.test("C2 — only an explicit false is not ok")
+	t.check(not FlockAnalyticsAck.from_wire({"ok": false}).ok, "an explicit false")
+
+	t.test("C2 — the wire count arrives as a float and is read as an int")
+	# Godot parses every JSON number as a float, so this is what a real 200 gives.
+	var floated := FlockAnalyticsAck.from_wire({"ok": true, "count": 3.0})
+	t.equal(floated.count, 3, "3.0 must read as 3")
+	t.check(typeof(floated.count) == TYPE_INT, "count must be an int")
+
+
+# ── Spooled entries ──────────────────────────────────────────────────────────
+
+func _spooled_entries(t) -> void:
+	t.test("C2 — an entry survives a disk round trip")
+	var entry := FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"event_name": "x"})
+	var back := FlockSpooledEvent.from_dict(entry.to_dict())
+	t.check(back != null, "round trip")
+	t.equal(back.kind, FlockSpooledEvent.KIND_EVENT, "kind survives")
+	t.equal(str(back.body.get("event_name")), "x", "body survives")
+
+	t.test("C2 — an unusable entry is dropped rather than guessed at")
+	# A corrupt file costs the entries it damaged, never the whole spool: losing
+	# one event is a rounding error, losing the spool is the feature.
+	t.check(FlockSpooledEvent.from_dict({}) == null, "no kind")
+	t.check(FlockSpooledEvent.from_dict({"kind": "nonsense", "body": {}}) == null,
+		"an unrecognised kind cannot be routed and must not be guessed")
+	t.check(FlockSpooledEvent.from_dict({"kind": "event"}) == null, "no body")
+	t.check(FlockSpooledEvent.from_dict({"kind": "event", "body": "text"}) == null,
+		"a non-object body")
+
+	t.test("C2 — only an event can be waiting for a player")
+	# LogEventRequest carries no player_id at all — measured against the spec —
+	# so a log entry is complete when recorded and must never be held back.
+	var untagged := FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"player_id": ""})
+	t.check(untagged.needs_player(), "an event with no player is unattributed")
+	var absent := FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {})
+	t.check(absent.needs_player(), "an absent player_id is unattributed too")
+	var nulled := FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"player_id": null})
+	t.check(nulled.needs_player(), "a null player_id is unattributed, not the string <null>")
+	var log_entry := FlockSpooledEvent.make(FlockSpooledEvent.KIND_LOG, {"message": "m"})
+	t.check(not log_entry.needs_player(),
+		"a log entry never waits for a player — the route has no field for one")
+
+	t.test("C2 — attributing fills an unattributed event and leaves a tagged one alone")
+	untagged.attribute_to("p-99")
+	t.equal(str(untagged.body["player_id"]), "p-99", "attributed")
+	t.check(not untagged.needs_player(), "no longer waiting")
+	var tagged := FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"player_id": "p-1"})
+	tagged.attribute_to("p-99")
+	t.equal(str(tagged.body["player_id"]), "p-1",
+		"an already-attributed event must not be reassigned to whoever signs in next")
+
+
+# ── The spool on disk ────────────────────────────────────────────────────────
+
+func _spool_on_disk(t) -> void:
+	_cleanup()
+
+	t.test("C3 — the spool is STATE, not cache: it is never version-scoped")
+	# The whole X11 failure in one assertion. A spool under {version}/ is deleted
+	# by the next build's prune, with no error and no log — the player simply
+	# loses what they recorded. Structural rather than behavioural because the
+	# bug lives in the gap between two launches of different builds.
+	var cache := _cache()
+	var spool := FlockEventSpool.new(cache, 5)
+	t.check(spool.scope().begins_with(FlockSnapshotStore.STATE_SCOPE + "/"),
+		"the spool scope must start with the reserved state segment, got '%s'" % [spool.scope()])
+	t.check(not spool.scope().contains("gv-"), "the spool must not be scoped by game version")
+
+	spool.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"event_name": "survives"}))
+	t.equal(spool.count(), 1, "spooled")
+	# The pruner deletes every top-level directory that is not the live version.
+	cache.store().prune_other_versions("gv-2")
+	var after := FlockEventSpool.new(cache, 5)
+	t.equal(after.count(), 1,
+		"a version bump deleted the spool — this is the X11 data-loss bug")
+
+	_cleanup()
+	t.test("C2 — the cap evicts the OLDEST, and the count is not the cap")
+	var capped := FlockEventSpool.new(_cache(), 3)
+	for i in 5:
+		capped.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"n": i}))
+	t.equal(capped.count(), 3, "held at the cap")
+	t.equal(capped.dropped_to_cap, 2, "two were dropped")
+	var kept := capped.take(FlockSpooledEvent.KIND_EVENT, 10)
+	t.equal(int(kept[0].body["n"]), 2, "the oldest survivor is the third recorded")
+	t.equal(int(kept[2].body["n"]), 4,
+		"the newest must survive — a cap that discarded new entries would make the spool useless")
+	t.check(capped.is_full(), "at the cap")
+
+	_cleanup()
+	t.test("C2 — a cap of zero turns spooling off entirely")
+	var off := FlockEventSpool.new(_cache(), 0)
+	t.check(not off.is_enabled(), "disabled")
+	t.check(not off.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {})), "refuses")
+	t.equal(off.count(), 0, "holds nothing")
+
+	_cleanup()
+	t.test("C2 — take does not remove; only drop does")
+	# An entry must not leave the spool until the server has answered for it, or
+	# a failed send loses exactly the batch it was trying to deliver.
+	var s := FlockEventSpool.new(_cache(), 10)
+	for i in 3:
+		s.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"n": i}))
+	t.equal(s.take(FlockSpooledEvent.KIND_EVENT, 2).size(), 2, "took two")
+	t.equal(s.count(), 3, "taking must not remove")
+	s.drop(FlockSpooledEvent.KIND_EVENT, 2)
+	t.equal(s.count(), 1, "dropping removes")
+	t.equal(int(s.take(FlockSpooledEvent.KIND_EVENT, 1)[0].body["n"]), 2, "oldest dropped first")
+
+	_cleanup()
+	t.test("C2 — the two streams are independent")
+	var mixed := FlockEventSpool.new(_cache(), 10)
+	mixed.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"n": 1}))
+	mixed.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_LOG, {"message": "m"}))
+	t.equal(mixed.count(FlockSpooledEvent.KIND_EVENT), 1, "one event")
+	t.equal(mixed.count(FlockSpooledEvent.KIND_LOG), 1, "one log")
+	t.equal(mixed.count(), 2, "two in total")
+	mixed.drop(FlockSpooledEvent.KIND_EVENT, 1)
+	t.equal(mixed.count(FlockSpooledEvent.KIND_LOG), 1,
+		"draining one stream must not touch the other")
+
+	_cleanup()
+	t.test("C2 — the spool survives a fresh instance over the same files")
+	var written := FlockEventSpool.new(_cache(), 10)
+	written.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"event_name": "persisted"}))
+	var reread := FlockEventSpool.new(_cache(), 10)
+	t.equal(reread.count(), 1, "read back off disk")
+	t.equal(str(reread.take(FlockSpooledEvent.KIND_EVENT, 1)[0].body["event_name"]), "persisted",
+		"body survived")
+
+	_cleanup()
+	t.test("C2 — orphans are attributed, tagged entries are not reassigned")
+	var orphans := FlockEventSpool.new(_cache(), 10)
+	orphans.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"player_id": ""}))
+	orphans.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"player_id": "p-old"}))
+	orphans.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_LOG, {"message": "m"}))
+	t.equal(orphans.attribute_orphans("p-new"), 1, "exactly one orphan was waiting")
+	var all := orphans.take(FlockSpooledEvent.KIND_EVENT, 10)
+	t.equal(str(all[0].body["player_id"]), "p-new", "the orphan was attributed")
+	t.equal(str(all[1].body["player_id"]), "p-old",
+		"an event already attributed to another player must keep its attribution")
+	t.equal(orphans.attribute_orphans(""), 0, "an empty player id attributes nothing")
+
+	await t.settle()
+	_cleanup()
+
+
+# ── Session accounting ───────────────────────────────────────────────────────
+
+func _session_accounting(t) -> void:
+	t.test("C3 — nothing accrues while paused")
+	# The single most valuable number on this surface. Counting background time
+	# inflates every session by however long the player left it sitting.
+	var s := FlockAnalyticsSession.begin(1, "2026-09-09T00:00:00Z")
+	s.advance(5.0)
+	s.pause()
+	s.advance(100.0)
+	t.equal(s.duration_seconds, 5.0, "background time must not accrue")
+	s.resume()
+	s.advance(2.0)
+	t.equal(s.duration_seconds, 7.0, "foreground time resumes accruing")
+
+	t.test("C3 — a pause is counted once per backgrounding")
+	t.equal(s.pause_count, 1, "one pause so far")
+	s.pause()
+	s.pause()
+	t.equal(s.pause_count, 2,
+		"repeated background notifications for one backgrounding must count once")
+	s.resume()
+	s.pause()
+	t.equal(s.pause_count, 3, "a genuine second backgrounding counts")
+
+	t.test("C3 — a non-positive or non-finite delta is ignored")
+	var d := FlockAnalyticsSession.begin(1, "")
+	d.advance(10.0)
+	d.advance(-5.0)
+	d.advance(0.0)
+	d.advance(NAN)
+	d.advance(INF)
+	t.equal(d.duration_seconds, 10.0,
+		"a clock stepping backwards must not subtract from the duration")
+
+	t.test("C3 — the screen LIST is capped and the screen COUNT is not")
+	# Capping the count alongside the list silently under-reports every long
+	# session. Caught as an injected bug on another engine.
+	var screens := FlockAnalyticsSession.begin(1, "")
+	var total := FlockAnalyticsSession.MAX_SCREEN_NAMES + 25
+	for i in total:
+		screens.record_screen("screen_%d" % [i])
+	t.equal(screens.screens_viewed, total, "every visit is counted")
+	t.equal(screens.screen_names.size(), FlockAnalyticsSession.MAX_SCREEN_NAMES,
+		"the sample of names is bounded")
+	t.equal(screens.screen_names[screens.screen_names.size() - 1], "screen_%d" % [total - 1],
+		"the newest name is kept")
+	screens.record_screen("")
+	t.equal(screens.screens_viewed, total, "an empty screen name is not a visit")
+
+	t.test("C3 — the FPS minimum is seeded from the first sample, not from zero")
+	# Seeded at 0.0 and min()'d, every session reports a minimum of zero forever:
+	# a metric that is always the same number and looks like real data.
+	var fps := FlockAnalyticsSession.begin(1, "")
+	t.check(not fps.has_fps_samples(), "no samples yet")
+	fps.sample_fps(60.0)
+	t.equal(fps.min_fps, 60.0, "the first sample seeds the minimum")
+	t.equal(fps.max_fps, 60.0, "and the maximum")
+	fps.sample_fps(30.0)
+	fps.sample_fps(90.0)
+	t.equal(fps.min_fps, 30.0, "minimum tracks down")
+	t.equal(fps.max_fps, 90.0, "maximum tracks up")
+	t.equal(fps.average_fps(), 60.0, "mean of 60/30/90")
+	fps.sample_fps(0.0)
+	fps.sample_fps(-1.0)
+	t.equal(fps.min_fps, 30.0, "a zero or negative sample is not a reading")
+
+	t.test("C3 — a session shorter than the threshold is a bounce, not longer")
+	# Inverted, every substantial session reports as a bounce and every genuine
+	# bounce does not — which reads as a catastrophic retention problem.
+	var b := FlockAnalyticsSession.begin(1, "")
+	b.advance(3.0)
+	t.check(b.is_bounce(10.0), "3s against a 10s threshold is a bounce")
+	b.advance(20.0)
+	t.check(not b.is_bounce(10.0), "23s against a 10s threshold is not")
+	t.check(not b.is_bounce(0.0), "a threshold of zero disables the flag")
+
+	t.test("C3 — rotation happens at or past the timeout, not below it")
+	# Inverted, a two-second alt-tab starts a new session while an hour away
+	# resumes the old one.
+	t.check(FlockAnalyticsSession.should_rotate(31.0, 30.0), "past the timeout rotates")
+	t.check(FlockAnalyticsSession.should_rotate(30.0, 30.0), "exactly at the timeout rotates")
+	t.check(not FlockAnalyticsSession.should_rotate(2.0, 30.0),
+		"a brief absence must resume the same session")
+	t.check(FlockAnalyticsSession.should_rotate(0.0, 0.0),
+		"a timeout of zero rotates on any backgrounding")
+
+	t.test("C3 — quit is once-only")
+	# A close request, an explicit quit and tree teardown can all arrive for one
+	# shutdown; reporting each triples every session in the dashboard.
+	var q := FlockAnalyticsSession.begin(1, "")
+	t.check(q.mark_ended(), "the first end reports")
+	t.check(not q.mark_ended(), "the second must not")
+	t.check(not q.mark_ended(), "nor the third")
+	t.check(q.is_ended(), "ended")
+
+	t.test("C3 — the end body is shaped for the wire")
+	var e := FlockAnalyticsSession.begin(1, "")
+	e.advance(9.6)
+	e.record_screen("a")
+	var body := e.end_body(10.0, "2026-09-09T00:00:10Z")
+	t.equal(body["duration_seconds"], 10,
+		"duration is declared an integer and 9.6s must round, not truncate to 9")
+	t.check(typeof(body["duration_seconds"]) == TYPE_INT, "sent as an int")
+	t.equal(body["screens_viewed"], 1, "screens")
+	t.check(body["is_bounce"], "9.6s against a 10s threshold is a bounce")
+
+	t.test("C3 — the session number starts at one and never below")
+	t.equal(FlockAnalyticsSession.begin(0, "").session_number, 1, "zero clamps to one")
+	t.equal(FlockAnalyticsSession.begin(-4, "").session_number, 1, "negative clamps to one")
+	t.equal(FlockAnalyticsSession.begin(7, "").session_number, 7, "a real number is kept")
+
+
+# ── The pump ─────────────────────────────────────────────────────────────────
+
+func _pump(t) -> void:
+	t.test("C3 — the pump does not tick while backgrounded")
+	var pump := FlockLifecyclePump.new()
+	var ticks := [0]
+	pump.ticked.connect(func(_d): ticks[0] += 1)
+	pump._process(0.5)
+	t.equal(ticks[0], 1, "a foreground frame ticks")
+	pump.simulate_background()
+	pump._process(0.5)
+	pump._process(0.5)
+	t.equal(ticks[0], 1, "a backgrounded frame must not tick")
+	pump.simulate_foreground()
+	pump._process(0.5)
+	t.equal(ticks[0], 2, "returning resumes ticking")
+
+	t.test("C3 — the pump has a repeat-state guard")
+	# This engine delivers more than one background-ish notification for a single
+	# backgrounding (a focus-out and an application-paused can both arrive).
+	var pauses := [0]
+	var resumes := [0]
+	var p2 := FlockLifecyclePump.new()
+	p2.paused.connect(func(): pauses[0] += 1)
+	p2.resumed.connect(func(_a): resumes[0] += 1)
+	p2.simulate_background()
+	p2.simulate_background()
+	p2.simulate_background()
+	t.equal(pauses[0], 1, "three background notifications are one backgrounding")
+	p2.simulate_foreground()
+	p2.simulate_foreground()
+	t.equal(resumes[0], 1, "and one return")
+	t.check(not p2.is_backgrounded(), "state tracks correctly")
+
+	t.test("C3 — the pump reports quitting at most once")
+	var quits := [0]
+	var p3 := FlockLifecyclePump.new()
+	p3.quitting.connect(func(): quits[0] += 1)
+	p3.simulate_quit()
+	p3.simulate_quit()
+	p3._notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	t.equal(quits[0], 1, "one shutdown is one report")
+
+	t.test("C3 — a crash is NOT a clean quit")
+	# The distinction that decides whether a crashed session is ever reported. A
+	# crash routed to `quitting` would disarm the marker at exactly the moment it
+	# becomes the only record the session existed.
+	var p_crash := FlockLifecyclePump.new()
+	var quit_seen := [0]
+	var crash_seen := [0]
+	p_crash.quitting.connect(func(): quit_seen[0] += 1)
+	p_crash.crashed.connect(func(): crash_seen[0] += 1)
+	p_crash.simulate_crash()
+	t.equal(crash_seen[0], 1, "the crash is reported")
+	t.equal(quit_seen[0], 0,
+		"a crash must never be reported as a clean quit — that would disarm the marker")
+
+	t.test("C3 — a non-positive frame delta does not tick")
+	var p4 := FlockLifecyclePump.new()
+	var t4 := [0]
+	p4.ticked.connect(func(_d): t4[0] += 1)
+	p4._process(0.0)
+	p4._process(-1.0)
+	t.equal(t4[0], 0, "no tick")
+
+	t.test("C3 — heartbeat and flush fire on their own intervals")
+	var p5 := FlockLifecyclePump.new()
+	p5.heartbeat_interval_seconds = 1.0
+	p5.flush_interval_seconds = 2.0
+	var beats := [0]
+	var flushes := [0]
+	p5.heartbeat.connect(func(): beats[0] += 1)
+	p5.flush_due.connect(func(): flushes[0] += 1)
+	for i in 4:
+		p5._process(0.5)
+	t.equal(beats[0], 2, "two heartbeats in 2s at a 1s interval")
+	t.equal(flushes[0], 1, "one flush in 2s at a 2s interval")
+
+	t.test("C3 — a zero interval disables its timer")
+	var p6 := FlockLifecyclePump.new()
+	p6.heartbeat_interval_seconds = 0.0
+	p6.flush_interval_seconds = 0.0
+	var fired := [0]
+	p6.heartbeat.connect(func(): fired[0] += 1)
+	p6.flush_due.connect(func(): fired[0] += 1)
+	for i in 10:
+		p6._process(1.0)
+	t.equal(fired[0], 0, "nothing fires")
+
+
+# ── Consent ──────────────────────────────────────────────────────────────────
+
+func _consent(t) -> void:
+	_cleanup()
+
+	t.test("C2 — with consent not required, collection is on by default")
+	var open := FlockConsentStore.new(_cache(), false)
+	t.check(open.is_granted(), "granted by default")
+	t.check(not open.requires_explicit_consent(), "does not require consent")
+
+	t.test("C2 — but an explicit withdrawal still stops collection")
+	# A game may offer an opt-out toggle without running a GDPR-style gate, and a
+	# player who uses it must actually stop being collected. Found by the live
+	# sweep: a two-state store compared false against false, reported that nothing
+	# changed, and silently did nothing at all.
+	t.check(open.withdraw(), "withdrawing is a real change even here")
+	t.check(not open.is_granted(), "and collection stops")
+	t.check(open.grant(), "granting again is a change")
+	t.check(open.is_granted(), "and collection resumes")
+
+	t.test("C2 — a decision persists under either policy")
+	FlockConsentStore.new(_cache(), false).withdraw()
+	t.check(not FlockConsentStore.new(_cache(), false).is_granted(),
+		"an opt-out must survive a relaunch, or the player has to make it every launch")
+	FlockConsentStore.new(_cache(), false).grant()
+
+	# A fresh directory: the tests above deliberately leave a decision on disk,
+	# and one section's leftovers must not become the next one's premise.
+	_cleanup()
+	t.test("C2 — withdrawing consent does NOT erase what was already collected")
+	# Two different requests: objecting to further processing is not the same as
+	# demanding erasure, and the canonical SDK separates them for that reason. It
+	# also matters practically — a mis-tap on a toggle must not silently destroy a
+	# session's telemetry with no way back. Erasure is clear_local_data().
+	var keep_kit := _kit(t)
+	keep_kit["provider"].track_event("collected_while_permitted")
+	t.equal(keep_kit["provider"].spooled_count(), 1, "one spooled")
+	keep_kit["provider"].withdraw_consent()
+	t.check(not keep_kit["provider"].is_collecting(), "collection stopped")
+	t.equal(keep_kit["provider"].spooled_count(), 1,
+		"withdrawing consent must not delete what was already collected")
+	t.check(not keep_kit["provider"].track_event("after_withdrawal"),
+		"but nothing further is collected")
+	keep_kit["provider"].clear_local_data()
+	t.equal(keep_kit["provider"].spooled_count(), 0,
+		"erasure is a separate, explicit request")
+	_teardown(keep_kit)
+	_cleanup()
+
+	t.test("C2 — with consent required, nothing is collected until it is given")
+	var gated := FlockConsentStore.new(_cache(), true)
+	t.check(not gated.is_granted(), "withheld until granted")
+	t.check(gated.grant(), "granting is a change")
+	t.check(gated.is_granted(), "granted")
+	t.check(not gated.grant(), "granting again is not a change")
+	t.check(gated.withdraw(), "withdrawing is a change")
+	t.check(not gated.is_granted(), "withdrawn")
+
+	t.test("C2 — the decision survives a fresh store over the same files")
+	FlockConsentStore.new(_cache(), true).grant()
+	t.check(FlockConsentStore.new(_cache(), true).is_granted(),
+		"a player who opted in must not be asked again every launch")
+
+	t.test("C2 — the decision is state and survives a version bump")
+	var cache := _cache()
+	cache.store().prune_other_versions("gv-99")
+	t.check(FlockConsentStore.new(cache, true).is_granted(),
+		"a game update must not silently reset the player's consent")
+
+	t.test("C2 — an unreadable decision reads as withheld")
+	# The pessimistic default. Guessing the permissive answer because the disk
+	# was unreadable is the one mistake this class must not make.
+	var store := FlockSnapshotStore.new(ROOT)
+	store.write("%s/%s" % [FlockSnapshotStore.STATE_SCOPE, FlockEventSpool.STATE_LEAF],
+		"consent", {"granted": null})
+	t.check(not FlockConsentStore.new(_cache(), true).is_granted(),
+		"a null decision is not a grant")
+	t.check(FlockConsentStore.new(_cache(), false).is_granted(),
+		"and under an opt-out policy a null decision is still the project default")
+
+	await t.settle()
+	_cleanup()
+
+
+# ── Termination ──────────────────────────────────────────────────────────────
+
+func _termination(t) -> void:
+	_cleanup()
+
+	# Two launches, modelled as two run ids over the SAME files. Building the
+	# second over a fresh directory is how this test goes wrong, and did on
+	# another engine — it would then be asserting that an empty store is empty.
+	const RUN_ONE := 1001
+	const RUN_TWO := 1002
+
+	t.test("C3 — a clean exit leaves nothing to report")
+	var cache := _cache()
+	var clean := FlockTerminationTracker.new(cache, RUN_ONE)
+	clean.arm({"session_id": "s-1", "duration_seconds": 12.0})
+	clean.disarm()
+	t.check(FlockTerminationTracker.new(cache, RUN_TWO).take_unreported().is_empty(),
+		"a disarmed marker must leave nothing behind")
+
+	t.test("C3 — a crash leaves the session to be reported next launch")
+	var crashed := FlockTerminationTracker.new(cache, RUN_ONE)
+	crashed.arm({"session_id": "s-2", "duration_seconds": 34.0, "screens_viewed": 5})
+	# No disarm — this is the process dying.
+
+	var relaunch := FlockTerminationTracker.new(cache, RUN_TWO)
+	var lost := relaunch.take_unreported()
+	t.check(not lost.is_empty(), "the crashed session must be found")
+	t.equal(str(lost.get("session_id")), "s-2", "and named")
+	t.equal(float(lost.get("duration_seconds")), 34.0, "with what it had accumulated")
+
+	t.check(not lost.has("_flock_run"),
+		"the bookkeeping stamp must not be handed to the caller as session data")
+
+	t.test("C3 — a crashed session is reported exactly once")
+	# The half that fails when the marker is answered but never erased.
+	var second := FlockTerminationTracker.new(cache, RUN_TWO)
+	t.check(second.take_unreported().is_empty(),
+		"reporting must erase the marker, or every launch reports the same crash forever")
+
+	t.test("C3 — a marker written by THIS run is not a crash")
+	# Re-initializing the SDK builds a fresh tracker over the same files while a
+	# session is still live. Without the run stamp that looked identical to a
+	# crash, and the live sweep duly reported one that never happened.
+	var live_run := FlockTerminationTracker.new(cache, RUN_ONE)
+	live_run.arm({"session_id": "s-live", "duration_seconds": 3.0})
+	var same_process := FlockTerminationTracker.new(cache, RUN_ONE)
+	t.check(same_process.take_unreported().is_empty(),
+		"a re-initialize during a live session must not report a crash")
+	t.check(not FlockTerminationTracker.new(cache, RUN_TWO).take_unreported().is_empty(),
+		"and the marker must still be there for a genuine next launch to find")
+
+	t.test("C3 — the heartbeat refreshes an armed marker, so a crash loses at most one interval")
+	var live := FlockTerminationTracker.new(cache, RUN_ONE)
+	live.arm({"session_id": "s-3", "duration_seconds": 1.0})
+	live.refresh({"session_id": "s-3", "duration_seconds": 61.0})
+	var found := FlockTerminationTracker.new(cache, RUN_TWO).take_unreported()
+	t.equal(float(found.get("duration_seconds")), 61.0, "the refreshed value is what survives")
+
+	t.test("C3 — refreshing without arming invents nothing")
+	# A marker written by a refresh that never armed would manufacture a crash
+	# report for a session that is ending cleanly.
+	var unarmed := FlockTerminationTracker.new(cache, RUN_ONE)
+	t.check(not unarmed.refresh({"session_id": "s-4"}), "refusing to refresh")
+	t.check(FlockTerminationTracker.new(cache, RUN_TWO).take_unreported().is_empty(),
+		"nothing was written")
+
+	t.test("C3 — a process never reports its OWN armed marker")
+	var mine := FlockTerminationTracker.new(cache, RUN_ONE)
+	mine.arm({"session_id": "s-5"})
+	t.check(mine.take_unreported().is_empty(),
+		"a marker found after arming belongs to this run, and reporting it invents a crash")
+
+	t.test("C3 — the crash marker is state and survives a version bump")
+	var bumped := FlockTerminationTracker.new(cache, RUN_ONE)
+	bumped.arm({"session_id": "s-6", "duration_seconds": 5.0})
+	cache.store().prune_other_versions("gv-77")
+	t.check(not FlockTerminationTracker.new(cache, RUN_TWO).take_unreported().is_empty(),
+		"a build that crashed and then shipped an update must still report the lost session")
+
+	await t.settle()
+	_cleanup()
+
+
+# ── The heartbeat makes no network call ──────────────────────────────────────
+
+func _heartbeat_makes_no_call(t) -> void:
+	_cleanup()
+
+	t.test("C3 — a heartbeat with an empty spool issues no request")
+	# On another engine this claim was guarded by `Requests.Num() >= CallsBefore`,
+	# which can never fail because the array only grows. Exact equality is the
+	# only form that can see the bug.
+	var kit := _kit(t)
+	var provider = kit["provider"]
+	kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-1"}'}]}
+	var started = await t.await_request(provider.start_session())
+	t.check(started.ok, "session started")
+	await t.settle()
+
+	var before: int = kit["http"].calls.size()
+	kit["pump"].heartbeat.emit()
+	await t.settle()
+	var after: int = kit["http"].calls.size()
+	t.equal(after, before,
+		"a heartbeat issued %d request(s); it must issue none" % [after - before])
+
+	t.test("C3 — shutting down disarms the marker, so the next launch reports no crash")
+	# The bug this exists for: every sweep run was reporting a crash that had not
+	# happened, because the previous run exited with a live session still marked.
+	# A clean shutdown has to leave nothing behind.
+	provider.shutdown()
+	var left := FlockTerminationTracker.new(kit["cache"], 4242).take_unreported()
+	t.check(not left.is_empty(),
+		"a clean quit cannot reliably send, so the end is left for the next launch")
+	t.check(FlockTerminationTracker.ended_cleanly(left),
+		"and is flagged CLEAN — reporting it as a crash would be a bug of its own")
+
+	t.test("C3 — a crash and a clean quit are told apart")
+	# Both leave a marker; only one of them is a crash. Collapsing the two would
+	# tell a developer their game crashed every time it quit properly.
+	var crash_cache := FlockCache.new(FlockSnapshotStore.new(ROOT + "/crash"),
+		func() -> bool: return false)
+	var died := FlockTerminationTracker.new(crash_cache, 7001)
+	died.arm({"session_id": "s-crash"})
+	var found_crash := FlockTerminationTracker.new(crash_cache, 7002).take_unreported()
+	t.check(not found_crash.is_empty(), "the crashed session is found")
+	t.check(not FlockTerminationTracker.ended_cleanly(found_crash),
+		"and is NOT flagged clean")
+
+	t.test("C3 — shutting down twice reports one session end")
+	# Reachable in normal operation: the pump raises it from _exit_tree and the
+	# client calls it directly, deliberately.
+	# Settled BEFORE connecting: the hub emits deferred, so the first shutdown's
+	# session_ended is still in flight here and would be counted as the second
+	# one's — the test would then pass for a broken implementation and fail for a
+	# correct one, which is how it first behaved.
+	await t.settle()
+	var ends := [0]
+	kit["events"].session_ended.connect(func(_s): ends[0] += 1)
+	provider.shutdown()
+	await t.settle()
+	t.equal(ends[0], 0, "a second shutdown must not report the session again")
+
+	t.test("C3 — a session end that FAILS is kept for the next launch")
+	# The canonical SDK states this rule in its own source: spool first, clear
+	# after, because clearing first loses the session when the send fails. The
+	# first version of end_session() here cleared first and had exactly that hole
+	# — a transient failure and the session end existed nowhere.
+	var fail_kit := _kit(t)
+	fail_kit["http"].routes = {
+		SESSIONS: [{"status": 200, "text": '{"session_id":"s-keep"}'},
+			{"result_code": HTTPRequest.RESULT_CANT_CONNECT, "status": 0}],
+	}
+	var opened = await t.await_request(fail_kit["provider"].start_session())
+	t.check(opened.ok, "a session to end")
+	var lost_end = await t.await_request(fail_kit["provider"].end_session())
+	t.check(not lost_end.ok, "the end could not be delivered")
+	var kept_marker := FlockTerminationTracker.new(fail_kit["cache"], 5150).take_unreported()
+	t.check(not kept_marker.is_empty(),
+		"an undeliverable session end must survive for the next launch, not vanish")
+	t.equal(str(kept_marker.get("session_id")), "s-keep", "and name the session it belongs to")
+	t.check(FlockTerminationTracker.ended_cleanly(kept_marker),
+		"flagged clean, so it reports as a late session rather than a crash")
+	_teardown(fail_kit)
+	_cleanup()
+
+	t.test("C3 — a session end that SUCCEEDS clears the marker")
+	var ok_kit := _kit(t)
+	ok_kit["http"].routes = {
+		SESSIONS: [{"status": 200, "text": '{"session_id":"s-done"}'},
+			{"status": 200, "text": '{"ok":true}'}],
+	}
+	await t.await_request(ok_kit["provider"].start_session())
+	var delivered_end = await t.await_request(ok_kit["provider"].end_session())
+	t.check(delivered_end.ok, "the end was delivered")
+	t.check(FlockTerminationTracker.new(ok_kit["cache"], 5151).take_unreported().is_empty(),
+		"and nothing is left for the next launch to re-report")
+	_teardown(ok_kit)
+	_cleanup()
+
+	t.test("C3 — backgrounding drains the spool")
+	# The last reliable chance on a platform that can kill a backgrounded app
+	# without giving it another frame.
+	var pause_kit := _kit(t)
+	pause_kit["http"].routes = {EVENTS_BATCH: [{"status": 200, "text": '{"ok":true,"count":1}'}]}
+	pause_kit["provider"].track_event("before_background")
+	t.equal(pause_kit["provider"].spooled_count(), 1, "one spooled")
+	pause_kit["pump"].simulate_background()
+	await t.settle()
+	await t.settle()
+	t.equal(pause_kit["provider"].spooled_count(), 0,
+		"going to the background must drain, not wait for the next interval tick")
+	_teardown(pause_kit)
+	_cleanup()
+
+	t.test("C3 — signing out ends the session")
+	# Left running it would attribute the next player's play to the previous one —
+	# the same cross-player hazard the write queue is scoped against.
+	var out_kit := _kit(t)
+	out_kit["http"].routes = {
+		SESSIONS: [{"status": 200, "text": '{"session_id":"s-out"}'},
+			{"status": 200, "text": '{"ok":true}'}],
+	}
+	await t.await_request(out_kit["provider"].start_session())
+	t.check(out_kit["provider"].has_session(), "a session to lose")
+	out_kit["events"].raise(out_kit["events"].logged_out)
+	await t.settle()
+	await t.settle()
+	t.check(not out_kit["provider"].has_session(),
+		"a signed-out player's session must not stay open")
+	_teardown(out_kit)
+	_cleanup()
+
+	t.test("C3 — an end carries WHY it ended")
+	var reasons := FlockAnalyticsSession.begin(1, "")
+	t.equal(reasons.end_reason, "", "running sessions have no reason yet")
+	t.check(reasons.mark_ended(FlockAnalyticsSession.REASON_TIMEOUT), "ended")
+	t.equal(reasons.end_reason, FlockAnalyticsSession.REASON_TIMEOUT, "the reason is kept")
+	t.equal(str(reasons.to_summary()["end_reason"]), FlockAnalyticsSession.REASON_TIMEOUT,
+		"and reaches the summary a game receives")
+	t.check(not reasons.mark_ended(FlockAnalyticsSession.REASON_QUIT),
+		"a second end is still refused")
+	t.equal(reasons.end_reason, FlockAnalyticsSession.REASON_TIMEOUT,
+		"and must not overwrite the reason the session actually ended for")
+
+	t.test("C3 — an OS kill while backgrounded is not a crash")
+	# Mobile platforms reclaim backgrounded processes as routine memory
+	# management. Counting that as a fault inflates a crash rate with events
+	# nobody can act on, which is why the two are classified apart.
+	var kill_cache := FlockCache.new(FlockSnapshotStore.new(ROOT + "/kill"),
+		func() -> bool: return false)
+	var backgrounded := FlockTerminationTracker.new(kill_cache, 8001)
+	backgrounded.arm({"session_id": "s-bg"})
+	backgrounded.note_backgrounded(true)
+	var bg_marker := FlockTerminationTracker.new(kill_cache, 8002).take_unreported()
+	t.equal(FlockTerminationTracker.classify(bg_marker),
+		FlockTerminationTracker.CLASS_BACKGROUND_KILL, "killed while backgrounded")
+
+	var fg_cache := FlockCache.new(FlockSnapshotStore.new(ROOT + "/fg"),
+		func() -> bool: return false)
+	var foreground := FlockTerminationTracker.new(fg_cache, 8003)
+	foreground.arm({"session_id": "s-fg"})
+	var fg_marker := FlockTerminationTracker.new(fg_cache, 8004).take_unreported()
+	t.equal(FlockTerminationTracker.classify(fg_marker),
+		FlockTerminationTracker.CLASS_ABNORMAL,
+		"a session that died in the foreground IS a crash")
+
+	var clean_cache := FlockCache.new(FlockSnapshotStore.new(ROOT + "/cl"),
+		func() -> bool: return false)
+	var tidy := FlockTerminationTracker.new(clean_cache, 8005)
+	tidy.arm({"session_id": "s-cl"})
+	tidy.mark_ended({"session_id": "s-cl"})
+	t.equal(FlockTerminationTracker.classify(
+		FlockTerminationTracker.new(clean_cache, 8006).take_unreported()),
+		FlockTerminationTracker.CLASS_CLEAN, "and a clean end is neither")
+
+	t.test("C3 — but the heartbeat does record locally")
+	t.check(provider.spooled_count() > 0, "a heartbeat event was spooled")
+
+	t.test("C3 — a flush with an empty spool also issues no request")
+	provider.clear_local_data()
+	var quiet: int = kit["http"].calls.size()
+	kit["pump"].flush_due.emit()
+	await t.settle()
+	t.equal(kit["http"].calls.size(), quiet, "nothing to drain, nothing to send")
+
+	_teardown(kit)
+	await t.settle()
+	_cleanup()
+
+
+# ── Draining ─────────────────────────────────────────────────────────────────
+
+func _draining(t) -> void:
+	_cleanup()
+
+	t.test("C2 — a successful drain sends a batch and empties the spool")
+	var kit := _kit(t)
+	var provider = kit["provider"]
+	kit["http"].routes = {
+		EVENTS_BATCH: [{"status": 200, "text": '{"ok":true,"count":2}'}],
+		LOGS_BATCH: [{"status": 200, "text": '{"ok":true,"count":1}'}],
+	}
+	provider.track_event("a")
+	provider.track_event("b")
+	provider.log_debug("note")
+	t.equal(provider.spooled_count(), 3, "three spooled")
+	var delivered = await t.await_request(provider.flush())
+	t.check(delivered.ok, "flush succeeded")
+	t.equal(int(delivered.value), 3, "three delivered")
+	t.equal(provider.spooled_count(), 0, "spool emptied")
+	t.check(kit["http"].calls.has(EVENTS_BATCH), "the batch route was used, not the single one")
+	t.check(not kit["http"].calls.has(EVENTS_SINGLE),
+		"a batch must not be sent one event at a time")
+
+	t.test("C2 — an event still waiting for a player is NOT sent")
+	# The route answers 404 for an empty player_id, which the classifier reads as
+	# a permanent refusal and drops — so the event a player recorded before
+	# signing in would be destroyed by the drain meant to deliver it once they
+	# did. Measured on the live sweep, seven times in one run.
+	var pre := _kit(t)
+	pre["session"].clear()
+	pre["http"].routes = {EVENTS_BATCH: [{"status": 200, "text": '{"ok":true,"count":1}'}]}
+	pre["provider"].track_event("recorded_before_sign_in")
+	t.equal(pre["provider"].spooled_count(), 1, "spooled while signed out")
+	var held = await t.await_request(pre["provider"].flush())
+	t.check(held.ok, "the flush completes")
+	t.equal(int(held.value), 0, "nothing was sent")
+	t.equal(pre["provider"].spooled_count(), 1,
+		"an unattributed event must be HELD, never sent and dropped")
+	t.check(not pre["http"].calls.has(EVENTS_BATCH),
+		"and no request was spent on something the server would refuse")
+	_teardown(pre)
+	_cleanup()
+
+	t.test("C2 — a transaction is not gated on analytics consent")
+	# A transaction record is part of the commercial record of a purchase, not
+	# behavioural telemetry, and is kept under a different basis. Gating it means
+	# a player who opted out of analytics silently stops generating the records a
+	# refund or a dispute is resolved from. The canonical SDK states the same
+	# exemption; the master switch still applies.
+	var txn_kit := _kit(t)
+	txn_kit["http"].routes = {TRANSACTIONS: [
+		{"status": 200, "text": '{"ok":true,"transaction_id":"01TXN"}'}]}
+	txn_kit["provider"].withdraw_consent()
+	t.check(not txn_kit["provider"].is_collecting(), "consent withdrawn")
+	var still = await t.await_request(txn_kit["provider"].record_transaction(4.99))
+	t.check(still.ok, "a transaction is still recorded (%s)" % [still.error_code()])
+	t.check(not txn_kit["provider"].track_event("gated"),
+		"while ordinary telemetry is refused, in the same breath")
+
+	t.test("C2 — but the master switch stops even a transaction")
+	txn_kit["config"].analytics_enabled = false
+	var blocked = await t.await_request(txn_kit["provider"].record_transaction(1.0))
+	t.check(not blocked.ok, "analytics disabled entirely refuses it")
+	txn_kit["config"].analytics_enabled = true
+
+	t.test("C2 — a negative transaction amount is refused locally")
+	var negative = await t.await_request(txn_kit["provider"].record_transaction(-1.0))
+	t.check(not negative.ok, "refused")
+	t.equal(negative.error_code(), FlockError.INVALID_ARGUMENT, "with the argument code")
+	_teardown(txn_kit)
+	_cleanup()
+
+	t.test("C2 — a caller-supplied stack trace wins over a captured one")
+	# Whoever caught the failure was there; capturing here would describe this
+	# method's own call site instead.
+	var trace_kit := _kit(t)
+	t.check(trace_kit["provider"].log_exception(
+		"caught", "boom", "E_BOOM", {"where": "combat"}, {"build": "42"},
+		"game.gd:10 in fire()"), "spooled")
+	var logged: FlockSpooledEvent = trace_kit["provider"]._spool.take(
+		FlockSpooledEvent.KIND_LOG, 1)[0]
+	var log_data: Dictionary = logged.body["data"]
+	t.equal(str(log_data["error_traceback"]), "game.gd:10 in fire()",
+		"the caller's trace is what is sent")
+	t.equal(str(log_data["error_code"]), "E_BOOM", "error_code carried")
+	t.check(log_data.has("error_data") and log_data.has("extra_data"),
+		"error_data and extra_data are two fields, not one")
+	t.equal(str((log_data["error_data"] as Dictionary)["where"]), "combat", "fault detail")
+	t.equal(str((log_data["extra_data"] as Dictionary)["build"]), "42", "game context")
+	_teardown(trace_kit)
+	_cleanup()
+
+	t.test("C2 — a failed drain keeps everything")
+	# The rule that makes the spool worth having: a send that fails must not be
+	# the thing that loses the data.
+	_teardown(kit)
+	_cleanup()
+	var kit2 := _kit(t)
+	kit2["http"].routes = {EVENTS_BATCH: [
+		{"result_code": HTTPRequest.RESULT_CANT_CONNECT, "status": 0}]}
+	kit2["provider"].track_event("kept")
+	var failed = await t.await_request(kit2["provider"].flush())
+	t.check(failed.ok, "a flush that could not deliver is not itself a failure")
+	t.equal(int(failed.value), 0, "nothing delivered")
+	t.equal(kit2["provider"].spooled_count(), 1,
+		"an undeliverable event must stay on disk, not be dropped")
+
+	t.test("C2 — an unanswered failure does not spend the attempt budget")
+	# The offline latch lapses every 30 seconds, so an idle game retries twice a
+	# minute. A budget counting those would discard a player's events in under
+	# half an hour on a plane.
+	var entry: FlockSpooledEvent = kit2["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 1)[0]
+	t.equal(entry.attempts, 0, "a failure that never reached the server costs nothing")
+
+	t.test("C2 — a refused batch IS dropped")
+	_teardown(kit2)
+	_cleanup()
+	var kit3 := _kit(t)
+	# Copied off the live backend: this is what a malformed batch really answers.
+	kit3["http"].routes = {EVENTS_BATCH: [{"status": 422, "text":
+		'{"detail":{"code":"request.validation_failed","message":"body.events.0.player_id: Input should be a valid string"}}'}]}
+	kit3["provider"].track_event("malformed")
+	var refused = await t.await_request(kit3["provider"].flush())
+	t.check(refused.ok, "the flush completes")
+	t.equal(int(refused.value), 0, "nothing was delivered")
+	t.equal(kit3["provider"].spooled_count(), 0,
+		"an entry the server refuses can never succeed and must not wedge the spool")
+
+	t.test("C2 — a 401 is not a refusal and the entry is kept")
+	_teardown(kit3)
+	_cleanup()
+	var kit4 := _kit(t)
+	kit4["http"].routes = {EVENTS_BATCH: [{"status": 401, "text": '{"detail":"Missing token."}'}]}
+	kit4["provider"].track_event("retry-me")
+	await t.await_request(kit4["provider"].flush())
+	t.equal(kit4["provider"].spooled_count(), 1,
+		"a 401 clears on the next sign-in; dropping the entry throws away recoverable data")
+
+	_teardown(kit4)
+	await t.settle()
+	_cleanup()
+
+
+# ── Numbers on the wire ──────────────────────────────────────────────────────
+
+func _numbers(t) -> void:
+	_cleanup()
+
+	t.test("C2 — whole numbers reach the server as integers, not floats")
+	# Godot parses every JSON number as a float, so an authored {"level": 3} read
+	# back off the spool would send 3.0 — and the server stores what it is given,
+	# silently changing the column's type. Invisible to a live tester, because
+	# Godot parses the response as a float either way; the ENCODED body is the
+	# only place this can be seen.
+	var kit := _kit(t)
+	kit["http"].routes = {EVENTS_BATCH: [{"status": 200, "text": '{"ok":true,"count":1}'}]}
+	kit["provider"].track_event("level_complete", {"level": 3, "score": 1200, "ratio": 0.5})
+	await t.await_request(kit["provider"].flush())
+	await t.settle()
+
+	var sent := str(kit["http"].bodies.get(EVENTS_BATCH, ""))
+	t.check(sent.contains("\"level\":3"), "level must encode as 3, not 3.0 — sent: %s" % [sent])
+	t.check(not sent.contains("\"level\":3.0"), "3.0 would silently change the column type")
+	t.check(sent.contains("\"score\":1200"), "score must encode as an integer")
+	t.check(sent.contains("\"ratio\":0.5"),
+		"a genuine fraction must survive — normalizing must not round it away")
+
+	_teardown(kit)
+	await t.settle()
+	_cleanup()
+
+
+# ── Client wiring ────────────────────────────────────────────────────────────
+
+func _client_wiring(t) -> void:
+	t.test("C2 — FlockClient exposes Flock.analytics after initialize()")
+	# flock_client.gd carries no class_name — it is the autoload script, reached
+	# by path, exactly as the other suites reach it.
+	var client := preload("res://addons/flock/core/flock_client.gd").new()
+	t.root.add_child(client)
+	var config := FlockConfig.new()
+	config.api_url = "https://api.example.test"
+	config.api_key = "key-123"
+	config.game_version_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	config.enable_offline_cache = false
+	var result: FlockResult = client.initialize(config)
+	t.check(result.ok, "initialize succeeded")
+	t.check(client.analytics != null, "Flock.analytics exists")
+	t.check(client.analytics is FlockAnalyticsProvider, "and is the analytics provider")
+
+	t.test("C2 — the lifecycle pump is parented, not orphaned")
+	# A RefCounted provider cannot have _process or _notification, so the pump is
+	# a Node the client owns. One that was never added to the tree would silently
+	# never tick — the session would accrue no time at all.
+	var pump: Node = null
+	for child in client.get_children():
+		if child is FlockLifecyclePump:
+			pump = child
+	t.check(pump != null, "the pump is a child of the client")
+	t.check(pump.is_inside_tree(), "and is in the tree, or it would never tick")
+
+	t.test("C2 — the pump takes its intervals from config")
+	config.analytics_heartbeat_interval_seconds = 42.0
+	config.analytics_event_buffer_flush_interval_seconds = 7.0
+	client.initialize(config)
+	for child in client.get_children():
+		if child is FlockLifecyclePump:
+			t.equal(child.heartbeat_interval_seconds, 42.0, "heartbeat interval wired")
+			t.equal(child.flush_interval_seconds, 7.0, "flush interval wired")
+
+	t.test("C3 — re-initializing does not orphan a live session")
+	# Any project that switches environment calls initialize() twice. Replacing
+	# the provider without shutting the old one down leaves its crash marker
+	# armed forever, and the next launch reports a crash that never happened.
+	config.analytics_enabled = true
+	client.initialize(config)
+	var orphan_check := FlockTerminationTracker.new(
+		FlockCache.new(FlockSnapshotStore.new(ROOT), func() -> bool: return false), 9191)
+	client.initialize(config)
+	await t.settle()
+	t.check(client.analytics != null, "the provider was rebuilt")
+	t.check(orphan_check.take_unreported().is_empty(),
+		"re-initializing left a crash marker armed for a session that never crashed")
+
+	t.test("C2 — the master switch turns collection off")
+	config.analytics_enabled = false
+	client.initialize(config)
+	t.check(not client.analytics.is_collecting(), "collection is off")
+	t.check(not client.analytics.track_event("ignored"), "and nothing is recorded")
+
+	t.test("C2 — with consent required, nothing is recorded until it is granted")
+	config.analytics_enabled = true
+	config.analytics_require_explicit_consent = true
+	client.initialize(config)
+	t.check(client.analytics.requires_consent(), "consent is required")
+	t.check(not client.analytics.is_collecting(), "and withheld")
+	t.check(not client.analytics.track_event("too_early"), "so nothing is recorded")
+	client.analytics.grant_consent()
+	t.check(client.analytics.is_collecting(), "granting opens collection")
+
+	await t.settle()
+	client.free()
+
+
+# ── Fixtures ─────────────────────────────────────────────────────────────────
+
+func _kit(t) -> Dictionary:
+	var http = AnalyticsFake.new()
+	http.configure("https://api.example.test", "key-123", "gv-1")
+	http.retry_base_delay_seconds = 0.01
+	t.root.add_child(http)
+	var events := FlockEvents.new()
+	var cache := _cache()
+	var session := FlockSession.new(http, events, FlockTokenStore.new())
+	session.adopt({
+		"player_id": "p-1",
+		"access_token": "access-token",
+		"refresh_token": "refresh-token",
+	}, "email")
+	var config := FlockConfig.new()
+	config.analytics_heartbeat_interval_seconds = 0.0
+	config.analytics_event_buffer_flush_interval_seconds = 0.0
+	var pump := FlockLifecyclePump.new()
+	t.root.add_child(pump)
+	var provider := FlockAnalyticsProvider.new(
+		http, session, events, cache, config,
+		FlockEventSpool.new(cache, config.analytics_max_cached_events),
+		FlockConsentStore.new(cache, false),
+		FlockTerminationTracker.new(cache),
+		pump)
+	return {
+		"http": http, "events": events, "cache": cache, "session": session,
+		"config": config, "pump": pump, "provider": provider,
+	}
+
+
+func _teardown(kit: Dictionary) -> void:
+	if kit.has("http") and is_instance_valid(kit["http"]):
+		kit["http"].queue_free()
+	if kit.has("pump") and is_instance_valid(kit["pump"]):
+		kit["pump"].queue_free()
+
+
+func _cache() -> FlockCache:
+	return FlockCache.new(FlockSnapshotStore.new(ROOT), func() -> bool: return false)
+
+
+func _cleanup() -> void:
+	_delete_tree(ProjectSettings.globalize_path(ROOT))
+
+
+func _delete_tree(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var name := dir.get_next()
+	while not name.is_empty():
+		if dir.current_is_dir():
+			_delete_tree(path.path_join(name))
+		else:
+			DirAccess.remove_absolute(path.path_join(name))
+		name = dir.get_next()
+	dir.list_dir_end()
+	DirAccess.remove_absolute(path)

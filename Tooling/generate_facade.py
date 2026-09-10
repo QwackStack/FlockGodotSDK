@@ -106,6 +106,7 @@ PROVIDERS = [
     ("commands", "FlockCommandProvider", "commands.gd", "Writing player data, with the offline queue behind it."),
     ("leaderboard", "FlockLeaderboardProvider", "leaderboard.gd", "Boards, standings and where the player stands."),
     ("assets", "FlockAssetProvider", "assets.gd", "The game's asset library, its bytes, and the cache behind them."),
+    ("analytics", "FlockAnalyticsProvider", "analytics.gd", "Sessions, events, transactions and crash reports."),
 ]
 
 # Provider files deliberately absent from PROVIDERS. Empty today, and the check
@@ -283,6 +284,69 @@ def literal(cs_type_name, value):
     return value
 
 
+## Defaults that stayed a dotted symbol after every lookup. See params_of.
+UNRESOLVED_DEFAULTS = []
+
+_GLOBAL_CONSTS = None
+
+
+def global_constants():
+    """`ClassName.CONST` -> its literal, across every .gd file in the addon.
+
+    A default like `reason: String = FlockAnalyticsSession.REASON_MANUAL` is a
+    perfectly ordinary GDScript signature and the generator used to emit it into
+    C# verbatim, naming a type that does not exist there. That is invalid C#
+    caught only by the compiler, and only if something happens to build the
+    bindings — every generator gate stayed green. The same silence C1 closed in
+    four other places.
+
+    Same-file constants are resolved by `constants(src)`; this covers the other
+    direction, where a provider's signature points at a core class's vocabulary.
+    """
+    global _GLOBAL_CONSTS
+    if _GLOBAL_CONSTS is not None:
+        return _GLOBAL_CONSTS
+
+    # Classes C# already has a name for: every model that gets a wrapper, plus
+    # the hand-written ones. A constant on one of those must NOT be inlined --
+    # see the note below.
+    named_in_cs = set()
+    for filename in os.listdir(os.path.join(ADDON, "models")):
+        if not filename.endswith(".gd"):
+            continue
+        found = re.search(r"^class_name\s+(\w+)", read(os.path.join(ADDON, "models", filename)), re.M)
+        if found:
+            named_in_cs.add(found.group(1))
+
+    _GLOBAL_CONSTS = {}
+    for folder, _, files in os.walk(ADDON):
+        for filename in files:
+            if not filename.endswith(".gd"):
+                continue
+            src = read(os.path.join(folder, filename))
+            found = re.search(r"^class_name\s+(\w+)", src, re.M)
+            if not found:
+                continue
+            owner = found.group(1)
+            # [The narrowing that matters.] A constant on a class C# can NAME is
+            # left alone, because inlining it loses two things: the reason the
+            # value is what it is (`FlockLeaderboardWindow.LIVE` explains an
+            # empty string that `""` cannot), and the coupling -- change the
+            # GDScript constant and a named default follows, while an inlined one
+            # silently keeps the old value until someone regenerates. Only a
+            # constant C# has no way to say gets flattened to its literal.
+            #
+            # Caught by reading the diff: the first version of this inlined
+            # `FlockLeaderboardWindow.LIVE` into `""`, which was correct and
+            # worse.
+            if owner in named_in_cs:
+                continue
+            for m in re.finditer(r'^const\s+(\w+)\s*:=\s*("[^"]*"|-?[\d.]+|true|false)\s*$',
+                                 src, re.M):
+                _GLOBAL_CONSTS[f"{owner}.{m.group(1)}"] = m.group(2)
+    return _GLOBAL_CONSTS
+
+
 def params_of(raw, consts):
     """GDScript parameter list -> (C# signature, call arguments)."""
     sig, args = [], []
@@ -291,7 +355,9 @@ def params_of(raw, consts):
         if "=" in part:
             part, default = part.split("=", 1)
             part, default = part.strip(), default.strip()
-            default = consts.get(default, default)
+            # Same file first, then the rest of the addon. Unresolved, a dotted
+            # default would be emitted as a C# identifier that does not exist.
+            default = consts.get(default, global_constants().get(default, default))
         pname, _, ptype = part.partition(":")
         pname, ptype = pname.strip(), ptype.strip()
         cs, _ = SCALARS.get(ptype, ("Variant", ""))
@@ -299,6 +365,11 @@ def params_of(raw, consts):
         entry = f"{cs} {name}"
         arg = name
         if default is not None:
+            if re.match(r"^[A-Za-z_]\w*(\.\w+)+$", str(default)):
+                # Still a dotted symbol after both lookups: emitting it names a
+                # type C# does not have. Recorded rather than emitted, so
+                # --strict can refuse instead of the compiler finding it later.
+                UNRESOLVED_DEFAULTS.append((pname, str(default)))
             if default in CONTAINER_DEFAULTS:
                 cs_default, empty = CONTAINER_DEFAULTS[default]
                 entry += f" = {cs_default}"
@@ -521,6 +592,14 @@ def emit_model(path):
             cs = f"{element}[]"
             body = (f"_handle == null ? System.Array.Empty<{element}>() : FlockConvert.Array("
                     f"_handle.Call(\"{mname}\"{call_args}), o => new {element}(o))")
+        elif ret == "void":
+            # A model method that CHANGES the model rather than reporting it --
+            # `attribute_to(player_id)`. The provider emitter has understood void
+            # since it was written; this one did not, so such a method was
+            # dropped with a ledger entry and no C# counterpart. The same silence
+            # C1 closed in three other places, one level further in.
+            cs = "void"
+            body = f'_handle?.Call("{mname}"{call_args})'
         else:
             DROPPED.append((os.path.basename(path), f"func {mname}", ret))
             continue
@@ -530,8 +609,13 @@ def emit_model(path):
         # Same rule as the providers: a zero-argument reader of state is a property, not a method.
         # These are overwhelmingly predicates — HasWallet, IsBanned, HasMore — and reading them with
         # empty parentheses is the single thing that made the generated surface look un-C#.
+        # A void member is ALWAYS a method: C# has no void property, so the
+        # zero-argument-reader rule cannot apply to one. Emitting it as a
+        # property is not valid C# and fails the build.
         if sig:
             out.append(f"        public {cs} {pascal(mname)}({sig}) =>\n")
+        elif cs == "void":
+            out.append(f"        public {cs} {pascal(mname)}() =>\n")
         else:
             out.append(f"        public {cs} {pascal(mname)} =>\n")
         out.append(f"            {body};\n")
@@ -922,6 +1006,13 @@ def main():
             print("\nAdd a row to PROVIDERS, or name the file in UNLISTED_PROVIDERS to say")
             print("the omission is deliberate.")
             return 1
+
+        if UNRESOLVED_DEFAULTS:
+            ok = False
+            print("\nThese parameter defaults are still a dotted symbol, which is not valid C#:")
+            for pname, value in UNRESOLVED_DEFAULTS:
+                print(f"    {pname:<24} = {value}")
+            print("\nTeach generate_facade.py that constant, or use a literal default.")
 
         if DROPPED:
             print("These public members have a type the generator cannot express, so C# never sees them:")

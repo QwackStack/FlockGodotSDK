@@ -1,0 +1,905 @@
+class_name FlockAnalyticsProvider
+extends FlockProviderBase
+
+## Sessions, events, transactions and crash reports — [code]Flock.analytics[/code].
+##
+## [codeblock]
+## Flock.analytics.track_event("level_complete", {"level": 3, "seconds": 41.2})
+## Flock.analytics.record_screen("shop")
+## var result := await Flock.analytics.record_transaction(4.99).completed
+## if result.ok and result.value.has_transaction_id():
+##     reconcile(result.value.transaction_id)
+## [/codeblock]
+##
+## [b]Recording is local; sending is a separate thing on its own schedule.[/b]
+## [method track_event] and the log calls write to [FlockEventSpool] and return
+## immediately — they never touch the network, never fail because the server is
+## down, and are safe to call before anyone has signed in. Draining is
+## [method flush]'s job, triggered on an interval, on reconnect, on
+## authentication and at session end. Anything else would make a game's frame
+## rate depend on its backend.
+##
+## [b]So these methods do not return a [FlockRequest], and that is deliberate.[/b]
+## A handle promises an exchange, and there is none — the honest return is
+## whether the entry reached disk. The methods that genuinely do reach the server
+## ([method start_session], [method end_session], [method record_transaction],
+## [method flush]) return handles like everything else in this SDK.
+##
+## [b]Nothing is collected without consent, and "nothing" includes disk.[/b] With
+## [member FlockConfig.analytics_require_explicit_consent] on, every recording
+## path is a no-op until the player agrees, and withdrawing clears what was
+## already spooled. The gate is checked in [method is_collecting], which is one
+## function so it cannot be half-applied.
+##
+## [b]A session that ends in a crash is still reported.[/b] [FlockTerminationTracker]
+## leaves a marker on disk while a session is live; a launch that finds one knows
+## the previous process never reached its quit path, and reports that session
+## from the marker before starting a new one. That is the only way this data
+## survives at all — the end never sent, because there was nothing left to send
+## it.
+##
+## [b]The quit path is local-only, on purpose.[/b] It marks the session ended,
+## writes it to the spool and disarms the marker; it does not try to hold the
+## process open for a send. A request started on the way out has no guarantee of
+## finishing — measured on this engine, a process can exit before an un-awaited
+## call completes — so a quit that appeared to send would be a quit that
+## sometimes silently did not. Spooling is guaranteed, and the next launch drains
+## it.
+
+## Event name recorded on each heartbeat.
+const EVENT_HEARTBEAT := "sdk_heartbeat"
+
+## Event name recorded by [method record_screen].
+const EVENT_SCREEN_VIEW := "screen_view"
+
+## Log entry kinds, mirroring the API's own `LogEventType` vocabulary.
+##
+## [b]String constants over a closed-looking set.[/b] The spec declares exactly
+## these three today, and the same reasoning as every other open set here applies:
+## a value the server learns to accept later passes through rather than being
+## rejected by an enum that predates it.
+const LOG_EXCEPTION := "exception"
+const LOG_LOGIC_ERROR := "logic_error"
+const LOG_DEBUG := "debug"
+
+## How many answered failures a spooled batch may take before it is dropped.
+##
+## A backstop rather than a policy, exactly as on the write queue: the classifier
+## decides what to drop, and this only bounds how long something it cannot
+## classify may hold up everything behind it.
+const MAX_SEND_ATTEMPTS := 50
+
+var _config: FlockConfig
+var _spool: FlockEventSpool
+var _consent: FlockConsentStore
+var _termination: FlockTerminationTracker
+var _pump: FlockLifecyclePump
+
+var _session_state: FlockAnalyticsSession = null
+var _flush_in_flight: bool = false
+var _fps_elapsed: float = 0.0
+var _starting_session: bool = false
+
+
+func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
+		cache: FlockCache, config: FlockConfig, spool: FlockEventSpool,
+		consent: FlockConsentStore, termination: FlockTerminationTracker,
+		pump: FlockLifecyclePump) -> void:
+	super(http, session, events, cache)
+	_config = config
+	_spool = spool
+	_consent = consent
+	_termination = termination
+	_pump = pump
+
+	if _pump != null:
+		_pump.ticked.connect(_on_tick)
+		_pump.heartbeat.connect(_on_heartbeat)
+		_pump.flush_due.connect(_on_flush_due)
+		_pump.paused.connect(_on_paused)
+		_pump.resumed.connect(_on_resumed)
+		_pump.quitting.connect(shutdown)
+		_pump.crashed.connect(_on_crashed)
+
+	if _events != null:
+		_events.authenticated.connect(_on_authenticated)
+		_events.logged_out.connect(_on_logged_out)
+		_events.offline_changed.connect(_on_offline_changed)
+
+
+# ── Consent ──────────────────────────────────────────────────────────────────
+
+## Whether anything is being collected right now.
+##
+## [b]The single gate.[/b] Both the master switch and the consent decision are
+## answered here, so no recording path can accidentally honour one and not the
+## other — a check duplicated at ten call sites is a check that is wrong at one
+## of them.
+func is_collecting() -> bool:
+	return _config != null and _config.analytics_enabled and _consent != null \
+		and _consent.is_granted()
+
+
+## Whether this project asks the player before collecting anything.
+func requires_consent() -> bool:
+	return _consent != null and _consent.requires_explicit_consent()
+
+
+## Records that the player agreed to collection.
+func grant_consent() -> void:
+	if _consent != null and _consent.grant():
+		_events.raise(_events.consent_changed, [true])
+
+
+## Records that the player declined or withdrew.
+##
+## [b]Withdrawing stops collection; it does NOT erase what was already
+## collected.[/b] Those are two different requests and the canonical SDK
+## separates them deliberately — objecting to further processing is not the same
+## as demanding erasure, and a player who does want the queued data gone calls
+## [method clear_local_data]. Collapsing them also has a practical cost: a
+## mis-tap on a consent toggle would silently destroy a session's telemetry with
+## no way to undo it.
+##
+## The live session is dropped without being reported, because sending its end
+## would be one more piece of processing after consent was withdrawn.
+func withdraw_consent() -> void:
+	if _consent == null or not _consent.withdraw():
+		return
+	_session_state = null
+	if _termination != null:
+		_termination.disarm()
+	_events.raise(_events.consent_changed, [false])
+
+
+# ── Session ──────────────────────────────────────────────────────────────────
+
+## The server-issued id of the active session, or empty when there is none.
+func current_session_id() -> String:
+	return _session_state.session_id if _session_state != null else ""
+
+
+## Whether a session is live.
+func has_session() -> bool:
+	return _session_state != null and not _session_state.session_id.is_empty()
+
+
+## What the live session has accumulated, or an empty dictionary.
+##
+## Read-only diagnostics — a game showing "you have played for" wants this.
+func session_summary() -> Dictionary:
+	return _session_state.to_summary() if _session_state != null else {}
+
+
+## Starts a play session.
+##
+## Completes with a [String] — the server-issued session id. Needs a signed-in
+## player: the
+## route takes `player_id` and there is nothing meaningful to attribute a session
+## to without one, which is also why auto-start waits for authentication rather
+## than firing at initialization.
+func start_session() -> FlockRequest:
+	if not is_collecting():
+		return _collection_off("Starting a session")
+	if not _session.is_signed_in():
+		return _require_sign_in("Starting an analytics session")
+	if has_session():
+		return FlockRequest.succeeded(current_session_id())
+	if _starting_session:
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT, "A session is already being started.")
+
+	_starting_session = true
+	var number := _next_session_number()
+	_session_state = FlockAnalyticsSession.begin(number, _now_iso())
+
+	var body := {
+		"player_id": _session.player_id(),
+		"platform": OS.get_name(),
+		"device_type": _device_type(),
+		"started_at": _session_state.started_at,
+	}
+	if _config != null and not _config.game_version_id.is_empty():
+		body["game_version_id"] = _config.game_version_id
+
+	var out := FlockRequest.new()
+	_when(_send("start_session", body, {}, {}, false), func(result: FlockResult) -> void:
+		_starting_session = false
+		if not result.ok:
+			_session_state = null
+			out.complete(result)
+			return
+		var id := ""
+		if typeof(result.value) == TYPE_DICTIONARY:
+			var raw: Variant = (result.value as Dictionary).get("session_id")
+			id = "" if raw == null else str(raw)
+		if id.is_empty():
+			_session_state = null
+			out.complete(FlockResult.failure(FlockError.make(
+				FlockError.INVALID_RESPONSE,
+				"The server started a session but did not name it.")))
+			return
+		if _session_state == null:
+			# The session was dropped while the request was in flight — a consent
+			# withdrawal, a shutdown, or a re-initialize. Assigning onto it here
+			# raised on a null base, and adopting the id would resurrect a session
+			# something has deliberately ended. The server has one open that
+			# nothing will ever end; that is the lesser of the two, and it closes
+			# itself the way any abandoned session does.
+			out.complete(FlockResult.success(id))
+			return
+		_session_state.session_id = id
+		_persist_session_number(_session_state.session_number)
+		if _termination != null:
+			_termination.arm(_session_state.to_summary())
+		_events.raise(_events.session_started, [id])
+		out.complete(FlockResult.success(id)))
+	return out
+
+
+## Ends the live session and reports what it accumulated.
+##
+## Completes with a [FlockAnalyticsAck]. Ending a session that is not live is a
+## success carrying [method FlockAnalyticsAck.plain] rather than a failure —
+## quitting a game that never started a session is ordinary, not an error.
+func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockRequest:
+	if _session_state == null or not has_session():
+		return FlockRequest.succeeded(FlockAnalyticsAck.plain())
+	if not _session_state.mark_ended(reason):
+		return FlockRequest.succeeded(FlockAnalyticsAck.plain())
+
+	var state := _session_state
+	var summary := state.to_summary()
+	var body := state.end_body(_bounce_threshold(), _now_iso())
+	_session_state = null
+
+	# [b]Recorded first, cleared after the server has taken it.[/b] The marker is
+	# the only copy of this session's end: clearing it before the send means a
+	# transient failure — a lift, a dropped connection, a 500 — loses the session
+	# entirely, because nothing is left for the next launch to deliver. This is
+	# the canonical SDK's rule and its own comment states it outright ("spool
+	# first, clear after"); the first version of this method cleared first and had
+	# exactly that hole.
+	if _termination != null:
+		_termination.mark_ended(summary)
+
+	var out := FlockRequest.new()
+	_when(_send("end_session", body, {"session_id": state.session_id}, {}, false),
+		func(result: FlockResult) -> void:
+			_events.raise(_events.session_ended, [summary])
+			if not result.ok:
+				# Left on disk deliberately. The next launch delivers it, and it is
+				# flagged clean so it reports as a late session rather than a crash.
+				out.complete(result)
+				return
+			if _termination != null:
+				_termination.disarm()
+			out.complete(FlockResult.success(FlockAnalyticsAck.from_wire(result.value))))
+	return out
+
+
+## Records a screen visit against the live session.
+##
+## Local only. Counts toward the session's screen total and records a
+## `screen_view` event.
+func record_screen(screen_name: String) -> void:
+	if not is_collecting() or screen_name.is_empty():
+		return
+	if _session_state != null:
+		_session_state.record_screen(screen_name)
+	track_event(EVENT_SCREEN_VIEW, {"screen": screen_name})
+
+
+# ── Events ───────────────────────────────────────────────────────────────────
+
+## Records one analytics event.
+##
+## [b]Never touches the network.[/b] The event is spooled and drained later, so
+## this is safe on a hot path, safe while offline, and safe before sign-in — an
+## event recorded before anyone signs in is attributed to whoever authenticates
+## next. Answers whether it reached disk.
+func track_event(event_name: String, properties: Dictionary = {},
+		event_category: String = "") -> bool:
+	if not is_collecting() or event_name.is_empty():
+		return false
+	var body := {
+		"player_id": _session.player_id() if _session != null else "",
+		"event_name": event_name,
+		"timestamp": _now_iso(),
+		# Godot parses every JSON number as a float, so an authored `{"level": 3}`
+		# would otherwise reach the server as 3.0 and change the column's type.
+		"properties": FlockAnalyticsProvider._normalize(properties),
+	}
+	if not event_category.is_empty():
+		body["event_category"] = event_category
+	if has_session():
+		body["session_id"] = current_session_id()
+	return _spool.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, body))
+
+
+## Records a caught exception, with its stack trace.
+##
+## [b]The trace is captured here rather than left to the caller[/b], because a
+## trace a caller has to remember to pass is a trace that arrives empty — which
+## is exactly what shipped on another engine, where every automatically captured
+## entry carried a blank callstack and only hand-written ones looked right.
+##
+## [b]The spool's cap is checked before the trace is walked.[/b] Symbol
+## resolution is the expensive part of capture, so an error storm must not pay
+## for entries that will be evicted on arrival.
+func log_exception(message: String, error_message: String = "",
+		error_code: String = "", error_data: Dictionary = {},
+		extra_data: Dictionary = {}, stack_trace: String = "") -> bool:
+	if not is_collecting():
+		return false
+
+	# [b]`error_data` and `extra_data` are two fields on the wire, not one.[/b]
+	# The schema declares both, and they mean different things: what the failure
+	# carried, versus what the game wants attached to it. Folding them together
+	# would put a game's own context into the column a dashboard reads as fault
+	# detail.
+	var data := {"type": LOG_EXCEPTION}
+	if not error_message.is_empty():
+		data["error_message"] = error_message
+	if not error_code.is_empty():
+		data["error_code"] = error_code
+	if not error_data.is_empty():
+		data["error_data"] = FlockAnalyticsProvider._normalize(error_data)
+	if not extra_data.is_empty():
+		data["extra_data"] = FlockAnalyticsProvider._normalize(extra_data)
+
+	# A caller-supplied trace wins: whoever caught the failure was there, and
+	# capturing here would describe this method's own call site instead. The cap
+	# is checked before walking, because symbol work is the expensive part and an
+	# error storm must not pay for entries that will be evicted on arrival.
+	if not stack_trace.is_empty():
+		data["error_traceback"] = stack_trace
+		data["error_traceback_lines"] = stack_trace.split("\n", false)
+	elif not _spool.is_full():
+		var trace := _capture_stack()
+		if not trace.is_empty():
+			data["error_traceback_lines"] = trace
+			data["error_traceback"] = "\n".join(trace)
+	return _log(message, data)
+
+
+## Records a logic error — something wrong that did not raise.
+func log_logic_error(message: String, logical_expression: String = "",
+		error_code: String = "", error_message: String = "",
+		error_data: Dictionary = {}, extra_data: Dictionary = {}) -> bool:
+	if not is_collecting():
+		return false
+	var data := {"type": LOG_LOGIC_ERROR}
+	if not logical_expression.is_empty():
+		data["logical_expression"] = logical_expression
+	if not error_code.is_empty():
+		data["error_code"] = error_code
+	if not error_message.is_empty():
+		data["error_message"] = error_message
+	if not error_data.is_empty():
+		data["error_data"] = FlockAnalyticsProvider._normalize(error_data)
+	if not extra_data.is_empty():
+		data["extra_data"] = FlockAnalyticsProvider._normalize(extra_data)
+	return _log(message, data)
+
+
+## Records a debug entry.
+func log_debug(message: String, extra_data: Dictionary = {}) -> bool:
+	if not is_collecting():
+		return false
+	var data := {"type": LOG_DEBUG}
+	if not extra_data.is_empty():
+		data["extra_data"] = FlockAnalyticsProvider._normalize(extra_data)
+	return _log(message, data)
+
+
+# ── Transactions ─────────────────────────────────────────────────────────────
+
+## Records a real-money or in-game transaction.
+##
+## Completes with a [FlockAnalyticsAck] carrying the server-issued
+## [member FlockAnalyticsAck.transaction_id].
+##
+## [b]Sent rather than spooled.[/b] Transactions are rare, and the id only exists
+## on the response — spooling would mean a purchase whose id arrives minutes
+## later or not at all, which is the one value a game may need promptly to
+## reconcile against a store receipt.
+func record_transaction(amount: float, currency_code: String = "USD",
+		shop_item_id: String = "", quantity: int = 1,
+		transaction_type: String = "purchase", status: String = "completed",
+		payment_provider: String = "", external_transaction_id: String = "",
+		currency_id: String = "") -> FlockRequest:
+	# [b]Deliberately NOT gated on consent, only on the master switch.[/b] A
+	# transaction record is kept under a different basis from analytics consent —
+	# it is part of the commercial record of a purchase, not behavioural
+	# telemetry — and the canonical SDK states the same exemption. Gating it would
+	# mean a player who opted out of analytics silently stops generating the
+	# financial records a refund or a dispute is resolved from.
+	if _config != null and not _config.analytics_enabled:
+		return _collection_off("Recording a transaction")
+	if not _session.is_signed_in():
+		return _require_sign_in("Recording a transaction")
+	if amount < 0.0:
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT,
+			"A transaction amount cannot be negative, got %s." % [amount])
+
+	var body := {
+		"player_id": _session.player_id(),
+		"amount": amount,
+		"currency_code": currency_code,
+		"quantity": quantity,
+		"transaction_type": transaction_type,
+		"status": status,
+		"created_at": _now_iso(),
+	}
+	if not shop_item_id.is_empty():
+		body["shop_item_id"] = shop_item_id
+	if not payment_provider.is_empty():
+		body["payment_provider"] = payment_provider
+	if not external_transaction_id.is_empty():
+		body["external_transaction_id"] = external_transaction_id
+	if not currency_id.is_empty():
+		body["currency_id"] = currency_id
+	if has_session():
+		body["session_id"] = current_session_id()
+
+	var out := FlockRequest.new()
+	_when(_send("record_transaction", body, {}, {}, false), func(result: FlockResult) -> void:
+		if not result.ok:
+			out.complete(result)
+			return
+		out.complete(FlockResult.success(FlockAnalyticsAck.from_wire(result.value))))
+	return out
+
+
+# ── Draining ─────────────────────────────────────────────────────────────────
+
+## How many entries are spooled, of every kind.
+func spooled_count() -> int:
+	return _spool.count() if _spool != null else 0
+
+
+## How many entries the spool has dropped to stay under its cap this run.
+func dropped_count() -> int:
+	return _spool.dropped_to_cap if _spool != null else 0
+
+
+## Sends everything spooled.
+##
+## Completes with an [int] — how many spooled entries reached the server.
+##
+## Never fails for a network reason — an undeliverable spool is a spool that stays on disk, which is the
+## whole point of it.
+func flush() -> FlockRequest:
+	if _spool == null or _flush_in_flight:
+		return FlockRequest.succeeded(0)
+	_flush_in_flight = true
+	var out := FlockRequest.new()
+	_drain(FlockSpooledEvent.KIND_EVENT, out, 0)
+	return out
+
+
+## Deletes everything held locally: the spool, the crash marker, the live
+## session. Does not touch consent, which is the player's decision rather than
+## cached data.
+func clear_local_data() -> void:
+	if _spool != null:
+		_spool.clear()
+	if _termination != null:
+		_termination.disarm()
+	_session_state = null
+
+
+# ── Internals: draining ──────────────────────────────────────────────────────
+
+## Drains one kind, then the other, then finishes.
+func _drain(kind: String, out: FlockRequest, delivered: int) -> void:
+	if _spool == null:
+		_finish_flush(out, delivered)
+		return
+
+	var batch := _spool.take(kind, _batch_size())
+	# An event still waiting for a player cannot be delivered: the route answers
+	# 404 `analytics.player_not_found` for an empty player_id, which the classifier
+	# correctly reads as a permanent refusal and drops. So the event a player
+	# recorded before signing in would be thrown away by the very drain that was
+	# meant to deliver it once they did. Measured on the live sweep, seven times in
+	# one run. Held instead, until `authenticated` attributes it.
+	var deliverable: Array[FlockSpooledEvent] = []
+	for entry in batch:
+		if not entry.needs_player():
+			deliverable.append(entry)
+	if deliverable.size() != batch.size():
+		# Not an error: the entries are fine and simply not sendable yet.
+		batch = deliverable
+	if batch.is_empty():
+		if kind == FlockSpooledEvent.KIND_EVENT:
+			_drain(FlockSpooledEvent.KIND_LOG, out, delivered)
+		else:
+			_finish_flush(out, delivered)
+		return
+
+	var bodies: Array = []
+	for entry in batch:
+		bodies.append(entry.body)
+	var endpoint := "track_events" if kind == FlockSpooledEvent.KIND_EVENT else "create_log_events"
+
+	_when(_send(endpoint, {"events": bodies}, {}, {}, false), func(result: FlockResult) -> void:
+		if result.ok:
+			_spool.remove(batch)
+			_drain(kind, out, delivered + batch.size())
+			return
+
+		var answered := result.error != null and result.error.status != 0
+		if answered:
+			_spool.charge_attempt(batch)
+		var refused := result.error != null and result.error.is_permanently_refused()
+		var exhausted := answered and batch[0].attempts >= MAX_SEND_ATTEMPTS
+
+		if not refused and not exhausted:
+			# Nobody refused it and there is budget left. Keep it and stop, so
+			# the order the events happened in survives.
+			_finish_flush(out, delivered)
+			return
+
+		if refused:
+			push_warning("[Flock] analytics: dropping %d %s entr%s the server refused (HTTP %d): %s"
+				% [batch.size(), kind, "y" if batch.size() == 1 else "ies",
+					result.error.status, result.error.message])
+		else:
+			push_warning("[Flock] analytics: dropping %d %s entr%s after %d failed sends — never became deliverable."
+				% [batch.size(), kind, "y" if batch.size() == 1 else "ies", batch[0].attempts])
+		_spool.remove(batch)
+		# Dropped, not delivered — the count reports what reached the server.
+		_drain(kind, out, delivered))
+
+
+func _finish_flush(out: FlockRequest, delivered: int) -> void:
+	_flush_in_flight = false
+	out.complete(FlockResult.success(delivered))
+
+
+# ── Internals: lifecycle ─────────────────────────────────────────────────────
+
+func _on_tick(delta: float) -> void:
+	if _session_state == null:
+		return
+	_session_state.advance(delta)
+
+	if _config == null or not _config.analytics_track_fps:
+		return
+	_fps_elapsed += delta
+	if _fps_elapsed >= maxf(0.1, _config.analytics_fps_sample_interval_seconds):
+		_fps_elapsed = 0.0
+		_session_state.sample_fps(Engine.get_frames_per_second())
+
+
+## The heartbeat: samples, refreshes the crash marker, records a local event.
+##
+## [b]No request is issued here.[/b] Everything this does is memory or disk, and
+## draining is [signal FlockLifecyclePump.flush_due]'s job. The claim worth
+## keeping falsifiable is that an idle game with an empty spool makes no network
+## call at all on a heartbeat.
+func _on_heartbeat() -> void:
+	if not is_collecting() or _session_state == null:
+		return
+	var summary := _session_state.to_summary()
+	if _termination != null:
+		_termination.refresh(summary)
+	var properties := {
+		"duration_seconds": int(round(_session_state.duration_seconds)),
+		"screens_viewed": _session_state.screens_viewed,
+	}
+	if _session_state.has_fps_samples():
+		properties["average_fps"] = _session_state.average_fps()
+	track_event(EVENT_HEARTBEAT, properties)
+
+
+func _on_flush_due() -> void:
+	if not is_collecting() or _spool == null or _spool.count() == 0:
+		return
+	flush()
+
+
+func _on_paused() -> void:
+	# [b]Draining here is the point, not a bonus.[/b] A backgrounded mobile game
+	# may never be given another frame — the OS can kill it outright — so the
+	# moment it goes to the background is the last reliable chance to deliver what
+	# it has recorded. Waiting for the next interval tick means losing the whole
+	# session's telemetry on a platform that reclaims memory aggressively. The
+	# canonical SDK flushes on pause for the same reason.
+	if is_collecting() and _spool != null and _spool.count() > 0:
+		flush()
+	if _termination != null:
+		_termination.note_backgrounded(true)
+	if _session_state == null:
+		return
+	_session_state.pause()
+	_events.raise(_events.session_paused)
+
+
+func _on_resumed(away_seconds: float) -> void:
+	if _termination != null:
+		_termination.note_backgrounded(false)
+	if _session_state == null:
+		return
+	_session_state.resume()
+	_events.raise(_events.session_resumed)
+	if FlockAnalyticsSession.should_rotate(away_seconds, _session_timeout()):
+		_rotate_session()
+
+
+## Ends the old session and starts a new one, after a long enough absence.
+func _rotate_session() -> void:
+	_when(end_session(FlockAnalyticsSession.REASON_TIMEOUT), func(_result: FlockResult) -> void:
+		if _config != null and _config.analytics_auto_start_session:
+			start_session())
+
+
+## The way out. Local only — see the class note.
+##
+## [b]Public, and called from two places on purpose.[/b] The pump raises it from
+## `_exit_tree`, and [FlockClient] calls it directly from its own. Belt and
+## braces because the two are not equally reliable: this provider is a
+## [RefCounted] the client holds, and this engine drops a signal connection the
+## moment either end is freed — so if the provider is released before the pump
+## reaches its own teardown, the pump's signal is delivered to nobody and the
+## crash marker is left armed. Measured, not feared: every sweep run was
+## reporting a crash that had not happened, because the previous run exited with
+## a live session still marked.
+##
+## Idempotent, so being called twice costs nothing — [method
+## FlockAnalyticsSession.mark_ended] is what makes the second call a no-op.
+func shutdown() -> void:
+	if _config != null and not _config.analytics_auto_end_on_quit:
+		return
+	if _session_state == null or not _session_state.mark_ended(FlockAnalyticsSession.REASON_QUIT):
+		return
+	# Left in the crash marker rather than sent: a request started on the way out
+	# may not finish, and an end that sometimes silently did not send is worse
+	# than one that always lands on the next launch.
+	#
+	# [b]The marker, not the spool.[/b] The first version of this spooled a
+	# stand-in event — which was wrong twice over: it carried the session id in
+	# the `player_id` field (so the server refused every one with a 404, six times
+	# per sweep), and an event cannot close a session on the dashboard even when
+	# it is well-formed. The marker already has a delivery path that sends the
+	# right PATCH to the right route, and reusing it means the quit path adds no
+	# mechanism at all. Flagged clean, so the next launch reports a late session
+	# rather than announcing a crash that did not happen.
+	var summary := _session_state.to_summary()
+	if _termination != null:
+		_termination.mark_ended(summary)
+	_events.raise(_events.session_ended, [summary])
+	_session_state = null
+
+
+## A crash leaves the marker armed on purpose, so the next launch reports the
+## session. The only thing done here is a best-effort note of why it ended —
+## nothing that could itself fail is attempted, because this runs on the way
+## down and a handler that raises makes the crash worse than it already is.
+func _on_crashed() -> void:
+	if not is_collecting() or _session_state == null:
+		return
+	log_logic_error("The game crashed.", "engine reported NOTIFICATION_CRASH", "", "", {
+		"session_id": _session_state.session_id,
+		"duration_seconds": int(round(_session_state.duration_seconds)),
+	})
+
+
+## Signing out ends the session, because it stops being that player's session.
+##
+## [b]Left running, it would attribute the next player's play to the previous
+## one[/b] — the same cross-player hazard the write queue is scoped against, and
+## the reason the canonical SDK ends with reason `Logout` on `ClearTokens`. The
+## end is delivered if it can be; if not, the marker keeps it for the next launch
+## like any other undelivered end.
+func _on_logged_out() -> void:
+	if _session_state == null or not has_session():
+		return
+	end_session(FlockAnalyticsSession.REASON_LOGOUT)
+
+
+func _on_authenticated(_info) -> void:
+	if not is_collecting():
+		return
+	if _spool != null:
+		var tagged := _spool.attribute_orphans(_session.player_id())
+		if tagged > 0:
+			print("[Flock] analytics: attributed %d event(s) recorded before sign-in." % [tagged])
+	if _config != null and _config.analytics_auto_start_session and not has_session():
+		start_session()
+	flush()
+
+
+func _on_offline_changed(is_offline: bool) -> void:
+	if not is_offline and is_collecting():
+		flush()
+
+
+# ── Internals: startup recovery ──────────────────────────────────────────────
+
+## Reports a session the previous launch never got to end.
+##
+## Called by [FlockClient] once, before anything arms a new marker — a marker
+## found after arming would be this process's own.
+func report_lost_session() -> void:
+	if _termination == null or not is_collecting():
+		return
+	var lost := _termination.take_unreported()
+	if lost.is_empty():
+		return
+	var id := str(lost.get("session_id", ""))
+	if id.is_empty():
+		return
+	var was_clean := FlockTerminationTracker.ended_cleanly(lost)
+	var duration: Variant = lost.get("duration_seconds")
+	var screens: Variant = lost.get("screens_viewed")
+	var body := {
+		"duration_seconds": int(round(float(duration if duration != null else 0.0))),
+		"screens_viewed": int(screens if screens != null else 0),
+		"is_bounce": false,
+		"ended_at": _now_iso(),
+	}
+	if was_clean:
+		body["is_bounce"] = float(duration if duration != null else 0.0) < _bounce_threshold() \
+			and _bounce_threshold() > 0.0
+	match FlockTerminationTracker.classify(lost):
+		FlockTerminationTracker.CLASS_CLEAN:
+			# Ordinary: a clean quit cannot reliably send, so this is simply the
+			# delivery. Not a warning — telling a developer their game crashed when
+			# it quit properly is its own bug.
+			print("[Flock] analytics: delivering the previous session's end.")
+		FlockTerminationTracker.CLASS_BACKGROUND_KILL:
+			# Also not a crash. Mobile platforms reclaim backgrounded processes as
+			# routine memory management, and counting that as a fault inflates a
+			# crash rate with events nobody can act on.
+			print("[Flock] analytics: the previous session was ended by the OS while backgrounded; reporting it now.")
+		_:
+			push_warning("[Flock] analytics: the previous session ended abnormally while in the foreground; reporting it now.")
+	_send("end_session", body, {"session_id": id}, {}, false)
+
+
+# ── Internals: helpers ───────────────────────────────────────────────────────
+
+## The failure every recording path gives when collection is off, said once so
+## every one of them says it the same way.
+func _collection_off(action: String) -> FlockRequest:
+	if _config != null and not _config.analytics_enabled:
+		return FlockRequest.failed(
+			FlockError.INVALID_ARGUMENT,
+			"%s needs analytics enabled. Set FlockConfig.analytics_enabled." % [action])
+	return FlockRequest.failed(
+		FlockError.INVALID_ARGUMENT,
+		"%s needs the player's consent. Call Flock.analytics.grant_consent() first." % [action])
+
+
+func _log(message: String, data: Dictionary) -> bool:
+	if message.is_empty():
+		return false
+	return _spool.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_LOG, {
+		"message": message,
+		"data": data,
+		"timestamp": _now_iso(),
+	}))
+
+
+## The current GDScript call stack, newest frame first.
+##
+## [b]`get_stack()` is the API, measured rather than assumed.[/b] The first
+## version of this called `Engine.get_script_backtraces()`, which does not exist
+## on this engine — and the editor's import check did not flag it, because a
+## missing method on a built-in is a runtime failure rather than a parse error.
+## So the trace would have been empty in exactly the way this method exists to
+## prevent, and only running it said so.
+##
+## [b]The SDK's own frames are dropped[/b], so the newest frame a report carries
+## is the game's call site rather than three levels of this file. A trace whose
+## top is always the logger is a trace nobody can act on.
+##
+## [b]Empty in a release export, and that is stated rather than worked around.[/b]
+## `get_stack()` needs the debugger, so a shipped build reports the message and
+## the error data with no frames. Pretending otherwise would be the same lie as
+## an unpopulated callstack.
+func _capture_stack() -> Array[String]:
+	var lines: Array[String] = []
+	for frame in get_stack():
+		if typeof(frame) != TYPE_DICTIONARY:
+			continue
+		var source := str((frame as Dictionary).get("source", ""))
+		if source.contains("addons/flock/"):
+			continue
+		lines.append("%s:%d in %s()" % [
+			source,
+			int((frame as Dictionary).get("line", 0)),
+			str((frame as Dictionary).get("function", "?"))])
+	return lines
+
+
+func _batch_size() -> int:
+	return maxi(1, _config.analytics_cache_flush_batch_size) if _config != null else 50
+
+
+func _bounce_threshold() -> float:
+	return _config.analytics_bounce_threshold_seconds if _config != null else 0.0
+
+
+func _session_timeout() -> float:
+	return _config.analytics_session_timeout_seconds if _config != null else 30.0
+
+
+## Which session number this is for the player on this device.
+##
+## Persisted, so it survives a relaunch and a crash — a counter reset each launch
+## would report every session as the first, which is a metric that looks real and
+## is not.
+func _next_session_number() -> int:
+	if _cache == null or not _cache.is_enabled() or _config == null \
+			or not _config.analytics_persist_session:
+		return 1
+	var hit := _cache.store().read(_state_scope(), "session_number")
+	var previous := 0
+	if hit.found and typeof(hit.data) == TYPE_DICTIONARY:
+		var raw: Variant = (hit.data as Dictionary).get("value")
+		if raw != null:
+			previous = int(raw)
+	return maxi(1, previous + 1)
+
+
+func _persist_session_number(number: int) -> void:
+	if _cache == null or not _cache.is_enabled() or _config == null \
+			or not _config.analytics_persist_session:
+		return
+	_cache.store().write(_state_scope(), "session_number", {"value": number})
+
+
+func _state_scope() -> String:
+	return "%s/%s" % [FlockSnapshotStore.STATE_SCOPE, FlockEventSpool.STATE_LEAF]
+
+
+static func _device_type() -> String:
+	if OS.has_feature("mobile"):
+		return "Mobile"
+	if OS.has_feature("web"):
+		return "Web"
+	return "Desktop"
+
+
+static func _now_iso() -> String:
+	return Time.get_datetime_string_from_system(true, true)
+
+
+## Rewrites integral floats as integers, throughout.
+##
+## Godot parses every JSON number as a float, so an authored `{"level": 3}` read
+## back off disk and sent would carry `3.0` — and the server stores what it is
+## given, silently changing the type of every whole number a game reports. The
+## same normalization the command surface applies, for the same measured reason.
+static func _normalize(value: Variant) -> Variant:
+	match typeof(value):
+		TYPE_FLOAT:
+			var number: float = value
+			return int(number) if number == floor(number) and is_finite(number) else number
+		TYPE_DICTIONARY:
+			var out := {}
+			for key in (value as Dictionary):
+				out[key] = _normalize((value as Dictionary)[key])
+			return out
+		TYPE_ARRAY:
+			var list := []
+			for item in (value as Array):
+				list.append(_normalize(item))
+			return list
+	return value
+
+
+## Runs [param callback] with [param request]'s result, finished or not.
+##
+## The synchronous branch matters: a guard failure completes before anything can
+## connect, and connecting to a signal that has already fired would wait forever.
+func _when(request: FlockRequest, callback: Callable) -> void:
+	if request.is_done() and request.result != null:
+		callback.call(request.result)
+		return
+	request.completed.connect(callback, CONNECT_ONE_SHOT)

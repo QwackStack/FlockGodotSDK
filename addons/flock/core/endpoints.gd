@@ -14,7 +14,21 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 92 operations under `/v1` — EMPTY 6, ENVELOPED 48, ENVELOPED_NULLABLE 2, PAGINATED 4, ROOT 32.
+## 93 rows — 92 distinct `/v1` operations plus the one documented alias row
+## (`get_config_patches`, which no provider names). By shape:
+## EMPTY 0, ENVELOPED 48, ENVELOPED_NULLABLE 2, PAGINATED 4, ROOT 39.
+##
+## [b]These numbers are asserted against the table itself[/b] by the analytics
+## suite. They were prose until 2026-09-09 and had already drifted: the line
+## claimed 32 ROOT when there were 33, and nothing could see it.
+##
+## [b]The table is one operation short of the spec, measured 2026-09-09.[/b] The
+## live document declares 94 `/v1` operations; this table has 93. The missing one
+## is `GET /v1/notification/schedule`, which belongs to the notification feature
+## and is added by the ticket that builds it — not here, where it would be a row
+## nothing routes to. Recorded because this file is described as seeded complete
+## and that has quietly stopped being true; the figure "92 operations" in the
+## working docs is stale twice over.
 ##
 ## [b]`shape` is the point of this table.[/b] Which response shape a route
 ## uses is a property of that route and does not follow the path prefix, so
@@ -32,6 +46,12 @@ const SHAPE_ROOT := "ROOT"
 const SHAPE_PAGINATED := "PAGINATED"
 ## No declared schema — an empty body is a successful response.
 const SHAPE_EMPTY := "EMPTY"
+
+## Every shape name, so a check can tell one from an arbitrary word without
+## hardcoding the list a second time.
+const ALL_SHAPES := [
+	SHAPE_ENVELOPED, SHAPE_ENVELOPED_NULLABLE, SHAPE_ROOT, SHAPE_PAGINATED, SHAPE_EMPTY,
+]
 
 ## Every operation, keyed by a stable name.
 ##
@@ -59,12 +79,41 @@ const SHAPE_EMPTY := "EMPTY"
 ## `game_command.template_validation_failed` — [b]every field a template
 ## declares is required, nullable ones included[/b]. So stripping would make a
 ## row holding an authored null impossible to write at all.
+##
+## [b]The six analytics and log_event routes are ROOT, and the spec says they
+## declare no 200 schema at all.[/b] That is the one place this table knowingly
+## disagrees with the document it was seeded from, so it is recorded here rather
+## than left to look like a mistake. Measured against the running backend on
+## 2026-09-09, every one of them answers a real body:
+## [codeblock]
+## POST /v1/analytics/events         -> {"ok": true, "count": 1}
+## POST /v1/analytics/events/single  -> {"ok": true, "count": 1}
+## PATCH /v1/analytics/sessions/{id} -> {"ok": true}
+## POST /v1/analytics/transactions   -> {"ok": true, "transaction_id": "01M22V…"}
+## POST /v1/log_event                -> {"ok": true, "count": 1}
+## POST /v1/log_event/single         -> {"ok": true, "count": 1}
+## [/codeblock]
+## `transaction_id` is the one that matters: it is server-issued and a game
+## cannot derive it, so discarding it means a purchase has nothing to reconcile a
+## receipt against. Reading these as ROOT costs nothing when the body is absent,
+## because [FlockAnalyticsAck] treats a missing body as a plain success — which
+## keeps the spec's "an empty body is a legitimate success" true as well.
+##
+## [b]So no route uses [constant SHAPE_EMPTY] any more, and the suite asserts
+## that.[/b] The shape and its decoder branch stay, because a route that really
+## does declare no schema is still a thing the API can add; the assertion exists
+## so the next one is added deliberately instead of drifting back in.
+##
+## `python Tooling/generate_endpoints.py --diff` will report these six as
+## disagreeing with the spec. That is expected and is the same class as the
+## `retryable` divergences above: the tool derives a guess from the document,
+## and the document understates what the server sends.
 const ALL := {
 	"add_game_funds": {"method": "POST", "path": "/v1/game_command/add_game_funds", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"cancel_scheduled_notification": {"method": "DELETE", "path": "/v1/notification/schedule/{scheduled_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"cancel_ticket": {"method": "DELETE", "path": "/v1/matchmaking/ticket/{ticket_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
-	"create_log_event": {"method": "POST", "path": "/v1/log_event/single", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
-	"create_log_events": {"method": "POST", "path": "/v1/log_event", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"create_log_event": {"method": "POST", "path": "/v1/log_event/single", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"create_log_events": {"method": "POST", "path": "/v1/log_event", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"create_party": {"method": "POST", "path": "/v1/party", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"create_ticket": {"method": "POST", "path": "/v1/matchmaking/ticket", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# Not retryable: consuming grants currency, so a re-send after an ambiguous
@@ -73,7 +122,7 @@ const ALL := {
 	# repeating the first one's result.
 	"consume_inventory_entry": {"method": "POST", "path": "/v1/player_inventory/{inventory_id}/consume", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"disband_party": {"method": "DELETE", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
-	"end_session": {"method": "PATCH", "path": "/v1/analytics/sessions/{session_id}", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"end_session": {"method": "PATCH", "path": "/v1/analytics/sessions/{session_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"get_around_me": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/around-me", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_asset": {"method": "GET", "path": "/v1/asset/{asset_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_assets": {"method": "GET", "path": "/v1/asset", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
@@ -138,7 +187,7 @@ const ALL := {
 	"player_send_email_verification": {"method": "POST", "path": "/v1/player/email/send-verification", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"player_unlink": {"method": "POST", "path": "/v1/player/unlink/{provider}", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
-	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"refresh_player_token": {"method": "POST", "path": "/v1/player/token/refresh", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"register_device_token": {"method": "POST", "path": "/v1/device_token/register", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"register_player_with_apple_route": {"method": "POST", "path": "/v1/player/register/apple", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
@@ -149,8 +198,8 @@ const ALL := {
 	"revoke_player_token": {"method": "POST", "path": "/v1/player/token/revoke", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"schedule_notification": {"method": "POST", "path": "/v1/notification/schedule", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"start_session": {"method": "POST", "path": "/v1/analytics/sessions", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"track_event": {"method": "POST", "path": "/v1/analytics/events/single", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
-	"track_events": {"method": "POST", "path": "/v1/analytics/events", "shape": SHAPE_EMPTY, "retryable": true, "bearer": false},
+	"track_event": {"method": "POST", "path": "/v1/analytics/events/single", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"track_events": {"method": "POST", "path": "/v1/analytics/events", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"transfer_party_leadership": {"method": "POST", "path": "/v1/party/{party_id}/transfer", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"unlock_achievement": {"method": "POST", "path": "/v1/game_command/unlock_achievement", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"unregister_device_token": {"method": "POST", "path": "/v1/device_token/unregister", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},

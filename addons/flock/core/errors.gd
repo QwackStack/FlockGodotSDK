@@ -141,6 +141,42 @@ func is_transient() -> bool:
 	return status >= 500
 
 
+## Whether the server authoritatively refused this, so re-sending it can never
+## succeed.
+##
+## [b]Not the inverse of [method is_transient].[/b] That answers "is another
+## attempt worth making right now"; this answers "did the server decide", which
+## is a different question with three cases that fall between them.
+##
+## [b]An unreadable response is not a refusal.[/b] It says the SDK could not make
+## sense of what came back, which is silent on whether the server applied the
+## write — a captive portal answering HTML with a 200 arrives here. Judged by
+## status it looks transient and stalls a queue forever; judged by kind it looks
+## permanent and discards something the server never saw. Keeping it is the
+## recoverable mistake.
+##
+## [b]401 is not a refusal either[/b] — it clears on the next sign-in. And a 403
+## is only this backend's answer when it carries a coded body; a bare one came
+## from a proxy or gateway that never consulted the backend at all.
+##
+## [b]Lives here rather than on a provider because two surfaces now need the same
+## verdict.[/b] The offline write queue and the analytics spool both have to
+## decide whether to drop an entry or keep retrying it, and a second copy of this
+## reasoning is a copy that drifts — the two would disagree about a status
+## neither author thought about, in the one code path whose bugs are silently
+## discarded player data.
+func is_permanently_refused() -> bool:
+	if code == INVALID_RESPONSE:
+		return false
+	if status == 401 or code == UNAUTHORIZED:
+		return false
+	if status == 403:
+		return not code.begins_with("flock.")
+	if status == 408 or status == 429:
+		return false
+	return status >= 400 and status < 500
+
+
 ## What to do about this failure, or "" when there is no hint for the code.
 ##
 ## [b]Deliberately not folded into [member message].[/b] `message` is what the

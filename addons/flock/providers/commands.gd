@@ -471,31 +471,18 @@ func _evict_unless_still_queued(player_data_id: String) -> void:
 ## Whether the server authoritatively refused this write, so replaying it can
 ## never succeed.
 ##
-## [b]An unreadable response is not a refusal.[/b] It says the SDK could not
-## make sense of what came back, which is silent on whether the server applied
-## the write — a captive portal answering HTML with a 200 arrives here. Judged by
-## status it looks transient and stalls the queue; judged by kind it looks
-## permanent and discards a change the server never saw. Keeping it is the
-## recoverable mistake, and [constant MAX_REPLAY_ATTEMPTS] bounds the stall.
+## [b]The reasoning now lives on [method FlockError.is_permanently_refused][/b],
+## because the analytics spool needs exactly the same verdict and two copies of
+## it would drift. This stays as a named wrapper so the call sites below still
+## read as what they are asking, and so a null error is answered here rather
+## than at each of them.
 ##
-## [b]401 is not a refusal either[/b] — it clears on the next sign-in. A 403 is
-## only this backend's answer when it carries a coded body; a bare one came from
-## a proxy or gateway that never consulted the backend at all.
-##
-## Everything else goes by status, where a permanent 4xx really is the server
-## saying no.
+## The one part that stays here because it is this surface's: an unreadable
+## response is deliberately kept rather than dropped, and
+## [constant MAX_REPLAY_ATTEMPTS] is what bounds the stall that keeping it can
+## cause.
 static func _is_permanent_failure(error: FlockError) -> bool:
-	if error == null:
-		return false
-	if error.code == FlockError.INVALID_RESPONSE:
-		return false
-	if error.status == 401 or error.code == FlockError.UNAUTHORIZED:
-		return false
-	if error.status == 403:
-		return not error.code.begins_with("flock.")
-	if error.status == 408 or error.status == 429:
-		return false
-	return error.status >= 400 and error.status < 500
+	return error != null and error.is_permanently_refused()
 
 
 ## Loads the queue for whoever is signed in, reloading when that changes.
