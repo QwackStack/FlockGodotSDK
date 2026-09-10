@@ -31,6 +31,15 @@ namespace Flock
         public const string LOG_EXCEPTION = "exception";
         public const string LOG_LOGIC_ERROR = "logic_error";
         public const string LOG_DEBUG = "debug";
+        /// <summary>The transaction vocabulary a purchase reports itself under.</summary>
+        /// <remarks>
+        /// <para><b>The API declares no enum for either field — both are free strings with lowercase defaults — so these exist to stop the SDKs disagreeing.</b> A dashboard grouping purchases by status gets two buckets for one concept the moment one engine writes <c>Purchased</c> and another writes <c>purchased</c>, and nothing surfaces that as an error. Measured against the live server: it accepts either spelling, which is exactly why the convention has to be held by the clients.</para>
+        /// <para><b>These match the canonical SDK's shop provider verbatim, deliberately.</b> Worth recording that canonical is internally inconsistent here: its shop sends <c>Purchase</c>/<c>Started</c>/<c>Purchased</c> while its own public convenience overload defaults to lowercase <c>purchase</c>/<c>completed</c>. Godot reproduces the split rather than tidying it, because the PascalCase values are what is already in the dashboard and a unilateral fix would fragment the data further, not less. Filed as a cross-SDK finding instead.</para>
+        /// </remarks>
+        public const string TRANSACTION_PURCHASE = "Purchase";
+        public const string STATUS_STARTED = "Started";
+        public const string STATUS_FAILED = "Failed";
+        public const string STATUS_PURCHASED = "Purchased";
         /// <summary>How many answered failures a spooled batch may take before it is dropped.</summary>
         /// <remarks>
         /// <para>A backstop rather than a policy, exactly as on the write queue: the classifier decides what to drop, and this only bounds how long something it cannot classify may hold up everything behind it.</para>

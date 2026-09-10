@@ -66,9 +66,19 @@ var _player: FlockPlayerProvider = null
 
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
-		cache: FlockCache = null, player: FlockPlayerProvider = null) -> void:
+		cache: FlockCache = null, player: FlockPlayerProvider = null,
+		analytics: FlockAnalyticsProvider = null) -> void:
 	super(http, session, events, cache)
 	_player = player
+	_analytics = analytics
+
+
+## Where a purchase reports itself, or null when analytics is not built.
+##
+## Optional on purpose: a purchase must work whether or not telemetry does, and
+## every call through this is guarded so the shop cannot fail for an analytics
+## reason. See [method purchase].
+var _analytics: FlockAnalyticsProvider = null
 
 
 # ── The catalogue ────────────────────────────────────────────────────────────
@@ -205,17 +215,32 @@ func purchase(shop_item_id: String, player_id: String = "") -> FlockRequest:
 			return _require_sign_in("Buying without naming a player")
 		buyer = _session.player_id()
 
-	# Both members are required by the API; the server identifies the buyer from
-	# the body rather than from a bearer, so an omitted player id is a 422.
-	return _uncached(TYPE_DICTIONARY,
-		func() -> FlockRequest:
-			return _send("perform_transaction",
-				{"shop_item_id": shop_item_id, "player_id": buyer}, {}, {}, false),
-		func(dict: Dictionary) -> Variant:
-			var bought := FlockPurchaseResult.from_dict(dict)
-			if bought.has_wallet():
-				_apply_wallet(bought.wallet)
-			return bought)
+	# The item is read first for its price and currency, which are what the
+	# transaction records carry — the same reason the canonical SDK fetches it.
+	# P5 dropped this call while there was no analytics provider to spend it on,
+	# and noted it would come back with one.
+	var out := FlockRequest.new()
+	_when(get_item(shop_item_id), func(found: FlockResult) -> void:
+		var item: FlockShopItem = found.value if found.ok else null
+		_report_purchase(item, shop_item_id, FlockAnalyticsProvider.STATUS_STARTED)
+
+		# Both members are required by the API; the server identifies the buyer
+		# from the body rather than from a bearer, so an omitted player id is a 422.
+		_when(_uncached(TYPE_DICTIONARY,
+			func() -> FlockRequest:
+				return _send("perform_transaction",
+					{"shop_item_id": shop_item_id, "player_id": buyer}, {}, {}, false),
+			func(dict: Dictionary) -> Variant:
+				var bought := FlockPurchaseResult.from_dict(dict)
+				if bought.has_wallet():
+					_apply_wallet(bought.wallet)
+				return bought),
+			func(result: FlockResult) -> void:
+				_report_purchase(item, shop_item_id,
+					FlockAnalyticsProvider.STATUS_PURCHASED if result.ok
+					else FlockAnalyticsProvider.STATUS_FAILED)
+				out.complete(result)))
+	return out
 
 
 ## Consumes something the player owns, granting whatever it carries.
@@ -241,6 +266,44 @@ func consume(inventory_id: String) -> FlockRequest:
 			if eaten.has_wallet():
 				_apply_wallet(eaten.wallet)
 			return eaten)
+
+
+## Records one stage of a purchase, and can never make the purchase fail.
+##
+## [b]The wrapping is the point, not the calls.[/b] Every one of these is
+## fire-and-forget, guarded on the provider existing, and its result is never
+## read — so telemetry being unavailable, refused or slow cannot change what a
+## buyer sees. The canonical SDK wraps each of its three in its own try/catch for
+## exactly this reason, and that shape is what P5 said to copy.
+##
+## A purchase whose item could not be read still reports: losing the price is
+## better than losing the record that a purchase happened.
+## [b]The null check is a NOISE gate, not a correctness one, and a break proves
+## it by coming back green.[/b] Removing it changes no result — calling a method
+## on null in this engine logs an error and answers null, and `not null` is true,
+## so the early return happens anyway and the purchase still succeeds. What it
+## actually costs is measured: 28 engine errors across one suite run versus 0.
+## A game that ships without analytics would print a red line per purchase.
+## Asserted as a predicate rather than through behaviour, for that reason.
+func _report_purchase(item: FlockShopItem, shop_item_id: String, status: String) -> void:
+	if _analytics == null or not _analytics.is_collecting():
+		return
+	var price := item.price if item != null else 0.0
+	var currency := item.currency if item != null else ""
+	_analytics.record_transaction(
+		price, currency, shop_item_id, 1,
+		FlockAnalyticsProvider.TRANSACTION_PURCHASE, status)
+
+
+## Runs [param callback] with [param request]'s result, finished or not.
+##
+## The synchronous branch matters: a guard failure completes before anything can
+## connect, and connecting to a signal that has already fired would wait forever.
+func _when(request: FlockRequest, callback: Callable) -> void:
+	if request.is_done() and request.result != null:
+		callback.call(request.result)
+		return
+	request.completed.connect(callback, CONNECT_ONE_SHOT)
 
 
 # ── Inventory ────────────────────────────────────────────────────────────────

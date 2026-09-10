@@ -32,6 +32,24 @@ const ROOT := "user://flock_test/shop"
 # so the listing must be registered last.
 const SHOP_BY_NAME := "/v1/shop/by-name/"
 const TRANSACTION := "/v1/shop/transaction"
+
+## The analytics route a purchase reports itself on. Not a substring of the shop
+## transaction route, or of it — checked, because this suite's fake matches by
+## substring and a prefix collision would silently route one to the other.
+const TRANSACTIONS := "/v1/analytics/transactions"
+
+
+## A fake that keeps every body sent to a route, in order.
+##
+## [b]The base fake keeps only the last.[/b] That is enough everywhere else here,
+## and useless for a purchase: the claim is that Started arrives BEFORE the
+## outcome, so a recorder that overwrites cannot see the thing being asserted.
+class RecordingFake extends AuthSuite.RouteFake:
+	var sent: Array[String] = []
+
+	func _dispatch(state: Dictionary) -> void:
+		sent.append(str(state["body"]))
+		super(state)
 const ITEMS_BY_SHOP := "/v1/shop_item/shop/"
 const ITEM_ONE := "/v1/shop_item/si-1"
 const SHOP_ONE := "/v1/shop/shop-1"
@@ -83,6 +101,7 @@ func run(t) -> void:
 	await _snapshot_cache(t)
 	await _never_cached(t)
 	await _wallet_write_through(t)
+	await _purchase_analytics(t)
 	await _clear_cache(t)
 	await _client_wiring(t)
 	_cleanup()
@@ -1067,3 +1086,173 @@ func _delete_tree(path: String) -> void:
 		entry = dir.get_next()
 	dir.list_dir_end()
 	DirAccess.remove_absolute(path)
+
+# ── The analytics wrapping around a purchase ─────────────────────────────────
+
+## P5 deferred these three calls because no analytics provider existed, and said
+## the shape to copy was the wrapping rather than the calls. This is that.
+##
+## [b]The order is half the claim.[/b] Started has to reach the server before the
+## outcome does, or a dashboard cannot tell a purchase that was abandoned from
+## one that never began — so these read the bodies in send order rather than
+## counting calls.
+func _purchase_analytics(t) -> void:
+	t.test("P5 — a purchase reports Started then Purchased")
+	var kit := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+	})
+	var bought = await t.await_request(kit["shop"].purchase("si-1"))
+	t.check(bought.ok, "the purchase succeeded (%s)" % [bought.error_code()])
+	await t.settle()
+
+	var reported := _statuses_sent(kit["http"])
+	t.equal(reported.size(), 2, "two transaction records, got %s" % [reported])
+	if reported.size() == 2:
+		t.equal(reported[0], FlockAnalyticsProvider.STATUS_STARTED, "the first is Started")
+		t.equal(reported[1], FlockAnalyticsProvider.STATUS_PURCHASED, "the second is Purchased")
+	var last := _last_transaction_body(kit["http"])
+	t.check(last.contains('"transaction_type":"Purchase"'),
+		"the type matches what the other SDKs already write to the dashboard")
+	t.check(last.contains('"shop_item_id":"si-1"'), "the item is named")
+	t.check(last.contains('"amount":250'), "the price the item was read for")
+
+	t.test("P5 — a FAILED purchase reports Started then Failed")
+	var fail := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 400, "text": '{"detail":{"code":"shop.insufficient_funds","message":"Not enough Gold"}}'}],
+		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+	})
+	var refused = await t.await_request(fail["shop"].purchase("si-1"))
+	t.check(not refused.ok, "the purchase failed, as the fixture says")
+	await t.settle()
+
+	var fail_reported := _statuses_sent(fail["http"])
+	t.equal(fail_reported.size(), 2, "still two records, got %s" % [fail_reported])
+	if fail_reported.size() == 2:
+		t.equal(fail_reported[0], FlockAnalyticsProvider.STATUS_STARTED, "Started first")
+		t.equal(fail_reported[1], FlockAnalyticsProvider.STATUS_FAILED,
+			"a purchase that did not happen must not be reported as Purchased")
+
+	t.test("P5 — analytics can NEVER make a purchase fail")
+	# The whole reason the canonical SDK wraps each of its three calls
+	# individually. A buyer must not lose a purchase because telemetry was
+	# unavailable, refused or switched off, so both ways it can be absent are
+	# driven here and the purchase asserted untouched by either.
+	var bare := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+	}, false)
+	var still = await t.await_request(bare["shop"].purchase("si-1"))
+	t.check(still.ok, "no analytics provider at all: the purchase still works (%s)"
+		% [still.error_code()])
+	t.equal(_statuses_sent(bare["http"]).size(), 0, "and nothing was reported")
+	# The null check in _report_purchase is a NOISE gate: removing it still leaves
+	# the purchase working, because calling a method on null here logs and answers
+	# null. Measured, it is the difference between 0 and 28 engine errors in one
+	# suite run. Asserted directly, so nobody later "proves" it with a break that
+	# correctly comes back green.
+	t.check(bare["shop"]._analytics == null,
+		"the provider really is absent, which is what the guard exists for")
+
+	var broken := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+		TRANSACTIONS: [{"status": 500, "text": '{"detail":{"code":"internal_error","message":"boom"}}'}],
+	})
+	var anyway = await t.await_request(broken["shop"].purchase("si-1"))
+	t.check(anyway.ok, "the analytics route 500ing: the purchase still works (%s)"
+		% [anyway.error_code()])
+
+	var withdrawn := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+	})
+	withdrawn["analytics"].withdraw_consent()
+	var gated = await t.await_request(withdrawn["shop"].purchase("si-1"))
+	t.check(gated.ok, "consent withdrawn: the purchase still works (%s)" % [gated.error_code()])
+	await t.settle()
+	t.equal(_statuses_sent(withdrawn["http"]).size(), 0,
+		"and a withdrawal really does stop the reporting, rather than only the buying")
+
+	t.test("P5 — an item that could not be read still reports the purchase")
+	# Losing the price is better than losing the record that a purchase happened.
+	var blind := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 404, "text": '{"detail":{"code":"shop_item.shop_item_not_found","message":"no"}}'}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+	})
+	var bought_blind = await t.await_request(blind["shop"].purchase("si-1"))
+	t.check(bought_blind.ok, "the purchase still went through (%s)" % [bought_blind.error_code()])
+	await t.settle()
+	t.equal(_statuses_sent(blind["http"]).size(), 2, "and both stages were still reported")
+
+	await t.settle()
+
+
+## How many analytics kits have been built, so each gets its own store root.
+var _analytics_kits: int = 0
+
+const ITEM_FIXTURE := '{"id":"si-1","name":"Sword","price":250,"currency":"Gold","shop_id":"shop-1"}'
+const BOUGHT_FIXTURE := '{"inventory":null,"granted":[],"wallet":null}'
+const ACK_FIXTURE := '{"ok":true,"transaction_id":"01TXN"}'
+
+
+## A signed-in shop wired to an analytics provider over one recording fake.
+func _analytics_kit(t, routes: Dictionary, with_analytics: bool = true) -> Dictionary:
+	# [b]Its own store root, per kit.[/b] Consent is persisted state and a
+	# withdrawal is meant to survive — so a kit that withdrew would otherwise
+	# leave the next one not collecting, and the next test would fail for a
+	# reason that has nothing to do with what it asserts. Found exactly that way.
+	_analytics_kits += 1
+	var http := RecordingFake.new()
+	http.configure("https://api.example.test", "key-123", "gv-1")
+	http.retry_base_delay_seconds = 0.01
+	http.routes = routes
+	t.root.add_child(http)
+	var events := FlockEvents.new()
+	var cache := FlockCache.new(
+		FlockSnapshotStore.new("%s/kit%d" % [ROOT, _analytics_kits]),
+		func() -> bool: return false)
+	var session := FlockSession.new(http, events, FlockTokenStore.new())
+	session.adopt({
+		"player_id": "p-1", "access_token": "a", "refresh_token": "r",
+	}, "email")
+
+	var analytics: FlockAnalyticsProvider = null
+	if with_analytics:
+		var config := FlockConfig.new()
+		config.analytics_heartbeat_interval_seconds = 0.0
+		config.analytics_event_buffer_flush_interval_seconds = 0.0
+		analytics = FlockAnalyticsProvider.new(
+			http, session, events, cache, config,
+			FlockEventSpool.new(cache, 100),
+			FlockConsentStore.new(cache, false),
+			FlockTerminationTracker.new(cache, 6001),
+			null)
+
+	return {
+		"http": http, "analytics": analytics,
+		"shop": FlockShopProvider.new(http, session, events, cache, null, analytics),
+	}
+
+
+## The `status` of every transaction record the fake was sent, in send order.
+func _statuses_sent(http) -> Array[String]:
+	var out: Array[String] = []
+	for body in http.sent:
+		for status in [FlockAnalyticsProvider.STATUS_STARTED,
+				FlockAnalyticsProvider.STATUS_PURCHASED, FlockAnalyticsProvider.STATUS_FAILED]:
+			if str(body).contains('"status":"%s"' % [status]):
+				out.append(status)
+				break
+	return out
+
+
+func _last_transaction_body(http) -> String:
+	for i in range(http.sent.size() - 1, -1, -1):
+		if str(http.sent[i]).contains('"transaction_type"'):
+			return str(http.sent[i])
+	return ""

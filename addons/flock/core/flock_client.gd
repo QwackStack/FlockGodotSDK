@@ -200,10 +200,46 @@ func initialize(config: FlockConfig) -> FlockResult:
 	game = FlockGameProvider.new(_http, _session, events, _cache)
 	game_config = FlockConfigProvider.new(_http, _session, events, _cache)
 	player = FlockPlayerProvider.new(_http, _session, events, _cache)
+
+	# [b]Built before the shop, because the shop reports purchases through it.[/b]
+	# The dependency runs one way only — analytics knows nothing about the shop —
+	# so ordering is all that is needed rather than a setter after the fact.
+	# A previous initialize() may have left a live analytics session, and
+	# replacing the provider would orphan it: the old one holds the session, the
+	# new one starts empty, and the crash marker armed by the old session is
+	# never disarmed — so the NEXT launch reports a crash that never happened.
+	# Measured on the live sweep, which re-initializes to reach a dead port and
+	# duly reported one on every subsequent run.
+	if analytics != null:
+		analytics.shutdown()
+
+	# Analytics owns three pieces of persisted state (the spool, the consent
+	# decision, the crash marker) and one Node. The pump is parented here for the
+	# same reason the downloader is — it needs _process and _notification, which
+	# a RefCounted provider cannot have, and parenting during _init hangs this
+	# engine outright.
+	if _lifecycle_pump == null:
+		_lifecycle_pump = FlockLifecyclePump.new()
+		_lifecycle_pump.name = "FlockLifecyclePump"
+		add_child(_lifecycle_pump)
+	_lifecycle_pump.heartbeat_interval_seconds = config.analytics_heartbeat_interval_seconds
+	_lifecycle_pump.flush_interval_seconds = config.analytics_event_buffer_flush_interval_seconds
+	analytics = FlockAnalyticsProvider.new(
+		_http, _session, events, _cache, config,
+		FlockEventSpool.new(
+			_cache,
+			config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
+			config.verbose_logging),
+		FlockConsentStore.new(_cache, config.analytics_require_explicit_consent),
+		FlockTerminationTracker.new(_cache),
+		_lifecycle_pump)
+	# Before anything can arm a marker of its own: a marker found after arming
+	# would be this process's, and reporting it would invent a crash.
+	analytics.report_lost_session()
 	# Both are built after the player provider because both write through to it:
 	# a command the server accepts, and the wallet a purchase reports, each
 	# update a row that provider may be holding an older copy of.
-	shop = FlockShopProvider.new(_http, _session, events, _cache, player)
+	shop = FlockShopProvider.new(_http, _session, events, _cache, player, analytics)
 	commands = FlockCommandProvider.new(_http, _session, events, _cache, player)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 
@@ -237,38 +273,6 @@ func initialize(config: FlockConfig) -> FlockResult:
 	assets = FlockAssetProvider.new(
 		_http, _session, events, _cache, _asset_cache, _asset_downloader)
 
-	# A previous initialize() may have left a live analytics session, and
-	# replacing the provider would orphan it: the old one holds the session, the
-	# new one starts empty, and the crash marker armed by the old session is
-	# never disarmed — so the NEXT launch reports a crash that never happened.
-	# Measured on the live sweep, which re-initializes to reach a dead port and
-	# duly reported one on every subsequent run.
-	if analytics != null:
-		analytics.shutdown()
-
-	# Analytics owns three pieces of persisted state (the spool, the consent
-	# decision, the crash marker) and one Node. The pump is parented here for the
-	# same reason the downloader is — it needs _process and _notification, which
-	# a RefCounted provider cannot have, and parenting during _init hangs this
-	# engine outright.
-	if _lifecycle_pump == null:
-		_lifecycle_pump = FlockLifecyclePump.new()
-		_lifecycle_pump.name = "FlockLifecyclePump"
-		add_child(_lifecycle_pump)
-	_lifecycle_pump.heartbeat_interval_seconds = config.analytics_heartbeat_interval_seconds
-	_lifecycle_pump.flush_interval_seconds = config.analytics_event_buffer_flush_interval_seconds
-	analytics = FlockAnalyticsProvider.new(
-		_http, _session, events, _cache, config,
-		FlockEventSpool.new(
-			_cache,
-			config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
-			config.verbose_logging),
-		FlockConsentStore.new(_cache, config.analytics_require_explicit_consent),
-		FlockTerminationTracker.new(_cache),
-		_lifecycle_pump)
-	# Before anything can arm a marker of its own: a marker found after arming
-	# would be this process's, and reporting it would invent a crash.
-	analytics.report_lost_session()
 
 	_initialized = true
 	events.raise(events.initialized)

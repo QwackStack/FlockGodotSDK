@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- **A shop purchase now reports itself to analytics** — `Started` before the transaction, `Purchased`
+  after it, `Failed` on the error path. Each is fire-and-forget and individually guarded, so
+  analytics being unavailable, refused or switched off can never make a purchase fail. The item is
+  read first for its price and currency, which is what those records carry.
+  `FlockAnalyticsProvider.TRANSACTION_PURCHASE` and `STATUS_STARTED`/`_PURCHASED`/`_FAILED` name the
+  values, which match what the other engines already write so a dashboard does not get two buckets
+  for one concept.
+
 - **Signing out now ends the analytics session**, so a session cannot outlive the player it belongs
   to and attribute the next player's play to them.
 - **A session end carries why it ended** — manual, logout, timeout, quit or restarted.

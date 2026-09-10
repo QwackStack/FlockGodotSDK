@@ -62,6 +62,28 @@ const LOG_EXCEPTION := "exception"
 const LOG_LOGIC_ERROR := "logic_error"
 const LOG_DEBUG := "debug"
 
+## The transaction vocabulary a purchase reports itself under.
+##
+## [b]The API declares no enum for either field — both are free strings with
+## lowercase defaults — so these exist to stop the SDKs disagreeing.[/b] A
+## dashboard grouping purchases by status gets two buckets for one concept the
+## moment one engine writes `Purchased` and another writes `purchased`, and
+## nothing surfaces that as an error. Measured against the live server: it
+## accepts either spelling, which is exactly why the convention has to be held
+## by the clients.
+##
+## [b]These match the canonical SDK's shop provider verbatim, deliberately.[/b]
+## Worth recording that canonical is internally inconsistent here: its shop sends
+## `Purchase`/`Started`/`Purchased` while its own public convenience overload
+## defaults to lowercase `purchase`/`completed`. Godot reproduces the split
+## rather than tidying it, because the PascalCase values are what is already in
+## the dashboard and a unilateral fix would fragment the data further, not less.
+## Filed as a cross-SDK finding instead.
+const TRANSACTION_PURCHASE := "Purchase"
+const STATUS_STARTED := "Started"
+const STATUS_FAILED := "Failed"
+const STATUS_PURCHASED := "Purchased"
+
 ## How many answered failures a spooled batch may take before it is dropped.
 ##
 ## A backstop rather than a policy, exactly as on the write queue: the classifier
