@@ -1,7 +1,7 @@
 class_name FlockAnalyticsProvider
 extends FlockProviderBase
 
-## Sessions, events, transactions and crash reports — [code]Flock.analytics[/code].
+## Sessions, events, transactions and diagnostics — [code]Flock.analytics[/code].
 ##
 ## [codeblock]
 ## Flock.analytics.track_event("level_complete", {"level": 3, "seconds": 41.2})
@@ -10,6 +10,28 @@ extends FlockProviderBase
 ## if result.ok and result.value.has_transaction_id():
 ##     reconcile(result.value.transaction_id)
 ## [/codeblock]
+##
+## [b]This object carries TWO SEPARATE SURFACES, and they are not tiers of one
+## another.[/b] They travel over different routes, are read by different people
+## and land on different dashboards. A crash is not a funnel step.
+##
+## [b]1. Analytics — what players did.[/b] Sessions, screens, custom events and
+## transactions, over [code]/v1/analytics/*[/code]. Read on
+## [b]Dashboards -> Game Metrics[/b]. Methods: [method start_session],
+## [method end_session], [method record_screen], [method track_event],
+## [method record_transaction].
+##
+## [b]2. Log events — what went wrong.[/b] Developer diagnostics in exactly three
+## categories, over [code]/v1/log_event[/code]. Methods: [method log_debug]
+## (read on [b]Diagnostics -> Events[/b]), plus [method log_exception] and
+## [method log_logic_error] (read on [b]Diagnostics -> Errors[/b]).
+##
+## [b]Why both live on one object.[/b] They share the collection gate, the
+## on-disk spool, the flush schedule and the session they were recorded during —
+## splitting the provider would split that state or share it between two owners,
+## and neither is worth the tidier name. The separation that matters is already
+## structural: the spool tags every entry with a kind, and the two kinds drain to
+## two different endpoints. Each method below says which surface it belongs to.
 ##
 ## [b]Recording is local; sending is a separate thing on its own schedule.[/b]
 ## [method track_event] and the log calls write to [FlockEventSpool] and return
@@ -200,6 +222,7 @@ func session_summary() -> Dictionary:
 ## route takes `player_id` and there is nothing meaningful to attribute a session
 ## to without one, which is also why auto-start waits for authentication rather
 ## than firing at initialization.
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func start_session() -> FlockRequest:
 	if not is_collecting():
 		return _collection_off("Starting a session")
@@ -264,6 +287,7 @@ func start_session() -> FlockRequest:
 ## Completes with a [FlockAnalyticsAck]. Ending a session that is not live is a
 ## success carrying [method FlockAnalyticsAck.plain] rather than a failure —
 ## quitting a game that never started a session is ordinary, not an error.
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockRequest:
 	if _session_state == null or not has_session():
 		return FlockRequest.succeeded(FlockAnalyticsAck.plain())
@@ -304,6 +328,7 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 ##
 ## Local only. Counts toward the session's screen total and records a
 ## `screen_view` event.
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func record_screen(screen_name: String) -> void:
 	if not is_collecting() or screen_name.is_empty():
 		return
@@ -320,6 +345,7 @@ func record_screen(screen_name: String) -> void:
 ## this is safe on a hot path, safe while offline, and safe before sign-in — an
 ## event recorded before anyone signs in is attributed to whoever authenticates
 ## next. Answers whether it reached disk.
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func track_event(event_name: String, properties: Dictionary = {},
 		event_category: String = "") -> bool:
 	if not is_collecting() or event_name.is_empty():
@@ -349,6 +375,7 @@ func track_event(event_name: String, properties: Dictionary = {},
 ## [b]The spool's cap is checked before the trace is walked.[/b] Symbol
 ## resolution is the expensive part of capture, so an error storm must not pay
 ## for entries that will be evicted on arrival.
+## [b]Surface:[/b] log_event — read on [b]Diagnostics -> Errors[/b].
 func log_exception(message: String, error_message: String = "",
 		error_code: String = "", error_data: Dictionary = {},
 		extra_data: Dictionary = {}, stack_trace: String = "") -> bool:
@@ -386,6 +413,7 @@ func log_exception(message: String, error_message: String = "",
 
 
 ## Records a logic error — something wrong that did not raise.
+## [b]Surface:[/b] log_event — read on [b]Diagnostics -> Errors[/b].
 func log_logic_error(message: String, logical_expression: String = "",
 		error_code: String = "", error_message: String = "",
 		error_data: Dictionary = {}, extra_data: Dictionary = {}) -> bool:
@@ -406,6 +434,7 @@ func log_logic_error(message: String, logical_expression: String = "",
 
 
 ## Records a debug entry.
+## [b]Surface:[/b] log_event — read on [b]Diagnostics -> Events[/b].
 func log_debug(message: String, extra_data: Dictionary = {}) -> bool:
 	if not is_collecting():
 		return false
@@ -426,6 +455,7 @@ func log_debug(message: String, extra_data: Dictionary = {}) -> bool:
 ## on the response — spooling would mean a purchase whose id arrives minutes
 ## later or not at all, which is the one value a game may need promptly to
 ## reconcile against a store receipt.
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func record_transaction(amount: float, currency_code: String = "USD",
 		shop_item_id: String = "", quantity: int = 1,
 		transaction_type: String = "purchase", status: String = "completed",

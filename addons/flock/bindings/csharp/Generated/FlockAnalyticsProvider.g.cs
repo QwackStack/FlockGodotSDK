@@ -84,7 +84,7 @@ namespace Flock
 
         /// <summary>Starts a play session.</summary>
         /// <remarks>
-        /// <para>Completes with a <c>String</c> — the server-issued session id. Needs a signed-in player: the route takes <c>player_id</c> and there is nothing meaningful to attribute a session to without one, which is also why auto-start waits for authentication rather than firing at initialization.</para>
+        /// <para>Completes with a <c>String</c> — the server-issued session id. Needs a signed-in player: the route takes <c>player_id</c> and there is nothing meaningful to attribute a session to without one, which is also why auto-start waits for authentication rather than firing at initialization. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public async Task<FlockResult<string>> StartSessionAsync(CancellationToken cancellationToken = default)
         {
@@ -96,7 +96,7 @@ namespace Flock
 
         /// <summary>Ends the live session and reports what it accumulated.</summary>
         /// <remarks>
-        /// <para>Completes with a <see cref="FlockAnalyticsAck"/>. Ending a session that is not live is a success carrying <c>FlockAnalyticsAck.plain</c> rather than a failure — quitting a game that never started a session is ordinary, not an error.</para>
+        /// <para>Completes with a <see cref="FlockAnalyticsAck"/>. Ending a session that is not live is a success carrying <c>FlockAnalyticsAck.plain</c> rather than a failure — quitting a game that never started a session is ordinary, not an error. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockAnalyticsAck>> EndSessionAsync(string reason = "manual", CancellationToken cancellationToken = default)
         {
@@ -108,13 +108,13 @@ namespace Flock
 
         /// <summary>Records a screen visit against the live session.</summary>
         /// <remarks>
-        /// <para>Local only. Counts toward the session's screen total and records a <c>screen_view</c> event.</para>
+        /// <para>Local only. Counts toward the session's screen total and records a <c>screen_view</c> event. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public void RecordScreen(string screenName) => _provider.Call("record_screen", screenName);
 
         /// <summary>Records one analytics event.</summary>
         /// <remarks>
-        /// <para><b>Never touches the network.</b> The event is spooled and drained later, so this is safe on a hot path, safe while offline, and safe before sign-in — an event recorded before anyone signs in is attributed to whoever authenticates next. Answers whether it reached disk.</para>
+        /// <para><b>Never touches the network.</b> The event is spooled and drained later, so this is safe on a hot path, safe while offline, and safe before sign-in — an event recorded before anyone signs in is attributed to whoever authenticates next. Answers whether it reached disk. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public bool TrackEvent(string eventName, Godot.Collections.Dictionary properties = null, string eventCategory = "") =>
             _provider.Call("track_event", eventName, properties ?? new Godot.Collections.Dictionary(), eventCategory).AsBool();
@@ -122,23 +122,23 @@ namespace Flock
         /// <summary>Records a caught exception, with its stack trace.</summary>
         /// <remarks>
         /// <para><b>The trace is captured here rather than left to the caller</b>, because a trace a caller has to remember to pass is a trace that arrives empty — which is exactly what shipped on another engine, where every automatically captured entry carried a blank callstack and only hand-written ones looked right.</para>
-        /// <para><b>The spool's cap is checked before the trace is walked.</b> Symbol resolution is the expensive part of capture, so an error storm must not pay for entries that will be evicted on arrival.</para>
+        /// <para><b>The spool's cap is checked before the trace is walked.</b> Symbol resolution is the expensive part of capture, so an error storm must not pay for entries that will be evicted on arrival. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Errors</b>.</para>
         /// </remarks>
         public bool LogException(string message, string errorMessage = "", string errorCode = "", Godot.Collections.Dictionary errorData = null, Godot.Collections.Dictionary extraData = null, string stackTrace = "") =>
             _provider.Call("log_exception", message, errorMessage, errorCode, errorData ?? new Godot.Collections.Dictionary(), extraData ?? new Godot.Collections.Dictionary(), stackTrace).AsBool();
 
-        /// <summary>Records a logic error — something wrong that did not raise.</summary>
+        /// <summary>Records a logic error — something wrong that did not raise. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Errors</b>.</summary>
         public bool LogLogicError(string message, string logicalExpression = "", string errorCode = "", string errorMessage = "", Godot.Collections.Dictionary errorData = null, Godot.Collections.Dictionary extraData = null) =>
             _provider.Call("log_logic_error", message, logicalExpression, errorCode, errorMessage, errorData ?? new Godot.Collections.Dictionary(), extraData ?? new Godot.Collections.Dictionary()).AsBool();
 
-        /// <summary>Records a debug entry.</summary>
+        /// <summary>Records a debug entry. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Events</b>.</summary>
         public bool LogDebug(string message, Godot.Collections.Dictionary extraData = null) =>
             _provider.Call("log_debug", message, extraData ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>Records a real-money or in-game transaction.</summary>
         /// <remarks>
         /// <para>Completes with a <see cref="FlockAnalyticsAck"/> carrying the server-issued <c>FlockAnalyticsAck.transaction_id</c>.</para>
-        /// <para><b>Sent rather than spooled.</b> Transactions are rare, and the id only exists on the response — spooling would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt.</para>
+        /// <para><b>Sent rather than spooled.</b> Transactions are rare, and the id only exists on the response — spooling would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(float amount, string currencyCode = "USD", string shopItemId = "", int quantity = 1, string transactionType = "purchase", string status = "completed", string paymentProvider = "", string externalTransactionId = "", string currencyId = "", CancellationToken cancellationToken = default)
         {

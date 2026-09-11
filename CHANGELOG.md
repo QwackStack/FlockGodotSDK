@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-09-11
+
+### Added
+
+- **`docs/analytics.md` and `docs/diagnostics.md` — the two surfaces on `Flock.analytics`, documented
+  apart.** `Flock.analytics` carries two families that answer different questions, travel over
+  different routes and are read on different dashboards: analytics (`/v1/analytics/*` — sessions,
+  screens, gameplay events, transactions) on **Dashboards → Game Metrics**, and log events
+  (`/v1/log_event` — debug, logic errors, exceptions) on **Diagnostics → Events** and
+  **Diagnostics → Errors**. They had no documentation page at all, and nothing in the SDK said they
+  were different things. Recording a level-complete as a debug entry puts a game's telemetry in the
+  engineering diagnostics stream, where nobody building a retention chart will find it.
+- **A surface label on every recording method's documentation.** Each of the eight naming which
+  family it belongs to and which dashboard the entry lands on, carried through to the C# XML docs.
+  The class documentation states the split before any method is reached.
+
+### Changed
+
+- **`FlockAnalyticsProvider`'s class documentation leads with the two surfaces** rather than
+  describing one blended one. No API change: the methods, their names and their behaviour are
+  unchanged, and both families continue to share the collection gate, the spool and the flush
+  schedule.
+
+### Notes
+
+- The classification is enforced by a source scan in the analytics suite rather than by convention.
+  Every public `log_*` method must carry the log_event label, so a category added later fails the
+  suite until it is classified, and non-recording methods are asserted to carry no label at all — a
+  scan that matched everything would classify nothing.
+- The comparison table that opens both documentation pages is pinned the same way. It is duplicated
+  on purpose — a reader arriving at either page needs the whole split — and the suite asserts the
+  shared rows stay identical, that analytics stays the first column on both (which is what makes the
+  rows comparable at all), and that the dashboard destinations still match the ones named in the
+  provider's own documentation.
+
 ## [0.13.0] - 2026-09-09
 
 ### Added

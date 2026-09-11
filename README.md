@@ -225,6 +225,8 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | [Shop and inventory](docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
 | [Leaderboards](docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
 | [Assets](docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
+| [Analytics](docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
+| [Diagnostics](docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
 | [Error handling](docs/errors.md) | `FlockError`, codes, and the hints that name a next step |
 | [Working offline](docs/offline.md) | What is cached, what deliberately is not, and how writes queue |
 

@@ -62,6 +62,8 @@ class AnalyticsFake extends AuthSuite.RouteFake:
 func run(t) -> void:
 	t.section("C2/C3 — analytics")
 	_endpoint_table(t)
+	_surface_classification(t)
+	_docs_agree(t)
 	_shape_census(t)
 	_ack_model(t)
 	_spooled_entries(t)
@@ -1230,3 +1232,230 @@ func _delete_tree(path: String) -> void:
 		name = dir.get_next()
 	dir.list_dir_end()
 	DirAccess.remove_absolute(path)
+
+
+# ── The two surfaces ─────────────────────────────────────────────────────────
+
+## Every recording method must say which SURFACE it belongs to, in its own docs.
+##
+## [b]This provider carries two families that are read by different people on
+## different dashboards[/b] — analytics over `/v1/analytics/*` on Game Metrics,
+## log_event over `/v1/log_event` on Diagnostics. The distinction is documentary
+## rather than structural (one provider owns both, deliberately), and a
+## documentary rule is exactly the kind that rots: the next method added here
+## will be classified by whoever writes it, or not at all.
+##
+## [b]So it is scanned rather than trusted.[/b] The rule is derived from the
+## source, not from a list restated here — every public `log_*` method must
+## carry the log_event tag, so a `log_warning()` added later fails this until it
+## is classified.
+##
+## [b]The control is that non-recording methods carry NO tag.[/b] A scan that
+## matched everything would pass just as happily, and would be proving nothing.
+func _surface_classification(t) -> void:
+	t.test("C2/C3 — analytics and log_event are two labelled surfaces")
+	const ANALYTICS_TAG := "Surface:[/b] analytics"
+	const LOG_TAG := "Surface:[/b] log_event"
+	# The five analytics recording calls. The log_event side is NOT listed: it is
+	# derived below from the `log_` prefix, so a new one cannot slip past.
+	const ANALYTICS_METHODS := ["start_session", "end_session", "record_screen",
+			"track_event", "record_transaction"]
+	# Methods that reach the server or read state but record nothing — the
+	# control. These must carry no surface tag at all.
+	const UNTAGGED_METHODS := ["is_collecting", "requires_consent", "grant_consent",
+			"withdraw_consent", "flush", "clear_local_data", "spooled_count"]
+
+	var source := FileAccess.get_file_as_string(
+			"res://addons/flock/providers/analytics.gd")
+	t.check(not source.is_empty(), "analytics.gd is readable")
+
+	# Map every public method to the doc block directly above it.
+	var docs := {}
+	var block: Array[String] = []
+	for line in source.split("
+"):
+		if line.begins_with("##"):
+			block.append(line)
+		elif line.begins_with("func "):
+			var name := line.substr(5, line.find("(") - 5)
+			docs[name] = "
+".join(block)
+			block = []
+		elif not line.strip_edges().is_empty():
+			block = []
+
+	var log_methods: Array[String] = []
+	for name in docs:
+		if str(name).begins_with("log_"):
+			log_methods.append(name)
+	t.equal(log_methods.size(), 3,
+			"three log_event categories are declared, no more and no fewer")
+
+	for name in log_methods:
+		var doc: String = docs[name]
+		t.check(doc.contains(LOG_TAG),
+				"%s() is tagged as the log_event surface" % [name])
+		t.check(not doc.contains(ANALYTICS_TAG),
+				"%s() is not ALSO tagged analytics" % [name])
+		t.check(doc.contains("Diagnostics ->"),
+				"%s() names the Diagnostics dashboard it lands on" % [name])
+
+	for name in ANALYTICS_METHODS:
+		t.check(docs.has(name), "%s() exists on the provider" % [name])
+		if not docs.has(name):
+			continue
+		var doc: String = docs[name]
+		t.check(doc.contains(ANALYTICS_TAG),
+				"%s() is tagged as the analytics surface" % [name])
+		t.check(not doc.contains(LOG_TAG),
+				"%s() is not ALSO tagged log_event" % [name])
+		t.check(doc.contains("Game Metrics"),
+				"%s() names the Game Metrics dashboard it lands on" % [name])
+
+	# The control. Without this the scan above would pass on a file that tagged
+	# every method, which would classify nothing.
+	for name in UNTAGGED_METHODS:
+		t.check(docs.has(name), "%s() exists on the provider" % [name])
+		if not docs.has(name):
+			continue
+		var doc: String = docs[name]
+		t.check(not doc.contains(ANALYTICS_TAG) and not doc.contains(LOG_TAG),
+				"%s() records nothing, so it carries no surface tag" % [name])
+
+	# Exactly as many tags as recording methods — a stray tag fails too.
+	t.equal(source.count(ANALYTICS_TAG), ANALYTICS_METHODS.size(),
+			"one analytics tag per analytics recording method")
+	t.equal(source.count(LOG_TAG), log_methods.size(),
+			"one log_event tag per log category")
+
+	# The class doc has to carry the distinction as well: a reader who never
+	# scrolls to a method still has to be told these are two different things.
+	t.check(source.contains("TWO SEPARATE SURFACES"),
+			"the class doc states the two surfaces up front")
+	t.check(source.contains("Dashboards -> Game Metrics")
+			and source.contains("Diagnostics -> Errors")
+			and source.contains("Diagnostics -> Events"),
+			"the class doc names all three dashboard destinations")
+
+
+# ── The two docs pages ───────────────────────────────────────────────────────
+
+## The comparison table is duplicated across both docs pages and must not drift.
+##
+## [b]`docs/analytics.md` and `docs/diagnostics.md` each open with the same
+## table[/b], because a reader arriving at either one needs the whole split
+## rather than half of it. Duplication is the right call there — and it is only
+## safe while the two copies agree, which nothing checked.
+##
+## [b]The load-bearing invariant is the COLUMN ORDER.[/b] Analytics is column
+## one on both pages, including on the diagnostics page where its own subject
+## is column two. That is what makes the shared rows byte-identical and
+## therefore comparable at all; flip one page and every row silently means the
+## opposite while still reading perfectly.
+##
+## [b]The dashboard names are pinned against the PROVIDER, not just against each
+## other.[/b] Two docs agreeing with one another and disagreeing with the code
+## is the same defect wearing a tidier face.
+func _docs_agree(t) -> void:
+	t.test("C2/C3 — both docs pages tell the same story about the split")
+	const ANALYTICS_DOC := "res://docs/analytics.md"
+	const DIAGNOSTICS_DOC := "res://docs/diagnostics.md"
+	# Rows carried by BOTH tables. `Calls` is analytics.md's alone — the
+	# diagnostics page has a fuller per-category table right below it.
+	const SHARED_ROWS := ["Answers", "Read by", "Routes", "Dashboard"]
+	# Written with an arrow in prose and with `->` in GDScript doc comments.
+	const DESTINATIONS := ["Dashboards → Game Metrics",
+			"Diagnostics → Events", "Diagnostics → Errors"]
+
+	var analytics := _comparison_table(FileAccess.get_file_as_string(ANALYTICS_DOC))
+	var diagnostics := _comparison_table(FileAccess.get_file_as_string(DIAGNOSTICS_DOC))
+
+	# Vacuity guard: a missing or unparsed table must fail here rather than make
+	# every comparison below trivially true over two empty dictionaries.
+	t.check(analytics.size() >= 5, "the analytics page's table parsed (%d rows)" % [analytics.size()])
+	t.check(diagnostics.size() >= 5, "the diagnostics page's table parsed (%d rows)" % [diagnostics.size()])
+	if analytics.size() < 5 or diagnostics.size() < 5:
+		return
+
+	# Column order, on BOTH pages. Everything below rests on this.
+	for page in [["analytics.md", analytics], ["diagnostics.md", diagnostics]]:
+		var name: String = page[0]
+		var table: Dictionary = page[1]
+		var header: PackedStringArray = table["__header__"]
+		t.equal(header.size(), 2, "%s: the table compares exactly two surfaces" % [name])
+		if header.size() != 2:
+			continue
+		t.check(header[0].contains("Analytics") and not header[0].contains("Log events"),
+				"%s: analytics is column one" % [name])
+		t.check(header[1].contains("Log events"),
+				"%s: log events is column two" % [name])
+
+	# The shared rows are identical, cell for cell.
+	for label in SHARED_ROWS:
+		t.check(analytics.has(label), "analytics.md carries the '%s' row" % [label])
+		t.check(diagnostics.has(label), "diagnostics.md carries the '%s' row" % [label])
+		if not analytics.has(label) or not diagnostics.has(label):
+			continue
+		t.equal(analytics[label], diagnostics[label],
+				"the '%s' row is identical on both pages" % [label])
+
+	# Every destination is named, on both pages and in the provider.
+	var provider := FileAccess.get_file_as_string(
+			"res://addons/flock/providers/analytics.gd")
+	t.check(not provider.is_empty(), "analytics.gd is readable")
+	for destination in DESTINATIONS:
+		var arrowless: String = destination.replace("→", "->")
+		t.check(provider.contains(arrowless),
+				"the provider names '%s'" % [arrowless])
+		for page in [["analytics.md", analytics], ["diagnostics.md", diagnostics]]:
+			var row: PackedStringArray = page[1].get("Dashboard", PackedStringArray())
+			t.check("|".join(row).contains(destination),
+					"%s names '%s'" % [page[0], destination])
+
+	# The control: a swap that kept both strings present would pass everything
+	# above. The analytics column must not name Diagnostics, and vice versa.
+	for page in [["analytics.md", analytics], ["diagnostics.md", diagnostics]]:
+		var row: PackedStringArray = page[1].get("Dashboard", PackedStringArray())
+		if row.size() != 2:
+			t.check(false, "%s: the Dashboard row has two cells" % [page[0]])
+			continue
+		t.check(row[0].contains("Game Metrics") and not row[0].contains("Diagnostics"),
+				"%s: the analytics column points ONLY at Game Metrics" % [page[0]])
+		t.check(row[1].contains("Diagnostics") and not row[1].contains("Game Metrics"),
+				"%s: the log-event column points ONLY at Diagnostics" % [page[0]])
+
+
+## Pulls a docs page's leading comparison table as {row label: cells}.
+##
+## The header lands under `__header__`, which cannot collide with a row label
+## because a label is whatever sits in the first cell of a `| … |` line.
+func _comparison_table(source: String) -> Dictionary:
+	var out := {}
+	var started := false
+	for line in source.split("
+"):
+		var trimmed := line.strip_edges()
+		if not started:
+			if trimmed.begins_with("| |"):
+				started = true
+				# Drop the empty label cell, so the header lines up with a data row.
+				out["__header__"] = _cells(trimmed).slice(1)
+			continue
+		if not trimmed.begins_with("|"):
+			break
+		if trimmed.begins_with("|---"):
+			continue
+		var cells := _cells(trimmed)
+		if cells.size() >= 1:
+			out[cells[0]] = cells.slice(1)
+	return out
+
+
+## The cells of one markdown table row, trimmed, without the outer pipes.
+func _cells(row: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	var parts := row.split("|")
+	# The leading and trailing pipes produce an empty first and last part.
+	for i in range(1, parts.size() - 1):
+		out.append(parts[i].strip_edges())
+	return out
