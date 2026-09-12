@@ -24,6 +24,23 @@ namespace Flock
         public const string EVENT_HEARTBEAT = "sdk_heartbeat";
         /// <summary>Event name recorded by <c>record_screen</c>.</summary>
         public const string EVENT_SCREEN_VIEW = "screen_view";
+        /// <summary>Event name recorded when a session ends, on every path that ends one.</summary>
+        /// <remarks>
+        /// <para><b>The session route carries four fields and this carries the rest.</b> The end reason, the pause count, the frame-rate range and the session number are all accounted for during play and have nowhere on <c>SessionEndRequest</c> to go.</para>
+        /// </remarks>
+        public const string EVENT_SESSION_END = "session_end";
+        /// <summary>Event name recorded on the launch AFTER a session that never ended cleanly.</summary>
+        /// <remarks>
+        /// <para><b>The classification is the whole point.</b> Without this the SDK computes whether the last run crashed, was reclaimed by the OS, or quit properly — and then has nowhere to put the answer, so a game ships with no crash rate.</para>
+        /// </remarks>
+        public const string EVENT_APP_TERMINATION = "app_termination";
+        /// <summary>Categories the auto-fired events are grouped under on the dashboard.</summary>
+        /// <remarks>
+        /// <para><b>Fixed by the SDK, not by the game.</b> An event a game did not ask for should be filterable away as a group, which a category is and a name prefix is not.</para>
+        /// </remarks>
+        public const string CATEGORY_SYSTEM = "system";
+        public const string CATEGORY_SESSION = "session";
+        public const string CATEGORY_NAVIGATION = "navigation";
         /// <summary>Log entry kinds, mirroring the API's own <c>LogEventType</c> vocabulary.</summary>
         /// <remarks>
         /// <para><b>String constants over a closed-looking set.</b> The spec declares exactly these three today, and the same reasoning as every other open set here applies: a value the server learns to accept later passes through rather than being rejected by an enum that predates it.</para>

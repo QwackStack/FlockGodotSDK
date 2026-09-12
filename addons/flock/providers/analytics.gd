@@ -74,6 +74,29 @@ const EVENT_HEARTBEAT := "sdk_heartbeat"
 ## Event name recorded by [method record_screen].
 const EVENT_SCREEN_VIEW := "screen_view"
 
+## Event name recorded when a session ends, on every path that ends one.
+##
+## [b]The session route carries four fields and this carries the rest.[/b] The
+## end reason, the pause count, the frame-rate range and the session number are
+## all accounted for during play and have nowhere on `SessionEndRequest` to go.
+const EVENT_SESSION_END := "session_end"
+
+## Event name recorded on the launch AFTER a session that never ended cleanly.
+##
+## [b]The classification is the whole point.[/b] Without this the SDK computes
+## whether the last run crashed, was reclaimed by the OS, or quit properly — and
+## then has nowhere to put the answer, so a game ships with no crash rate.
+const EVENT_APP_TERMINATION := "app_termination"
+
+## Categories the auto-fired events are grouped under on the dashboard.
+##
+## [b]Fixed by the SDK, not by the game.[/b] An event a game did not ask for
+## should be filterable away as a group, which a category is and a name prefix
+## is not.
+const CATEGORY_SYSTEM := "system"
+const CATEGORY_SESSION := "session"
+const CATEGORY_NAVIGATION := "navigation"
+
 ## Log entry kinds, mirroring the API's own `LogEventType` vocabulary.
 ##
 ## [b]String constants over a closed-looking set.[/b] The spec declares exactly
@@ -297,6 +320,11 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 	var state := _session_state
 	var summary := state.to_summary()
 	var body := state.end_body(_bounce_threshold(), _now_iso())
+	# Recorded BEFORE the state is dropped and before the send, for the same
+	# reason the marker is: this is spool-only, so it survives a failed PATCH and
+	# is delivered by whichever flush comes next.
+	track_event(EVENT_SESSION_END, state.end_event_properties(_bounce_threshold()),
+			CATEGORY_SESSION)
 	_session_state = null
 
 	# [b]Recorded first, cleared after the server has taken it.[/b] The marker is
@@ -334,7 +362,7 @@ func record_screen(screen_name: String) -> void:
 		return
 	if _session_state != null:
 		_session_state.record_screen(screen_name)
-	track_event(EVENT_SCREEN_VIEW, {"screen": screen_name})
+	track_event(EVENT_SCREEN_VIEW, {"screen": screen_name}, CATEGORY_NAVIGATION)
 
 
 # ── Events ───────────────────────────────────────────────────────────────────
@@ -645,7 +673,7 @@ func _on_heartbeat() -> void:
 	}
 	if _session_state.has_fps_samples():
 		properties["average_fps"] = _session_state.average_fps()
-	track_event(EVENT_HEARTBEAT, properties)
+	track_event(EVENT_HEARTBEAT, properties, CATEGORY_SYSTEM)
 
 
 func _on_flush_due() -> void:
@@ -721,6 +749,10 @@ func shutdown() -> void:
 	# mechanism at all. Flagged clean, so the next launch reports a late session
 	# rather than announcing a crash that did not happen.
 	var summary := _session_state.to_summary()
+	# Spooled, not sent — the quit path deliberately issues no request, and this
+	# is the one record of WHY the session ended. The next launch drains it.
+	track_event(EVENT_SESSION_END,
+			_session_state.end_event_properties(_bounce_threshold()), CATEGORY_SESSION)
 	if _termination != null:
 		_termination.mark_ended(summary)
 	_events.raise(_events.session_ended, [summary])
@@ -810,6 +842,23 @@ func report_lost_session() -> void:
 			print("[Flock] analytics: the previous session was ended by the OS while backgrounded; reporting it now.")
 		_:
 			push_warning("[Flock] analytics: the previous session ended abnormally while in the foreground; reporting it now.")
+	# [b]The classification is reported, not merely printed.[/b] Until this event
+	# existed the SDK worked out whether the previous run crashed, was reclaimed
+	# by the OS while backgrounded, or quit cleanly — and then wrote the answer to
+	# the console and discarded it, so a game had no crash rate anywhere. The PATCH
+	# below is byte-identical in all three cases; only this carries the difference.
+	#
+	# `last_alive_at` is DERIVED rather than stored: the marker is refreshed on
+	# every heartbeat, so its duration is the session's age as of the last moment
+	# the process was known to be running. Adding it to `started_at` is that
+	# moment. An approximation, and named as one.
+	track_event(EVENT_APP_TERMINATION, {
+		"previous_session_id": id,
+		"classification": FlockTerminationTracker.classify(lost),
+		"last_alive_at": _last_alive_at(lost),
+		"session_number": int(lost.get("session_number", 0)),
+		"sdk_version": FlockVersion.SDK_VERSION,
+	}, CATEGORY_SESSION)
 	_send("end_session", body, {"session_id": id}, {}, false)
 
 
@@ -886,6 +935,29 @@ func _session_timeout() -> float:
 ## Persisted, so it survives a relaunch and a crash — a counter reset each launch
 ## would report every session as the first, which is a metric that looks real and
 ## is not.
+## The last moment the previous run was known to be alive, as an ISO stamp.
+##
+## Derived from the marker rather than stored on it: the marker carries the
+## session summary refreshed at every heartbeat, so `started_at` plus the
+## duration recorded there IS the last observed moment. Answers the start time
+## when the duration cannot be read, and "" when even that is missing — an
+## absent stamp is honest, a fabricated one is not.
+func _last_alive_at(marker: Dictionary) -> String:
+	var started := str(marker.get("started_at", ""))
+	if started.is_empty():
+		return ""
+	var duration: Variant = marker.get("duration_seconds")
+	if duration == null:
+		return started
+	var start_unix := Time.get_unix_time_from_datetime_string(started)
+	if start_unix <= 0.0:
+		return started
+	# `use_space` false is what produces the ISO `T` separator; true gives a space,
+	# which is not a timestamp any consumer of this field would parse.
+	return Time.get_datetime_string_from_unix_time(
+			int(start_unix + float(duration)), false) + "Z"
+
+
 func _next_session_number() -> int:
 	if _cache == null or not _cache.is_enabled() or _config == null \
 			or not _config.analytics_persist_session:

@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-09-12
+
+### Added
+
+- **`session_end` — a new automatic event, recorded on every path that ends a session.** The session
+  route accepts four fields (duration, screens viewed, bounce, end time), so the reason a session
+  ended, the pause count, the frame-rate range and which session it was for that player had nowhere
+  to travel: all of it was accounted for during play and discarded. It now reaches the dashboard.
+  Fires on a manual end, on sign-out, on a timeout rotation and on quit.
+- **`app_termination` — the crash classification is now reported rather than printed.** The SDK
+  already worked out whether the previous run died in the foreground (`abnormal`), was reclaimed by
+  the OS while backgrounded (`background_kill`), or quit cleanly with an undelivered end (`clean`) —
+  and wrote the answer to the console. The session PATCH that followed was identical in all three
+  cases, so a game had no crash rate anywhere.
+- **Event categories on everything the SDK fires by itself** — `system`, `session` and `navigation`,
+  so a game can filter out events it never asked for as a group.
+- **`FlockAnalyticsSession.end_event_properties()`**, the pure builder behind the new event, and five
+  new constants on `FlockAnalyticsProvider` (`EVENT_SESSION_END`, `EVENT_APP_TERMINATION`,
+  `CATEGORY_SYSTEM`, `CATEGORY_SESSION`, `CATEGORY_NAVIGATION`), all reachable from C#.
+
+### Changed
+
+- **`docs/analytics.md` documents what the SDK records by itself**: the four automatic events, what
+  each carries, which setting turns it off, the signals to subscribe to, and what the SDK cannot know
+  and you must call. The session timeout now says what it actually measures — backgrounded time,
+  checked on return, not idle time during play — and what a value of `0` costs.
+
+### Notes
+
+- `screen_names` is deliberately **not** on the new event: every screen is already its own
+  `screen_view` event, so repeating the list would send the same data twice, the second time as a
+  hundred-element array.
+- The frame-rate keys are **absent** rather than zero when nothing was sampled. A reported `0` fps and
+  a session that never sampled are different facts.
+- `last_alive_at` is derived from the start time plus the duration the crash marker last recorded,
+  and is documented as the approximation it is.
+
 ## [0.14.0] - 2026-09-11
 
 ### Added

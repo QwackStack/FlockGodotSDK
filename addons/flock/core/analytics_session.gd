@@ -218,6 +218,43 @@ func end_body(bounce_threshold_seconds: float, ended_at_iso: String) -> Dictiona
 
 ## What the session looks like to a game, and the payload of
 ## [signal FlockEvents.session_ended].
+## The properties of this session's `session_end` event.
+##
+## [b]This exists because the session ROUTE cannot carry any of it.[/b]
+## `SessionEndRequest` declares exactly four fields — duration, screens, bounce
+## and the end time — so the end REASON, the pause count, the frame-rate range
+## and which session this was for the player have no field to travel in. An
+## analytics event is the only channel they have, and without it every one of
+## them is accounted for on the device and thrown away.
+##
+## [b][member screen_names] is deliberately NOT here.[/b] Each screen is already
+## reported as its own `screen_view` event as it happens, so repeating the whole
+## list on every session end would send the same data twice — the second time as
+## a hundred-element array on an event a game receives once per session.
+##
+## Pure, like everything else on this class: the bounce threshold is passed in
+## rather than read from a config this object cannot see.
+func end_event_properties(bounce_threshold_seconds: float) -> Dictionary:
+	var out := {
+		"session_id": session_id,
+		"session_number": session_number,
+		"is_first_session": session_number <= 1,
+		"end_reason": end_reason,
+		"duration_seconds": int(round(duration_seconds)),
+		"screens_viewed": screens_viewed,
+		"is_bounce": is_bounce(bounce_threshold_seconds),
+		"pause_count": pause_count,
+	}
+	# Absent rather than zero when nothing was sampled. A reported 0 fps and a
+	# session that never sampled are different facts, and a dashboard averaging
+	# the first would be reading a number no frame ever produced.
+	if has_fps_samples():
+		out["min_fps"] = min_fps
+		out["max_fps"] = max_fps
+		out["average_fps"] = average_fps()
+	return out
+
+
 func to_summary() -> Dictionary:
 	var summary := {
 		"session_id": session_id,

@@ -41,7 +41,13 @@ await FlockClient.Analytics.EndSessionAsync();
 
 `end_session()` takes a reason — `manual`, `logout`, `timeout`, `quit` or `restarted`. It matters: a
 player leaving and a player timing out are opposite signals, and a funnel that cannot tell them apart
-reads both as churn.
+reads both as churn. The reason reaches your dashboard on the `session_end` event described below,
+because the session route itself has no field for it.
+
+Most ends are not yours to call. The SDK ends a session on sign-out, on quit, and when the player
+comes back after being away longer than `FlockConfig.analytics_session_timeout_seconds` — that last
+one ends the old session with reason `timeout` and starts a fresh one, so a player returning the next
+morning does not report a fourteen-hour session.
 
 Set `FlockConfig.analytics_auto_start_session` to `false` if you would rather start the session when
 play actually begins, rather than at initialization — a launcher or a long menu otherwise counts as
@@ -50,6 +56,55 @@ playtime.
 A session that ends in a crash is still reported. The SDK leaves a marker on disk while a session is
 live; the next launch finds it, knows the previous process never reached its quit path, and reports
 that session before starting a new one.
+
+## What the SDK records by itself
+
+Four events are recorded without you calling anything. They exist because the session routes carry
+only four fields — duration, screens viewed, bounce and end time — so everything else a session knows
+about itself needs an event to travel on.
+
+| Event | Category | When | Carries |
+|---|---|---|---|
+| `sdk_heartbeat` | `system` | every `analytics_heartbeat_interval_seconds` | duration so far, screens viewed, average FPS |
+| `session_end` | `session` | every session end, including a timeout rotation | the end reason, session number, duration, screens viewed, bounce, pause count, min/max/average FPS |
+| `app_termination` | `session` | the launch after a run that ended badly | which session died, the classification, and roughly when |
+| `screen_view` | `navigation` | each `record_screen()` call | the screen name |
+
+`app_termination` carries the one thing worth watching: `classification` is `abnormal` when the game
+died in the foreground, `background_kill` when the OS reclaimed it while backgrounded, and `clean`
+when it quit properly but the end never reached the server. **Only `abnormal` is a crash.** Mobile
+platforms reclaim backgrounded games as routine memory management, and counting that as a fault gives
+you a crash rate nobody can act on.
+
+Frame-rate keys are **absent** rather than zero when nothing was sampled — a reported 0 FPS and a
+session that never sampled are different facts.
+
+### Where you plug in
+
+```gdscript
+Flock.events.session_started.connect(func(session_id: String) -> void: ...)
+Flock.events.session_ended.connect(func(info: Dictionary) -> void: ...)
+Flock.events.session_paused.connect(...)
+Flock.events.session_resumed.connect(...)
+```
+
+`session_ended` hands you the full local summary — including `screen_names` and `session_number`,
+which the SDK keeps on the device and does not send.
+
+**What the SDK cannot know, and you must call:**
+
+| Call | Because |
+|---|---|
+| `record_screen(name)` | Only your game knows what a screen is. Nothing is inferred from scene changes. |
+| `track_event(name, props)` | Your own funnel steps. |
+| `log_exception(...)` | GDScript has no exceptions to catch, so there is no global handler to install — see [Diagnostics](diagnostics.md). |
+
+### Turning them off
+
+`analytics_enabled` off, or consent withheld, stops all four. `analytics_heartbeat_interval_seconds`
+at `0` stops the heartbeat alone. `analytics_persist_session` off stops `app_termination`, because
+there is no marker to find. `screen_view` stops when you stop calling `record_screen()`.
+
 
 ## Screens and events
 
@@ -149,8 +204,15 @@ because the alternative is discarding data a player legitimately generated.
 
 ## Configuration
 
-Fourteen settings under **Analytics** in `Project > Tools > Flock`, all prefixed `analytics_`. Note
-that the spool settings — `analytics_max_cached_events`, `analytics_cache_flush_batch_size`,
+Fourteen settings under **Analytics** in `Project > Tools > Flock`, all prefixed `analytics_`.
+
+**`analytics_session_timeout_seconds` deserves a second look before you change it.** It measures time
+spent *backgrounded*, checked when the player comes back — not idle time during play. Setting it to
+`0` rotates the session on **every** backgrounding, which on desktop means every alt-tab: each
+rotation is two requests plus a `session_end` event. That is a legitimate configuration, but it is not
+a free one.
+
+Note that the spool settings — `analytics_max_cached_events`, `analytics_cache_flush_batch_size`,
 `analytics_event_buffer_flush_interval_seconds` — govern **both** surfaces, log events included,
 despite the prefix.
 

@@ -63,6 +63,7 @@ func run(t) -> void:
 	t.section("C2/C3 — analytics")
 	_endpoint_table(t)
 	_surface_classification(t)
+	await _session_events(t)
 	_docs_agree(t)
 	_shape_census(t)
 	_ack_model(t)
@@ -1173,13 +1174,13 @@ func _client_wiring(t) -> void:
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
 
-func _kit(t) -> Dictionary:
+func _kit(t, root: String = ROOT) -> Dictionary:
 	var http = AnalyticsFake.new()
 	http.configure("https://api.example.test", "key-123", "gv-1")
 	http.retry_base_delay_seconds = 0.01
 	t.root.add_child(http)
 	var events := FlockEvents.new()
-	var cache := _cache()
+	var cache := FlockCache.new(FlockSnapshotStore.new(root), func() -> bool: return false)
 	var session := FlockSession.new(http, events, FlockTokenStore.new())
 	session.adopt({
 		"player_id": "p-1",
@@ -1459,3 +1460,142 @@ func _cells(row: String) -> PackedStringArray:
 	for i in range(1, parts.size() - 1):
 		out.append(parts[i].strip_edges())
 	return out
+
+
+# ── The auto-fired session events ────────────────────────────────────────────
+
+## The session ROUTE carries four fields; these events carry the rest.
+##
+## [b]`SessionEndRequest` declares exactly `duration_seconds`, `ended_at`,
+## `is_bounce` and `screens_viewed`.[/b] The end REASON, the pause count, the
+## frame-rate range and the session number are accounted for all through play and
+## have no field to travel in — so before `session_end` existed they were
+## computed and thrown away. Same for the crash classification, which was
+## computed and `print()`ed.
+##
+## [b]What makes these assertable is that they are SPOOLED, not sent.[/b] The
+## body is on disk the moment the session ends, so a test reads it back off a
+## second spool over the same cache rather than intercepting a request.
+func _session_events(t) -> void:
+	t.test("C2/C3 — the session events carry what the route cannot")
+
+	# ── the pure builder ──
+	var s := FlockAnalyticsSession.new()
+	s.session_id = "s-9"
+	s.session_number = 3
+	s.duration_seconds = 41.4
+	s.record_screen("shop")
+	s.record_screen("menu")
+	s.pause()
+	s.resume()
+	s.mark_ended(FlockAnalyticsSession.REASON_TIMEOUT)
+	var props := s.end_event_properties(10.0)
+
+	t.equal(str(props.get("end_reason", "")), FlockAnalyticsSession.REASON_TIMEOUT,
+			"the end reason reaches the event — the route has no field for it")
+	t.equal(int(props.get("session_number", 0)), 3, "session number travels")
+	t.check(not bool(props.get("is_first_session", true)),
+			"session 3 is not the player's first")
+	t.equal(int(props.get("pause_count", -1)), 1, "pause count travels")
+	t.equal(int(props.get("screens_viewed", 0)), 2, "screens viewed travels")
+	t.check(not bool(props.get("is_bounce", true)), "41s against a 10s threshold is no bounce")
+	t.equal(int(props.get("duration_seconds", 0)), 41, "duration is rounded, not truncated")
+
+	# The control. Without this the builder could simply be to_summary() renamed,
+	# which would put a 100-name array on an event the screen_view stream already
+	# reports one at a time.
+	t.check(not props.has("screen_names"),
+			"screen_names is NOT duplicated onto the session event")
+
+	# Absent rather than zero: a reported 0 fps and a session that never sampled
+	# are different facts, and averaging the first reads a number no frame produced.
+	t.check(not props.has("average_fps"), "no fps keys when nothing was sampled")
+	var sampled := FlockAnalyticsSession.new()
+	sampled.sample_fps(30.0)
+	sampled.sample_fps(90.0)
+	var with_fps := sampled.end_event_properties(10.0)
+	t.equal(float(with_fps.get("min_fps", 0.0)), 30.0, "min fps travels — the route has no field")
+	t.equal(float(with_fps.get("max_fps", 0.0)), 90.0, "max fps travels")
+	t.equal(float(with_fps.get("average_fps", 0.0)), 60.0, "average fps travels")
+
+	# A short session IS a bounce, so the predicate is not stuck on one answer.
+	var brief := FlockAnalyticsSession.new()
+	brief.duration_seconds = 2.0
+	t.check(bool(brief.end_event_properties(10.0).get("is_bounce", false)),
+			"2s against a 10s threshold IS a bounce")
+
+	# ── fired on a normal end ──
+	var kit := _kit(t, ROOT + "/end_logout")
+	kit["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-1"}'},
+		{"status": 200, "text": '{"ok":true}'},
+	]}
+	var started = await t.await_request(kit["provider"].start_session())
+	t.check(started.ok, "the session started (end_session no-ops without one)")
+	await t.await_request(kit["provider"].end_session(FlockAnalyticsSession.REASON_LOGOUT))
+	var ended := _spooled_event(kit["cache"], kit["config"],
+			FlockAnalyticsProvider.EVENT_SESSION_END)
+	t.check(not ended.is_empty(), "ending a session spools a session_end event")
+	if not ended.is_empty():
+		t.equal(str(ended.get("event_category", "")), FlockAnalyticsProvider.CATEGORY_SESSION,
+				"session_end is categorised so a game can filter it out as a group")
+		var body: Dictionary = ended.get("properties", {})
+		t.equal(str(body.get("end_reason", "")), FlockAnalyticsSession.REASON_LOGOUT,
+				"the reason the caller gave is the reason reported")
+	_teardown(kit)
+
+	# ── fired on the QUIT path, which never calls end_session() ──
+	var quit_kit := _kit(t, ROOT + "/end_quit")
+	quit_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-2"}'}]}
+	var quit_started = await t.await_request(quit_kit["provider"].start_session())
+	t.check(quit_started.ok, "the session started before the quit path ran")
+	quit_kit["provider"].shutdown()
+	var on_quit := _spooled_event(quit_kit["cache"], quit_kit["config"],
+			FlockAnalyticsProvider.EVENT_SESSION_END)
+	t.check(not on_quit.is_empty(),
+			"the quit path spools session_end too — it issues no request, so this is the only record")
+	if not on_quit.is_empty():
+		t.equal(str(Dictionary(on_quit.get("properties", {})).get("end_reason", "")),
+				FlockAnalyticsSession.REASON_QUIT, "a quit reports as a quit")
+	_teardown(quit_kit)
+
+	# ── the crash classification is REPORTED, not printed ──
+	for case in [["abnormal", false, FlockTerminationTracker.CLASS_ABNORMAL],
+			["background kill", true, FlockTerminationTracker.CLASS_BACKGROUND_KILL]]:
+		var label: String = case[0]
+		var backgrounded: bool = case[1]
+		var expected: String = case[2]
+		var crash_kit := _kit(t, ROOT + "/term_" + expected)
+		crash_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
+		var foreign := FlockTerminationTracker.new(crash_kit["cache"], 2001)
+		foreign.arm({
+			"session_id": "dead-1", "session_number": 7,
+			"started_at": "2026-09-12T10:00:00Z", "duration_seconds": 90.0,
+			"screens_viewed": 4,
+		})
+		foreign.note_backgrounded(backgrounded)
+		crash_kit["provider"].report_lost_session()
+		var term := _spooled_event(crash_kit["cache"], crash_kit["config"],
+				FlockAnalyticsProvider.EVENT_APP_TERMINATION)
+		t.check(not term.is_empty(), "%s: an app_termination event is spooled" % [label])
+		if not term.is_empty():
+			var p: Dictionary = term.get("properties", {})
+			t.equal(str(p.get("classification", "")), expected,
+					"%s: the classification reaches the event, not just the console" % [label])
+			t.equal(str(p.get("previous_session_id", "")), "dead-1",
+					"%s: names the session that died" % [label])
+			t.equal(str(p.get("last_alive_at", "")), "2026-09-12T10:01:30Z",
+					"%s: last_alive_at is started_at + the duration the marker last recorded" % [label])
+		_teardown(crash_kit)
+
+
+## The first spooled ANALYTICS event with this name, or {} — read back off a
+## second spool over the same cache, so it is the bytes on disk being asserted
+## rather than anything still in memory.
+func _spooled_event(cache: FlockCache, config: FlockConfig, event_name: String) -> Dictionary:
+	var spool := FlockEventSpool.new(cache, config.analytics_max_cached_events)
+	for entry in spool.take(FlockSpooledEvent.KIND_EVENT, 100):
+		var body: Dictionary = entry.body
+		if str(body.get("event_name", "")) == event_name:
+			return body
+	return {}
