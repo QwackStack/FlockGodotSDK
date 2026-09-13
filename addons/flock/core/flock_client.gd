@@ -251,6 +251,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	commands = FlockCommandProvider.new(_http, _session, events, _cache, player)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
+	_wire_sign_out()
 
 	# Asset bytes get their own store and their own transport, both rebuilt per
 	# initialize() for the same reason the snapshot store is: the directory, the
@@ -369,6 +370,16 @@ func set_token_store(store: FlockTokenStore) -> void:
 				assets, analytics, notifications]:
 			if provider != null and "_session" in provider:
 				provider._session = _session
+		# A rebuilt auth starts with no sign-out steps, and a sign-out that forgot
+		# to release the player's push tokens would still look like it worked.
+		_wire_sign_out()
+
+
+## Hands auth the steps other providers need run while a player is still signed
+## in. One place, called wherever auth is (re)built, so a swap cannot drop a step.
+func _wire_sign_out() -> void:
+	if auth != null and notifications != null:
+		auth._add_sign_out_step(notifications._release_device_tokens)
 
 
 ## The store [method initialize] builds when the game has not supplied one.

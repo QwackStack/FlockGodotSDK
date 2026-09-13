@@ -3,8 +3,8 @@
 Access to Flock's game backend services from Godot, in **GDScript and C#**.
 
 > **Pre-release.** Everything listed under [What's in](#whats-in) is built, tested against a live
-> backend, and shipping. Notification scheduling and push device-token registration are not built
-> yet. See the [CHANGELOG](CHANGELOG.md).
+> backend, and shipping. The SDK registers push tokens but does not yet obtain them from the
+> platform — pass the token your push plugin gives you. See the [CHANGELOG](CHANGELOG.md).
 
 ```gdscript
 var board := await Flock.leaderboard.get_standings("HighScores").completed
@@ -224,7 +224,7 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | [Player data](docs/player-data.md) | Templates, rows, bans, writes, and the offline write queue |
 | [Shop and inventory](docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
 | [Leaderboards](docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
-| [Notifications](docs/notifications.md) | The player's inbox, unread count, marking read, and the two arrival signals |
+| [Notifications](docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
 | [Assets](docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
 | [Analytics](docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
 | [Diagnostics](docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
@@ -252,7 +252,8 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | Leaderboards — boards, standings, rank, around-me | ✅ | ✅ |
 | Assets — library, downloads, textures, audio, binary cache | ✅ | ✅ |
 | Notifications — inbox, unread count, mark read, arrival signals | ✅ | ✅ |
-| Notification scheduling, templates, push device tokens | not yet | not yet |
+| Notification templates, scheduling, push token registration | ✅ | ✅ |
+| Push token acquisition from the platform | not yet | not yet |
 | Analytics — sessions, events, transactions, crash reports, logs | ✅ | ✅ |
 | Editor setup window — config editing, version resolution, checklist, play guard | ✅ | — |
 | Content codegen | not yet | not yet |

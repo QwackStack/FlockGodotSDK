@@ -48,6 +48,26 @@ const EXEMPT := {
 	"commands.gd": "writes only; its per-player queue and the mid-flush player switch are covered by the P4 suite",
 }
 
+## What marks a method as reading the signed-in player.
+const PLAYER_MARKERS := ["_player()", "_session.player_id()", "_session.is_signed_in()", "_require_sign_in("]
+
+## Public methods that read the signed-in player but are not player-scoped READS,
+## each with its reason. [b]Checked per method, not per file[/b]: a provider already
+## carrying one spec said nothing about the next read added to it — removing the
+## `notifications.get_scheduled` spec stayed green until this existed.
+const METHOD_EXEMPT := {
+	"notifications.mark_read": "a write: never cached, queued or coalesced; what it does to reads in flight is the N1 suite's",
+	"notifications.mark_all_read": "a write: never cached, queued or coalesced; what it does to reads in flight is the N1 suite's",
+	"notifications.clear_cache": "not a read: it clears only the signed-in player's scope, covered by the N1 suite",
+	"notifications.schedule_at": "a write: never cached or queued; a player leaving while the name resolves is the N2 suite's",
+	"notifications.schedule_in": "a write that delegates to schedule_at, covered by the N2 suite",
+	"notifications.cancel_scheduled": "a write: never cached or queued, covered by the N2 suite",
+	"notifications.cancel_all_scheduled": "a write that walks the server's list; a player switch mid-walk is the N2 suite's",
+	"notifications.register_device_token": "a write: which player a token is remembered for, across a switch and a sign-out, is the N2 suite's",
+	"notifications.unregister_device_token": "a write, covered by the N2 suite",
+	"shop.purchase": "a write: never cached, queued or coalesced, covered by the P5 suite",
+}
+
 
 func _specs() -> Array:
 	return [
@@ -107,6 +127,44 @@ func _specs() -> Array:
 			"read": func(p, kit) -> FlockRequest: return p.get_player_features(kit["session"].player_id()),
 			"owner": func(v) -> String: return (v as FlockGameConfig).id.trim_prefix("feat-"),
 		},
+		{
+			"name": "notifications.get_scheduled", "file": "notifications.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockNotificationProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/notification/schedule": [{"text": _schedule_page(player)}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_scheduled(),
+			"owner": func(v) -> String: return "" if (v as FlockScheduledNotificationPage).items.is_empty() else (v as FlockScheduledNotificationPage).items[0].player_id,
+		},
+		{
+			"name": "player.get_my_data", "file": "player.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockPlayerProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/player_data": [{"text": _player_data_page(player)}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_my_data(),
+			"owner": func(v) -> String: return "" if (v as FlockPlayerDataPage).items.is_empty() else (v as FlockPlayerDataPage).items[0].player_id,
+		},
+		{
+			"name": "player.get_my_data_by_tag", "file": "player.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockPlayerProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {
+				"/v1/player_template": [{"text": _enveloped(_player_templates())}],
+				"/v1/player_data": [{"text": _player_data_page(player)}],
+			},
+			"read": func(p, _kit) -> FlockRequest: return p.get_my_data_by_tag("gameplay"),
+			"owner": func(v) -> String: return "" if v == null else (v as FlockPlayerData).player_id,
+		},
+		{
+			"name": "player.get_ban", "file": "player.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockPlayerProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/player-ban": [{"text": _enveloped(_ban(player))}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_ban(),
+			"owner": func(v) -> String: return (v as FlockPlayerBan).player_id,
+		},
+		{
+			"name": "shop.get_player_inventory", "file": "shop.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockShopProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/player_inventory/player/": [{"text": _inventory_page(player)}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_player_inventory(),
+			"owner": func(v) -> String: return "" if (v as FlockPlayerInventoryPage).items.is_empty() else (v as FlockPlayerInventoryPage).items[0].player_id,
+		},
 	]
 
 
@@ -150,6 +208,34 @@ func _coverage(t) -> void:
 	for file in EXEMPT:
 		t.check(session_aware.has(file), "%s is exempt but no longer reads the session" % [file])
 		t.check(not covered.has(file), "%s is both exempt and specified — pick one" % [file])
+
+	var found := {}
+	for file in session_aware:
+		for method in _player_methods(file):
+			found["%s.%s" % [file.get_basename(), method]] = true
+
+	t.test("the method scan finds the methods it must")
+	# The control for the check below: a scan that found no methods would pass it.
+	# `notifications.schedule_in` reads the player only by calling schedule_at, so it is
+	# the control that the scan follows calls rather than scanning bodies alone.
+	for known in ["notifications.get_scheduled", "leaderboard.get_my_rank", "player.get_ban", "shop.purchase",
+			"notifications.schedule_in"]:
+		t.check(found.has(known), "the method scan missed " + known)
+
+	t.test("every player-scoped METHOD, not only every file, has a spec or a stated exemption")
+	var specified := {}
+	for spec in _specs():
+		specified[spec["name"]] = true
+	for key in found:
+		if EXEMPT.has(str(key).get_slice(".", 0) + ".gd"):
+			continue
+		t.check(specified.has(key) or METHOD_EXEMPT.has(key),
+			"%s reads the signed-in player but has no conformance spec and no exemption with a reason" % [key])
+
+	t.test("no method exemption is stale, and none is also specified")
+	for key in METHOD_EXEMPT:
+		t.check(found.has(key), "%s is exempt but no longer reads the signed-in player" % [key])
+		t.check(not specified.has(key), "%s is both exempt and specified — pick one" % [key])
 
 
 # ── I4's source half: the store is never reached with the cache off ──────────
@@ -522,8 +608,78 @@ func _features(player: String) -> String:
 		+ '"data":[],"schema":null,"created_at":"","updated_at":""}') % [player]
 
 
+func _player_templates() -> String:
+	return ('[{"id":"tpl-1","name":"Gameplay","game_id":"game-1","game_version_id":"gv-1","tag":"gameplay",'
+		+ '"data":[],"schema":null,"created_at":"","updated_at":""}]')
+
+
+func _ban(player: String) -> String:
+	return ('{"id":"ban-%s","player_id":"%s","game_id":"game-1","data":{"chat":{"reason":"spam",'
+		+ '"ban_duration":"7d","effective_datetime":"2026-09-01T00:00:00"}},"created_at":"","updated_at":""}') % [player, player]
+
+
+## The public methods in provider [param file] that read the signed-in player — in
+## their own body, or through any function in the same file they call, however deep.
+##
+## [b]Followed through calls on purpose.[/b] Scanning bodies alone missed a public read
+## whose only session access sat in a private helper, which is the same gap per-file
+## coverage had, one call deeper.
+func _player_methods(file: String) -> Array[String]:
+	var source := _code_only(FileAccess.get_file_as_string("res://addons/flock/providers/" + file))
+	var header := RegEx.create_from_string("^(?:static )?func (\\w+)\\(")
+	var bodies := {}
+	var current := ""
+	for line in source.split(char(10)):
+		var match_header := header.search(line)
+		var top_level := match_header != null or line.begins_with("var ") or line.begins_with("const ") \
+			or line.begins_with("signal ") or line.begins_with("class ") or line.begins_with("@") \
+			or line.begins_with("static var ")
+		if top_level:
+			current = match_header.get_string(1) if match_header != null else ""
+			if not current.is_empty():
+				bodies[current] = ""
+			continue
+		if not current.is_empty():
+			bodies[current] = str(bodies[current]) + line + char(10)
+
+	var reads := {}
+	for name in bodies:
+		for marker in PLAYER_MARKERS:
+			if str(bodies[name]).contains(marker):
+				reads[name] = true
+	var grew := true
+	while grew:
+		grew = false
+		for name in bodies:
+			if reads.has(name):
+				continue
+			for other in reads.keys():
+				# A call to `other` itself: not a longer name ending in it (`_finish_read(`
+				# is no call to `_read`), and not a method on some other object.
+				var call := RegEx.create_from_string("(?<![\\w.])" + str(other) + "\\(")
+				if call.search(str(bodies[name])) != null:
+					reads[name] = true
+					grew = true
+					break
+
+	var methods: Array[String] = []
+	for name in reads:
+		if not str(name).begins_with("_"):
+			methods.append(name)
+	return methods
+
+
 ## [param source] with every comment line blanked rather than removed, so a scan
 ## reports the line numbers the file really has.
+## The schedule list's body: the page at the ROOT, one pending row for [param player].
+func _schedule_page(player: String) -> String:
+	return ('{"items":[{"id":"sched-%s","game_id":"game-1","studio_id":"studio-1","player_id":"%s",'
+		+ '"template_id":"tpl-1","variables":{},"channels":[],"deliver_at":"2027-09-13T11:25:59.479810",'
+		+ '"status":"pending","source":"sdk","notification_id":null,"delivered_at":null,"canceled_at":null,'
+		+ '"created_at":"2026-09-13T11:25:59.526362","updated_at":"2026-09-13T11:25:59.526366"}],'
+		+ '"total":1,"page":1,"limit":100}') % [player, player]
+
+
 func _code_only(source: String) -> String:
 	var kept := PackedStringArray()
 	for line in source.split(char(10)):

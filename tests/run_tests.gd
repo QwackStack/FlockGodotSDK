@@ -38,6 +38,7 @@ const SUITES: Array = [
 	preload("res://tests/test_assets.gd"),
 	preload("res://tests/test_analytics.gd"),
 	preload("res://tests/test_notifications.gd"),
+	preload("res://tests/test_notification_scheduling.gd"),
 	preload("res://tests/test_player_scope_conformance.gd"),
 	preload("res://tests/test_editor_setup.gd"),
 ]
@@ -68,12 +69,37 @@ func _run() -> void:
 	_run_scaffolding_tests()
 	_run_integration_tests()
 
+	var only := _suite_filter()
+	if not only.is_empty():
+		print("(only suites matching %s)\n" % [only])
 	for suite_script in SUITES:
+		if not only.is_empty() and not _matches(suite_script.resource_path, only):
+			continue
 		var suite = suite_script.new()
 		await suite.run(self)
 
 	print("\n%d passed, %d failed" % [_passed, _failed])
 	quit(1 if _failed > 0 else 0)
+
+
+## The suites named after `--suites=` on the command line, or empty for all of them:
+##
+##     godot --headless --path . --script res://tests/run_tests.gd -- --suites=notification,wire
+##
+## For iterating on one area — a deliberate break is re-run dozens of times. CI runs
+## everything, and the scaffolding block always runs.
+func _suite_filter() -> PackedStringArray:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--suites="):
+			return arg.trim_prefix("--suites=").split(",", false)
+	return PackedStringArray()
+
+
+static func _matches(path: String, filters: PackedStringArray) -> bool:
+	for filter in filters:
+		if path.contains(filter):
+			return true
+	return false
 
 
 # ── Assertions ───────────────────────────────────────────────────────────────

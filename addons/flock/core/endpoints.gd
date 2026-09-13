@@ -14,21 +14,18 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 93 rows — 92 distinct `/v1` operations plus the one documented alias row
+## 94 rows — 93 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 48, ENVELOPED_NULLABLE 2, PAGINATED 4, ROOT 39.
+## EMPTY 0, ENVELOPED 48, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
 ## claimed 32 ROOT when there were 33, and nothing could see it.
 ##
-## [b]The table is one operation short of the spec, measured 2026-09-09.[/b] The
-## live document declares 94 `/v1` operations; this table has 93. The missing one
-## is `GET /v1/notification/schedule`, which belongs to the notification feature
-## and is added by the ticket that builds it — not here, where it would be a row
-## nothing routes to. Recorded because this file is described as seeded complete
-## and that has quietly stopped being true; the figure "92 operations" in the
-## working docs is stale twice over.
+## [b]The table matches the spec's 94 `/v1` operations again.[/b] It was one short
+## from 2026-09-09 until the scheduling ticket added `GET /v1/notification/schedule`
+## — deliberately left for the feature that routes to it, rather than seeded as a
+## row nothing used.
 ##
 ## [b]`shape` is the point of this table.[/b] Which response shape a route
 ## uses is a property of that route and does not follow the path prefix, so
@@ -167,6 +164,8 @@ const ALL := {
 	"leave_party": {"method": "POST", "path": "/v1/party/{party_id}/leave", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"list_player_data": {"method": "GET", "path": "/v1/player_data", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": false},
 	"list_queues": {"method": "GET", "path": "/v1/matchmaking/queues", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	# The page sits at the ROOT, like the inbox — measured `{items,total,page,limit}`.
+	"list_scheduled_notifications": {"method": "GET", "path": "/v1/notification/schedule", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": true},
 	"login_player_with_apple_route": {"method": "POST", "path": "/v1/player/login/apple", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"login_player_with_device_id": {"method": "POST", "path": "/v1/player/login/device", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"login_player_with_email_password": {"method": "POST", "path": "/v1/player/login", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
@@ -196,7 +195,9 @@ const ALL := {
 	"register_player_with_google_route": {"method": "POST", "path": "/v1/player/register/google", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"register_player_with_steam_route": {"method": "POST", "path": "/v1/player/register/steam", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"revoke_player_token": {"method": "POST", "path": "/v1/player/token/revoke", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
-	"schedule_notification": {"method": "POST", "path": "/v1/notification/schedule", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	# Not retryable: every send creates a row, so a re-send after a reply lost in
+	# transit is a second reminder — and the game only ever learns one id to cancel.
+	"schedule_notification": {"method": "POST", "path": "/v1/notification/schedule", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"start_session": {"method": "POST", "path": "/v1/analytics/sessions", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"track_event": {"method": "POST", "path": "/v1/analytics/events/single", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"track_events": {"method": "POST", "path": "/v1/analytics/events", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},

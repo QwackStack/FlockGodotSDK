@@ -19,7 +19,7 @@ func _endpoints(t) -> void:
 	t.section("FlockEndpoints")
 
 	t.test("the table covers the whole /v1 surface")
-	t.equal(FlockEndpoints.ALL.size(), 93)
+	t.equal(FlockEndpoints.ALL.size(), 94)
 
 	t.test("every entry is complete and well-formed")
 	var valid_shapes := [
@@ -63,12 +63,14 @@ func _endpoints(t) -> void:
 	t.check(FlockEndpoints.get_endpoint("player_list_accounts")["retryable"],
 		"listing accounts is a read and stays retryable")
 
-	t.test("the non-retryable set is exactly these seven and nothing else")
-	# Named rather than counted: a count would pass just as happily if seven
-	# entirely different routes had been flipped.
+	t.test("the non-retryable set is exactly these eight and nothing else")
+	# Named rather than counted: a count would pass just as happily if eight
+	# entirely different routes had been flipped. `schedule_notification` joined in
+	# N2 — a re-send is a second reminder the game can never cancel.
 	var expected := [
 		"add_game_funds", "perform_transaction", "consume_inventory_entry",
 		"player_link_device", "player_link_email", "player_link_oauth", "player_unlink",
+		"schedule_notification",
 	]
 	var non_retryable: Array[String] = []
 	for key in FlockEndpoints.ALL:

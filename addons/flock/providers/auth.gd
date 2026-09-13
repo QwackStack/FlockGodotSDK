@@ -506,31 +506,30 @@ func refresh_token() -> FlockRequest:
 	return _session.refresh()
 
 
-## Signs out: revokes the token server-side, then drops it locally.
+## Signs out: releases what the player holds server-side, revokes the token, then
+## drops it locally.
 ##
-## [b]The local session is cleared even when the revoke call fails.[/b] A player
-## who pressed sign out must end up signed out on this device; a server that
+## [b]Push tokens registered through the SDK for this player are unregistered
+## first[/b], while the session can still prove who is asking — so the next player
+## on a shared device is not sent this one's pushes. See
+## [method FlockNotificationProvider.register_device_token].
+##
+## [b]The local session is cleared even when those calls or the revoke fail.[/b] A
+## player who pressed sign out must end up signed out on this device; a server that
 ## could not be reached does not get to veto that. The result reports what the
-## server said, so a game can surface "signed out locally, token may still be
-## live" if it cares.
+## revoke said, so a game can surface "signed out locally, token may still be live"
+## if it cares. A second call while one is under way joins it.
 ##
 ## Completes with nothing; the local session is cleared either way.
 func sign_out() -> FlockRequest:
+	if _signing_out != null and not _signing_out.is_done():
+		return _signing_out
 	if not _session.is_signed_in():
 		return FlockRequest.succeeded()
 
 	var out := FlockRequest.new()
-	var revoking := _send("revoke_player_token", null, {}, {}, false)
-
-	var on_done := func(result: FlockResult) -> void:
-		_session.clear()
-		_events.raise(_events.logged_out)
-		out.complete(result)
-
-	if revoking.is_done() and revoking.result != null:
-		on_done.call(revoking.result)
-		return out
-	revoking.completed.connect(on_done, CONNECT_ONE_SHOT)
+	_signing_out = out
+	_run_sign_out_steps(0, out)
 	return out
 
 
@@ -555,6 +554,50 @@ func player_id() -> String:
 
 
 # ── Internals ────────────────────────────────────────────────────────────────
+
+## Work that has to happen while the player is still signed in, run in order and each
+## awaited before the token is revoked. Wired by the client — a provider that releases
+## something server-side on the player's behalf needs their bearer to do it. A step's
+## failure never stops the sign-out.
+var _sign_out_steps: Array[Callable] = []
+
+## The sign-out under way, so a second call joins it rather than revoking twice and
+## raising `logged_out` twice.
+var _signing_out: FlockRequest = null
+
+
+## Adds a step to [member _sign_out_steps]. A step answers a [FlockRequest], or
+## nothing when it has nothing to wait for. Adding the same step twice is a no-op.
+func _add_sign_out_step(step: Callable) -> void:
+	if not _sign_out_steps.has(step):
+		_sign_out_steps.append(step)
+
+
+func _run_sign_out_steps(index: int, out: FlockRequest) -> void:
+	if index >= _sign_out_steps.size() or not _session.is_signed_in():
+		_revoke(out)
+		return
+	var step := _sign_out_steps[index]
+	var running: Variant = step.call() if step.is_valid() else null
+	if running is FlockRequest:
+		_when_done(running, func(_result: FlockResult) -> void: _run_sign_out_steps(index + 1, out))
+		return
+	_run_sign_out_steps(index + 1, out)
+
+
+func _revoke(out: FlockRequest) -> void:
+	if not _session.is_signed_in():
+		# The session expired while the steps ran, which raised `auth_expired`. The player
+		# still asked to sign out, and a game listening for `logged_out` must hear that
+		# it happened.
+		_events.raise(_events.logged_out)
+		out.complete(FlockResult.success())
+		return
+	_when_done(_send("revoke_player_token", null, {}, {}, false), func(result: FlockResult) -> void:
+		_session.clear()
+		_events.raise(_events.logged_out)
+		out.complete(result))
+
 
 ## Turns a login/register response into a session, or passes the failure through.
 func _authenticate(request: FlockRequest, method: String) -> FlockRequest:

@@ -109,7 +109,7 @@ func update_player_data(player_data_id: String, fields: Dictionary) -> FlockRequ
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
 
 	return _send_queueable("update_player_data",
-		{"player_data_id": player_data_id, "data": _normalize(fields)},
+		{"player_data_id": player_data_id, "data": FlockProviderBase._normalize(fields)},
 		"Update player data", player_data_id, fields)
 
 
@@ -575,33 +575,6 @@ func _trigger_flush() -> void:
 			_log("Replayed %d queued command(s)." % [result.value]))
 
 
-## Rewrites integral floats as integers, throughout.
-##
-## [b]Godot parses every JSON number as a float[/b], so a row read back and
-## written again would carry `1.0` where the template declares an integer — and
-## the server accepts that and stores the float, silently changing the type of
-## every whole number on the row. Measured: writing `Stage: 1.0` answers 200 and
-## the row then reads `1.0`.
-##
-## Going the other way is harmless: a field declared float accepts a whole number
-## and the typed getters absorb the difference either way. So the only value that
-## survives this unchanged is one that was already right.
-static func _normalize(value: Variant) -> Variant:
-	match typeof(value):
-		TYPE_FLOAT:
-			var number: float = value
-			return int(number) if number == floor(number) and is_finite(number) else number
-		TYPE_DICTIONARY:
-			var out := {}
-			for key in (value as Dictionary):
-				out[key] = _normalize((value as Dictionary)[key])
-			return out
-		TYPE_ARRAY:
-			var list := []
-			for item in (value as Array):
-				list.append(_normalize(item))
-			return list
-	return value
 
 
 func _log(message: String) -> void:

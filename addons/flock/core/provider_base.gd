@@ -230,3 +230,63 @@ func _when_done(request: FlockRequest, callback: Callable) -> void:
 		callback.call(request.result)
 		return
 	request.completed.connect(callback, CONNECT_ONE_SHOT)
+
+
+# ── Request bodies ───────────────────────────────────────────────────────────
+
+## Rewrites integral floats as integers, throughout.
+##
+## [b]Godot parses every JSON number as a float[/b], so a value read back and sent
+## again would carry `1.0` where the author wrote `1` — and the server stores, or
+## renders, what it is given. Measured on the command surface: writing `Stage: 1.0`
+## answers 200 and the row then reads `1.0`.
+##
+## Going the other way is harmless: a field declared float accepts a whole number.
+## So the only value that survives this unchanged is one that was already right.
+##
+## Shared because three surfaces send author-supplied data — player rows, analytics
+## properties and notification variables — and two of them had carried identical
+## copies.
+static func _normalize(value: Variant) -> Variant:
+	match typeof(value):
+		TYPE_FLOAT:
+			var number: float = value
+			return int(number) if number == floor(number) and is_finite(number) else number
+		TYPE_DICTIONARY:
+			var out := {}
+			for key in (value as Dictionary):
+				out[key] = _normalize((value as Dictionary)[key])
+			return out
+		TYPE_ARRAY:
+			var list := []
+			for item in (value as Array):
+				list.append(_normalize(item))
+			return list
+	return value
+
+
+## Whether [param value] is something a JSON body can carry as it is: a string, a
+## finite number, a bool, null, or an array or string-keyed dictionary of those.
+##
+## Anything else is not refused by the encoder — it is written out as a string, so a
+## vector or an object reaches the server as text nobody asked for. Checking first is
+## what turns that into an error at the call.
+static func _json_safe(value: Variant) -> bool:
+	match typeof(value):
+		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_STRING, TYPE_STRING_NAME:
+			return true
+		TYPE_FLOAT:
+			return is_finite(value)
+		TYPE_ARRAY:
+			for item in (value as Array):
+				if not _json_safe(item):
+					return false
+			return true
+		TYPE_DICTIONARY:
+			for key in (value as Dictionary):
+				if typeof(key) != TYPE_STRING and typeof(key) != TYPE_STRING_NAME:
+					return false
+				if not _json_safe((value as Dictionary)[key]):
+					return false
+			return true
+	return false

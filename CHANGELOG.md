@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-09-13
+
+### Added
+
+- **Notification templates, scheduling and push tokens on `Flock.notifications`.**
+  `get_templates()`, `get_template_by_name()`, `schedule_in()`, `schedule_at()`, `get_scheduled()`,
+  `cancel_scheduled()`, `cancel_all_scheduled()`, `register_device_token()` and
+  `unregister_device_token()`, with `FlockNotificationTemplate`, `FlockScheduledNotification`,
+  `FlockScheduledNotificationPage` and `FlockDeviceToken`. Reachable from C#.
+- **Schedules live on the server and nothing about them is cached**, so a reinstall or a second
+  device sees the same reminders. A schedule is resolved by template name before anything is sent, is
+  never re-sent after an ambiguous failure, and is never queued offline.
+- **Signing out unregisters the push tokens the SDK registered for that player**, before the session
+  is revoked, so the next player on a shared device is not sent the last one's pushes. The tokens are
+  remembered in the offline cache's state, so this survives a restart and a build shipping a new game
+  version; a token another player has since registered is never retired by the first player's
+  sign-out. Sign-out waits for every registration still in flight, refuses a new one while it runs, and
+  remembers tokens per backend and API key, so switching environment never sends one environment's
+  tokens to another.
+- **An iOS token that is not hex is refused locally**, and so is a token carrying any whitespace. An
+  FCM token filed under iOS, or a token with a stray newline, is accepted by the server and then never
+  delivers, with nothing to show why.
+- **Variables JSON cannot carry are refused locally** — an object, a vector, a number that is not
+  finite — rather than reaching the template as text nobody asked for.
+- **Templates read while offline are served from the snapshot but never kept**, so the first read after
+  reconnecting asks the server.
+- **`cancel_all_scheduled()`** works from the server's own list, reads again while the server reports
+  more, skips a schedule no longer pending, and stops if the player changes part-way.
+- Hints for `notification_template.not_found`, `request.conflict` and `flock.rate_limited`.
+- The C# facade maps `PackedStringArray` to `string[]`.
+
+### Changed
+
+- **Scheduling a notification is no longer retried by the transport** — a re-send after a lost reply
+  would be a second reminder the game could never cancel.
+- **A second `Flock.auth.sign_out()` while one is under way joins it** instead of revoking twice and
+  raising `logged_out` twice. A session that expires part-way through a sign-out still raises
+  `logged_out`, since the player did ask to sign out.
+- The integral-float normalization shared by player-data writes and analytics now lives once, in
+  `FlockProviderBase`. Behaviour is unchanged.
+
 ## [0.16.0] - 2026-09-12
 
 ### Added

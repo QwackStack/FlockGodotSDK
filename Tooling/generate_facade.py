@@ -95,6 +95,10 @@ SCALARS = {
     # Godot's own C# binding gives back, so it is the type a caller already
     # expects from Variant.AsByteArray().
     "PackedByteArray": ("byte[]", "AsByteArray()"),
+    # Added by N2 for a scheduled notification's channels: a list of names that must
+    # reach C# as names. `string[]` for the same reason as `byte[]` above — it is what
+    # Variant.AsStringArray() already hands back.
+    "PackedStringArray": ("string[]", "AsStringArray()"),
     "ImageTexture": ("ImageTexture", "As<ImageTexture>()"),
     "AudioStream": ("AudioStream", "As<AudioStream>()"),
 }

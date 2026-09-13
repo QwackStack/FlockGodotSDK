@@ -296,9 +296,10 @@ namespace Flock
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken));
         }
 
-        /// <summary>Signs out: revokes the token server-side, then drops it locally.</summary>
+        /// <summary>Signs out: releases what the player holds server-side, revokes the token, then drops it locally.</summary>
         /// <remarks>
-        /// <para><b>The local session is cleared even when the revoke call fails.</b> A player who pressed sign out must end up signed out on this device; a server that could not be reached does not get to veto that. The result reports what the server said, so a game can surface "signed out locally, token may still be live" if it cares.</para>
+        /// <para><b>Push tokens registered through the SDK for this player are unregistered first</b>, while the session can still prove who is asking — so the next player on a shared device is not sent this one's pushes. See <c>FlockNotificationProvider.register_device_token</c>.</para>
+        /// <para><b>The local session is cleared even when those calls or the revoke fail.</b> A player who pressed sign out must end up signed out on this device; a server that could not be reached does not get to veto that. The result reports what the revoke said, so a game can surface "signed out locally, token may still be live" if it cares. A second call while one is under way joins it.</para>
         /// <para>Completes with nothing; the local session is cleared either way.</para>
         /// </remarks>
         public async Task<FlockResult> SignOutAsync(CancellationToken cancellationToken = default)
