@@ -58,7 +58,6 @@ const DEFAULT_PAGE_SIZE := 50
 const DEFAULT_NEIGHBOURS := 5
 
 var _boards_by_name: Dictionary = {}
-var _in_flight: Dictionary = {}
 
 
 ## A board's configuration, by the name the dashboard gives it.
@@ -226,10 +225,11 @@ static func _add_filters(query: Dictionary, window: String, country: String) -> 
 
 ## A cached read: in-memory, then the snapshot policy, coalesced while in flight.
 func _read(key: String, fetch: Callable, build: Callable) -> FlockRequest:
-	if _in_flight.has(key):
-		return _in_flight[key]
+	var joined := _joining(key)
+	if joined != null:
+		return joined
 	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish(reading, build))
+	return _share(key, _finish_read(reading, TYPE_DICTIONARY, build))
 
 
 ## A read that touches neither cache layer, but still coalesces.
@@ -240,48 +240,8 @@ func _read(key: String, fetch: Callable, build: Callable) -> FlockRequest:
 ## [i]not[/i] do is remember that answer — the next call sends again, which is
 ## the whole point.
 func _live(key: String, fetch: Callable, build: Callable) -> FlockRequest:
-	if _in_flight.has(key):
-		return _in_flight[key]
-	return _share(key, _finish(fetch.call(), build))
+	var joined := _joining(key)
+	if joined != null:
+		return joined
+	return _share(key, _finish_read(fetch.call(), TYPE_DICTIONARY, build))
 
-
-## Registers [param request] as the one in flight for [param key], releasing it
-## when it settles. A handle already done is never registered — there is nothing
-## left to join, and it would hand out a stale answer while it sat there.
-func _share(key: String, request: FlockRequest) -> FlockRequest:
-	if request.is_done():
-		return request
-	_in_flight[key] = request
-	request.completed.connect(
-		func(_result: FlockResult) -> void: _in_flight.erase(key), CONNECT_ONE_SHOT)
-	return request
-
-
-func _finish(reading: FlockRequest, build: Callable) -> FlockRequest:
-	var out := FlockRequest.new()
-	_when_done(reading, func(result: FlockResult) -> void:
-		if not result.ok:
-			out.complete(result)
-			return
-		if typeof(result.value) != TYPE_DICTIONARY:
-			# All four routes are enveloped and the decoder has already unwrapped
-			# `result`; anything else means the SDK misread the response rather
-			# than the server answering oddly.
-			out.complete(FlockResult.fail(
-				FlockError.INVALID_RESPONSE,
-				"The server's answer did not carry the expected object."))
-			return
-		out.complete(FlockResult.success(build.call(result.value))))
-	return out
-
-
-## Runs [param callback] with [param request]'s result, finished or not.
-##
-## The synchronous branch matters: a guard failure or an in-memory hit completes
-## before anything can connect, and connecting to a signal that has already fired
-## would wait forever.
-func _when_done(request: FlockRequest, callback: Callable) -> void:
-	if request.is_done() and request.result != null:
-		callback.call(request.result)
-		return
-	request.completed.connect(callback, CONNECT_ONE_SHOT)

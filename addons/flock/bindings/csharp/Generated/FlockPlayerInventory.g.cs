@@ -44,7 +44,7 @@ namespace Flock
         /// <remarks>
         /// <para>Empty on a row read from the inventory listing, which does not carry the member. See this class's own description.</para>
         /// </remarks>
-        public Godot.Collections.Array Rewards { get; }
+        public FlockShopItemReward[] Rewards { get; }
 
         internal FlockPlayerInventory(GodotObject handle)
         {
@@ -59,7 +59,7 @@ namespace Flock
             Status = handle.Get("status").AsString();
             CreatedAt = handle.Get("created_at").AsString();
             UsedAt = handle.Get("used_at").AsString();
-            Rewards = handle.Get("rewards").AsGodotArray();
+            Rewards = FlockConvert.Array(handle.Get("rewards"), o => new FlockShopItemReward(o));
         }
 
         /// <summary>True when this row has been consumed.</summary>

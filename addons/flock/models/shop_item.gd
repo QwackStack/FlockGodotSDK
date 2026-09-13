@@ -55,7 +55,7 @@ var currency: String = ""
 var type: String = ""
 
 ## What buying or consuming this item grants. Empty for a plain item.
-var rewards: Array = []
+var rewards: Array[FlockShopItemReward] = []
 
 ## Free-form data the dashboard attached to the item. Kept as sent — the API
 ## types it as an open object, so there is no shape to model.
@@ -100,8 +100,8 @@ static func from_dict(dict: Dictionary) -> FlockShopItem:
 
 ## Builds an item list from a wire array, skipping anything that is not an
 ## object. An absent or null array is an empty list.
-static func list_from_wire(raw: Variant) -> Array:
-	var items: Array = []
+static func list_from_wire(raw: Variant) -> Array[FlockShopItem]:
+	var items: Array[FlockShopItem] = []
 	if typeof(raw) != TYPE_ARRAY:
 		return items
 	for entry in raw:

@@ -59,8 +59,22 @@ TYPED_ARRAY = re.compile(r"^Array\[(Flock\w+)\]$")
 # --strict instead of vanishing.
 DROPPED = []
 
-# Models whose generated wrapper would be unreachable — see emit_model. Populated per build.
+# Models nothing C# can obtain ever hands out — see reachable_models. Populated per build.
 UNREACHABLE = []
+
+# Public `Array` members a model fills from a model list builder, as (file, member, element model).
+# Such a member generates as an untyped Godot.Collections.Array, so C# can count the entries and read
+# none of them. REACHABILITY CANNOT SEE THIS whenever the element model is handed out somewhere else,
+# which is how FlockShop.shop_items shipped untyped while FlockShopItem was perfectly reachable.
+UNTYPED_MODEL_LISTS = []
+LIST_FILL = r"\.{member}\s*=\s*(Flock\w+)\.list_from(?:_wire)?\("
+
+# Reachability, recorded while emitting. ROOTS are the model types C# can obtain directly: what a
+# provider's handle completes with, and what an event carries. EDGES are the models a model hands on
+# through a member or a method's return. A model reached by neither is a public C# type nobody can
+# ever obtain an instance of.
+ROOTS = set()
+EDGES = {}
 
 
 # GDScript type -> (C# type, how to read it out of a Variant).
@@ -107,6 +121,7 @@ PROVIDERS = [
     ("leaderboard", "FlockLeaderboardProvider", "leaderboard.gd", "Boards, standings and where the player stands."),
     ("assets", "FlockAssetProvider", "assets.gd", "The game's asset library, its bytes, and the cache behind them."),
     ("analytics", "FlockAnalyticsProvider", "analytics.gd", "Sessions, events, transactions and crash reports."),
+    ("notifications", "FlockNotificationProvider", "notifications.gd", "The signed-in player's notification inbox."),
 ]
 
 # Provider files deliberately absent from PROVIDERS. Empty today, and the check
@@ -447,6 +462,10 @@ def emit_provider(member, class_name, filename, blurb, report):
         if ret == "FlockRequest":
             done = resolve(name, doc, body, index)
             report.append((f"{member}.{name}", done.kind or "(no value)", done.source))
+            if done.is_array:
+                ROOTS.add(done.element)
+            elif done.kind.startswith("Flock"):
+                ROOTS.add(done.kind)
             typed = cs_type(done)
             out.append("\n")
             out.append(doc_block(doc))
@@ -510,21 +529,14 @@ def emit_model(path):
     name = name_match.group(1)
 
     # A model wrapper reaches everything — properties AND statics — through the GodotObject a
-    # response carried. A class that never arrives in a response has no handle to give C#, so every
-    # method on its wrapper is unreachable at runtime. It still GENERATES and still COMPILES, which
-    # is why the other gates cannot see it: they prove each type is expressible, never that the
-    # surface is callable. Only running the binding finds it, and only if something calls it.
+    # response carried, so a class nothing hands to C# is a public type nobody can obtain. It still
+    # GENERATES and still COMPILES, which is why the other gates cannot see it.
     #
-    # The test is "does an instance ever exist", answered by two things that are true of every real
-    # model and of nothing else: a constructor that builds one from wire data, and instance methods
-    # to call on it. FlockStructuredData has both (its state is private, so counting public `var`s
-    # would wrongly flag it); a namespace of static helpers has neither.
-    has_wire_constructor = any(
-        re.search(r"^static func %s\(" % c, src, re.M) for c in CONSTRUCTOR_STATICS)
-    has_instance_methods = any(
-        not m.group(1).startswith("_") for m in FUNC.finditer(src))
-    if not has_wire_constructor and not has_instance_methods:
-        UNREACHABLE.append((os.path.basename(path), name))
+    # This used to be a HEURISTIC — "has a wire constructor or an instance method" — and it passed a
+    # class it should have failed: FlockNotificationWatermark, internal state with both, published as
+    # a C# type nobody could reach, whose microsecond key the wrapper truncated to int. Reachability
+    # is now computed from what C# can actually obtain (reachable_models); this only records edges.
+    EDGES.setdefault(name, set())
 
     out = [HEADER]
     out.append(doc_block(doc_above(src, name_match.start()), indent="    "))
@@ -543,16 +555,21 @@ def emit_model(path):
         doc = doc_above(src, m.start())
         if ptype in SCALARS:
             cs, reader = SCALARS[ptype]
+            filled = re.search(LIST_FILL.format(member=re.escape(pname)), src) if ptype == "Array" else None
+            if filled:
+                UNTYPED_MODEL_LISTS.append((os.path.basename(path), pname, filled.group(1)))
             suffix = f".{reader}" if reader else ""
             props.append((doc, f"        public {cs} {pascal(pname)} {{ get; }}",
                           f"            {pascal(pname)} = handle.Get(\"{pname}\"){suffix};"))
         elif ptype.startswith("Flock"):
+            EDGES[name].add(ptype)
             props.append((doc, f"        public {ptype} {pascal(pname)} {{ get; }}",
                           f"            {pascal(pname)} = FlockConvert.Model(handle.Get(\"{pname}\"), o => new {ptype}(o));"))
         elif TYPED_ARRAY.match(ptype):
             # `Array[FlockLeaderboardRefusal]` and friends. Missing this dropped the refusals from
             # FlockCommandResult entirely — C# could ask WHETHER a board refused and never which one.
             element = TYPED_ARRAY.match(ptype).group(1)
+            EDGES[name].add(element)
             props.append((doc, f"        public {element}[] {pascal(pname)} {{ get; }}",
                           f"            {pascal(pname)} = FlockConvert.Array(handle.Get(\"{pname}\"), o => new {element}(o));"))
         else:
@@ -582,6 +599,7 @@ def emit_model(path):
             suffix = f".{reader}" if reader else ""
             body = f"_handle == null ? default : _handle.Call(\"{mname}\"{call_args}){suffix}"
         elif ret.startswith("Flock"):
+            EDGES[name].add(ret)
             # A lookup that answers a model — `ban_for(feature)`, `find_item(id)`. Skipping these
             # meant a C# caller could see that a player was banned but not from what.
             cs = ret
@@ -589,6 +607,7 @@ def emit_model(path):
                     f"_handle.Call(\"{mname}\"{call_args}), o => new {ret}(o))")
         elif TYPED_ARRAY.match(ret):
             element = TYPED_ARRAY.match(ret).group(1)
+            EDGES[name].add(element)
             cs = f"{element}[]"
             body = (f"_handle == null ? System.Array.Empty<{element}>() : FlockConvert.Array("
                     f"_handle.Call(\"{mname}\"{call_args}), o => new {element}(o))")
@@ -696,6 +715,7 @@ SIGNAL_PAYLOADS = {
     "authenticated": "FlockAuthInfo",
     "account_linked": "string",
     "account_unlinked": "string",
+    "notification_received": "FlockNotification",
 }
 
 
@@ -873,6 +893,8 @@ def emit_events():
             if ptype.startswith("Flock"):
                 cs = ptype
             payloads.append((pname, cs))
+            if cs.startswith("Flock"):
+                ROOTS.add(cs)
         signals.append((name, payloads, doc_above(src, m.start())))
 
     out = [HEADER]
@@ -941,9 +963,41 @@ def emit_events():
 
 # ── driver ───────────────────────────────────────────────────────────────────
 
+def stale_outputs(files):
+    """Generated files on disk this build no longer emits: a .g.cs, or the .uid beside one.
+
+    --write deletes them and --check fails on them. A check over only the files a build emits let a
+    model moved out of models/ keep its committed wrapper while every gate stayed green.
+    """
+    if not os.path.isdir(OUT_DIR):
+        return []
+    stale = []
+    for name in sorted(os.listdir(OUT_DIR)):
+        source = name[:-len(".uid")] if name.endswith(".g.cs.uid") else name
+        if source.endswith(".g.cs") and source not in files:
+            stale.append(name)
+    return stale
+
+
+def reachable_models():
+    """Every model C# can obtain an instance of: a root, or anything a reachable model hands on."""
+    seen, stack = set(), list(ROOTS)
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(EDGES.get(current, ()))
+    return seen
+
+
 def build():
     DROPPED.clear()
     UNREACHABLE.clear()
+    UNTYPED_MODEL_LISTS.clear()
+    ROOTS.clear()
+    EDGES.clear()
+    model_files = {}
     report = []
     files = {}
     for member, class_name, filename, blurb in PROVIDERS:
@@ -954,9 +1008,15 @@ def build():
         name, text = emit_model(os.path.join(ADDON, "models", path))
         if name:
             files[f"{name}.g.cs"] = text
+            model_files[name] = path
     files["FlockClient.Providers.g.cs"] = emit_client()
     files["FlockConfig.g.cs"] = emit_config()
     files["FlockEvents.g.cs"] = emit_events()
+    # After every emitter has run, so every root and edge is recorded.
+    reachable = reachable_models()
+    for name, filename in sorted(model_files.items()):
+        if name not in reachable:
+            UNREACHABLE.append((filename, name))
     return files, report
 
 
@@ -980,13 +1040,22 @@ def main():
         # gate: a wrapper nobody can obtain a handle for. Found by running the binding, not by
         # building it, so it is checked here rather than trusted to surface on its own.
         if UNREACHABLE:
-            print("These models never arrive in a response, so their generated wrapper is unreachable:")
+            print("These models are unreachable from anything C# can obtain — no provider result, no event")
+            print("payload, and no member of a reachable model hands one out:")
             for filename, class_name in UNREACHABLE:
                 print(f"    {filename:<28} {class_name}")
             print("")
-            print("A wrapper reaches everything through the GodotObject a response carried, and a")
-            print("class that never arrives in one has no handle to give C#. Hand-write it and add")
-            print("the file to HAND_WRITTEN_MODELS.")
+            print("Internal state belongs outside models/ (core/ is not published). A helper C# needs without")
+            print("a handle is hand-written instead: add its file to HAND_WRITTEN_MODELS.")
+            return 1
+
+        if UNTYPED_MODEL_LISTS:
+            print("These members hold models but are declared as a bare Array, so C# gets an untyped")
+            print("Godot.Collections.Array — it can count the entries and read none of them:")
+            for filename, member, element in UNTYPED_MODEL_LISTS:
+                print(f"    {filename:<28} {member:<18} -> Array[{element}]")
+            print("")
+            print("Declare the member as the typed array, and have its list builder return one.")
             return 1
 
         # The other kind of silence. A completion type the generator cannot resolve at least emits an
@@ -1076,6 +1145,9 @@ def main():
                         current.split("\n"), text.split("\n"),
                         fromfile=f"committed/{name}", tofile=f"generated/{name}", lineterm=""))[:12]:
                     print(line)
+        for name in stale_outputs(files):
+            print(f"committed/{name} is no longer generated")
+            drift.append(name)
         if drift:
             print(f"\n{len(drift)} generated file(s) differ from what is committed: {', '.join(drift)}")
             print("Run: python Tooling/generate_facade.py --write")
@@ -1084,9 +1156,10 @@ def main():
         return 0
 
     os.makedirs(OUT_DIR, exist_ok=True)
-    for stale in os.listdir(OUT_DIR):
-        if stale.endswith(".g.cs") and stale not in files:
-            os.remove(os.path.join(OUT_DIR, stale))
+    # The .uid goes with its .cs: left behind, it names a resource that no longer exists, which no
+    # build reports.
+    for stale in stale_outputs(files):
+        os.remove(os.path.join(OUT_DIR, stale))
     for name, text in files.items():
         io.open(os.path.join(OUT_DIR, name), "w", encoding="utf-8", newline="\n").write(text)
     print(f"wrote {len(files)} file(s) to {os.path.relpath(OUT_DIR, ROOT)}")

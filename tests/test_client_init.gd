@@ -232,6 +232,24 @@ func _client(t) -> void:
 	# a real HTTPRequest, the test hangs or errors rather than passing quietly.
 	t.check(true, "reaching this line at all is the proof")
 
+	t.test("swapping the token store after initialize re-points every provider at the new session")
+	# Only auth used to be rebuilt, so every other provider kept the old session and
+	# refused a player auth had just signed in, as "not signed in".
+	client.session().adopt(
+		{"player_id": "p-swap", "access_token": "a-swap", "refresh_token": "r-swap"}, "email")
+	t.check(client.http().has_bearer(), "the precondition: the old session put its token on the transport")
+	client.set_token_store(FlockTokenStore.new())
+	for member in ["auth", "game", "game_config", "player", "shop", "commands", "leaderboard",
+			"assets", "analytics", "notifications"]:
+		var provider: Object = client.get(member)
+		t.check(provider != null and provider.get("_session") == client.session(),
+			"%s is still on the previous session" % [member])
+
+	t.test("and the transport stops carrying the old session's token")
+	# The new session starts signed out. Left in place, the old bearer rode along on
+	# every request while the SDK reported nobody signed in.
+	t.check(not client.http().has_bearer(), "the previous player's token is still on the transport")
+
 	# Not added to the scene tree, so nothing frees it automatically.
 	client.free()
 

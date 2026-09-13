@@ -36,7 +36,7 @@ var item_type: String = ""
 var inventory: FlockPlayerInventory = null
 
 ## What the purchase granted immediately. Empty for a plain item, never null.
-var granted: Array = []
+var granted: Array[FlockShopItemReward] = []
 
 ## Balances after the charge and any grant. Never null; an empty record when the
 ## purchase moved no currency. Ask [method has_wallet] first.

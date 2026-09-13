@@ -108,6 +108,22 @@ static func page_total(value: Variant) -> int:
 	return int((value as Dictionary).get("total", -1))
 
 
+## A count the server reported under [param key] — a whole, non-negative number —
+## or -1 when [param payload] carries none.
+##
+## Every JSON number arrives as a float, so an integral float is accepted. A
+## fraction, a negative, a string or an absent member is not a count, and -1 lets
+## a caller refuse the answer rather than report a number the server never sent.
+static func count_in(payload: Variant, key: String) -> int:
+	if typeof(payload) != TYPE_DICTIONARY:
+		return -1
+	var value: Variant = (payload as Dictionary).get(key)
+	if typeof(value) == TYPE_INT:
+		return value if value >= 0 else -1
+	if typeof(value) == TYPE_FLOAT and is_finite(value) and value >= 0.0 and value == floor(value):
+		return int(value)
+	return -1
+
 # ── Internals ────────────────────────────────────────────────────────────────
 
 ## Validates that an enveloped body is an object and carries no embedded error.

@@ -744,11 +744,12 @@ func _never_cached(t) -> void:
 	# The settlement of the cross-player scope both reference engines carry: not
 	# a scoped key, but nothing player-scoped stored at all. Asserted as source
 	# absence because there is no behaviour left to observe once the data is
-	# never written.
+	# never written. In-flight keys are scoped by player in FlockProviderBase, so
+	# this provider has no reason to name the player anywhere at all.
 	var source := FileAccess.get_file_as_string(
 		"res://addons/flock/providers/leaderboard.gd")
 	t.check(not source.contains("player_id()"),
-		"nothing here should need the player id — no key is scoped to one")
+		"a player-scoped key here either duplicates the base class's scoping or caches placements")
 
 
 func _in_flight(t) -> void:
@@ -783,6 +784,22 @@ func _in_flight(t) -> void:
 	http.calls.clear()
 	await t.await_request(provider.get_standings("HighScoreTest"))
 	t.equal(http.calls.size(), 1, "a settled handle must not be handed out again")
+
+	t.test("a request settling after a clear does not release the one that replaced it")
+	# clear_cache() empties the map while a read is on its way, and a new call then
+	# registers under the same key. The older reply must not remove the newer
+	# registration, or the next caller sends a second exchange.
+	var older := FlockRequest.new()
+	var newer := FlockRequest.new()
+	provider._share("probe", older)
+	provider.clear_cache()
+	provider._share("probe", newer)
+	older.complete(FlockResult.success(1))
+	await t.settle()
+	t.check(provider._joining("probe") == newer, "the late settle released the newer request")
+	newer.complete(FlockResult.success(2))
+	await t.settle()
+	t.check(provider._joining("probe") == null, "and the newer one is still released when it settles")
 
 
 func _clear_cache(t) -> void:

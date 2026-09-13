@@ -37,6 +37,8 @@ const SUITES: Array = [
 	preload("res://tests/test_leaderboard.gd"),
 	preload("res://tests/test_assets.gd"),
 	preload("res://tests/test_analytics.gd"),
+	preload("res://tests/test_notifications.gd"),
+	preload("res://tests/test_player_scope_conformance.gd"),
 	preload("res://tests/test_editor_setup.gd"),
 ]
 

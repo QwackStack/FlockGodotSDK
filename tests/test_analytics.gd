@@ -498,6 +498,9 @@ func _pump(t) -> void:
 	pump.simulate_foreground()
 	pump._process(0.5)
 	t.equal(ticks[0], 2, "returning resumes ticking")
+	# None of these pumps is in the tree, so nothing frees them but the test.
+	# Freeing one raises PREDELETE -> quitting, so it goes after the last assertion.
+	pump.free()
 
 	t.test("C3 — the pump has a repeat-state guard")
 	# This engine delivers more than one background-ish notification for a single
@@ -515,6 +518,7 @@ func _pump(t) -> void:
 	p2.simulate_foreground()
 	t.equal(resumes[0], 1, "and one return")
 	t.check(not p2.is_backgrounded(), "state tracks correctly")
+	p2.free()
 
 	t.test("C3 — the pump reports quitting at most once")
 	var quits := [0]
@@ -524,6 +528,7 @@ func _pump(t) -> void:
 	p3.simulate_quit()
 	p3._notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	t.equal(quits[0], 1, "one shutdown is one report")
+	p3.free()
 
 	t.test("C3 — a crash is NOT a clean quit")
 	# The distinction that decides whether a crashed session is ever reported. A
@@ -538,6 +543,7 @@ func _pump(t) -> void:
 	t.equal(crash_seen[0], 1, "the crash is reported")
 	t.equal(quit_seen[0], 0,
 		"a crash must never be reported as a clean quit — that would disarm the marker")
+	p_crash.free()
 
 	t.test("C3 — a non-positive frame delta does not tick")
 	var p4 := FlockLifecyclePump.new()
@@ -546,6 +552,7 @@ func _pump(t) -> void:
 	p4._process(0.0)
 	p4._process(-1.0)
 	t.equal(t4[0], 0, "no tick")
+	p4.free()
 
 	t.test("C3 — heartbeat and flush fire on their own intervals")
 	var p5 := FlockLifecyclePump.new()
@@ -559,6 +566,7 @@ func _pump(t) -> void:
 		p5._process(0.5)
 	t.equal(beats[0], 2, "two heartbeats in 2s at a 1s interval")
 	t.equal(flushes[0], 1, "one flush in 2s at a 2s interval")
+	p5.free()
 
 	t.test("C3 — a zero interval disables its timer")
 	var p6 := FlockLifecyclePump.new()
@@ -570,6 +578,7 @@ func _pump(t) -> void:
 	for i in 10:
 		p6._process(1.0)
 	t.equal(fired[0], 0, "nothing fires")
+	p6.free()
 
 
 # ── Consent ──────────────────────────────────────────────────────────────────

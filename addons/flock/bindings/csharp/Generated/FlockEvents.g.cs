@@ -82,11 +82,14 @@ namespace Flock
         /// <summary>Analytics consent was granted or revoked.</summary>
         public event Action<bool> ConsentChanged;
 
-        /// <summary>The player's unread count changed, as reported by the server. Edge-triggered, so an unchanged count after a refresh is silent.</summary>
+        /// <summary>The player's unread count changed, as reported by the server. Edge-triggered per player, so an unchanged count after a refresh is silent while a different player's first count is always reported.</summary>
         public event Action<int> UnreadCountChanged;
 
         /// <summary>A notification the SDK has not surfaced before came back from a fetch.</summary>
-        public event Action<Variant> NotificationReceived;
+        /// <remarks>
+        /// <para>Carries a <see cref="FlockNotification"/>. Raised once per notification, oldest first. A player's first read that can see the newest rows is silent, so an inbox that already holds mail does not arrive as a burst.</para>
+        /// </remarks>
+        public event Action<FlockNotification> NotificationReceived;
 
         internal FlockEvents(GodotObject hub)
         {
@@ -107,7 +110,7 @@ namespace Flock
             hub.Connect("session_resumed", Callable.From(() => SessionResumed?.Invoke()));
             hub.Connect("consent_changed", Callable.From((Variant granted) => ConsentChanged?.Invoke(granted.AsBool())));
             hub.Connect("unread_count_changed", Callable.From((Variant count) => UnreadCountChanged?.Invoke(count.AsInt32())));
-            hub.Connect("notification_received", Callable.From((Variant notification) => NotificationReceived?.Invoke(notification)));
+            hub.Connect("notification_received", Callable.From((Variant notification) => NotificationReceived?.Invoke(FlockConvert.Model(notification, o => new FlockNotification(o)))));
         }
 
         /// <summary>Runs <paramref name="handler"/> when the SDK is up, or now if it already is.</summary>

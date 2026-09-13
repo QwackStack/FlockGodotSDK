@@ -35,7 +35,7 @@ var game_version_id: String = ""
 var data: FlockShopData = null
 
 ## Everything this shop sells, as sent. Empty when the shop lists nothing.
-var shop_items: Array = []
+var shop_items: Array[FlockShopItem] = []
 
 var created_at: String = ""
 var updated_at: String = ""

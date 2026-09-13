@@ -108,7 +108,10 @@ func arm(session_summary: Dictionary) -> bool:
 	if not is_enabled():
 		return false
 	_armed = true
-	return _write(session_summary)
+	var stamped := session_summary.duplicate()
+	stamped[_RUN_KEY] = _run_id
+	stamped[_STATE_KEY] = _backgrounded
+	return _cache.store().write(_scope(), _MARKER_KEY, stamped)
 
 
 ## Refreshes the armed marker with the session's current state.
@@ -207,13 +210,6 @@ static func bookkeeping_keys() -> Array[String]:
 ## Whether a marker is armed for a live session right now.
 func is_armed() -> bool:
 	return _armed
-
-
-func _write(session_summary: Dictionary) -> bool:
-	var stamped := session_summary.duplicate()
-	stamped[_RUN_KEY] = _run_id
-	stamped[_STATE_KEY] = _backgrounded
-	return _cache.store().write(_scope(), _MARKER_KEY, stamped)
 
 
 func _scope() -> String:

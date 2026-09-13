@@ -67,11 +67,17 @@ var _offline_since_msec: int = -1
 ## What [signal offline_changed] last reported, so it fires once per transition.
 var _offline_signalled: bool = false
 
+## Bumped by every [method configure]. Each request records the configuration it
+## was sent under, and an exchange from an earlier one answers for a server the
+## SDK no longer talks to — see [method _handle_exchange].
+var _configuration: int = 0
+
 
 func configure(p_api_url: String, p_api_key: String, p_game_version_id: String = "") -> void:
 	api_url = p_api_url.rstrip("/")
 	api_key = p_api_key
 	game_version_id = p_game_version_id
+	_configuration += 1
 
 
 func set_bearer(token: String) -> void:
@@ -140,6 +146,7 @@ func send(
 		"url": api_url + FlockEndpoints.build_path(endpoint["path"], path_params) + _query_string(query),
 		"body": _encode_body(body, bool(endpoint.get("strip_nulls", true))),
 		"attempt": 0,
+		"configuration": _configuration,
 	}
 
 	if _in_flight >= max_concurrent_requests:
@@ -199,12 +206,19 @@ func _dispatch(state: Dictionary) -> void:
 
 ## Single point where an exchange outcome becomes a result, a retry, or a failure.
 func _handle_exchange(state: Dictionary, result_code: int, status: int, text: String) -> void:
+	# [b]Only the current configuration's exchanges speak for reachability.[/b] A
+	# request sent before a re-initialize still carries the old address — a dead
+	# port a game was pointed at, or the previous environment — and letting its
+	# outcome arm or clear the latch would decide the new configuration's
+	# reachability from a server it never called.
+	var current := _is_current(state)
 	if result_code != HTTPRequest.RESULT_SUCCESS:
 		# Every transport failure latches, timeouts included. See
 		# FlockError.reached_server(): this engine reports a refused connection
 		# as a timeout, so excluding timeouts would leave nothing able to arm the
 		# latch. The window self-expires, which is what bounds a false offline.
-		_arm_offline()
+		if current:
+			_arm_offline()
 		var timed_out := result_code == HTTPRequest.RESULT_TIMEOUT
 		var code := FlockError.TIMEOUT if timed_out else FlockError.NETWORK_UNREACHABLE
 		_finish_or_retry(state, FlockResult.failure(
@@ -212,7 +226,8 @@ func _handle_exchange(state: Dictionary, result_code: int, status: int, text: St
 		return
 
 	# The exchange completed, so the server is reachable whatever it answered.
-	_clear_offline()
+	if current:
+		_clear_offline()
 
 	var endpoint: Dictionary = state["endpoint"]
 	var parsed: Variant = null
@@ -239,8 +254,13 @@ func _finish_or_retry(state: Dictionary, result: FlockResult) -> void:
 	if tree == null:
 		_complete(state, result)
 		return
-	tree.create_timer(delay).timeout.connect(
-		func() -> void: _dispatch(state), CONNECT_ONE_SHOT)
+	tree.create_timer(delay).timeout.connect(func() -> void:
+		# Checked when the retry is due, not when it was scheduled: a re-initialize
+		# in between means this would go to an address the SDK no longer uses.
+		if _is_current(state):
+			_dispatch(state)
+		else:
+			_complete(state, result), CONNECT_ONE_SHOT)
 
 
 ## How long to wait before retry number [param retry_index] (1 = the first retry).
@@ -269,6 +289,11 @@ func _should_retry(state: Dictionary, result: FlockResult) -> bool:
 	if not bool((state["endpoint"] as Dictionary)["retryable"]):
 		return false
 	return result.error != null and result.error.is_transient()
+
+
+## Whether [param state] was sent under the configuration now in force.
+func _is_current(state: Dictionary) -> bool:
+	return int(state.get("configuration", _configuration)) == _configuration
 
 
 func _complete(state: Dictionary, result: FlockResult) -> void:

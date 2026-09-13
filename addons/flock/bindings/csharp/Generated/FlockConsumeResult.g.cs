@@ -20,7 +20,7 @@ namespace Flock
         public FlockPlayerInventory Inventory { get; }
 
         /// <summary>What consuming it granted. Empty when the item carried no rewards, never null.</summary>
-        public Godot.Collections.Array Granted { get; }
+        public FlockShopItemReward[] Granted { get; }
 
         /// <summary>Balances after the grant. Never null; an empty record when consuming moved no currency — which is the ordinary case for an item that grants nothing.</summary>
         public FlockPlayerData Wallet { get; }
@@ -33,7 +33,7 @@ namespace Flock
                 return;
             }
             Inventory = FlockConvert.Model(handle.Get("inventory"), o => new FlockPlayerInventory(o));
-            Granted = handle.Get("granted").AsGodotArray();
+            Granted = FlockConvert.Array(handle.Get("granted"), o => new FlockShopItemReward(o));
             Wallet = FlockConvert.Model(handle.Get("wallet"), o => new FlockPlayerData(o));
         }
 

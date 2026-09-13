@@ -111,6 +111,14 @@ var assets: FlockAssetProvider
 ## the player's consent; see [member FlockConfig.analytics_require_explicit_consent].
 var analytics: FlockAnalyticsProvider
 
+## The signed-in player's notification inbox. See [FlockNotificationProvider].
+##
+## Every call needs a signed-in player — an inbox belongs to one. Nothing polls:
+## the routes are metered, so the game decides when to refresh, and
+## [signal FlockEvents.unread_count_changed] and
+## [signal FlockEvents.notification_received] ride the reads it makes.
+var notifications: FlockNotificationProvider
+
 var _http: FlockHttpClient
 var _cache: FlockCache
 var _asset_cache: FlockAssetCache
@@ -242,6 +250,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	shop = FlockShopProvider.new(_http, _session, events, _cache, player, analytics)
 	commands = FlockCommandProvider.new(_http, _session, events, _cache, player)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
+	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
 
 	# Asset bytes get their own store and their own transport, both rebuilt per
 	# initialize() for the same reason the snapshot store is: the directory, the
@@ -340,13 +349,26 @@ func session() -> FlockSession:
 
 ## Replaces the token store. Call [b]before[/b] [method initialize]; A2's
 ## persistent store is installed through here, and tests inject a fake to
-## exercise session restore without touching the disk.
+## exercise session restore without touching the disk. Called after it, the
+## session starts over signed out.
 func set_token_store(store: FlockTokenStore) -> void:
 	_token_store = store
 	_token_store_injected = store != null
 	if _session != null:
 		_session = FlockSession.new(_http, events, _token_store)
+		# The new session starts signed out, so the transport must stop carrying the
+		# old one's token — every request would otherwise still go out as a player the
+		# SDK no longer reports as signed in.
+		if _http != null:
+			_http.clear_bearer()
 		auth = FlockAuthProvider.new(_http, _session, events, _cache)
+		# Every other provider holds the session too. Rebuilding only auth left
+		# them on the old one, so after a swap a read on any of them refused a
+		# player auth had just signed in, as "not signed in".
+		for provider in [game, game_config, player, shop, commands, leaderboard,
+				assets, analytics, notifications]:
+			if provider != null and "_session" in provider:
+				provider._session = _session
 
 
 ## The store [method initialize] builds when the game has not supplied one.
