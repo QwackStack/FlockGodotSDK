@@ -68,10 +68,6 @@ var _data_by_id: Dictionary = {}
 ## game-wide content, and serving it stale is worse than a request.
 var _rows_by_player: Dictionary = {}
 
-## Read key -> the handle already fetching it, so concurrent callers share one
-## exchange rather than racing to the same answer.
-var _in_flight: Dictionary = {}
-
 
 # ── Templates ────────────────────────────────────────────────────────────────
 
@@ -354,9 +350,7 @@ func clear_cache() -> void:
 func clear_player_data_cache() -> void:
 	_rows_by_player.clear()
 	_data_by_id.clear()
-	for key in _in_flight.keys():
-		if str(key).begins_with(_KEY_MY_ROWS):
-			_in_flight.erase(key)
+	_forget_in_flight(_KEY_MY_ROWS)
 
 
 # ── Write-through seams ──────────────────────────────────────────────────────
@@ -410,7 +404,7 @@ func _evict_player_cache_by_row(player_data_id: String) -> void:
 	if player_data_id.is_empty():
 		return
 	_data_by_id.erase(player_data_id)
-	_in_flight.erase(_KEY_DATA + player_data_id)
+	_forget_in_flight(_KEY_DATA + player_data_id)
 
 	# The walked map cannot lose one row and stay all-or-nothing, so the player
 	# it belonged to is dropped whole and walked again on the next ask.
@@ -418,7 +412,7 @@ func _evict_player_cache_by_row(player_data_id: String) -> void:
 		if (_rows_by_player[player] as Dictionary).values().any(
 				func(row: FlockPlayerData) -> bool: return row.id == player_data_id):
 			_rows_by_player.erase(player)
-			_in_flight.erase(_KEY_MY_ROWS + str(player))
+			_in_flight.erase(_flight_key_for(str(player), _KEY_MY_ROWS))
 
 	if _cache != null and _cache.is_enabled():
 		_cache.store().delete(_scope(), _KEY_DATA + player_data_id)
@@ -431,8 +425,6 @@ func _scope() -> String:
 	return "%s/%s" % [version if not version.is_empty() else "_", _SCOPE_LEAF]
 
 
-
-
 ## The signed-in player's rows, keyed by template id, fetched once per launch.
 ##
 ## Pages until the reported total is covered — the server's own default page is
@@ -442,9 +434,10 @@ func _my_rows() -> FlockRequest:
 	if _rows_by_player.has(player):
 		return FlockRequest.succeeded(_rows_by_player[player])
 
-	var key := _KEY_MY_ROWS + player
-	if _in_flight.has(key):
-		return _in_flight[key]
+	var key := _KEY_MY_ROWS
+	var joined := _joining(key)
+	if joined != null:
+		return joined
 
 	var out := FlockRequest.new()
 	_share(key, out)
@@ -491,57 +484,20 @@ func _to_rows(rows: Array) -> Array:
 ## One cached read: cache policy, payload check, then [param build] turns the
 ## payload into models and records it in memory.
 func _read(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	if _in_flight.has(key):
-		return _in_flight[key]
+	var joined := _joining(key)
+	if joined != null:
+		return joined
 	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish(reading, expected, build))
+	return _share(key, _finish_read(reading, expected, build))
 
 
 ## The same, with no snapshot layer. Pass an empty [param key] to skip
 ## coalescing as well — for a read whose answer depends on arguments that are
 ## not in the key, such as a page number.
 func _uncached(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	if not key.is_empty() and _in_flight.has(key):
-		return _in_flight[key]
-	var request := _finish(fetch.call(), expected, build)
+	var joined: FlockRequest = _joining(key) if not key.is_empty() else null
+	if joined != null:
+		return joined
+	var request := _finish_read(fetch.call(), expected, build)
 	return request if key.is_empty() else _share(key, request)
 
-
-## Registers [param request] as the one in flight for [param key], releasing it
-## when it settles. A handle already done is never registered — there is nothing
-## left to join, and it would hand out a stale answer while it sat there.
-func _share(key: String, request: FlockRequest) -> FlockRequest:
-	if request.is_done():
-		return request
-	_in_flight[key] = request
-	request.completed.connect(
-		func(_result: FlockResult) -> void: _in_flight.erase(key), CONNECT_ONE_SHOT)
-	return request
-
-
-func _finish(reading: FlockRequest, expected: int, build: Callable) -> FlockRequest:
-	var out := FlockRequest.new()
-	_when_done(reading, func(result: FlockResult) -> void:
-		if not result.ok:
-			out.complete(result)
-			return
-		if typeof(result.value) != expected:
-			out.complete(FlockResult.fail(
-				FlockError.INVALID_RESPONSE,
-				"The server's answer did not carry the expected %s."
-					% ["list" if expected == TYPE_ARRAY else "object"]))
-			return
-		out.complete(FlockResult.success(build.call(result.value))))
-	return out
-
-
-## Runs [param callback] with [param request]'s result, finished or not.
-##
-## The synchronous branch matters: a guard failure or an in-memory hit completes
-## before anything can connect, and connecting to a signal that has already
-## fired would wait forever.
-func _when_done(request: FlockRequest, callback: Callable) -> void:
-	if request.is_done() and request.result != null:
-		callback.call(request.result)
-		return
-	request.completed.connect(callback, CONNECT_ONE_SHOT)

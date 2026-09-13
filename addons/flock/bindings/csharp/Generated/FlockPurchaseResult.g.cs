@@ -26,7 +26,7 @@ namespace Flock
         public FlockPlayerInventory Inventory { get; }
 
         /// <summary>What the purchase granted immediately. Empty for a plain item, never null.</summary>
-        public Godot.Collections.Array Granted { get; }
+        public FlockShopItemReward[] Granted { get; }
 
         /// <summary>Balances after the charge and any grant. Never null; an empty record when the purchase moved no currency. Ask <c>has_wallet</c> first.</summary>
         /// <remarks>
@@ -44,7 +44,7 @@ namespace Flock
             PurchaseId = handle.Get("purchase_id").AsString();
             ItemType = handle.Get("item_type").AsString();
             Inventory = FlockConvert.Model(handle.Get("inventory"), o => new FlockPlayerInventory(o));
-            Granted = handle.Get("granted").AsGodotArray();
+            Granted = FlockConvert.Array(handle.Get("granted"), o => new FlockShopItemReward(o));
             Wallet = FlockConvert.Model(handle.Get("wallet"), o => new FlockPlayerData(o));
         }
 

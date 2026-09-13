@@ -55,9 +55,6 @@ var _item_ids_by_shop: Dictionary = {}
 ## different answers.
 var _pages: Dictionary = {}
 
-## Read key -> the handle already fetching it, so concurrent callers share one
-## exchange rather than racing to the same answer.
-var _in_flight: Dictionary = {}
 
 ## Where a wallet the server sends back is handed on. Buying and consuming both
 ## move currency and both report the balance afterwards, and that balance is a
@@ -220,13 +217,13 @@ func purchase(shop_item_id: String, player_id: String = "") -> FlockRequest:
 	# P5 dropped this call while there was no analytics provider to spend it on,
 	# and noted it would come back with one.
 	var out := FlockRequest.new()
-	_when(get_item(shop_item_id), func(found: FlockResult) -> void:
+	_when_done(get_item(shop_item_id), func(found: FlockResult) -> void:
 		var item: FlockShopItem = found.value if found.ok else null
 		_report_purchase(item, shop_item_id, FlockAnalyticsProvider.STATUS_STARTED)
 
 		# Both members are required by the API; the server identifies the buyer
 		# from the body rather than from a bearer, so an omitted player id is a 422.
-		_when(_uncached(TYPE_DICTIONARY,
+		_when_done(_uncached(TYPE_DICTIONARY,
 			func() -> FlockRequest:
 				return _send("perform_transaction",
 					{"shop_item_id": shop_item_id, "player_id": buyer}, {}, {}, false),
@@ -295,17 +292,6 @@ func _report_purchase(item: FlockShopItem, shop_item_id: String, status: String)
 		FlockAnalyticsProvider.TRANSACTION_PURCHASE, status)
 
 
-## Runs [param callback] with [param request]'s result, finished or not.
-##
-## The synchronous branch matters: a guard failure completes before anything can
-## connect, and connecting to a signal that has already fired would wait forever.
-func _when(request: FlockRequest, callback: Callable) -> void:
-	if request.is_done() and request.result != null:
-		callback.call(request.result)
-		return
-	request.completed.connect(callback, CONNECT_ONE_SHOT)
-
-
 # ── Inventory ────────────────────────────────────────────────────────────────
 
 ## A page of what a player owns.
@@ -368,8 +354,6 @@ func _scope() -> String:
 	return "%s/%s" % [version if not version.is_empty() else "_", _SCOPE_LEAF]
 
 
-
-
 ## Files a shop and its items in memory, and answers it.
 ##
 ## A shop arrives with its items nested, so reading one shop warms the item maps
@@ -396,10 +380,11 @@ func _resolve_items(ids: Array) -> Array:
 ## One cached read: cache policy, payload check, then [param build] turns the
 ## payload into models and records it in memory.
 func _read(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	if _in_flight.has(key):
-		return _in_flight[key]
+	var joined := _joining(key)
+	if joined != null:
+		return joined
 	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish(reading, expected, build))
+	return _share(key, _finish_read(reading, expected, build))
 
 
 ## Hands a wallet the server just sent to the player surface.
@@ -426,44 +411,4 @@ func _apply_wallet(wallet: FlockPlayerData) -> void:
 ## purchases issued on the same frame are two purchases, and sharing one handle
 ## between them would silently drop a charge the caller asked for.
 func _uncached(expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	return _finish(fetch.call(), expected, build)
-
-
-## Registers [param request] as the one in flight for [param key], releasing it
-## when it settles. A handle already done is never registered — there is nothing
-## left to join, and it would hand out a stale answer while it sat there.
-func _share(key: String, request: FlockRequest) -> FlockRequest:
-	if request.is_done():
-		return request
-	_in_flight[key] = request
-	request.completed.connect(
-		func(_result: FlockResult) -> void: _in_flight.erase(key), CONNECT_ONE_SHOT)
-	return request
-
-
-func _finish(reading: FlockRequest, expected: int, build: Callable) -> FlockRequest:
-	var out := FlockRequest.new()
-	_when_done(reading, func(result: FlockResult) -> void:
-		if not result.ok:
-			out.complete(result)
-			return
-		if typeof(result.value) != expected:
-			out.complete(FlockResult.fail(
-				FlockError.INVALID_RESPONSE,
-				"The server's answer did not carry the expected %s."
-					% ["list" if expected == TYPE_ARRAY else "object"]))
-			return
-		out.complete(FlockResult.success(build.call(result.value))))
-	return out
-
-
-## Runs [param callback] with [param request]'s result, finished or not.
-##
-## The synchronous branch matters: a guard failure or an in-memory hit completes
-## before anything can connect, and connecting to a signal that has already
-## fired would wait forever.
-func _when_done(request: FlockRequest, callback: Callable) -> void:
-	if request.is_done() and request.result != null:
-		callback.call(request.result)
-		return
-	request.completed.connect(callback, CONNECT_ONE_SHOT)
+	return _finish_read(fetch.call(), expected, build)

@@ -36,7 +36,7 @@ namespace Flock
         public FlockShopData Data { get; }
 
         /// <summary>Everything this shop sells, as sent. Empty when the shop lists nothing.</summary>
-        public Godot.Collections.Array ShopItems { get; }
+        public FlockShopItem[] ShopItems { get; }
 
         public string CreatedAt { get; }
 
@@ -55,7 +55,7 @@ namespace Flock
             GameId = handle.Get("game_id").AsString();
             GameVersionId = handle.Get("game_version_id").AsString();
             Data = FlockConvert.Model(handle.Get("data"), o => new FlockShopData(o));
-            ShopItems = handle.Get("shop_items").AsGodotArray();
+            ShopItems = FlockConvert.Array(handle.Get("shop_items"), o => new FlockShopItem(o));
             CreatedAt = handle.Get("created_at").AsString();
             UpdatedAt = handle.Get("updated_at").AsString();
         }

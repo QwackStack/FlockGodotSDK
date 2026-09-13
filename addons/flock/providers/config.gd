@@ -67,15 +67,6 @@ var _all_patches_fetched: bool = false
 ## written to disk. See [method get_player_features].
 var _features_by_player: Dictionary = {}
 
-## Read key -> the handle already fetching it, so concurrent callers share one
-## exchange instead of racing each other to the same answer.
-##
-## The in-memory maps above cannot do this on their own: they are written when a
-## read [i]completes[/i], so two callers starting on the same frame both miss and
-## both send. A loading screen resolving several configs at once is exactly that
-## shape. Same single-flight reasoning as [member FlockSession._refresh_in_flight].
-var _in_flight: Dictionary = {}
-
 
 # ── Configs ──────────────────────────────────────────────────────────────────
 
@@ -347,60 +338,19 @@ func _to_patches(rows: Array) -> Array:
 ## [param build] runs for a cached answer as well as a fresh one, so the
 ## in-memory copy is populated whichever layer served the call.
 func _read(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	if _in_flight.has(key):
-		return _in_flight[key]
+	var joined := _joining(key)
+	if joined != null:
+		return joined
 	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish(reading, expected, build))
+	return _share(key, _finish_read(reading, expected, build))
 
 
 ## The same, with no snapshot layer — for answers that must not outlive a launch.
 ##
 ## Still coalesced: not writing an answer to disk is no reason to fetch it twice.
 func _uncached(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	if _in_flight.has(key):
-		return _in_flight[key]
-	return _share(key, _finish(fetch.call(), expected, build))
+	var joined := _joining(key)
+	if joined != null:
+		return joined
+	return _share(key, _finish_read(fetch.call(), expected, build))
 
-
-## Registers [param request] as the one in flight for [param key], releasing it
-## when it settles.
-##
-## A handle that is already done is never registered — there is nothing left for
-## a second caller to join, and storing it would hand out a stale answer for as
-## long as it sat there.
-func _share(key: String, request: FlockRequest) -> FlockRequest:
-	if request.is_done():
-		return request
-	_in_flight[key] = request
-	request.completed.connect(
-		func(_result: FlockResult) -> void: _in_flight.erase(key), CONNECT_ONE_SHOT)
-	return request
-
-
-func _finish(reading: FlockRequest, expected: int, build: Callable) -> FlockRequest:
-	var out := FlockRequest.new()
-	_when_done(reading, func(result: FlockResult) -> void:
-		if not result.ok:
-			out.complete(result)
-			return
-		if typeof(result.value) != expected:
-			out.complete(FlockResult.fail(
-				FlockError.INVALID_RESPONSE,
-				"The server's answer did not carry the expected %s."
-					% ["list" if expected == TYPE_ARRAY else "object"]))
-			return
-		out.complete(FlockResult.success(build.call(result.value))))
-	return out
-
-
-## Runs [param callback] with [param request]'s result, whether it has already
-## finished or not.
-##
-## The synchronous branch matters: a guard failure or an in-memory hit completes
-## before anything can connect, and connecting to a signal that has already fired
-## would wait forever.
-func _when_done(request: FlockRequest, callback: Callable) -> void:
-	if request.is_done() and request.result != null:
-		callback.call(request.result)
-		return
-	request.completed.connect(callback, CONNECT_ONE_SHOT)

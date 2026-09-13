@@ -114,8 +114,8 @@ signal account_linked(provider)
 signal account_unlinked(provider)
 
 # ── Analytics session ────────────────────────────────────────────────────────
-# No emitter yet — the analytics provider is not built. Distinct from auth: this
-# is the gameplay session, which starts and ends many times within one sign-in.
+# All wired by FlockAnalyticsProvider. Distinct from auth: this is the gameplay
+# session, which starts and ends many times within one sign-in.
 
 ## A gameplay session began. Carries the local session id.
 signal session_started(session_id: String)
@@ -135,15 +135,20 @@ signal session_resumed
 signal consent_changed(granted: bool)
 
 # ── Notifications ────────────────────────────────────────────────────────────
-# No emitter yet — the notification provider is not built. Both of these are
-# derived from reads the game already makes: there is no realtime channel and the
-# SDK never polls, so "received" means first seen by a fetch.
+# Both wired by FlockNotificationProvider, and both derived from reads the game
+# already makes: there is no realtime channel and the SDK never polls, so
+# "received" means first seen by a fetch.
 
-## The player's unread count changed, as reported by the server. Edge-triggered,
-## so an unchanged count after a refresh is silent.
+## The player's unread count changed, as reported by the server. Edge-triggered
+## per player, so an unchanged count after a refresh is silent while a different
+## player's first count is always reported.
 signal unread_count_changed(count: int)
 
 ## A notification the SDK has not surfaced before came back from a fetch.
+##
+## Carries a [FlockNotification]. Raised once per notification, oldest first. A
+## player's first read that can see the newest rows is silent, so an inbox that
+## already holds mail does not arrive as a burst.
 signal notification_received(notification)
 
 
@@ -156,15 +161,13 @@ signal notification_received(notification)
 ##
 ## [b]Delete an entry in the same change that adds its emitter.[/b] A stale entry
 ## warns about a signal that works, which is worse than not warning at all.
-const PENDING_EMITTERS := {
-	"session_started": "the analytics provider",
-	"session_ended": "the analytics provider",
-	"session_paused": "the analytics provider",
-	"session_resumed": "the analytics provider",
-	"consent_changed": "the analytics provider",
-	"unread_count_changed": "the notification provider",
-	"notification_received": "the notification provider",
-}
+##
+## [b]Empty since 0.16.0: every declared signal has an emitter.[/b] The five
+## analytics entries sat here for three releases after that provider shipped,
+## telling any game that connected to them that working signals were inert — the
+## same stale-entry failure this rule was written after. The map and the scan
+## behind it stay for the next signal declared ahead of its feature.
+const PENDING_EMITTERS: Dictionary = {}
 
 ## Mirrors [member FlockConfig.verbose_logging]. When on, every raise reports its
 ## signal and subscriber count, so wiring can be checked from the console without
@@ -244,14 +247,24 @@ func when_initialization_failed(callable: Callable) -> void:
 ## from a scene that wires handlers up later — each signal warns at most once, so
 ## re-running is safe and quiet.
 func check_inert_subscribers() -> void:
-	for signal_name in PENDING_EMITTERS:
+	_check_inert(PENDING_EMITTERS)
+
+
+## The scan itself, over [param pending] rather than the constant.
+##
+## Separate so the warning path stays testable while [constant PENDING_EMITTERS]
+## is empty: a constant cannot be swapped out from a test, and a diagnostic whose
+## only proof is "it warned once, releases ago" is one nobody can trust to still
+## work when the next signal is declared ahead of its feature.
+func _check_inert(pending: Dictionary) -> void:
+	for signal_name in pending:
 		if _warned_inert.has(signal_name):
 			continue
-		if get_signal_connection_list(signal_name).is_empty():
+		if not has_signal(signal_name) or get_signal_connection_list(signal_name).is_empty():
 			continue
 		_warned_inert[signal_name] = true
 		push_warning(("Flock: `%s` has a subscriber, but nothing emits it in SDK %s — %s is not implemented yet. "
-			% [signal_name, FlockVersion.SDK_VERSION, PENDING_EMITTERS[signal_name]])
+			% [signal_name, FlockVersion.SDK_VERSION, pending[signal_name]])
 			+ "The signal is declared ahead of its feature; the handler will not run until that lands.")
 
 

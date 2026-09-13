@@ -271,7 +271,7 @@ func start_session() -> FlockRequest:
 		body["game_version_id"] = _config.game_version_id
 
 	var out := FlockRequest.new()
-	_when(_send("start_session", body, {}, {}, false), func(result: FlockResult) -> void:
+	_when_done(_send("start_session", body, {}, {}, false), func(result: FlockResult) -> void:
 		_starting_session = false
 		if not result.ok:
 			_session_state = null
@@ -338,7 +338,7 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 		_termination.mark_ended(summary)
 
 	var out := FlockRequest.new()
-	_when(_send("end_session", body, {"session_id": state.session_id}, {}, false),
+	_when_done(_send("end_session", body, {"session_id": state.session_id}, {}, false),
 		func(result: FlockResult) -> void:
 			_events.raise(_events.session_ended, [summary])
 			if not result.ok:
@@ -525,7 +525,7 @@ func record_transaction(amount: float, currency_code: String = "USD",
 		body["session_id"] = current_session_id()
 
 	var out := FlockRequest.new()
-	_when(_send("record_transaction", body, {}, {}, false), func(result: FlockResult) -> void:
+	_when_done(_send("record_transaction", body, {}, {}, false), func(result: FlockResult) -> void:
 		if not result.ok:
 			out.complete(result)
 			return
@@ -605,7 +605,7 @@ func _drain(kind: String, out: FlockRequest, delivered: int) -> void:
 		bodies.append(entry.body)
 	var endpoint := "track_events" if kind == FlockSpooledEvent.KIND_EVENT else "create_log_events"
 
-	_when(_send(endpoint, {"events": bodies}, {}, {}, false), func(result: FlockResult) -> void:
+	_when_done(_send(endpoint, {"events": bodies}, {}, {}, false), func(result: FlockResult) -> void:
 		if result.ok:
 			_spool.remove(batch)
 			_drain(kind, out, delivered + batch.size())
@@ -712,7 +712,7 @@ func _on_resumed(away_seconds: float) -> void:
 
 ## Ends the old session and starts a new one, after a long enough absence.
 func _rotate_session() -> void:
-	_when(end_session(FlockAnalyticsSession.REASON_TIMEOUT), func(_result: FlockResult) -> void:
+	_when_done(end_session(FlockAnalyticsSession.REASON_TIMEOUT), func(_result: FlockResult) -> void:
 		if _config != null and _config.analytics_auto_start_session:
 			start_session())
 
@@ -1016,14 +1016,3 @@ static func _normalize(value: Variant) -> Variant:
 				list.append(_normalize(item))
 			return list
 	return value
-
-
-## Runs [param callback] with [param request]'s result, finished or not.
-##
-## The synchronous branch matters: a guard failure completes before anything can
-## connect, and connecting to a signal that has already fired would wait forever.
-func _when(request: FlockRequest, callback: Callable) -> void:
-	if request.is_done() and request.result != null:
-		callback.call(request.result)
-		return
-	request.completed.connect(callback, CONNECT_ONE_SHOT)

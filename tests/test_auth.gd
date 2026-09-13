@@ -30,6 +30,10 @@ class RouteFake extends FlockHttpClient:
 	## cannot check a GET, whose parameters travel in the query.
 	var last_url: String = ""
 
+	## Answers whose canned entry carried `"held": true`, kept back until
+	## [method release] — the way to make a reply land after one sent later.
+	var held: Array = []
+
 	## [b]Answers on a later frame, never inline.[/b] A fake that completes
 	## synchronously cannot exercise single-flight at all: the in-flight handle
 	## would be resolved and cleared before the second caller ever ran, so a
@@ -46,11 +50,19 @@ class RouteFake extends FlockHttpClient:
 		if not queue.is_empty():
 			canned = queue[0] if queue.size() == 1 else queue.pop_front()
 
-		_handle_exchange.call_deferred(
-			state,
-			int(canned.get("result_code", HTTPRequest.RESULT_SUCCESS)),
-			int(canned.get("status", 200)),
-			str(canned.get("text", "")))
+		var answer := [state, int(canned.get("result_code", HTTPRequest.RESULT_SUCCESS)),
+			int(canned.get("status", 200)), str(canned.get("text", ""))]
+		if bool(canned.get("held", false)):
+			held.append(answer)
+			return
+		_handle_exchange.call_deferred(answer[0], answer[1], answer[2], answer[3])
+
+	## Delivers every held answer, in the order the requests were sent.
+	func release() -> void:
+		var pending := held.duplicate()
+		held.clear()
+		for answer in pending:
+			_handle_exchange.call_deferred(answer[0], answer[1], answer[2], answer[3])
 
 	func _match(url: String) -> String:
 		for key in routes:

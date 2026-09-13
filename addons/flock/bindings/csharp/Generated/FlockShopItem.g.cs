@@ -47,7 +47,7 @@ namespace Flock
         public string Type { get; }
 
         /// <summary>What buying or consuming this item grants. Empty for a plain item.</summary>
-        public Godot.Collections.Array Rewards { get; }
+        public FlockShopItemReward[] Rewards { get; }
 
         /// <summary>Free-form data the dashboard attached to the item. Kept as sent — the API types it as an open object, so there is no shape to model.</summary>
         public Godot.Collections.Dictionary Data { get; }
@@ -71,7 +71,7 @@ namespace Flock
             Price = handle.Get("price").AsInt32();
             Currency = handle.Get("currency").AsString();
             Type = handle.Get("type").AsString();
-            Rewards = handle.Get("rewards").AsGodotArray();
+            Rewards = FlockConvert.Array(handle.Get("rewards"), o => new FlockShopItemReward(o));
             Data = handle.Get("data").AsGodotDictionary();
             CreatedAt = handle.Get("created_at").AsString();
             UpdatedAt = handle.Get("updated_at").AsString();

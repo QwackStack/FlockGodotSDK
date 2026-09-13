@@ -21,7 +21,7 @@ extends RefCounted
 var inventory: FlockPlayerInventory = null
 
 ## What consuming it granted. Empty when the item carried no rewards, never null.
-var granted: Array = []
+var granted: Array[FlockShopItemReward] = []
 
 ## Balances after the grant. Never null; an empty record when consuming moved no
 ## currency — which is the ordinary case for an item that grants nothing.

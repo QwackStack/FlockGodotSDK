@@ -53,8 +53,8 @@ static func from_dict(dict: Dictionary) -> FlockShopItemReward:
 ## Builds a reward list from a wire array, skipping anything that is not an
 ## object. An absent or null array is an empty list, never null — a caller
 ## iterating [code]granted[/code] should not have to check first.
-static func list_from_wire(raw: Variant) -> Array:
-	var rewards: Array = []
+static func list_from_wire(raw: Variant) -> Array[FlockShopItemReward]:
+	var rewards: Array[FlockShopItemReward] = []
 	if typeof(raw) != TYPE_ARRAY:
 		return rewards
 	for entry in raw:

@@ -24,10 +24,19 @@ extends RefCounted
 ## those signals were waiting on a feature that already existed — exactly the
 ## stale-entry failure the rule above exists to prevent, and this assertion did
 ## not catch it because a *missing* emitter keeps the two lists balanced.
+##
+## The five analytics signals joined in 0.16.0 — [b]three releases after the
+## analytics provider began raising them[/b], found while wiring the two
+## notification signals. Same failure, same blind spot: the sum below balances
+## whether or not a pending entry is still genuinely pending. The public-scan
+## assertion in `_inert` is what now covers it behaviourally.
 const WIRED := [
 	"initialized", "initialization_failed", "offline_changed",
 	"authenticated", "token_refreshed", "auth_expired", "logged_out",
 	"session_restored", "account_linked", "account_unlinked",
+	"session_started", "session_ended", "session_paused", "session_resumed",
+	"consent_changed",
+	"unread_count_changed", "notification_received",
 ]
 
 ## The full declared surface. Listed here so a rename or an accidental deletion
@@ -288,35 +297,58 @@ func _client_wiring(t) -> void:
 func _inert(t) -> void:
 	t.section("FlockEvents (inert-signal diagnostics)")
 
+	# [b]Nothing is genuinely pending any more, so the scan is driven with its own
+	# map.[/b] This test used a real pending signal for as long as one existed —
+	# `account_linked` until A5, then `consent_changed` — and each time a feature
+	# landed the example had to be re-picked or the assertion would start proving
+	# the opposite of its name. With every signal wired there is no honest real
+	# example left, so the map is passed in, and the public scan is asserted
+	# separately to flag nothing at all.
+	const PENDING := {"consent_changed": "a test feature", "session_started": "a test feature"}
+
 	var hub := FlockEvents.new()
 
+	t.test("every declared signal has an emitter, so nothing is pending")
+	t.check(FlockEvents.PENDING_EMITTERS.is_empty(),
+		"still pending: %s" % [FlockEvents.PENDING_EMITTERS.keys()])
+
 	t.test("a signal with no subscribers is not flagged")
-	hub.check_inert_subscribers()
+	hub._check_inert(PENDING)
 	t.check(hub._warned_inert.is_empty(), "nothing connected, so nothing to warn about")
 
-	t.test("connecting to a signal with no emitter is flagged")
-	# Uses a genuinely pending signal, not merely one that was pending when this
-	# test was written: `account_linked` sat here until A5 gave it an emitter,
-	# at which point this assertion started proving the opposite of its name.
+	t.test("connecting to a signal listed as pending is flagged")
 	hub.consent_changed.connect(func(_granted) -> void: pass)
-	hub.check_inert_subscribers()
+	hub._check_inert(PENDING)
 	t.check(hub._warned_inert.has("consent_changed"))
 	t.equal(hub._warned_inert.size(), 1)
 
 	t.test("re-running does not re-flag the same signal")
-	hub.check_inert_subscribers()
+	hub._check_inert(PENDING)
 	t.equal(hub._warned_inert.size(), 1)
 
 	t.test("a subscriber wired up later is still caught")
 	hub.session_started.connect(func(_id) -> void: pass)
-	hub.check_inert_subscribers()
+	hub._check_inert(PENDING)
 	t.equal(hub._warned_inert.size(), 2)
 
-	t.test("a wired signal is never flagged, however many subscribers it has")
+	t.test("a signal not listed as pending is never flagged, however many subscribers it has")
 	hub.initialized.connect(func() -> void: pass)
 	hub.offline_changed.connect(func(_v) -> void: pass)
-	hub.check_inert_subscribers()
+	hub._check_inert(PENDING)
 	t.equal(hub._warned_inert.size(), 2)
+
+	t.test("the public scan flags nothing, because every signal now has an emitter")
+	# The counter-case to the section above, and the one that would have caught
+	# the five analytics entries left behind at 0.13.0: subscribers on signals
+	# that really fire must produce no warning at all.
+	var wired_hub := FlockEvents.new()
+	wired_hub.consent_changed.connect(func(_granted) -> void: pass)
+	wired_hub.session_started.connect(func(_id) -> void: pass)
+	wired_hub.unread_count_changed.connect(func(_count) -> void: pass)
+	wired_hub.notification_received.connect(func(_n) -> void: pass)
+	wired_hub.check_inert_subscribers()
+	t.check(wired_hub._warned_inert.is_empty(),
+		"a working signal was reported as inert: %s" % [wired_hub._warned_inert.keys()])
 
 
 # ── Robustness ───────────────────────────────────────────────────────────────

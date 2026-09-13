@@ -48,7 +48,7 @@ var used_at: String = ""
 ##
 ## Empty on a row read from the inventory listing, which does not carry the
 ## member. See this class's own description.
-var rewards: Array = []
+var rewards: Array[FlockShopItemReward] = []
 
 
 ## True when this row has been consumed.

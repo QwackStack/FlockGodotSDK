@@ -17,7 +17,12 @@ Three rules make that trustworthy rather than merely convenient:
 - **Player-scoped data never outlives its player.** Signing out drops it, so one player's save can
   never be served to the next on a shared device.
 
-Writes are different from reads: they **queue** rather than falling back, and replay when a
-connection returns. See [Writing player data](player-data.md#writing-player-data).
+The notification inbox, its unread count and its summary are cached this way too, per player, so a
+notifications screen still shows the last-known list. See [Notifications](notifications.md).
+
+Writes are different from reads: player-data writes **queue** rather than falling back, and replay
+when a connection returns. See [Writing player data](player-data.md#writing-player-data). Marking a
+notification read does neither — it fails while offline, because a read receipt replayed later would
+mark mail the player never saw.
 
 Set `enable_offline_cache = false` to turn snapshots off; every read then goes to the network.

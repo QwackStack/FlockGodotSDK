@@ -44,6 +44,19 @@ class FakeClient extends FlockHttpClient:
 		return false
 
 
+
+## Holds every exchange until the test delivers it, so an answer can be made to
+## land after the client has been configured again.
+class HeldClient extends FlockHttpClient:
+	var held: Array = []
+
+	func _dispatch(state: Dictionary) -> void:
+		held.append(state)
+
+	func deliver(index: int, result_code: int, status: int = 0) -> void:
+		_handle_exchange(held[index], result_code, status, "")
+
+
 func run(t) -> void:
 	await _guards(t)
 	await _headers_and_encoding(t)
@@ -299,6 +312,55 @@ func _offline_latch(t) -> void:
 	await t.wait(0.2)
 	t.check(extending.is_likely_offline(), "the second failure should have pushed the window out")
 	extending.queue_free()
+
+	t.test("an exchange from an earlier configuration does not arm the new one's latch")
+	# Re-initializing keeps the transport, and a request sent before it still
+	# carries the old address. Measured in the live sweep: a spooled analytics
+	# drain aimed at a dead port kept failing after the config was restored, and
+	# every failure took the restored SDK offline, serving reads from cache.
+	var held := HeldClient.new()
+	held.configure("https://api.example.test", "key-123")
+	held.max_attempts = 1
+	t.root.add_child(held)
+	var before := held.send("get_assets")
+	held.configure("https://other.example.test", "key-456")
+	held.deliver(0, HTTPRequest.RESULT_CANT_CONNECT)
+	var ended: FlockResult = await t.await_request(before)
+	t.check(not ended.ok, "its caller still hears how it ended")
+	t.check(not held.is_likely_offline(), "a dead old address took the new configuration offline")
+
+	t.test("the counter-case: the same failure under the current configuration arms it")
+	var now := held.send("get_assets")
+	held.deliver(1, HTTPRequest.RESULT_CANT_CONNECT)
+	await t.await_request(now)
+	t.check(held.is_likely_offline())
+
+	t.test("nor does an earlier configuration's answer clear the new one's latch")
+	var clearing := HeldClient.new()
+	clearing.configure("https://api.example.test", "key-123")
+	clearing.max_attempts = 1
+	t.root.add_child(clearing)
+	var old_request := clearing.send("get_assets")
+	clearing.configure("https://other.example.test", "key-456")
+	var new_request := clearing.send("get_assets")
+	clearing.deliver(1, HTTPRequest.RESULT_CANT_CONNECT)
+	clearing.deliver(0, HTTPRequest.RESULT_SUCCESS, 500)
+	await t.await_request(old_request)
+	await t.await_request(new_request)
+	t.check(clearing.is_likely_offline(), "an old address answering cleared the new configuration's latch")
+	held.queue_free()
+	clearing.queue_free()
+
+	t.test("a retry scheduled before a re-configure is not sent to the old address")
+	var retrying := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
+	retrying.max_attempts = 3
+	retrying.retry_base_delay_seconds = 0.05
+	var pending := retrying.send("get_assets")
+	retrying.configure("https://other.example.test", "key-456")
+	var gave_up: FlockResult = await t.await_request(pending)
+	t.check(not gave_up.ok, "its caller hears the failure it already had")
+	t.equal(retrying.attempts, 1, "a retry went out to an address the SDK no longer uses")
+	retrying.queue_free()
 
 
 # ── Concurrency ──────────────────────────────────────────────────────────────

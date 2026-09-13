@@ -122,3 +122,111 @@ func _require_sign_in(action: String) -> FlockRequest:
 	return FlockRequest.failed(
 		FlockError.NOT_SIGNED_IN,
 		"%s needs a signed-in player. Sign in first." % [action])
+
+
+# ── Coalescing and finishing reads ───────────────────────────────────────────
+# Shared rather than copied: six providers carried byte-identical versions of
+# these, so a fix to one had to be remembered in every other.
+
+## Reads in flight, keyed by the signed-in player and the question each one asks,
+## so two callers asking the same thing on one frame share one exchange.
+##
+## An in-memory answer cannot do this on its own: it is written when a read
+## [i]completes[/i], so two callers starting on the same frame both miss and both
+## send — a loading screen resolving several things at once is exactly that
+## shape. Same single-flight reasoning as [member FlockSession._refresh_in_flight].
+##
+## Reach it through [method _joining], [method _share] and
+## [method _forget_in_flight], never by key: they are what put the player in it.
+var _in_flight: Dictionary = {}
+
+
+## The read already in flight for [param key], for the signed-in player, or null.
+func _joining(key: String) -> FlockRequest:
+	return _in_flight.get(_flight_key(key))
+
+
+## Registers [param request] as the one in flight for [param key], releasing it
+## when it settles.
+##
+## A handle already done is never registered — there is nothing left to join,
+## and it would hand out a stale answer while it sat there.
+##
+## [b]Only the request that settled is released.[/b] A clear followed by a new
+## call registers a newer request under the same key, and an older reply landing
+## afterwards must not remove it — the next caller would send again.
+func _share(key: String, request: FlockRequest) -> FlockRequest:
+	if request.is_done():
+		return request
+	var scoped := _flight_key(key)
+	_in_flight[scoped] = request
+	request.completed.connect(func(_result: FlockResult) -> void:
+		var registered: FlockRequest = _in_flight.get(scoped)
+		if registered == null or registered.is_done():
+			_in_flight.erase(scoped), CONNECT_ONE_SHOT)
+	return request
+
+
+## Drops [param key] from the reads in flight for [b]every[/b] player, so the next
+## caller starts a fresh exchange — for a write that makes an answer on its way
+## wrong, whoever asked for it.
+func _forget_in_flight(key: String) -> void:
+	var suffix := "|" + key
+	for scoped in _in_flight.keys():
+		if str(scoped).ends_with(suffix):
+			_in_flight.erase(scoped)
+
+
+## [param key] under the signed-in player.
+##
+## [b]Every in-flight read is scoped by player, here and only here.[/b] Without it
+## a call made straight after a player switch joins the previous player's request
+## and is answered as them — and a provider that has to remember to add the
+## player to each key is a provider that eventually forgets one.
+func _flight_key(key: String) -> String:
+	return _flight_key_for(_session.player_id() if _session != null else "", key)
+
+
+static func _flight_key_for(player: String, key: String) -> String:
+	return "%s|%s" % [player, key]
+
+
+## Completes with [param build] applied to [param reading]'s value — or with the
+## reading's own failure, or with `flock.invalid_response` when the value is not
+## of Variant type [param expected].
+##
+## A value of the wrong type means the SDK misread the response rather than the
+## server answering oddly: each route's shape is declared in the endpoint table,
+## and the decoder has already unwrapped it.
+##
+## [param build] may refuse what it was handed by answering a failed
+## [FlockResult] — a payload of the right type that lacks what the read exists
+## for. Defaulting that member instead would report a made-up value as the
+## server's.
+func _finish_read(reading: FlockRequest, expected: int, build: Callable) -> FlockRequest:
+	var out := FlockRequest.new()
+	_when_done(reading, func(result: FlockResult) -> void:
+		if not result.ok:
+			out.complete(result)
+			return
+		if typeof(result.value) != expected:
+			out.complete(FlockResult.fail(
+				FlockError.INVALID_RESPONSE,
+				"The server's answer did not carry the expected %s."
+					% ["list" if expected == TYPE_ARRAY else "object"]))
+			return
+		var built: Variant = build.call(result.value)
+		out.complete(built if built is FlockResult else FlockResult.success(built)))
+	return out
+
+
+## Runs [param callback] with [param request]'s result, finished or not.
+##
+## The synchronous branch matters: a guard failure or an in-memory hit completes
+## before anything can connect, and connecting to a signal that has already fired
+## would wait forever.
+func _when_done(request: FlockRequest, callback: Callable) -> void:
+	if request.is_done() and request.result != null:
+		callback.call(request.result)
+		return
+	request.completed.connect(callback, CONNECT_ONE_SHOT)

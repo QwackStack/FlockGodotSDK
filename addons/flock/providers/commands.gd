@@ -182,7 +182,7 @@ func add_game_funds(currency: String, amount: int, currency_template_id: String 
 			if _http.is_likely_offline():
 				out.complete(FlockResult.failure(_money_needs_network()))
 				return
-			_when(_post("add_game_funds",
+			_when_done(_post("add_game_funds",
 					{"player_data_id": row.id, "currency": currency, "amount": amount},
 					"Add game funds"),
 				func(result: FlockResult) -> void: out.complete(result)),
@@ -215,7 +215,7 @@ func unlock_achievement(achievement_name: String) -> FlockRequest:
 			# Nothing is overlaid locally: the server decides what an unlock
 			# writes into the row (it stamps the time), so there is no value the
 			# SDK could show in the meantime that would turn out to be right.
-			_when(_send_queueable("unlock_achievement",
+			_when_done(_send_queueable("unlock_achievement",
 					{"player_data_id": row.id, "achievement_name": achievement_name},
 					"Unlock achievement", row.id, {}),
 				func(result: FlockResult) -> void: out.complete(result)),
@@ -282,7 +282,7 @@ func _send_queueable(endpoint_key: String, body: Dictionary, context: String,
 ## One command exchange, applying whatever the server answers to the cached row.
 func _post(endpoint_key: String, body: Dictionary, context: String) -> FlockRequest:
 	var out := FlockRequest.new()
-	_when(_send(endpoint_key, body, {}, {}, false),
+	_when_done(_send(endpoint_key, body, {}, {}, false),
 		func(result: FlockResult) -> void:
 			if not result.ok:
 				out.complete(result)
@@ -312,14 +312,14 @@ static func _money_needs_network() -> FlockError:
 func _resolve_row(template_id: String, tag: String, what: String,
 		then: Callable, out: FlockRequest) -> void:
 	if not _session.is_signed_in():
-		_when(_require_sign_in("Writing your own player data"),
+		_when_done(_require_sign_in("Writing your own player data"),
 			func(result: FlockResult) -> void: out.complete(result))
 		return
 
 	var reading := _player.get_my_data_by_template(template_id) if not template_id.is_empty() \
 		else _player.get_my_data_by_tag(tag)
 
-	_when(reading, func(result: FlockResult) -> void:
+	_when_done(reading, func(result: FlockResult) -> void:
 		if not result.ok:
 			out.complete(result)
 			return
@@ -389,7 +389,7 @@ func _flush_next(out: FlockRequest, delivered: int) -> void:
 		return
 
 	var head := _pending[0]
-	_when(_post(head.endpoint_key, head.body, head.context),
+	_when_done(_post(head.endpoint_key, head.body, head.context),
 		func(result: FlockResult) -> void:
 			# The queue can be replaced while a replay is in flight, and the
 			# signed-in player can change under it without the queue being
@@ -570,7 +570,7 @@ func _trigger_flush() -> void:
 	_load_queue()
 	if _pending.is_empty():
 		return
-	_when(flush_pending_writes(), func(result: FlockResult) -> void:
+	_when_done(flush_pending_writes(), func(result: FlockResult) -> void:
 		if result.ok and int(result.value) > 0:
 			_log("Replayed %d queued command(s)." % [result.value]))
 
@@ -602,17 +602,6 @@ static func _normalize(value: Variant) -> Variant:
 				list.append(_normalize(item))
 			return list
 	return value
-
-
-## Runs [param callback] with [param request]'s result, finished or not.
-##
-## The synchronous branch matters: a guard failure completes before anything can
-## connect, and connecting to a signal that has already fired would wait forever.
-func _when(request: FlockRequest, callback: Callable) -> void:
-	if request.is_done() and request.result != null:
-		callback.call(request.result)
-		return
-	request.completed.connect(callback, CONNECT_ONE_SHOT)
 
 
 func _log(message: String) -> void:

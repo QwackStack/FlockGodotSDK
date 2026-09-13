@@ -74,7 +74,6 @@ const IMAGE_EXTENSIONS := ["jpg", "jpeg", "png", "webp", "bmp", "tga", "svg", "k
 const AUDIO_EXTENSIONS := ["mp3", "ogg", "oga", "wav"]
 
 var _assets_by_id: Dictionary = {}
-var _in_flight: Dictionary = {}
 var _assets: FlockAssetCache
 var _downloader: FlockAssetDownloader
 
@@ -179,12 +178,13 @@ func get_file_path(asset_id: String) -> FlockRequest:
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "An asset id is required.")
 
 	var key := _KEY_BYTES + asset_id
-	if _in_flight.has(key):
-		return _in_flight[key]
+	var joined := _joining(key)
+	if joined != null:
+		return joined
 
 	var out := FlockRequest.new()
 	var record := get_by_id(asset_id)
-	_when(record, func(result: FlockResult) -> void:
+	_when_done(record, func(result: FlockResult) -> void:
 		if not result.ok:
 			out.complete(result)
 			return
@@ -319,7 +319,7 @@ func _download(out: FlockRequest, asset: FlockAsset, may_refetch: bool) -> void:
 		caching = false
 
 	var transfer := _downloader.download(asset.download_url, dest)
-	_when(transfer, func(result: FlockResult) -> void:
+	_when_done(transfer, func(result: FlockResult) -> void:
 		if result.ok:
 			if caching and not _assets.adopt(asset.id, asset.updated_at):
 				# The bytes are on disk but could not be indexed — over budget,
@@ -350,7 +350,7 @@ func _download(out: FlockRequest, asset: FlockAsset, may_refetch: bool) -> void:
 ## makes a deliberate break come back green.)
 func _refetch_and_retry(out: FlockRequest, stale: FlockAsset) -> void:
 	var fresh := _send("get_asset", null, {"asset_id": stale.id}, {}, false)
-	_when(fresh, func(result: FlockResult) -> void:
+	_when_done(fresh, func(result: FlockResult) -> void:
 		if not result.ok:
 			out.complete(result)
 			return
@@ -518,8 +518,9 @@ func _scope() -> String:
 
 ## Reads through both cache layers, memoizing on the way back.
 func _read(key: String, fetch: Callable, build: Callable) -> FlockRequest:
-	if _in_flight.has(key):
-		return _in_flight[key]
+	var joined := _joining(key)
+	if joined != null:
+		return joined
 	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
 	return _share(key, _finish(reading, build))
 
@@ -537,26 +538,9 @@ func _finish(request: FlockRequest, build: Callable) -> FlockRequest:
 ## call_deferred runs, and the symptom is a silent hang rather than an error.
 func _map(request: FlockRequest, transform: Callable) -> FlockRequest:
 	var out := FlockRequest.new()
-	_when(request, func(result: FlockResult) -> void:
+	_when_done(request, func(result: FlockResult) -> void:
 		if not result.ok:
 			out.complete(result)
 			return
 		out.complete(transform.call(result.value)))
 	return out
-
-
-## Runs [param handler] when [param request] settles, now or later.
-static func _when(request: FlockRequest, handler: Callable) -> void:
-	if request.is_done() and request.result != null:
-		handler.call(request.result)
-		return
-	request.completed.connect(handler, CONNECT_ONE_SHOT)
-
-
-func _share(key: String, request: FlockRequest) -> FlockRequest:
-	if request.is_done():
-		return request
-	_in_flight[key] = request
-	request.completed.connect(
-		func(_result: FlockResult) -> void: _in_flight.erase(key), CONNECT_ONE_SHOT)
-	return request

@@ -80,6 +80,11 @@ const HINTS := {
 	"request.validation_failed":
 		"The server rejected the request body or headers. The error's `fields` names the offending "
 		+ "member — this is an SDK-side bug rather than something a player can resolve.",
+	"request.not_found":
+		"The server has nothing at that address for the signed-in player. On `Flock.notifications` "
+		+ "that is a notification id belonging to another player or game, or one never issued — mark "
+		+ "read the ids `get_inbox()` or `get_summary()` returned for this player, not ids kept across "
+		+ "sign-ins.",
 
 	# ── The SDK's own codes ─────────────────────────────────────────────────
 	FlockError.NOT_INITIALIZED:

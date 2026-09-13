@@ -7,6 +7,95 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-09-12
+
+### Added
+
+- **`Flock.notifications` — the player's notification inbox.** `get_inbox()`, `get_unread_count()`,
+  `get_summary()`, `mark_read()` and `mark_all_read()`, with `FlockNotification`,
+  `FlockNotificationPage` and `FlockNotificationSummary`. All five need a signed-in player and refuse
+  locally without one. Reachable from C# as `FlockClient.Notifications`.
+- **`unread_count_changed` and `notification_received` now fire.** Both ride the reads the game
+  makes — nothing polls, because the routes are metered. The count is edge-triggered per player; a
+  notification is announced once, oldest first, and a player's first read is silent so waiting mail
+  does not arrive as a burst. `notification_received` is typed as `FlockNotification` in C#.
+- **`FlockNotificationWatermark`** — how far a player's inbox has been announced, kept as state that
+  survives a cache clear, a sign-out and a build shipping a new game version (with the offline cache
+  on). Internal: it is not part of the C# facade.
+- **Typed `data` reads** on `FlockNotification`: `get_data_int()`, `get_data_float()`,
+  `get_data_string()`, `get_data_bool()` and `has_data()`. A whole JSON number reads as an int; a
+  genuine fraction is never truncated into one.
+- **A hint for `request.not_found`**, which is what an unknown notification id answers.
+- `docs/notifications.md`.
+
+### Fixed
+
+- **`Flock.set_token_store()` after `initialize()` left every provider but `auth` on the old
+  session**, so a read on any of them refused a player `auth` had just signed in, as
+  `flock.not_signed_in`. Every provider now moves to the new session, and the transport stops carrying
+  the previous session's token.
+- **`Flock.leaderboard.get_my_rank()` and `get_around_me()` could answer one player's call with
+  another player's placement.** Both share one request between identical calls made while it is in
+  flight, and the key they shared left out the player — so a call made straight after a player switch
+  joined the previous player's request and completed with their rank. Requests in flight are now shared
+  per player in every provider, rather than each provider remembering to add the player to its keys.
+- **A request sent before re-initializing could take the new configuration offline.** Re-initializing
+  keeps the transport, and a request still on its way — a spooled analytics drain, a retry — carried the
+  previous address. Its failures armed the offline latch for the new configuration, so reads were served
+  from cache without being attempted, and its retries kept probing the old address. An exchange now
+  speaks only for the configuration it was sent under, and a retry is never sent to an address the SDK
+  has moved away from.
+- **A read settling after `clear_cache()` released the request that replaced it**, so the next identical
+  call sent a second request instead of sharing the one already on its way.
+- **A count or summary already on its way when `mark_read()` or `mark_all_read()` landed was raised and
+  cached anyway**, repainting a badge the player had just cleared. Its caller still gets the answer, but
+  it predates the write, so it is neither raised nor cached, and a call made after the write starts a
+  fresh read.
+- **A burst of notifications larger than one read lost the rows past the page.** The watermark moved to
+  the newest row of any read, so notifications between the old cutoff and the page's oldest row were
+  never announced. The cutoff now moves only on a read that reaches back to it; the rows a shorter read
+  announces are remembered, and the rest arrive when a read reaches them.
+- **An unread count missing from the server's answer was reported as 0**, clearing the badge.
+  `get_unread_count()` and `get_summary()` now fail with `flock.invalid_response`, and
+  `mark_all_read()` still clears the badge but reports its missing count the same way.
+- **Five working signals were reported as inert.** `session_started`, `session_ended`,
+  `session_paused`, `session_resumed` and `consent_changed` have fired since 0.13.0, but stayed listed
+  in `FlockEvents.PENDING_EMITTERS`, so `check_inert_subscribers()` warned any game connecting to them
+  that nothing would ever emit them. Every declared signal now has an emitter and the map is empty.
+
+### Changed
+
+- **C#: reward and item lists are typed.** `FlockShop.ShopItems`, `FlockShopItem.Rewards`,
+  `FlockPlayerInventory.Rewards`, `FlockPurchaseResult.Granted` and `FlockConsumeResult.Granted` were an
+  untyped `Godot.Collections.Array`, so C# could count what a purchase granted but not read any of it.
+  They are now `FlockShopItem[]` and `FlockShopItemReward[]`. **Breaking for C# code that read them as
+  a Godot array.** In GDScript they are now typed arrays, so appending anything else to one is an error.
+- **C#: `FlockPendingCommand` and `FlockSpooledEvent` are no longer generated.** Both are internal queue
+  entries that were published as C# types nothing could ever hand out. `PendingWriteCount` and
+  `SpooledCount` remain the way to read the queues.
+
+### Notes
+
+- **Only a read that can see the newest notifications may start the watermark.** Starting it from an
+  unread-only page, a later page or an empty summary would leave no cutoff, and the next full read
+  would announce the player's entire history.
+- **Novelty is decided to the microsecond, and by id at a tie.** The engine's own timestamp parser
+  drops fractional seconds, so a second notification in the same second would otherwise be missed,
+  and a campaign stamps every row it writes with one time.
+- `page` and `limit` below 1 are refused locally: the server answers `page=0` with a 500, and
+  `limit=0` with an empty page that reads exactly like an empty inbox.
+- Reads are cached per player and served only while the server is unreachable. Marking read is never
+  cached or queued — a read receipt replayed later would mark mail the player never saw.
+- A count answered from the offline cache is returned but not raised through
+  `unread_count_changed`: it is an old answer, and raising it would repaint a badge with mail that may
+  no longer exist.
+- Marking read drops the cached count and summaries it has made wrong; `mark_all_read()` also caches a
+  count of `0`. Signing out or an expired session drops the departing player's cached inbox,
+  including a read that lands afterwards.
+- A first read that comes back full, with every row stamped at the same instant, does not start the
+  watermark: more rows at that instant may lie past the page.
+- Scheduling, the template catalog and push device-token registration are not part of this release.
+
 ## [0.15.0] - 2026-09-12
 
 ### Added
