@@ -384,7 +384,7 @@ func track_event(event_name: String, properties: Dictionary = {},
 		"timestamp": _now_iso(),
 		# Godot parses every JSON number as a float, so an authored `{"level": 3}`
 		# would otherwise reach the server as 3.0 and change the column's type.
-		"properties": FlockAnalyticsProvider._normalize(properties),
+		"properties": FlockProviderBase._normalize(properties),
 	}
 	if not event_category.is_empty():
 		body["event_category"] = event_category
@@ -421,9 +421,9 @@ func log_exception(message: String, error_message: String = "",
 	if not error_code.is_empty():
 		data["error_code"] = error_code
 	if not error_data.is_empty():
-		data["error_data"] = FlockAnalyticsProvider._normalize(error_data)
+		data["error_data"] = FlockProviderBase._normalize(error_data)
 	if not extra_data.is_empty():
-		data["extra_data"] = FlockAnalyticsProvider._normalize(extra_data)
+		data["extra_data"] = FlockProviderBase._normalize(extra_data)
 
 	# A caller-supplied trace wins: whoever caught the failure was there, and
 	# capturing here would describe this method's own call site instead. The cap
@@ -455,9 +455,9 @@ func log_logic_error(message: String, logical_expression: String = "",
 	if not error_message.is_empty():
 		data["error_message"] = error_message
 	if not error_data.is_empty():
-		data["error_data"] = FlockAnalyticsProvider._normalize(error_data)
+		data["error_data"] = FlockProviderBase._normalize(error_data)
 	if not extra_data.is_empty():
-		data["extra_data"] = FlockAnalyticsProvider._normalize(extra_data)
+		data["extra_data"] = FlockProviderBase._normalize(extra_data)
 	return _log(message, data)
 
 
@@ -468,7 +468,7 @@ func log_debug(message: String, extra_data: Dictionary = {}) -> bool:
 		return false
 	var data := {"type": LOG_DEBUG}
 	if not extra_data.is_empty():
-		data["extra_data"] = FlockAnalyticsProvider._normalize(extra_data)
+		data["extra_data"] = FlockProviderBase._normalize(extra_data)
 	return _log(message, data)
 
 
@@ -992,27 +992,3 @@ static func _device_type() -> String:
 
 static func _now_iso() -> String:
 	return Time.get_datetime_string_from_system(true, true)
-
-
-## Rewrites integral floats as integers, throughout.
-##
-## Godot parses every JSON number as a float, so an authored `{"level": 3}` read
-## back off disk and sent would carry `3.0` — and the server stores what it is
-## given, silently changing the type of every whole number a game reports. The
-## same normalization the command surface applies, for the same measured reason.
-static func _normalize(value: Variant) -> Variant:
-	match typeof(value):
-		TYPE_FLOAT:
-			var number: float = value
-			return int(number) if number == floor(number) and is_finite(number) else number
-		TYPE_DICTIONARY:
-			var out := {}
-			for key in (value as Dictionary):
-				out[key] = _normalize((value as Dictionary)[key])
-			return out
-		TYPE_ARRAY:
-			var list := []
-			for item in (value as Array):
-				list.append(_normalize(item))
-			return list
-	return value

@@ -106,6 +106,11 @@ const HINTS := {
 		+ "check the route's `shape` in `FlockEndpoints` against the OpenAPI spec.",
 	FlockError.VALIDATION_FAILED:
 		"The server rejected the request as malformed. An SDK-side bug rather than a player one.",
+	FlockError.RATE_LIMITED:
+		"The server turned the request away for volume. On `Flock.notifications` this is also how "
+		+ "scheduling answers once a player holds the maximum number of pending schedules (100 by "
+		+ "default) — cancel some with `cancel_scheduled()` or `cancel_all_scheduled()`, which "
+		+ "waiting will not fix.",
 
 	# ── Remote config ───────────────────────────────────────────────────────
 	"game_config.config_not_found":
@@ -149,6 +154,19 @@ const HINTS := {
 	"player_ban.player_not_found":
 		"No player with that id. Leave the argument off `Flock.player.get_ban()` to ask about the "
 		+ "signed-in player, rather than passing an id stored from another environment.",
+
+	# ── Notification templates and scheduling ───────────────────────────────
+	"notification_template.not_found":
+		"No active notification template with that name in this game. The match is exact — case and "
+		+ "whitespace count, and a template switched off in the dashboard is invisible — so compare "
+		+ "against `Flock.notifications.get_templates()`. A `locale` the template was never authored "
+		+ "in fails the same way.",
+	"request.conflict":
+		"The server refused because the thing is no longer in the state the call needs. Cancelling "
+		+ "a scheduled notification answers this when it is not pending any more — already "
+		+ "cancelled, already delivered, never issued, or another player's. A cancel retried after "
+		+ "its reply was lost lands here too, so read `Flock.notifications.get_scheduled()` before "
+		+ "treating it as a failure.",
 
 	# ── Leaderboards ────────────────────────────────────────────────────────
 	"leaderboard.not_found":

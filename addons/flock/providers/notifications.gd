@@ -67,6 +67,16 @@ extends FlockProviderBase
 ## can make old notifications arrive again — or swallow new ones. With
 ## `enable_offline_cache` off there is nowhere to keep it, and the first read
 ## after a restart is silent again.
+##
+## [b]Templates, scheduling and push tokens live here too.[/b] A game schedules a
+## template by name — [method schedule_in] for "in four hours", [method schedule_at]
+## for a fixed moment — lists what is pending with [method get_scheduled], and
+## cancels with [method cancel_scheduled] or [method cancel_all_scheduled]. The
+## server holds the schedules, so a reinstall or a second device sees the same
+## list, and none of it is cached. A token the platform issued is registered with
+## [method register_device_token]; [b]signing out unregisters every token the SDK
+## registered for that player[/b], so the next player on a shared device is not sent
+## the last one's pushes.
 
 ## First segment of every cache scope this provider writes, after the version.
 const _SCOPE_LEAF := "notification"
@@ -89,6 +99,23 @@ const DEFAULT_PAGE_SIZE := 50
 ## How many notifications [method get_summary] previews when no limit is given.
 const DEFAULT_SUMMARY_SIZE := 10
 
+## The most schedules one [method get_scheduled] page may hold — the server's own
+## ceiling, so a larger limit is refused locally rather than spending a request on a
+## `request.validation_failed`.
+const MAX_SCHEDULE_PAGE := 100
+
+## The most push tokens remembered for release at sign-out, [b]per player[/b]. A
+## token the platform has rotated away is dead anyway, so a player's own oldest goes
+## first — never another player's, which nothing could unregister without that
+## player's session.
+const MAX_TOKENS_PER_PLAYER := 8
+
+const _TEMPLATE_LEAF := "notification_template"
+const _KEY_TEMPLATES := "templates"
+const _KEY_TEMPLATE_PREFIX := "template:"
+const _DEVICE_STATE_LEAF := "notification_device"
+const _KEY_DEVICE_TOKENS := "device_tokens"
+
 ## Player id -> [FlockNotificationWatermark], loaded from disk on first use.
 var _watermarks: Dictionary = {}
 
@@ -108,6 +135,37 @@ var _signed_in_player_id: String = ""
 ## it started under; one that finishes under a later number was overtaken by a
 ## write, and what it carries predates it.
 var _writes: Dictionary = {}
+
+## The template catalogue read this launch, or null. Game content, not a player's,
+## so it outlives a sign-out.
+var _template_list: Variant = null
+
+## Templates looked up by name this launch, keyed by [method _template_key].
+var _templates_by_key: Dictionary = {}
+
+## Player id -> how many schedules and cancels have landed for them. Part of every
+## listing's in-flight key, so a listing asked for after a write never joins one the
+## write overtook.
+var _schedule_writes: Dictionary = {}
+
+## Token -> {"player", "platform", "at"}: every token registered through the SDK on
+## this device and not since unregistered, loaded on first use. [b]Keyed by token,
+## not by player[/b] — the server keeps one row per token and moves it to whoever
+## registered it last, so a player's later sign-out must never retire a token that
+## now belongs to someone else.
+var _device_tokens: Variant = null
+
+## Token -> how many registers and unregisters have started for it. A reply only
+## changes what is remembered when nothing newer has started since.
+var _token_ops: Dictionary = {}
+
+## Player id -> every registration in flight for them. Sign-out waits for all of
+## them, so a token registered a moment before signing out is still released.
+var _registering: Dictionary = {}
+
+## Player ids whose sign-out is releasing their tokens. A registration started then
+## is refused: it would land after the release and never be unregistered.
+var _releasing: Dictionary = {}
 
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
@@ -275,6 +333,329 @@ func mark_all_read() -> FlockRequest:
 			return updated)
 
 
+# ── Templates ────────────────────────────────────────────────────────────────
+
+## Every active notification template this game can schedule.
+##
+## [b]No sign-in needed[/b]: the catalogue belongs to the game, which the API key
+## identifies. A template switched off in the dashboard never appears.
+##
+## Kept in memory for the launch once the server has answered. It is snapshotted too,
+## and the snapshot is served only while the server cannot be reached — [b]and never
+## kept[/b], so the first read after connectivity returns asks the server rather than
+## answering the offline copy for the rest of the launch. [b]A template authored in several locales appears once
+## per locale[/b], sharing a name — the server sends nothing to tell them apart, so
+## use [method get_template_by_name] when the locale matters.
+##
+## Completes with an [Array] of [FlockNotificationTemplate].
+func get_templates() -> FlockRequest:
+	if _template_list != null:
+		return FlockRequest.succeeded(_template_list)
+	var joined := _joining(_KEY_TEMPLATES)
+	if joined != null:
+		return joined
+	var answered := {"live": false}
+	var fetch := func() -> FlockRequest:
+		return _tracked(_send("get_notification_templates", null, {}, {}, false), answered)
+	var reading: FlockRequest
+	if _cache != null:
+		reading = _cache.read_through(_template_scope(), _KEY_TEMPLATES, fetch)
+	else:
+		reading = fetch.call()
+	return _share(_KEY_TEMPLATES, _finish_read(reading, TYPE_ARRAY, func(rows: Array) -> Variant:
+		var templates := FlockNotificationTemplate.list_from(rows)
+		if answered["live"]:
+			_template_list = templates
+		return templates))
+
+
+## One active template, by its exact name.
+##
+## [b]The match is exact[/b]: case and whitespace count and nothing is trimmed —
+## measured, `" GameplayTest"` and `"GAMEPLAYTEST"` are both refused where
+## `"GameplayTest"` is found. [param locale] picks one localisation; left empty, the
+## server prefers English and otherwise the first locale on file.
+##
+## Kept in memory and snapshotted like [method get_templates] — only a live answer is
+## kept.
+## A name this game does not have fails with `notification_template.not_found`.
+##
+## Completes with a [FlockNotificationTemplate].
+func get_template_by_name(template_name: String, locale: String = "") -> FlockRequest:
+	if template_name.is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template name is required.")
+	var key := _template_key(template_name, locale)
+	if _templates_by_key.has(key):
+		return FlockRequest.succeeded(_templates_by_key[key])
+	var joined := _joining(key)
+	if joined != null:
+		return joined
+
+	var query := {"name": template_name}
+	if not locale.is_empty():
+		query["locale"] = locale
+	var answered := {"live": false}
+	var fetch := func() -> FlockRequest:
+		return _tracked(_send("get_notification_template_by_name", null, {}, query, false), answered)
+	var reading: FlockRequest
+	if _cache != null:
+		reading = _cache.read_through(_template_scope(), key, fetch)
+	else:
+		reading = fetch.call()
+	return _share(key, _finish_read(reading, TYPE_DICTIONARY, func(row: Dictionary) -> Variant:
+		var template := FlockNotificationTemplate.from_dict(row)
+		if template.id.is_empty():
+			_discard_template(key)
+			return _unreadable("notification template", "id")
+		if answered["live"]:
+			_templates_by_key[key] = template
+		return template))
+
+
+# ── Scheduling ───────────────────────────────────────────────────────────────
+
+## Schedules [param template_name] to reach the signed-in player after
+## [param delay_seconds] — the shape most reminders take, "energy is full in four
+## hours".
+##
+## The same as [method schedule_at], measured from this device's clock at the moment
+## of the call. Zero delivers on the server's next sweep; a negative delay is refused.
+##
+## Completes with a [FlockScheduledNotification] — the one the server created.
+func schedule_in(template_name: String, delay_seconds: float, variables: Dictionary = {},
+		channels: Array = [], locale: String = "") -> FlockRequest:
+	if not is_finite(delay_seconds) or delay_seconds < 0.0:
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+			"A delay is a number of seconds from now, zero or more.")
+	return schedule_at(template_name, _utc_string(Time.get_unix_time_from_system() + delay_seconds),
+		variables, channels, locale)
+
+
+## Schedules [param template_name] to reach the signed-in player at
+## [param deliver_at_utc] — an ISO 8601 date and time such as `2027-01-31T18:00:00Z`,
+## read as UTC when it carries no offset.
+##
+## [param variables] fill the template's placeholders; a whole number read back from
+## JSON is sent as an integer, so it renders as `5` rather than `5.0`. Anything JSON
+## cannot carry — an object, a vector, a number that is not finite — is refused locally.
+## [param channels] picks from [constant FlockScheduledNotification.CHANNEL_IN_APP],
+## [constant FlockScheduledNotification.CHANNEL_EMAIL] and
+## [constant FlockScheduledNotification.CHANNEL_PUSH]; left empty, the template's own
+## channels apply. [param locale] picks one localisation of the template.
+##
+## [b]The name is resolved to an id first[/b], so a name this game does not have fails
+## with `notification_template.not_found` and schedules nothing. The id is remembered
+## for the launch; if the template has since been deleted and recreated, the server's
+## `request.not_found` makes the SDK look the name up again and send once more — safe,
+## because nothing was created.
+##
+## [b]Never re-sent after an ambiguous failure[/b]: a second send is a second reminder,
+## and the game only ever learns one id to cancel. After a timeout, read
+## [method get_scheduled] to see whether it landed. Never queued while offline either
+## — a reminder replayed later is a reminder at the wrong time.
+##
+## A time in the past is accepted and delivers on the server's next sweep. A player
+## holds at most 100 pending schedules by default; past that, scheduling fails with
+## `flock.rate_limited`.
+##
+## Completes with a [FlockScheduledNotification] — the one the server created.
+func schedule_at(template_name: String, deliver_at_utc: String, variables: Dictionary = {},
+		channels: Array = [], locale: String = "") -> FlockRequest:
+	if template_name.is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template name is required.")
+	if FlockNotificationWatermark.timestamp_key(deliver_at_utc) < 0:
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+			"The delivery time must be an ISO 8601 date and time, like 2027-01-31T18:00:00Z.")
+	var channel_names: Array = []
+	for channel in channels:
+		if typeof(channel) != TYPE_STRING and typeof(channel) != TYPE_STRING_NAME:
+			return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+				"Channels are names, such as FlockScheduledNotification.CHANNEL_PUSH.")
+		channel_names.append(str(channel))
+	if not FlockProviderBase._json_safe(variables):
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+			"Variables must be strings, finite numbers, booleans or null, or arrays and "
+			+ "string-keyed dictionaries of those.")
+	var player := _player()
+	if player.is_empty():
+		return _require_sign_in("Scheduling a notification")
+
+	var body := {"deliver_at": deliver_at_utc.strip_edges()}
+	if not variables.is_empty():
+		body["variables"] = FlockProviderBase._normalize(variables)
+	if not channel_names.is_empty():
+		body["channels"] = channel_names
+
+	var out := FlockRequest.new()
+	_when_done(get_template_by_name(template_name, locale), func(resolved: FlockResult) -> void:
+		_send_schedule(out, player, template_name, locale, body, resolved, true))
+	return out
+
+
+## The signed-in player's schedules, as the server holds them — latest delivery first.
+##
+## [param status] is [constant FlockScheduledNotification.STATUS_PENDING],
+## [constant FlockScheduledNotification.STATUS_DELIVERED] or
+## [constant FlockScheduledNotification.STATUS_CANCELED], spelled exactly — the server
+## refuses anything else with `request.validation_failed`. Left empty, the default, it
+## is not sent and the server lists the pending ones. [param page] is 1-based and
+## [param limit] runs from 1 to [constant MAX_SCHEDULE_PAGE]; both are checked locally.
+##
+## [b]Never cached[/b], because schedules change whenever one is made, cancelled or
+## delivered — from any device. While the server is unreachable this fails.
+##
+## Completes with a [FlockScheduledNotificationPage].
+func get_scheduled(status: String = "", page: int = 1, limit: int = MAX_SCHEDULE_PAGE) -> FlockRequest:
+	if page < 1:
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "Pages are numbered from 1.")
+	if limit < 1 or limit > MAX_SCHEDULE_PAGE:
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+			"A page holds between 1 and %d schedules." % [MAX_SCHEDULE_PAGE])
+	var player := _player()
+	if player.is_empty():
+		return _require_sign_in("Listing scheduled notifications")
+
+	var flight := "scheduled:g%d:%s:p%d:l%d" % [int(_schedule_writes.get(player, 0)), status, page, limit]
+	var joined := _joining(flight)
+	if joined != null:
+		return joined
+	return _share(flight, _finish_read(_list_scheduled(status, page, limit), TYPE_DICTIONARY,
+		func(data: Dictionary) -> Variant: return _schedule_page(data)))
+
+
+## Cancels one pending schedule.
+##
+## [b]`request.conflict` means it was no longer pending[/b] — already cancelled,
+## already delivered, never issued, or another player's: the server answers all four
+## the same way. A cancel retried after its reply was lost lands there too, because
+## the first attempt had already cancelled it, so read [method get_scheduled] before
+## reporting that one as a failure.
+##
+## Completes with the cancelled [FlockScheduledNotification].
+func cancel_scheduled(scheduled_id: String) -> FlockRequest:
+	if scheduled_id.strip_edges().is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A scheduled notification id is required.")
+	var player := _player()
+	if player.is_empty():
+		return _require_sign_in("Cancelling a scheduled notification")
+
+	return _finish_read(
+		_send("cancel_scheduled_notification", null, {"scheduled_id": scheduled_id}, {}, true),
+		TYPE_DICTIONARY,
+		func(row: Dictionary) -> Variant:
+			# What the cancel made stale follows the status, not the body.
+			_note_schedule_write(player)
+			var cancelled := FlockScheduledNotification.from_dict(row)
+			if cancelled.id.is_empty():
+				return _unreadable("cancel", "id")
+			return cancelled)
+
+
+## Cancels every pending schedule the signed-in player has — on every device — and
+## completes with how many this call cancelled.
+##
+## Works from the server's own list, cancelling in order and reading again while the
+## server reports more. A schedule that stopped being pending in the meantime is
+## skipped rather than failing the batch. A failure the server did not decide — a
+## timeout, a dropped connection, a 500 — stops the walk and completes with that
+## failure; what was already cancelled stays cancelled. Signing out or switching
+## player mid-walk stops it too, so nothing is cancelled as the wrong player.
+##
+## Completes with an [int].
+func cancel_all_scheduled() -> FlockRequest:
+	var player := _player()
+	if player.is_empty():
+		return _require_sign_in("Cancelling scheduled notifications")
+	var out := FlockRequest.new()
+	_cancel_all_round(out, player, 0)
+	return out
+
+
+# ── Push tokens ──────────────────────────────────────────────────────────────
+
+## Registers a push token for the signed-in player, so notifications scheduled or
+## sent on the push channel reach this device.
+##
+## [param token] is what the platform issued: the FCM registration token on Android or
+## web, or the APNs device token on iOS as a hex string. [b]An iOS token that is not
+## hex is refused locally[/b] — an FCM token filed under iOS is accepted by the server
+## and then fails on every send without ever being retired. So is a token carrying any
+## whitespace: the server would store the stray newline too, and it would never deliver.
+##
+## [param platform] is [constant FlockDeviceToken.PLATFORM_ANDROID],
+## [constant FlockDeviceToken.PLATFORM_IOS] or [constant FlockDeviceToken.PLATFORM_WEB].
+## Left empty it is taken from the running build, and refused on desktop and in the
+## editor: a token filed under a guessed platform fails silently at delivery.
+##
+## Safe to repeat — the server keeps one row per token, and a token another player
+## registered on this device moves to this one. Register again whenever the platform
+## issues a new token. This SDK does not obtain tokens itself yet; pass the one your
+## platform plugin gives you.
+##
+## [b]Signing out unregisters every token registered through the SDK for that
+## player[/b], before the session is revoked. The SDK remembers them in the offline
+## cache's state directory, so that survives a restart; with
+## [member FlockConfig.enable_offline_cache] off it lasts until the game closes. A
+## session that expires rather than being signed out cannot unregister anything —
+## the server needs the player's token to do it. Registering while that player's
+## sign-out is under way is refused with `flock.not_signed_in`, because the token could
+## not be released. Tokens are remembered per backend and API key, so a game switching
+## environment never sends one environment's tokens to another.
+##
+## Completes with the [FlockDeviceToken] the server stored.
+func register_device_token(token: String, platform: String = "") -> FlockRequest:
+	var problem := _token_problem(token)
+	if not problem.is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, problem)
+	var filed_under := platform if not platform.is_empty() else FlockDeviceToken.platform_of_this_device()
+	if filed_under.is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+			"This build has no push service. Pass the platform explicitly (android, ios or web) "
+			+ "for a token obtained elsewhere.")
+	if not FlockDeviceToken.PLATFORMS.has(filed_under):
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+			"'%s' is not a push platform. Use android, ios or web." % [filed_under])
+	if filed_under == FlockDeviceToken.PLATFORM_IOS and not FlockDeviceToken.is_apns_token(token):
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+			"An iOS token is the APNs device token as hex. An FCM registration token belongs "
+			+ "under android or web.")
+	var player := _player()
+	if player.is_empty():
+		return _require_sign_in("Registering a push token")
+	if _releasing.has(player):
+		return FlockRequest.failed(FlockError.NOT_SIGNED_IN,
+			"This player is signing out, so a token registered now could not be released. "
+			+ "Register it after the next sign-in.")
+
+	var op := _begin_token_op(token)
+	var registering := _finish_read(
+		_send("register_device_token", {"platform": filed_under, "token": token}, {}, {}, true),
+		TYPE_DICTIONARY,
+		func(row: Dictionary) -> Variant:
+			# The status proves the server holds the token for this player.
+			if _token_op_is_latest(token, op):
+				_remember_token(token, player, filed_under)
+			var stored := FlockDeviceToken.from_dict(row)
+			if stored.id.is_empty():
+				return _unreadable("device token", "id")
+			return stored)
+	_track_registering(player, registering)
+	return registering
+
+
+## Stops push delivery to [param token] for this game.
+##
+## Completes with a [bool]: true when the token was active and is now retired, false
+## when it was never registered or already retired — so it is safe to repeat.
+func unregister_device_token(token: String) -> FlockRequest:
+	var problem := _token_problem(token)
+	if not problem.is_empty():
+		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, problem)
+	if _player().is_empty():
+		return _require_sign_in("Unregistering a push token")
+	return _unregister(token)
+
+
 # ── Cache ────────────────────────────────────────────────────────────────────
 
 ## Drops [b]the signed-in player's[/b] cached inbox, count and summary, so the
@@ -305,6 +686,7 @@ func _on_authenticated(info) -> void:
 	# session ends. A third reset here was redundant, and redundant defence is
 	# what lets a deliberate break come back green.
 	_signed_in_player_id = player
+	_releasing.erase(player)
 
 
 func _on_session_restored(restored) -> void:
@@ -321,6 +703,8 @@ func _on_session_ended() -> void:
 	_count_player_id = ""
 	_last_unread_count = -1
 	_in_flight.clear()
+	_registering.erase(departed)
+	_releasing.erase(departed)
 	if not departed.is_empty():
 		_delete_cache(departed)
 
@@ -473,3 +857,318 @@ func _read(player: String, key: String, fetch: Callable, build: Callable) -> Flo
 func _discard(player: String, key: String) -> void:
 	if _cache != null and _cache.is_enabled():
 		_cache.store().delete(_cache_scope(player), key)
+
+
+# ── Internals: templates ─────────────────────────────────────────────────────
+
+## `{version}/notification_template` — the game's catalogue, which belongs to no
+## player, so a sign-out leaves it alone.
+func _template_scope() -> String:
+	var version := _http.game_version_id if _http != null else ""
+	return "%s/%s" % [version if not version.is_empty() else "_", _TEMPLATE_LEAF]
+
+
+## A name's key, hashed. Template names carry spaces, colons and slashes, and two
+## different names must never share a snapshot file.
+static func _template_key(template_name: String, locale: String) -> String:
+	return _KEY_TEMPLATE_PREFIX + ("%s\n%s" % [template_name, locale]).sha256_text().substr(0, 40)
+
+
+func _discard_template(key: String) -> void:
+	if _cache != null and _cache.is_enabled():
+		_cache.store().delete(_template_scope(), key)
+
+
+## Forgets everything that could answer [param template_name] with an old id.
+func _forget_template(template_name: String, locale: String) -> void:
+	var key := _template_key(template_name, locale)
+	_templates_by_key.erase(key)
+	_template_list = null
+	_forget_in_flight(key)
+	if _cache != null and _cache.is_enabled():
+		_cache.store().delete(_template_scope(), key)
+		_cache.store().delete(_template_scope(), _KEY_TEMPLATES)
+
+
+# ── Internals: scheduling ────────────────────────────────────────────────────
+
+## Sends the schedule once [param resolved] has named the template, and re-resolves
+## once — only once — when the server says the id it was given no longer exists.
+func _send_schedule(out: FlockRequest, player: String, template_name: String, locale: String,
+		body: Dictionary, resolved: FlockResult, may_reresolve: bool) -> void:
+	if not resolved.ok:
+		out.complete(resolved)
+		return
+	# Resolving took a round trip. A write sent now goes out with whoever holds the
+	# session, so a player who left in the meantime must not schedule as the next one.
+	if not _is_current(player):
+		out.complete(FlockResult.fail(FlockError.NOT_SIGNED_IN,
+			"The player who scheduled this signed out before it was sent."))
+		return
+	var template: FlockNotificationTemplate = resolved.value
+	var sending := body.duplicate()
+	sending["template_id"] = template.id
+	_when_done(_send("schedule_notification", sending, {}, {}, true), func(sent: FlockResult) -> void:
+		if not sent.ok and sent.error_code() == "request.not_found" and may_reresolve:
+			_forget_template(template_name, locale)
+			_when_done(get_template_by_name(template_name, locale), func(again: FlockResult) -> void:
+				if again.ok and (again.value as FlockNotificationTemplate).id == template.id:
+					# The name still resolves to the id the server refused: sending again
+					# would be refused the same way.
+					out.complete(sent)
+					return
+				_send_schedule(out, player, template_name, locale, body, again, false))
+			return
+		out.complete(_scheduled_from(player, sent)))
+
+
+func _scheduled_from(player: String, sent: FlockResult) -> FlockResult:
+	if not sent.ok:
+		return sent
+	_note_schedule_write(player)
+	if typeof(sent.value) != TYPE_DICTIONARY:
+		return FlockResult.fail(FlockError.INVALID_RESPONSE,
+			"The server's answer did not carry the expected object.")
+	var scheduled := FlockScheduledNotification.from_dict(sent.value)
+	if scheduled.id.is_empty():
+		return _unreadable("schedule", "id")
+	return FlockResult.success(scheduled)
+
+
+func _note_schedule_write(player: String) -> void:
+	_schedule_writes[player] = int(_schedule_writes.get(player, 0)) + 1
+
+
+func _list_scheduled(status: String, page: int, limit: int) -> FlockRequest:
+	var query := {"page": page, "limit": limit}
+	if not status.is_empty():
+		query["status"] = status
+	return _send("list_scheduled_notifications", null, {}, query, true)
+
+
+## A listing, or a refusal when the page lacks what a listing exists for.
+static func _schedule_page(data: Dictionary) -> Variant:
+	if typeof(data.get("items")) != TYPE_ARRAY:
+		return _unreadable("scheduled notification list", "items")
+	for member in ["total", "page", "limit"]:
+		if FlockEnvelope.count_in(data, member) < 0:
+			return _unreadable("scheduled notification list", member)
+	return FlockScheduledNotificationPage.from_dict(data)
+
+
+## One read of the pending list, then its cancels in order.
+func _cancel_all_round(out: FlockRequest, player: String, cancelled: int) -> void:
+	if not _is_current(player):
+		out.complete(_walk_abandoned(cancelled))
+		return
+	var listing := _finish_read(
+		_list_scheduled(FlockScheduledNotification.STATUS_PENDING, 1, MAX_SCHEDULE_PAGE),
+		TYPE_DICTIONARY, func(data: Dictionary) -> Variant: return _schedule_page(data))
+	_when_done(listing, func(listed: FlockResult) -> void:
+		if not listed.ok:
+			out.complete(listed)
+			return
+		var page: FlockScheduledNotificationPage = listed.value
+		var ids: Array[String] = []
+		for scheduled in page.items:
+			if not scheduled.id.is_empty():
+				ids.append(scheduled.id)
+		if ids.is_empty():
+			out.complete(FlockResult.success(cancelled))
+			return
+		_cancel_all_step(out, player, ids, 0, cancelled, 0, page.total > ids.size()))
+
+
+## Cancels [param ids] one at a time. [param progress] counts this round's cancels, so
+## a round that cancelled nothing ends the walk instead of reading the same list again.
+func _cancel_all_step(out: FlockRequest, player: String, ids: Array[String], index: int,
+		cancelled: int, progress: int, more: bool) -> void:
+	if index >= ids.size():
+		if more and progress > 0:
+			_cancel_all_round(out, player, cancelled)
+		else:
+			out.complete(FlockResult.success(cancelled))
+		return
+	if not _is_current(player):
+		out.complete(_walk_abandoned(cancelled))
+		return
+	_when_done(cancel_scheduled(ids[index]), func(result: FlockResult) -> void:
+		if result.ok:
+			_cancel_all_step(out, player, ids, index + 1, cancelled + 1, progress + 1, more)
+		elif result.error != null and result.error.is_permanently_refused():
+			# No longer pending — delivered, cancelled elsewhere, or gone. Not this
+			# call's to report.
+			_cancel_all_step(out, player, ids, index + 1, cancelled, progress, more)
+		else:
+			out.complete(result))
+
+
+static func _walk_abandoned(cancelled: int) -> FlockResult:
+	return FlockResult.fail(FlockError.NOT_SIGNED_IN,
+		"The player changed while cancelling; %d schedule(s) had been cancelled." % [cancelled])
+
+
+# ── Internals: push tokens ───────────────────────────────────────────────────
+
+## Unregisters every token the SDK registered for the signed-in player, in turn, and
+## completes when all have answered. Never fails: a sign-out must not be vetoed by a
+## token the server could not be told about, which stays remembered for next time.
+##
+## Called by [method FlockAuthProvider.sign_out] while the player is still signed in —
+## the server needs their token to unregister anything. Waits for every registration
+## still in flight first, so a token registered a moment before signing out is released
+## too, and refuses new ones from here on (see [member _releasing]).
+func _release_device_tokens() -> FlockRequest:
+	var player := _player()
+	if player.is_empty():
+		return FlockRequest.succeeded(0)
+	_releasing[player] = true
+	var out := FlockRequest.new()
+	_after_registrations(player, func() -> void: _release_step(out, _tokens_of(player), 0, 0))
+	return out
+
+
+## Runs [param then] once no registration for [param player] is still unanswered.
+##
+## A registration that has completed has already remembered its token — that happens
+## before its handle completes — so only unfinished ones are waited for, which is also
+## what keeps this from calling itself forever on a handle that is done but not yet
+## released from [member _registering].
+func _after_registrations(player: String, then: Callable) -> void:
+	for request in _registering.get(player, []):
+		if not (request as FlockRequest).is_done():
+			_when_done(request, func(_result: FlockResult) -> void: _after_registrations(player, then))
+			return
+	then.call()
+
+
+## Why [param token] cannot be sent, or empty. Tokens never contain whitespace, and a
+## token that does would be stored exactly as sent and never deliver.
+static func _token_problem(token: String) -> String:
+	if token.is_empty():
+		return "A device token is required."
+	for blank in [" ", "\t", "\n", "\r"]:
+		if token.contains(blank):
+			return ("A device token never contains whitespace; this one would be stored as sent "
+				+ "and never deliver. Pass it exactly as the platform issued it.")
+	return ""
+
+
+func _release_step(out: FlockRequest, tokens: Array[String], index: int, released: int) -> void:
+	if index >= tokens.size():
+		out.complete(FlockResult.success(released))
+		return
+	_when_done(_unregister(tokens[index]), func(result: FlockResult) -> void:
+		_release_step(out, tokens, index + 1, released + (1 if result.ok else 0)))
+
+
+func _unregister(token: String) -> FlockRequest:
+	var op := _begin_token_op(token)
+	return _finish_read(
+		_send("unregister_device_token", {"token": token}, {}, {}, true),
+		TYPE_DICTIONARY,
+		func(data: Dictionary) -> Variant:
+			# The status proves the server no longer delivers to it, whoever held it.
+			if _token_op_is_latest(token, op):
+				_forget_token(token)
+			var deactivated: Variant = data.get("deactivated")
+			if typeof(deactivated) != TYPE_BOOL:
+				return _unreadable("unregister", "deactivated")
+			return deactivated)
+
+
+func _begin_token_op(token: String) -> int:
+	var op := int(_token_ops.get(token, 0)) + 1
+	_token_ops[token] = op
+	return op
+
+
+func _token_op_is_latest(token: String, op: int) -> bool:
+	return int(_token_ops.get(token, 0)) == op
+
+
+func _track_registering(player: String, request: FlockRequest) -> void:
+	if request.is_done():
+		return
+	var pending: Array = _registering.get(player, [])
+	pending.append(request)
+	_registering[player] = pending
+	request.completed.connect(func(_result: FlockResult) -> void:
+		var still: Array = _registering.get(player, [])
+		still.erase(request)
+		if still.is_empty():
+			_registering.erase(player), CONNECT_ONE_SHOT)
+
+
+## `_state/notification_device/{backend}` — outside every version, belonging to the
+## device rather than to a player, and to one backend and API key: a token registered
+## against one environment means nothing to another, and must not be sent to it at
+## sign-out.
+func _device_state_scope() -> String:
+	var backend := "_"
+	if _http != null:
+		backend = ("%s\n%s" % [_http.api_url, _http.api_key]).sha256_text().substr(0, 16)
+	return "%s/%s/%s" % [FlockSnapshotStore.STATE_SCOPE, _DEVICE_STATE_LEAF, backend]
+
+
+func _tokens() -> Dictionary:
+	if _device_tokens != null:
+		return _device_tokens
+	var loaded := {}
+	if _cache != null and _cache.is_enabled():
+		var stored := _cache.store().read(_device_state_scope(), _KEY_DEVICE_TOKENS)
+		if stored.found and typeof(stored.data) == TYPE_DICTIONARY:
+			for token in stored.data:
+				var entry: Variant = stored.data[token]
+				if typeof(token) == TYPE_STRING and typeof(entry) == TYPE_DICTIONARY \
+						and typeof(entry.get("player")) == TYPE_STRING:
+					loaded[token] = entry
+	_device_tokens = loaded
+	return loaded
+
+
+func _save_tokens() -> void:
+	if _cache != null and _cache.is_enabled():
+		_cache.store().write(_device_state_scope(), _KEY_DEVICE_TOKENS, _tokens())
+
+
+func _tokens_of(player: String) -> Array[String]:
+	var owned: Array[String] = []
+	var remembered := _tokens()
+	for token in remembered:
+		if str(remembered[token].get("player")) == player:
+			owned.append(token)
+	return owned
+
+
+func _remember_token(token: String, player: String, platform: String) -> void:
+	var remembered := _tokens()
+	remembered[token] = {"player": player, "platform": platform, "at": Time.get_unix_time_from_system()}
+	var owned := _tokens_of(player)
+	while owned.size() > MAX_TOKENS_PER_PLAYER:
+		var oldest := owned[0]
+		for key in owned:
+			if float(remembered[key].get("at", 0.0)) < float(remembered[oldest].get("at", 0.0)):
+				oldest = key
+		remembered.erase(oldest)
+		owned.erase(oldest)
+	_save_tokens()
+
+
+## Wraps [param request] so [param answered] records whether the server itself
+## answered — false when the offline cache did, since then no request was made.
+func _tracked(request: FlockRequest, answered: Dictionary) -> FlockRequest:
+	_when_done(request, func(result: FlockResult) -> void: answered["live"] = result.ok)
+	return request
+
+
+func _forget_token(token: String) -> void:
+	var remembered := _tokens()
+	if remembered.erase(token):
+		_save_tokens()
+
+
+static func _utc_string(unix_time: float) -> String:
+	var whole := int(floor(unix_time))
+	var millis := clampi(int((unix_time - whole) * 1000.0), 0, 999)
+	return "%s.%03dZ" % [Time.get_datetime_string_from_unix_time(whole, false), millis]
