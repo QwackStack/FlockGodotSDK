@@ -428,19 +428,19 @@ func _flush_next(out: FlockRequest, delivered: int) -> void:
 					# nothing could be reached stays a read-only halt.
 					_persist_queue()
 				push_warning("[Flock] Pending write '%s' halted (attempt %d of %d), will retry: %s"
-					% [head.context, attempts, MAX_REPLAY_ATTEMPTS, result.error.message])
+					% [head.context, attempts, MAX_REPLAY_ATTEMPTS, result.error.describe()])
 				_finish_flush(out, delivered)
 				return
 
 			if rejected:
 				push_error("[Flock] Dropping rejected queued write '%s' (HTTP %d): %s"
-					% [head.context, result.error.status, result.error.message])
+					% [head.context, result.error.status, result.error.describe()])
 			else:
 				# Nobody ever refused this one; it simply never became
 				# deliverable. Said plainly, because a change the player made is
 				# being thrown away.
 				push_error("[Flock] Dropping queued write '%s' after %d failed replays — it never became deliverable: %s"
-					% [head.context, attempts, result.error.message])
+					% [head.context, attempts, result.error.describe()])
 
 			# Either way the server never took it, so the value shown for it
 			# locally has to go as well.

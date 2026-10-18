@@ -54,8 +54,8 @@ play actually begins, rather than at initialization — a launcher or a long men
 playtime.
 
 A session that ends in a crash is still reported. The SDK leaves a marker on disk while a session is
-live; the next launch finds it, knows the previous process never reached its quit path, and reports
-that session before starting a new one.
+live; the next launch of the same game finds it, knows the previous process never reached its quit
+path, and reports that session before starting a new one.
 
 ## What the SDK records by itself
 
@@ -169,9 +169,13 @@ Flock.analytics.withdraw_consent()
 With `FlockConfig.analytics_require_explicit_consent` on, every recording path is a no-op until the
 player agrees — and "nothing is collected" includes disk, not just the network.
 
-Withdrawing stops collection and clears what was already spooled. It does **not** erase everything the
-SDK holds; objecting to further processing and demanding erasure are different requests, and
-`clear_local_data()` is the second one.
+Withdrawing stops collection and drops the live session without reporting it. It does **not** erase
+what was already spooled; objecting to further processing and demanding erasure are different
+requests, and `clear_local_data()` is the second one. It erases the spool and the crash marker of every
+game on the install, not only the running game's.
+
+The decision is kept once for the install, not per game: it is the player's privacy decision on this
+device, so a game whose `api_url` or `api_key` changes still has it.
 
 The consent store is tri-state — granted, withdrawn, or never decided — so `withdraw_consent()` does
 something real even on a project that never asked in the first place.
@@ -197,6 +201,13 @@ The spool survives a version bump: it is state, not cache, so shipping a build w
 `game_version_id` cannot delete a player's undelivered events. It is bounded by
 `FlockConfig.analytics_max_cached_events`, oldest dropped first, and `dropped_count()` reports what
 that cost this run.
+
+The spool, the crash marker and the session number are kept **per game**, the game being the backend
+and the API key (`api_url` and `api_key`, `FlockConfig.game_key()`). A project pointed at another
+backend or key starts with its own, and what it recorded before waits for that game to start again:
+another backend has never seen the player and would refuse it. Consent is kept for the install. What a
+build before 0.17.2 kept, one set for every game, is taken over by the first game that starts after the
+update.
 
 Events recorded before anyone signs in are attributed to whoever authenticates next. On a single-player
 device that is right; on a shared one it over-attributes. Recorded as a caveat rather than solved,

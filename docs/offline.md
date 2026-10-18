@@ -25,4 +25,11 @@ when a connection returns. See [Writing player data](player-data.md#writing-play
 notification read does neither — it fails while offline, because a read receipt replayed later would
 mark mail the player never saw.
 
+Analytics events and log entries wait in an on-disk spool and are sent when the server can be
+reached (with `enable_offline_cache` and `analytics_cache_failed_events` on, the defaults; with either
+off nothing is spooled). The spool, like the crash marker, is kept per game — per backend and API key — so it is only
+ever sent to the game it was recorded for; the player's consent is kept once for the install. A build
+before 0.17.2 kept one spool for every game, and the first game to start after the update takes it
+over. See [Analytics](analytics.md#delivery-offline-and-flushing).
+
 Set `enable_offline_cache = false` to turn snapshots off; every read then goes to the network.

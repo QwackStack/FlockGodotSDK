@@ -15,12 +15,17 @@ extends RefCounted
 ## hard to notice and expensive to have got wrong, so it lives under
 ## [constant FlockSnapshotStore.STATE_SCOPE] like the spool and is never pruned.
 ##
+## [b]Kept for the install, not per game[/b]
+## ([method FlockAnalyticsState.install_scope]), unlike the spool. It is the
+## player's privacy decision on this device: one who opted out must not find
+## themselves opted back in because the game's API URL or API key changed.
+##
 ## [b]Defaults to withheld when it cannot be read.[/b] An unreadable consent file
 ## under an opt-in policy answers "not granted" — the same pessimistic-default
 ## rule the editor panel's facts follow. Guessing the permissive answer because
 ## the disk was unreadable is the one mistake this class must not make.
 
-const _CONSENT_KEY := "consent"
+const _CONSENT_KEY := FlockAnalyticsState.CONSENT_KEY
 
 var _cache: FlockCache
 var _require_explicit: bool
@@ -67,10 +72,11 @@ func grant() -> bool:
 
 ## Records that the player declined or withdrew.
 ##
-## [b]Withdrawing does not itself delete anything[/b] — the provider clears the
-## spool and drops the live session, because those are its to own. Keeping the
-## two apart means this class stays a pure decision and the deletion is visible
-## where it happens.
+## [b]Withdrawing does not itself delete anything[/b] — the provider drops the
+## live session and its marker, because those are its to own, and erasing what
+## was already spooled is a separate request
+## ([method FlockAnalyticsProvider.clear_local_data]). Keeping the two apart means
+## this class stays a pure decision and the deletion is visible where it happens.
 func withdraw() -> bool:
 	return _record(false)
 
@@ -112,4 +118,4 @@ func _load() -> void:
 
 
 func _scope() -> String:
-	return "%s/%s" % [FlockSnapshotStore.STATE_SCOPE, FlockEventSpool.STATE_LEAF]
+	return FlockAnalyticsState.install_scope()

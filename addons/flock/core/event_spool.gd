@@ -44,13 +44,15 @@ extends RefCounted
 ## unreachable, so a long offline stretch would otherwise fill a player's disk.
 ## Oldest entries are dropped first — a cap that discarded the newest would make
 ## the spool useless exactly when it is doing its job.
+##
+## [b]Kept per game[/b] ([method FlockAnalyticsState.game_scope]), so an entry is
+## only ever sent to the game it was recorded for: another game's backend has
+## never seen the player and refuses the entry, and the drain then drops it.
 
-## Reserved leaf under [constant FlockSnapshotStore.STATE_SCOPE].
-const STATE_LEAF := "analytics"
-
-const _SPOOL_KEY := "spooled_events"
+const _SPOOL_KEY := FlockAnalyticsState.SPOOLED_EVENTS_KEY
 
 var _cache: FlockCache
+var _game_key: String
 var _max_entries: int
 var _verbose: bool
 
@@ -63,15 +65,20 @@ var _loaded: bool = false
 var dropped_to_cap: int = 0
 
 
-func _init(cache: FlockCache, max_entries: int, verbose_logging: bool = false) -> void:
+## [param game_key] is [method FlockConfig.game_key]'s answer for the game whose
+## entries this spool holds.
+func _init(cache: FlockCache, game_key: String, max_entries: int,
+		verbose_logging: bool = false) -> void:
 	_cache = cache
+	_game_key = game_key
 	_max_entries = max(0, max_entries)
 	_verbose = verbose_logging
 
 
-## Where the spool is written. Not version-scoped — see the class note.
+## Where the spool is written: per game, and not version-scoped — see the class
+## note.
 func scope() -> String:
-	return "%s/%s" % [FlockSnapshotStore.STATE_SCOPE, STATE_LEAF]
+	return FlockAnalyticsState.game_scope(_game_key)
 
 
 ## Whether the spool can hold anything at all.

@@ -185,6 +185,9 @@ func initialize(config: FlockConfig) -> FlockResult:
 	# flag both come from config, so an environment switch must not keep serving
 	# the previous environment's snapshots.
 	var snapshots: FlockSnapshotStore = null
+	# Worked out once, here: the take-over, the spool and the crash marker must all
+	# name the same game, even if the game edits its config resource afterwards.
+	var game_key := config.game_key()
 	if config.enable_offline_cache:
 		snapshots = FlockSnapshotStore.new(
 			config.resolved_offline_cache_directory(), config.verbose_logging)
@@ -195,6 +198,11 @@ func initialize(config: FlockConfig) -> FlockResult:
 		snapshots.migrate_legacy_state([FlockCommandProvider.STATE_LEAF])
 		if not config.game_version_id.is_empty():
 			snapshots.prune_other_versions(config.game_version_id)
+		# Analytics state is kept per game since 0.17.2. An earlier build kept one
+		# spool, one termination marker and one session number for every game, and
+		# nearly every project only ever had one, so the first game to start takes
+		# them over — once, and never over its own.
+		FlockAnalyticsState.take_over_earlier_state(snapshots, game_key)
 	_cache = FlockCache.new(snapshots, _http.is_likely_offline, config.verbose_logging)
 
 	# Rebuilt from config on every initialize(), unless a game injected its own.
@@ -226,6 +234,9 @@ func initialize(config: FlockConfig) -> FlockResult:
 	# same reason the downloader is — it needs _process and _notification, which
 	# a RefCounted provider cannot have, and parenting during _init hangs this
 	# engine outright.
+	#
+	# The spool and the marker are this game's (FlockAnalyticsState); consent is
+	# the install's.
 	if _lifecycle_pump == null:
 		_lifecycle_pump = FlockLifecyclePump.new()
 		_lifecycle_pump.name = "FlockLifecyclePump"
@@ -236,10 +247,11 @@ func initialize(config: FlockConfig) -> FlockResult:
 		_http, _session, events, _cache, config,
 		FlockEventSpool.new(
 			_cache,
+			game_key,
 			config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
 			config.verbose_logging),
 		FlockConsentStore.new(_cache, config.analytics_require_explicit_consent),
-		FlockTerminationTracker.new(_cache),
+		FlockTerminationTracker.new(_cache, game_key),
 		_lifecycle_pump)
 	# Before anything can arm a marker of its own: a marker found after arming
 	# would be this process's, and reporting it would invent a crash.

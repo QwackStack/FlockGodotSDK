@@ -8,7 +8,11 @@ The catalogue, buying, consuming, and what a player owns.
 var shops := await Flock.shop.get_all().completed
 var items := await Flock.shop.get_items_by_shop(shop_id).completed
 
+# shop_item_id is the shop item's id (FlockShopItem.id, from the shop's shop_items):
+# not the item's name, and not the shop's id.
 var bought := await Flock.shop.purchase(shop_item_id).completed
+if not bought.ok:
+    push_warning(bought.error.describe())   # what went wrong, then "Fix: ..."
 if bought.ok:
     if bought.value.has_wallet():
         show_balance(bought.value.wallet)

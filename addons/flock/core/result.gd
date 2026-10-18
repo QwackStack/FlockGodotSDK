@@ -10,7 +10,7 @@ extends RefCounted
 ## [codeblock]
 ## var result := await Flock.auth.login_with_device().completed
 ## if not result.ok:
-##     push_warning(result.error.message)
+##     push_warning(result.error.describe())
 ##     return
 ## var player = result.value
 ## [/codeblock]

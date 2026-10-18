@@ -146,9 +146,15 @@ func _handle(state: Dictionary, result_code: int, status: int) -> void:
 	if result_code != HTTPRequest.RESULT_SUCCESS:
 		_cleanup(part)
 		var timed_out := result_code == HTTPRequest.RESULT_TIMEOUT
-		var code := FlockError.TIMEOUT if timed_out else FlockError.NETWORK_UNREACHABLE
-		_fail_or_retry(state, FlockError.make(
-			code, "Asset transfer failed (%d)" % [result_code]))
+		if timed_out:
+			_fail_or_retry(state, FlockError.make(
+				FlockError.TIMEOUT, "The asset download got no answer in time (%d)" % [result_code]))
+		else:
+			# Asset files come from storage, not the Flock server, so the fix names storage.
+			_fail_or_retry(state, FlockError.make(
+				FlockError.NETWORK_UNREACHABLE,
+				"Could not reach the storage that serves the asset (%d)" % [result_code]
+			).with_fix(FlockErrorHints.for_storage_download(0)))
 		return
 
 	if status >= 200 and status < 300:
@@ -180,7 +186,8 @@ func _handle(state: Dictionary, result_code: int, status: int) -> void:
 		return
 
 	_fail_or_retry(state, FlockError.from_status(
-		status, "Asset download refused (%d)%s" % [status, _detail_of(body)]))
+		status, "The storage that serves the asset refused the download (%d)%s" % [status, _detail_of(body)]
+	).with_fix(FlockErrorHints.for_storage_download(status)))
 
 
 ## Whether a 403 body is an expiry rather than a genuine refusal.

@@ -69,6 +69,11 @@ var status: int = 0
 ## The server's own message, when it sent one. Empty for client-side failures.
 var server_message: String = ""
 
+## How to fix it, given where the failure was made when that place knows better
+## than the code does (an answer from asset storage rather than the Flock server).
+## Empty otherwise; [method hint] is the one to read.
+var fix: String = ""
+
 
 static func make(p_code: String, p_message: String, p_status: int = 0, p_server_message: String = "") -> FlockError:
 	var e := FlockError.new()
@@ -80,9 +85,37 @@ static func make(p_code: String, p_message: String, p_status: int = 0, p_server_
 
 
 ## Classifies an HTTP error status that carried no coded error body.
+##
+## With no message of its own, the failure reads as what the status means. Flock's
+## game API always gives a reason, so this is mostly read on answers from something
+## else: a proxy, a captive portal, another server.
 static func from_status(p_status: int, p_message: String = "") -> FlockError:
-	var text := p_message if not p_message.is_empty() else "HTTP %d" % [p_status]
+	var text := p_message if not p_message.is_empty() else describe_status(p_status)
 	return FlockError.make(code_for_status(p_status), text, p_status)
+
+
+## Gives this failure the fix the place that made it knows, and returns it.
+func with_fix(p_fix: String) -> FlockError:
+	fix = p_fix
+	return self
+
+
+## What a failed status means, for an answer that gave no reason of its own.
+static func describe_status(p_status: int) -> String:
+	match p_status:
+		400: return "The server could not use the request"
+		401: return "The server did not accept the request's credentials"
+		403: return "The server refused to do this"
+		404: return "The server found nothing at this address"
+		405: return "The server does not take this kind of request at this address"
+		408: return "The server stopped waiting for the request"
+		409: return "The request clashes with what the server holds now"
+		413: return "The request is larger than the server accepts"
+		422: return "The server refused a value in the request"
+		429: return "The server is getting too many requests from this game"
+	if p_status >= 500:
+		return "The server failed while handling the request"
+	return "The server refused the request"
 
 
 static func code_for_status(p_status: int) -> String:
@@ -177,7 +210,9 @@ func is_permanently_refused() -> bool:
 	return status >= 400 and status < 500
 
 
-## What to do about this failure, or "" when there is no hint for the code.
+## What to do about this failure: the [member fix] given where it was made, else
+## the code's advice, else the advice for its kind of failure
+## ([method FlockErrorHints.for_failure]). Never empty.
 ##
 ## [b]Deliberately not folded into [member message].[/b] `message` is what the
 ## server said, and callers log it, compare it and show it — changing it to a
@@ -185,20 +220,16 @@ func is_permanently_refused() -> bool:
 ## hint is a second, separate thing: advice the SDK adds, which a caller opts
 ## into. [method describe] is there for the common case of wanting both.
 func hint() -> String:
-	return FlockErrorHints.for_code(code)
+	return fix if not fix.is_empty() else FlockErrorHints.for_failure(self)
 
 
-## The failure and its next step, as one line a developer can act on.
-##
-## Falls back to the message alone when the code has no hint, so this is always
-## safe to log rather than something to guard.
+## The failure and how to fix it, as one line a developer can act on: the message,
+## then a "Fix:" line. Always safe to log rather than something to guard.
 func describe() -> String:
-	var advice := hint()
-	return message if advice.is_empty() else "%s\nFix: %s" % [message, advice]
+	return "%s\nFix: %s" % [message, hint()]
 
 
 func _to_string() -> String:
-	var advice := hint()
 	var head := ("FlockError(%s, status=%d): %s" % [code, status, message]) if status > 0 \
 		else ("FlockError(%s): %s" % [code, message])
-	return head if advice.is_empty() else "%s\nFix: %s" % [head, advice]
+	return "%s\nFix: %s" % [head, hint()]

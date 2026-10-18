@@ -49,20 +49,22 @@ extends FlockProviderBase
 ##
 ## [b]Nothing is collected without consent, and "nothing" includes disk.[/b] With
 ## [member FlockConfig.analytics_require_explicit_consent] on, every recording
-## path is a no-op until the player agrees, and withdrawing clears what was
-## already spooled. The gate is checked in [method is_collecting], which is one
-## function so it cannot be half-applied.
+## path is a no-op until the player agrees. Withdrawing stops collection; what
+## was already spooled stays until [method clear_local_data] erases it. The gate
+## is checked in [method is_collecting], which is one function so it cannot be
+## half-applied.
 ##
 ## [b]A session that ends in a crash is still reported.[/b] [FlockTerminationTracker]
-## leaves a marker on disk while a session is live; a launch that finds one knows
-## the previous process never reached its quit path, and reports that session
-## from the marker before starting a new one. That is the only way this data
-## survives at all — the end never sent, because there was nothing left to send
-## it.
+## leaves a marker on disk while a session is live; the next launch of the same
+## game that finds one knows the previous process never reached its quit path,
+## and reports that session from the marker before starting a new one. That is
+## the only way this data survives at all — the end never sent, because there was
+## nothing left to send it.
 ##
 ## [b]The quit path is local-only, on purpose.[/b] It marks the session ended,
-## writes it to the spool and disarms the marker; it does not try to hold the
-## process open for a send. A request started on the way out has no guarantee of
+## spools its `session_end` event and leaves the end in the marker, flagged
+## clean, for the next launch to deliver; it does not try to hold the process
+## open for a send. A request started on the way out has no guarantee of
 ## finishing — measured on this engine, a process can exit before an un-awaited
 ## call completes — so a quit that appeared to send would be a quit that
 ## sometimes silently did not. Spooling is guaranteed, and the next launch drains
@@ -560,14 +562,21 @@ func flush() -> FlockRequest:
 	return out
 
 
-## Deletes everything held locally: the spool, the crash marker, the live
-## session. Does not touch consent, which is the player's decision rather than
-## cached data.
+## Deletes everything held locally: the spool and the crash marker of every game
+## this install has run, and the live session. Does not touch consent, which is
+## the player's decision rather than cached data.
+##
+## [b]Every game's, not only this one's.[/b] Analytics state is kept per game (by
+## the API URL and the API key), and a player asking for their data to be erased
+## means all of it, whichever backend the game was pointed at when it was
+## recorded.
 func clear_local_data() -> void:
 	if _spool != null:
 		_spool.clear()
 	if _termination != null:
 		_termination.disarm()
+	if _cache != null and _cache.is_enabled():
+		FlockAnalyticsState.erase_every_game(_cache.store())
 	_session_state = null
 
 
@@ -626,7 +635,7 @@ func _drain(kind: String, out: FlockRequest, delivered: int) -> void:
 		if refused:
 			push_warning("[Flock] analytics: dropping %d %s entr%s the server refused (HTTP %d): %s"
 				% [batch.size(), kind, "y" if batch.size() == 1 else "ies",
-					result.error.status, result.error.message])
+					result.error.status, result.error.describe()])
 		else:
 			push_warning("[Flock] analytics: dropping %d %s entr%s after %d failed sends — never became deliverable."
 				% [batch.size(), kind, "y" if batch.size() == 1 else "ies", batch[0].attempts])
@@ -930,11 +939,6 @@ func _session_timeout() -> float:
 	return _config.analytics_session_timeout_seconds if _config != null else 30.0
 
 
-## Which session number this is for the player on this device.
-##
-## Persisted, so it survives a relaunch and a crash — a counter reset each launch
-## would report every session as the first, which is a metric that looks real and
-## is not.
 ## The last moment the previous run was known to be alive, as an ISO stamp.
 ##
 ## Derived from the marker rather than stored on it: the marker carries the
@@ -958,11 +962,17 @@ func _last_alive_at(marker: Dictionary) -> String:
 			int(start_unix + float(duration)), false) + "Z"
 
 
+## Which session number this is for this game on this device.
+##
+## Persisted, so it survives a relaunch and a crash — a counter reset each launch
+## would report every session as the first, which is a metric that looks real and
+## is not. Kept per game, beside the spool: another game's sessions are not this
+## game's.
 func _next_session_number() -> int:
 	if _cache == null or not _cache.is_enabled() or _config == null \
-			or not _config.analytics_persist_session:
+			or not _config.analytics_persist_session or _spool == null:
 		return 1
-	var hit := _cache.store().read(_state_scope(), "session_number")
+	var hit := _cache.store().read(_state_scope(), FlockAnalyticsState.SESSION_NUMBER_KEY)
 	var previous := 0
 	if hit.found and typeof(hit.data) == TYPE_DICTIONARY:
 		var raw: Variant = (hit.data as Dictionary).get("value")
@@ -973,13 +983,16 @@ func _next_session_number() -> int:
 
 func _persist_session_number(number: int) -> void:
 	if _cache == null or not _cache.is_enabled() or _config == null \
-			or not _config.analytics_persist_session:
+			or not _config.analytics_persist_session or _spool == null:
 		return
-	_cache.store().write(_state_scope(), "session_number", {"value": number})
+	_cache.store().write(_state_scope(), FlockAnalyticsState.SESSION_NUMBER_KEY, {"value": number})
 
 
+## This game's analytics state, taken from the spool rather than worked out again
+## from the config: the config is a resource the game can still edit, and the
+## session number must stay beside the spool it was built with.
 func _state_scope() -> String:
-	return "%s/%s" % [FlockSnapshotStore.STATE_SCOPE, FlockEventSpool.STATE_LEAF]
+	return _spool.scope()
 
 
 static func _device_type() -> String:

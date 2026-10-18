@@ -1,0 +1,104 @@
+class_name FlockAnalyticsState
+extends RefCounted
+
+## Where analytics keeps its state on disk, and the one-time take-over of the
+## state an earlier build left behind.
+##
+## [codeblock]
+## _state/analytics/consent                         the player's decision, for the whole install
+## _state/analytics/<game key>/spooled_events       events and log entries not yet sent
+## _state/analytics/<game key>/termination_marker   the session the next launch reports
+## _state/analytics/<game key>/session_number       the last session number used
+## [/codeblock]
+##
+## [b]State, not cache[/b], so all of it lives under
+## [constant FlockSnapshotStore.STATE_SCOPE] and a version bump cannot delete it.
+##
+## [b]Kept per game, because a backend refuses another game's records.[/b] A
+## project whose API URL or API key changes — a build pointed at another backend,
+## a second game in the same project — would otherwise send the first game's
+## unsent events, its termination marker and that marker's session to a backend
+## that has never seen the player. It answers `analytics.player_not_found`, and
+## the records are dropped. The game is [method FlockConfig.game_key_of]: the API
+## URL and the API key are the only identifiers that reach the server.
+##
+## [b]Consent is kept for the install, not per game.[/b] It is the player's
+## privacy decision on this device, and a player who opted out must not find
+## themselves opted back in because the game's backend changed.
+
+## Reserved leaf under [constant FlockSnapshotStore.STATE_SCOPE].
+const LEAF := "analytics"
+
+const SPOOLED_EVENTS_KEY := "spooled_events"
+const TERMINATION_MARKER_KEY := "termination_marker"
+const SESSION_NUMBER_KEY := "session_number"
+const CONSENT_KEY := "consent"
+
+## What an earlier build kept in [method install_scope] for every game, and what
+## now belongs to one game. Consent is not among them: it stays where it was.
+## The termination marker's run, clean-end and background records are fields of
+## the marker itself, so they travel with it.
+const _KEPT_PER_GAME := [SPOOLED_EVENTS_KEY, TERMINATION_MARKER_KEY, SESSION_NUMBER_KEY]
+
+
+## Where the player's consent is kept: one decision for the whole install,
+## whichever game runs.
+static func install_scope() -> String:
+	return "%s/%s" % [FlockSnapshotStore.STATE_SCOPE, LEAF]
+
+
+## Where one game's spool, termination marker and session number are kept.
+##
+## [param game_key] is [method FlockConfig.game_key]'s answer. An empty one is
+## written as "_", never as nothing: the store drops an empty path segment, which
+## would put the game's state in [method install_scope], where the next start
+## takes it over as an earlier build's.
+static func game_scope(game_key: String) -> String:
+	return "%s/%s" % [install_scope(), game_key if not game_key.is_empty() else "_"]
+
+
+## Moves the state an earlier build kept for every game into
+## [param game_key]'s scope, once. Answers how many entries moved.
+##
+## [b]Why there is anything to take over.[/b] Up to 0.17.1 one spool, one
+## termination marker and one session number served every game a project ever
+## ran. Nearly every project only ever had one game, so that state is handed to
+## the first game that starts after the update — almost always the game it was
+## recorded for — rather than being thrown away.
+##
+## An entry moves only when the game has none of its own yet: the game's own was
+## written by this build, for this game, and wins. Either way the earlier entry is
+## gone from the old place afterwards, so a second game can never take it too. An
+## entry the disk would not move stays where it was, for the next start to try.
+static func take_over_earlier_state(store: FlockSnapshotStore, game_key: String) -> int:
+	if store == null:
+		return 0
+	var earlier := install_scope()
+	var own := game_scope(game_key)
+	var moved := 0
+	for key in _KEPT_PER_GAME:
+		if not store.has(earlier, key):
+			continue
+		if store.has(own, key):
+			store.delete(earlier, key)
+		elif store.move(earlier, own, key):
+			moved += 1
+	return moved
+
+
+## Erases every game's spool and termination marker on this install, and any an
+## earlier build left in [method install_scope].
+##
+## [b]Every game's, not only the running one's[/b], because this is what a player
+## asking for their local data to be erased is asking for: the data is theirs
+## whichever backend the game was pointed at when it was recorded. Consent and the
+## session numbers are kept — the first is the player's decision rather than data
+## collected about them, the second a counter.
+static func erase_every_game(store: FlockSnapshotStore) -> void:
+	if store == null:
+		return
+	var scopes: Array[String] = [install_scope()]
+	scopes.append_array(store.child_scopes(install_scope()))
+	for scope in scopes:
+		store.delete(scope, SPOOLED_EVENTS_KEY)
+		store.delete(scope, TERMINATION_MARKER_KEY)

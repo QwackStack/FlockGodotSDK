@@ -352,6 +352,31 @@ func validation_error() -> String:
 	return ""
 
 
+# ── The game ─────────────────────────────────────────────────────────────────
+
+## Which game [param url] and [param key] talk to, as the SDK keeps state on this
+## device apart: the first 16 lowercase hex characters of the SHA-256 of the
+## UTF-8 text `<url>` + "\n" + `<key>`.
+##
+## [b]Only the API URL and the API key reach the server[/b], so they are what
+## decides which game a record lands in. [member game_id] and [member game_name]
+## are edit-time bookkeeping and may be empty or free text, so neither can say
+## which game this is. The URL is trimmed of surrounding whitespace and of
+## trailing "/" characters, then lowercased; the key is trimmed of surrounding
+## whitespace. A URL typed with a trailing slash or a capital letter is still the
+## same game.
+##
+## [b]Only the hash is ever written to disk[/b], never the key.
+static func game_key_of(url: String, key: String) -> String:
+	var normalized_url := url.strip_edges().rstrip("/").to_lower()
+	return ("%s\n%s" % [normalized_url, key.strip_edges()]).sha256_text().substr(0, 16)
+
+
+## [method game_key_of] for this config's [member api_url] and [member api_key].
+func game_key() -> String:
+	return game_key_of(api_url, api_key)
+
+
 # ── Resolved paths ───────────────────────────────────────────────────────────
 # What an empty directory field means, kept here rather than duplicated by each
 # feature that reads it, so two features cannot disagree on the same default.

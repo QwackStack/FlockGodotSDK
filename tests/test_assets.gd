@@ -577,6 +577,9 @@ func _download_file_trap(t) -> void:
 		'<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>')
 	t.equal(missing.error_code(), FlockError.NOT_FOUND)
 	t.check(missing.error.message.contains("NoSuchKey"), missing.error.message)
+	# Storage answered, not the Flock server, so the fix is storage's rather than "check api_url".
+	t.check(missing.error.hint().contains("missing from storage"), missing.error.hint())
+	t.check(not missing.error.hint().contains("api_url"), "a storage answer is not blamed on api_url")
 
 	t.test("classification is by body content, in both directions")
 	t.check(FlockAssetDownloader._looks_expired(_EXPIRED_XML))

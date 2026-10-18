@@ -548,6 +548,20 @@ func _purchase(t) -> void:
 	t.check(not broke.ok)
 	t.equal(broke.error_code(), "shop.insufficient_funds")
 
+	t.test("a purchase given the item's name says which id it takes")
+	# The answer the local backend sent on 2026-10-15 for a purchase naming the
+	# item rather than its id: the reported "HTTP request failed (HTTP 404)" case.
+	var kit_wrong := _kit(t, false, false, true)
+	kit_wrong["http"].routes = {TRANSACTION: [{"status": 404, "text":
+		'{"detail":{"code":"shop.item_not_found","message":"Shop item not found"}}'}]}
+	var p_wrong := FlockShopProvider.new(kit_wrong["http"], kit_wrong["session"], kit_wrong["events"], kit_wrong["cache"])
+	var wrong: FlockResult = await t.await_request(p_wrong.purchase("GoldItem"))
+	t.check(not wrong.ok)
+	t.equal(wrong.error_code(), "shop.item_not_found")
+	t.equal(wrong.error.message, "Shop item not found", "what is wrong is the server's own reason")
+	t.check(wrong.error.hint().contains("FlockShopItem.id"), "the fix names the id a purchase takes")
+	t.equal(wrong.error.describe(), "Shop item not found\nFix: " + wrong.error.hint())
+
 	t.test("a purchase that meets a transient failure is sent exactly once")
 	# The money rule, proven behaviourally rather than by reading the flag: the
 	# transport must honour retryable=false even for a failure it would normally
@@ -1228,9 +1242,9 @@ func _analytics_kit(t, routes: Dictionary, with_analytics: bool = true) -> Dicti
 		config.analytics_event_buffer_flush_interval_seconds = 0.0
 		analytics = FlockAnalyticsProvider.new(
 			http, session, events, cache, config,
-			FlockEventSpool.new(cache, 100),
+			FlockEventSpool.new(cache, config.game_key(), 100),
 			FlockConsentStore.new(cache, false),
-			FlockTerminationTracker.new(cache, 6001),
+			FlockTerminationTracker.new(cache, config.game_key(), 6001),
 			null)
 
 	return {

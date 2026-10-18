@@ -21,6 +21,28 @@ extends RefCounted
 ## `FlockConfig.game_version_id`", not "something went wrong". Never show it in a
 ## UI: it names internals and assumes access to the dashboard.
 
+## Every request is `api_url` plus `/v1/<route>`, so a path in the setting doubles
+## or misses part of every route.
+const API_URL_ALONE := "`FlockConfig.api_url` must be the Flock server's address alone, such as " \
+	+ "https://api.example.com, with no /v1 or other path after it."
+
+## A purchase and the item read take the shop item's own id, which a newcomer
+## cannot tell from the item's name.
+const SHOP_ITEM_ID_FROM_SHOP := "`Flock.shop.purchase()` and `Flock.shop.get_item()` take the shop " \
+	+ "item's id (`FlockShopItem.id`, read from its shop with `Flock.shop.get_all()`, `get_by_name()` " \
+	+ "or `get_items_by_shop()`), not the item's name or the shop's id. If the id is right, check " \
+	+ "`FlockConfig.api_key` is the key of the game that owns the shop."
+
+## A wallet is built once, at registration; neither a purchase nor
+## `Flock.commands.add_game_funds()` adds a currency to it.
+const WALLET_HOLDS_TEMPLATE_CURRENCIES := "A wallet holds the currencies of its game version's " \
+	+ "currency template, each starting at zero when the player registers."
+
+## A 2xx answer that lacks what only Flock's game API would send.
+const NOT_FLOCKS_ANSWER := "The answer did not come from Flock's game API: a captive portal (a Wi-Fi " \
+	+ "sign-in page), a proxy, or an `api_url` that points at another server answers like this. Sign " \
+	+ "in to the network if it asks, and check the address. " + API_URL_ALONE
+
 ## Server-side codes, namespaced by feature, plus the SDK's own `flock.` codes.
 ##
 ## Kept as one flat table so a code added by the backend is a one-line change
@@ -78,13 +100,38 @@ const HINTS := {
 		"No API key was sent. Set `FlockConfig.api_key` and call `Flock.initialize()` before any "
 		+ "other call.",
 	"request.validation_failed":
-		"The server rejected the request body or headers. The error's `fields` names the offending "
-		+ "member — this is an SDK-side bug rather than something a player can resolve.",
+		"The server rejected the request body or headers; the message names the offending member "
+		+ "(`body.<name>` is a member the SDK sent, `header.<name>` a header). It is usually a value "
+		+ "passed to the call: check it against the call's documentation. `header.X-Flock-API-Key` "
+		+ "means `FlockConfig.api_key` is empty; a member you never pass means this SDK and the "
+		+ "server are on different Flock versions.",
 	"request.not_found":
-		"The server has nothing at that address for the signed-in player. On `Flock.notifications` "
-		+ "that is a notification id belonging to another player or game, or one never issued — mark "
-		+ "read the ids `get_inbox()` or `get_summary()` returned for this player, not ids kept across "
-		+ "sign-ins.",
+		"The server found nothing for this request; the message says what. A bare \"Not Found\" means "
+		+ "no route answers at this address: " + API_URL_ALONE + " Any other message names a record "
+		+ "this game or player does not have. On `Flock.notifications` that is a notification id "
+		+ "belonging to another player or game, or one never issued — mark read the ids `get_inbox()` "
+		+ "or `get_summary()` returned for this player, not ids kept across sign-ins.",
+	"request.method_not_allowed":
+		"The server has a route at this address, but not for this kind of request, so the address "
+		+ "is not the one this SDK expects. " + API_URL_ALONE + " If it is, the server runs an older "
+		+ "Flock than this SDK.",
+	"request.unauthorized":
+		"The server refused the request's credentials. Check `FlockConfig.api_key` against the "
+		+ "dashboard, and sign the player in again.",
+	"request.forbidden":
+		"The server does not allow this request; the message is its own reason. Check the call is "
+		+ "one a game may make with its API key, for the player signed in now.",
+	"request.payload_too_large":
+		"The request is larger than the server accepts. Send less in one call: split a large write "
+		+ "into several.",
+	"request.rate_limited":
+		"The server turned the request away for volume; the message says which kind. Too many calls "
+		+ "in a short time: send writes less often, several values together. A limit on how many of a "
+		+ "thing a player may hold, such as pending scheduled notifications: cancel some, as waiting "
+		+ "will not help.",
+	"request.failed":
+		"The server could not complete the request; the message is its own reason. Try again later, "
+		+ "and check the server is running if it lasts.",
 
 	# ── The SDK's own codes ─────────────────────────────────────────────────
 	FlockError.NOT_INITIALIZED:
@@ -102,8 +149,13 @@ const HINTS := {
 		+ "host usually arrives as a timeout rather than as a connection error, so treat it the "
 		+ "same way you treat being offline.",
 	FlockError.INVALID_RESPONSE:
-		"The response could not be read as the shape the route declares. That is an SDK-side bug — "
-		+ "check the route's `shape` in `FlockEndpoints` against the OpenAPI spec.",
+		NOT_FLOCKS_ANSWER + " If the address is right and the answer is Flock's, this SDK and the "
+		+ "server are on different Flock versions.",
+	FlockError.INVALID_ARGUMENT:
+		"Change the argument the message names, then make the call again.",
+	FlockError.CANCELLED:
+		"Nothing needs fixing if the game cancelled this call or the player signed out; otherwise "
+		+ "make the call again.",
 	FlockError.VALIDATION_FAILED:
 		"The server rejected the request as malformed. An SDK-side bug rather than a player one.",
 	FlockError.RATE_LIMITED:
@@ -168,6 +220,50 @@ const HINTS := {
 		+ "its reply was lost lands here too, so read `Flock.notifications.get_scheduled()` before "
 		+ "treating it as a failure.",
 
+	# ── Shop ────────────────────────────────────────────────────────────────
+	"shop_item.shop_item_not_found":
+		"No shop item has that id in this game. " + SHOP_ITEM_ID_FROM_SHOP,
+	"shop.item_not_found":
+		"No shop item has that id in this game. " + SHOP_ITEM_ID_FROM_SHOP,
+	"shop_item.shop_not_found":
+		"No shop has that id in this game. `Flock.shop.get_items_by_shop()` takes the shop's id "
+		+ "(`FlockShop.id`, read with `get_all()` or `get_by_name()`), not its name.",
+	"shop.shop_not_found":
+		"No shop by that name in this build's game version, or by that id in this game. A shop "
+		+ "belongs to one game version: create it in the dashboard under the version this build "
+		+ "runs (`FlockConfig.game_version_id`), and give its name exactly as the dashboard shows it, "
+		+ "letter case included.",
+	"shop.player_not_found":
+		"No player has that id in this game. Leave `player_id` off `Flock.shop.purchase()` so it acts "
+		+ "on the signed-in player; a player id from another game or another backend is not found.",
+	"shop.insufficient_funds":
+		"The player cannot afford this item. Read the wallet balance before offering the purchase.",
+	"shop.wallet_not_found":
+		"This player has no wallet in this game version. The server makes a player's wallet when "
+		+ "the player registers, from the version's currency template, so a player who registered "
+		+ "before that template existed, or under another game version, has none. Create the "
+		+ "currency template first, then register the player under this build's game version.",
+	"shop.currency_template_not_found":
+		"This game version has no currency template (a player-data template tagged currency), so no "
+		+ "player has a wallet to pay from. Create one in the dashboard under the version this build "
+		+ "runs (`FlockConfig.game_version_id`).",
+	"shop.currency_not_held":
+		"The player's wallet has no balance in the item's currency. " + WALLET_HOLDS_TEMPLATE_CURRENCIES
+		+ " Price the item in one of those, or add the currency to the currency template in the "
+		+ "dashboard.",
+	"shop.reward_currency_not_held":
+		"The reward pays out a currency the player's wallet does not have. "
+		+ WALLET_HOLDS_TEMPLATE_CURRENCIES + " Reward one of those, or add the currency to the "
+		+ "currency template in the dashboard.",
+	"shop.real_currency_needs_checkout":
+		"This item is priced in a currency the game's currency config lists as real money, and "
+		+ "`Flock.shop.purchase()` only spends game currencies from the player's wallet. Price the "
+		+ "item in a game currency in the dashboard, or leave it out of what the game sells this way.",
+	"game_command.currency_not_found":
+		"The player's wallet has no currency by that code. " + WALLET_HOLDS_TEMPLATE_CURRENCIES
+		+ " Use one of those codes, letter case included, or add the currency to the currency "
+		+ "template in the dashboard.",
+
 	# ── Leaderboards ────────────────────────────────────────────────────────
 	"leaderboard.not_found":
 		"No leaderboard with that name in this game. Boards are addressed by name only — there is "
@@ -199,6 +295,52 @@ const HINTS := {
 ## caller shows the message alone rather than treating the absence as a fault.
 static func for_code(code: String) -> String:
 	return str(HINTS.get(code, ""))
+
+
+## The next step for any failure: its code's advice when the table has some,
+## otherwise the advice for its kind. Never empty.
+##
+## The kinds: an answer with no Flock code (every failure Flock's game API sends
+## carries one, so it came from a proxy, a captive portal or another server), a
+## code newer than this SDK (named in the fix), and a server failure.
+static func for_failure(error: FlockError) -> String:
+	var hint := for_code(error.code)
+	if not hint.is_empty():
+		return hint
+	if error.status >= 500 or error.code == FlockError.SERVER_ERROR:
+		return "The server, or a proxy in front of it, failed while handling the call; the call did " \
+			+ "not cause it. Try again later, and check the server is running if it lasts."
+	if not error.code.begins_with("flock."):
+		# Flock answered with a code this version has no advice for: its reason is all there is.
+		return ("The message is the server's own reason. This version of the Flock SDK has no advice "
+			+ "for the code %s; a newer version may.") % [error.code]
+	if error.status == 0:
+		# Found by the SDK itself, before or without the server.
+		if error.code == FlockError.UNKNOWN:
+			return "Make the call again. If it keeps failing, report it with this log line."
+		return "Change what the message names, then make the call again."
+	# A status-derived code: every failure Flock's game API sends carries a code of its own.
+	return "The answer carries no Flock error code, so it did not come from Flock's game API: a " \
+		+ "proxy, a firewall or a captive portal answered, or the request went to another server. " \
+		+ API_URL_ALONE
+
+
+## The next step for a failed download of an asset's file, which comes from
+## storage rather than the Flock server; [param status] is 0 when storage was
+## never reached.
+static func for_storage_download(status: int) -> String:
+	if status <= 0:
+		return "Check the device is online and that a firewall or VPN lets it reach the asset's " \
+			+ "download address; asset files come from storage, not from the Flock server."
+	if status == 401 or status == 403:
+		return "The download link expired or storage refused it. Read the asset again with " \
+			+ "`Flock.assets.get_by_id()` for a fresh link, then download it again."
+	if status == 404:
+		return "The asset's file is missing from storage. Upload it again in the dashboard and " \
+			+ "publish it to this game version."
+	if status >= 500:
+		return "Storage failed while serving the file; the call did not cause it. Try again later."
+	return "Storage refused the download. Read the asset again for a fresh link, then download it again."
 
 
 static func has_hint(code: String) -> bool:

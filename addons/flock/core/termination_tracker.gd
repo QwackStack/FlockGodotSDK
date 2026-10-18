@@ -28,8 +28,12 @@ extends RefCounted
 ## than leaving a caller to remember the second half.
 ##
 ## [b]State, not cache.[/b] A crashed session is not refetchable by definition.
+##
+## [b]Kept per game[/b] ([method FlockAnalyticsState.game_scope]): a marker is
+## reported only by a launch of the game it was written by, because another
+## game's backend has never seen that session or its player.
 
-const _MARKER_KEY := "termination_marker"
+const _MARKER_KEY := FlockAnalyticsState.TERMINATION_MARKER_KEY
 
 ## Which process wrote the marker.
 ##
@@ -74,6 +78,9 @@ var _backgrounded: bool = false
 
 var _cache: FlockCache
 
+## The game whose marker this is — [method FlockConfig.game_key]'s answer.
+var _game_key: String
+
 ## Which process this tracker belongs to.
 ##
 ## [b]Injectable so a test can be a second launch rather than pretend to be
@@ -89,8 +96,9 @@ var _run_id: int
 var _armed: bool = false
 
 
-func _init(cache: FlockCache, run_id: int = OS.get_process_id()) -> void:
+func _init(cache: FlockCache, game_key: String, run_id: int = OS.get_process_id()) -> void:
 	_cache = cache
+	_game_key = game_key
 	_run_id = run_id
 
 
@@ -213,4 +221,4 @@ func is_armed() -> bool:
 
 
 func _scope() -> String:
-	return "%s/%s" % [FlockSnapshotStore.STATE_SCOPE, FlockEventSpool.STATE_LEAF]
+	return FlockAnalyticsState.game_scope(_game_key)

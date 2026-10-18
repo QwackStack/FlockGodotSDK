@@ -98,7 +98,7 @@ func _ready() -> void:
     config.game_version_id = "..."
     var result := Flock.initialize(config)
     if not result.ok:
-        push_error(result.error.message)
+        push_error(result.error.describe())   # what went wrong, then "Fix: ..."
 ```
 
 ```csharp
@@ -110,7 +110,7 @@ public override void _Ready()
     config.GameVersionId = "...";
     var result = FlockClient.Initialize(config);
     if (!result.Ok)
-        GD.PushError(result.Error.Message);
+        GD.PushError(result.Error.ToString());   // what went wrong, then "Fix: ..."
 }
 ```
 
@@ -129,7 +129,7 @@ func _on_ready() -> void:
     if result.ok:
         print("signed in as ", Flock.auth.player_id())
     else:
-        push_warning(result.error.message)
+        push_warning(result.error.describe())
 ```
 
 ```csharp
@@ -139,7 +139,7 @@ public override async void _Ready()
     if (result.Ok)
         GD.Print($"signed in as {FlockClient.Auth.PlayerId}");
     else
-        GD.PushWarning(result.Error.Message);
+        GD.PushWarning(result.Error.ToString());
 }
 ```
 
@@ -164,7 +164,7 @@ Every result is a **`FlockResult`** with `ok`, `value` and `error`:
 ```gdscript
 var result := await Flock.auth.auth_test().completed
 if not result.ok:
-    push_warning("%s: %s" % [result.error.code, result.error.message])
+    push_warning(result.error.describe())   # what went wrong, then "Fix: ..."
     return
 use(result.value)
 ```

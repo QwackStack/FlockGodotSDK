@@ -173,6 +173,46 @@ func delete(scope: String, key: String) -> void:
 	_evict(path_for(scope, key))
 
 
+## Whether a snapshot is on disk at [param scope]/[param key], without reading it.
+##
+## A file that would read as a miss — malformed, or from a future envelope — still
+## counts: this asks whether something is there, not whether it is usable.
+func has(scope: String, key: String) -> bool:
+	return FileAccess.file_exists(path_for(scope, key))
+
+
+## Moves the snapshot at [param from_scope]/[param key] to [param to_scope], its
+## bytes untouched.
+##
+## [b]Replaces a snapshot already at the destination[/b] — a caller that must not
+## replace one asks [method has] first. Answers false, leaving the snapshot where
+## it was, when there was nothing to move or the move failed.
+func move(from_scope: String, to_scope: String, key: String) -> bool:
+	var from := path_for(from_scope, key)
+	if not FileAccess.file_exists(from):
+		return false
+	var to := path_for(to_scope, key)
+	if DirAccess.make_dir_recursive_absolute(to.get_base_dir()) != OK:
+		_log("could not create %s" % [to.get_base_dir()])
+		return false
+	if DirAccess.rename_absolute(from, to) != OK:
+		_log("could not move %s to %s" % [from, to])
+		return false
+	return true
+
+
+## The scopes directly under [param scope], each in the form a read or a write
+## takes. Empty when [param scope] holds none or does not exist.
+func child_scopes(scope: String) -> Array[String]:
+	var found: Array[String] = []
+	var dir := DirAccess.open(_scope_directory(scope))
+	if dir == null:
+		return found
+	for directory_name in dir.get_directories():
+		found.append("%s/%s" % [scope, directory_name])
+	return found
+
+
 # ── Bulk eviction ────────────────────────────────────────────────────────────
 
 ## Deletes every snapshot under [param scope].

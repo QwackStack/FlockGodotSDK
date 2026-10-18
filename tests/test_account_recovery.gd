@@ -391,10 +391,62 @@ func _hints(t) -> void:
 	t.check(err.describe().begins_with("OAuth authentication failed"))
 	t.check(err.describe().contains("Fix:"))
 
-	t.test("an error with no hint describes as just its message")
+	t.test("an error whose code has no advice of its own still says how to fix it")
+	# Every failure says what is wrong and how to fix it. A code newer than this
+	# SDK has no table entry, so the fix names it rather than going silent.
 	var plain := FlockError.make("some.unhinted.code", "Something went wrong", 400)
-	t.equal(plain.describe(), "Something went wrong")
-	t.check(not str(plain).contains("Fix:"))
+	t.check(plain.hint().contains("some.unhinted.code"), "a code newer than the SDK is named in the fix")
+	t.equal(plain.describe(), "Something went wrong\nFix: " + plain.hint())
+	t.check(str(plain).contains("Fix:"))
+
+	t.test("every status without a reason reads as a cause and carries a fix")
+	for status in [400, 401, 403, 404, 405, 408, 409, 413, 418, 422, 429, 500, 502, 503]:
+		var bare := FlockError.from_status(status)
+		t.check(not bare.message.is_empty(), "HTTP %d says what is wrong" % [status])
+		t.check(not bare.message.begins_with("HTTP "), "HTTP %d is more than its number" % [status])
+		t.check(not bare.hint().is_empty(), "HTTP %d says how to fix it" % [status])
+		t.check(bare.describe().contains("\nFix: "), "HTTP %d shows the fix" % [status])
+		if status >= 500:
+			t.check(bare.hint().contains("failed while handling the call"), "HTTP %d is a server failure" % [status])
+		elif status in [401, 403, 404, 405, 409, 413, 418]:
+			# Flock's game API always sends a code, so an answer without one came from something else.
+			t.check(bare.hint().contains("no Flock error code"), "HTTP %d is not Flock's answer" % [status])
+			t.check(bare.hint().contains("api_url"), "HTTP %d points at api_url" % [status])
+	t.check(not FlockError.from_status(403).message.to_lower().contains("authent"),
+		"a bare 403 is a refusal, not a sign-in problem")
+
+	t.test("every failure the SDK finds itself carries a fix")
+	for code in [FlockError.NETWORK_UNREACHABLE, FlockError.TIMEOUT, FlockError.INVALID_RESPONSE,
+			FlockError.NOT_INITIALIZED, FlockError.NOT_SIGNED_IN, FlockError.INVALID_ARGUMENT,
+			FlockError.CANCELLED, FlockError.UNKNOWN, FlockError.NOT_FOUND]:
+		t.check(not FlockError.make(code, "x").hint().is_empty(), "no fix for " + code)
+	t.check(FlockError.make(FlockError.INVALID_RESPONSE, "x").hint().contains("captive portal"),
+		"an unreadable answer is one that did not come from Flock")
+
+	t.test("the server's own codes for any route are hinted")
+	# Measured against the local backend on 2026-10-15.
+	for code in ["request.not_found", "request.method_not_allowed", "request.validation_failed",
+			"request.unauthorized", "request.forbidden", "request.conflict", "request.payload_too_large",
+			"request.rate_limited", "request.failed", "game.missing_api_key", "game.invalid_api_key",
+			"player.missing_token", "player.invalid_token", "player.expired_token"]:
+		t.check(FlockErrorHints.has_hint(code), "no hint for " + code)
+	t.check(FlockErrorHints.for_code("request.not_found").contains("api_url"),
+		"a bare not-found points at api_url")
+
+	t.test("the shop's codes are hinted, and the item ones say which id a purchase takes")
+	for code in ["shop.item_not_found", "shop_item.shop_item_not_found", "shop.player_not_found",
+			"shop.shop_not_found", "shop_item.shop_not_found", "shop.insufficient_funds",
+			"shop.wallet_not_found", "shop.currency_template_not_found", "shop.currency_not_held",
+			"shop.reward_currency_not_held", "shop.real_currency_needs_checkout",
+			"game_command.currency_not_found"]:
+		t.check(FlockErrorHints.has_hint(code), "no hint for " + code)
+	for code in ["shop.item_not_found", "shop_item.shop_item_not_found"]:
+		t.check(FlockErrorHints.for_code(code).contains("FlockShopItem.id"), code + " names the id")
+		t.check(FlockErrorHints.for_code(code).contains("not the item's name or the shop's id"), code)
+	# A wallet is made at registration; adding funds never creates one.
+	for code in ["shop.wallet_not_found", "shop.currency_not_held", "shop.reward_currency_not_held"]:
+		t.check(not FlockErrorHints.for_code(code).contains("add_game_funds"),
+			code + " must not send the player to a call that refuses the same way")
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────

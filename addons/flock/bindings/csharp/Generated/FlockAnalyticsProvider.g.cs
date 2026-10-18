@@ -186,7 +186,10 @@ namespace Flock
                 v => v.AsInt32());
         }
 
-        /// <summary>Deletes everything held locally: the spool, the crash marker, the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
+        /// <summary>Deletes everything held locally: the spool and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
+        /// <remarks>
+        /// <para><b>Every game's, not only this one's.</b> Analytics state is kept per game (by the API URL and the API key), and a player asking for their data to be erased means all of it, whichever backend the game was pointed at when it was recorded.</para>
+        /// </remarks>
         public void ClearLocalData() => _provider.Call("clear_local_data");
 
         /// <summary>The way out. Local only — see the class note.</summary>

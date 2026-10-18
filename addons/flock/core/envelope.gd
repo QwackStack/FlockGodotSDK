@@ -45,7 +45,7 @@ static func decode(body: Variant, status: int, shape: String) -> FlockResult:
 			if not enveloped.value.has(_KEY_RESULT):
 				return FlockResult.fail(
 					FlockError.INVALID_RESPONSE,
-					"Invalid response from server (missing result)",
+					"The server's answer has no result in it",
 					status)
 			return FlockResult.success(enveloped.value[_KEY_RESULT])
 

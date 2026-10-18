@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-10-18
+
+### Fixed
+
+- **The analytics spool is kept per game.** Every game a project ever ran shared one spool, one crash marker and one
+  session counter, so a project whose `api_url` or `api_key` changed sent the previous game's unsent events and log
+  entries, and its lost session, to the new game's backend, which refused them (`analytics.player_not_found`) and they
+  were dropped. Each game's state is now kept at `_state/analytics/<game key>` and only ever sent to the game it was
+  recorded for. The game key is the first 16 hex characters of the SHA-256 of the API URL (trimmed, without trailing
+  slashes, lowercased) and the API key (trimmed), `FlockConfig.game_key()`; the key itself never reaches the disk.
+- **Consent stays one decision for the whole install**, whichever game runs: it is the player's privacy decision on
+  this device, so a backend change cannot opt a player back in.
+- **What an earlier build left is taken over once** by the first game that starts after the update (nearly every
+  project only ever had one game): moved into that game's place only where the game has none of its own yet, and
+  removed from the old place either way, so a second game never receives it.
+- `clear_local_data()` erases the spool and crash marker of every game on the install, not only the running game's.
+- The analytics docs no longer say withdrawing consent clears what was spooled: it stops collection, and erasing is
+  `clear_local_data()`.
+
+## [0.17.1] - 2026-10-15
+
+Every failure says what is wrong and how to fix it.
+
+### Changed
+
+- **`FlockError.hint()` is never empty**: the code's advice, or the advice for its kind of failure when the code has
+  none (`FlockErrorHints.for_failure`): an answer without a Flock code (a proxy, a captive portal, an `api_url` pointing
+  elsewhere), a code newer than this SDK (named in the fix), a server failure, a failure the SDK found itself.
+  `describe()` always ends with its `Fix:` line.
+- **A failed download of an asset's file** names the storage that serves it and storage's own fix (a missing file is
+  uploaded again, an expired link read again), rather than calling storage's answer a wrong `api_url`. A failure can
+  carry a fix from where it was made (`FlockError.with_fix()`), which `hint()` prefers.
+- **A status without a reason reads as what it means** (`The server found nothing at this address`) instead of
+  `HTTP 404`; a bare 403 is a refusal.
+- The hint for an unreadable answer (`flock.invalid_response`) names the captive portal or wrong `api_url` that sends
+  one, rather than calling it an SDK bug. `request.not_found` names both its causes: no route at that address (a bare
+  `Not Found`, as when `api_url` ends in `/v1`), or a record the route did not find.
+
+### Added
+
+- Hints for the shop's codes, which had none: a purchase given the wrong id (`shop.item_not_found`,
+  `shop_item.shop_item_not_found`) says it takes `FlockShopItem.id`, read from the shop, not the item's name or the
+  shop's id; the wallet codes say a wallet is made when the player registers, from the game version's currency
+  template. Also `game_command.currency_not_found`, `request.method_not_allowed`, `request.unauthorized`,
+  `request.forbidden`, `request.payload_too_large`, `request.rate_limited`, `request.failed`, and the SDK's own
+  `flock.invalid_argument` and `flock.cancelled`.
+
 ## [0.17.0] - 2026-09-13
 
 ### Added
