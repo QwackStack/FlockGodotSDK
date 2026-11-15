@@ -187,7 +187,12 @@ const ALL := {
 	"player_unlink": {"method": "POST", "path": "/v1/player/unlink/{provider}", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"refresh_player_token": {"method": "POST", "path": "/v1/player/token/refresh", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	# Never retried: the server rotates both tokens as it answers, so a second
+	# attempt after a lost reply carries a refresh token that is already dead and
+	# is refused — which would end a sign-in that was never in trouble. This flag
+	# only stops the transport retrying it; what keeps one token from being spent
+	# twice by two callers is FlockSession's register of renewals on their way.
+	"refresh_player_token": {"method": "POST", "path": "/v1/player/token/refresh", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"register_device_token": {"method": "POST", "path": "/v1/device_token/register", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"register_player_with_apple_route": {"method": "POST", "path": "/v1/player/register/apple", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"register_player_with_device_id": {"method": "POST", "path": "/v1/player/register/device", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},

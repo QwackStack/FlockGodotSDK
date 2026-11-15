@@ -54,18 +54,23 @@ func _attempt(
 	query: Dictionary,
 	may_refresh: bool
 ) -> void:
-	# Captured before the call so a token replaced while this request was in
-	# flight can be told apart from one that was already stale when it started.
-	var generation := _session.generation()
+	# Both captured before the call. The token count tells a token replaced while
+	# this request was in flight from one that was already stale when it started;
+	# the sign-in number tells whether the player it is being made for is still
+	# the one signed in by the time the answer comes back.
+	var token_change_count := _session._token_change_count()
+	var sign_in_number := _session._sign_in_number()
 	var inner := _http.send(endpoint_key, body, path_params, query)
 
 	if inner.is_done() and inner.result != null:
-		_on_attempt_done(out, endpoint_key, body, path_params, query, may_refresh, generation, inner.result)
+		_on_attempt_done(out, endpoint_key, body, path_params, query, may_refresh,
+			token_change_count, sign_in_number, inner.result)
 		return
 
 	inner.completed.connect(
 		func(result: FlockResult) -> void:
-			_on_attempt_done(out, endpoint_key, body, path_params, query, may_refresh, generation, result),
+			_on_attempt_done(out, endpoint_key, body, path_params, query, may_refresh,
+				token_change_count, sign_in_number, result),
 		CONNECT_ONE_SHOT)
 
 
@@ -76,25 +81,38 @@ func _on_attempt_done(
 	path_params: Dictionary,
 	query: Dictionary,
 	may_refresh: bool,
-	generation: int,
+	token_change_count: int,
+	sign_in_number: int,
 	result: FlockResult
 ) -> void:
 	if result.ok or not may_refresh or not _is_token_rejection(result) or not _session.is_signed_in():
 		out.complete(result)
 		return
 
-	# Someone else's refresh already replaced the token this request was sent
-	# with. Retrying is enough; refreshing again would spend a second exchange
-	# and, worse, could rotate a refresh token another in-flight call still holds.
-	if _session.generation() != generation:
+	# Another player is signed in now. This rejection belongs to the player who
+	# was signed in when the call went out, and sending it again would send it as
+	# whoever is here now — reading or writing their data under a call the game
+	# made for somebody else. The caller is told what it was actually answered.
+	if _session._sign_in_number() != sign_in_number:
+		out.complete(result)
+		return
+
+	# The token this request was sent with has already been replaced. Sending it
+	# again is enough; renewing again would spend a second exchange and, worse,
+	# could rotate a refresh token another call in flight still holds.
+	if _session._token_change_count() != token_change_count:
 		_attempt(out, endpoint_key, body, path_params, query, false)
 		return
 
-	var refreshing := _session.refresh()
+	# Renewed for this sign-in and no other, so a player change between the
+	# rejection and the renewal cannot spend it on the wrong player.
+	var refreshing := _session._refresh_for_sign_in(sign_in_number)
 	var on_refreshed := func(refresh_result: FlockResult) -> void:
 		if not refresh_result.ok:
-			# Report the original rejection, not the refresh failure — the caller
-			# asked for the first one, and `auth_expired` has already been raised.
+			# Report the original rejection, not the renewal's failure — the caller
+			# asked for the first one. If the server refused the token, that already
+			# raised `auth_expired`; a renewal that failed any other way left the
+			# session alone on purpose.
 			out.complete(result)
 			return
 		_attempt(out, endpoint_key, body, path_params, query, false)
@@ -113,12 +131,24 @@ func _on_attempt_done(
 static func _is_token_rejection(result: FlockResult) -> bool:
 	if result.ok or result.error == null:
 		return false
+	# The game's own API key, not the player's token: the backend answers 401 for
+	# that before any handler runs. Renewing cannot help with it, and the
+	# renewal's own 401 was in turn read as the player's sign-in being over — so
+	# one wrong key signed out every player on the device and deleted their save.
+	if result.error.code in FlockSession.CODES_THAT_ARE_THE_GAMES_OWN_SETUP:
+		return false
 	return result.error.status == 401 or result.error.code == FlockError.UNAUTHORIZED
 
 
 ## Fails a call that needs a signed-in player when there is none, without
 ## spending a request the server would only reject.
 func _require_sign_in(action: String) -> FlockRequest:
+	# Two ways to arrive here with no player, and they need opposite advice. A
+	# game holding a provider from before the client was built again is told to
+	# sign in, signs in, and fails in exactly the same way, because the player it
+	# just signed in is on the client that replaced this one.
+	if _session != null and _session.was_replaced_by_a_new_client():
+		return FlockRequest.completed_with(FlockSession.belongs_to_an_earlier_client(action))
 	return FlockRequest.failed(
 		FlockError.NOT_SIGNED_IN,
 		"%s needs a signed-in player. Sign in first." % [action])

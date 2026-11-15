@@ -7,6 +7,96 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-11-15
+
+A correctness release for signing in, signing out and renewing tokens. Several of these could hand one player's
+tokens to another, or sign a player out who had done nothing wrong.
+
+### Fixed
+
+- **A token renewal answered after the player it was sent for has gone is discarded.** A renewal is sent for one
+  signed-in player, and its answer can arrive after that player has signed out, been replaced by another player, or
+  been replaced by a restored session. Until now the answer was applied whatever had happened in between: a
+  successful one signed the earlier player back in over whoever was signed in by then — in memory, on the transport
+  and in the saved session on disk — and a refused one signed the player who was there out and raised
+  `Flock.events.auth_expired` at them, for a token that was never theirs. A renewal now remembers the sign-in it was
+  sent for, and an answer that outlives it takes no tokens, clears nothing and raises nothing. The caller is told
+  `FlockError.NOT_SIGNED_IN`, with a fix that says nothing needs doing — a call that was being retried after a
+  rejection instead reports the rejection it actually got.
+- **A call rejected after another player signed in is no longer sent again as that player.** When the server
+  rejects a call's token, the SDK renews and sends the call once more. If a different player had signed in while the
+  call was in flight, that second send went out as them — reading or writing their data under a call the game made
+  for somebody else, on every route that identifies the player by their token alone. Such a call is no longer sent
+  again; its caller is told what its own call was answered.
+- **A 401 about the game's own API key no longer signs every player out and deletes their saved sign-in.** The
+  server checks the API key before it reaches the renewal handler, and answers 401 for a missing or wrong one with
+  the player's token never looked at. That 401 was read as the player's refresh token being dead: a build shipped
+  with a stale key, or a key rotated while players were in the game, signed out everyone on the device and erased
+  the sign-in saved on disk — and putting the key back could not bring them back, because the file was gone. Which
+  answers retire a refresh token is now decided by the code the server sent, not by the status, and a call refused
+  for the API key is no longer followed by a renewal that cannot help.
+- **One refresh token is never spent twice, even across `initialize()`.** Calling `initialize()` again builds a new
+  session over the same saved file, so it read the pair the previous one was at that moment renewing and sent the
+  same refresh token a second time. The server rotates both tokens on the first answer and refuses the second, and
+  that refusal ended a sign-in nothing was wrong with — after the SDK had already written a working pair to disk,
+  which the refusal then deleted. A renewal whose token is already on its way now waits for that answer and carries
+  on with the pair it saved. And a refusal never throws away a saved sign-in that has moved on: if the save holds a
+  pair newer than the one refused, the player carries on with it instead of being signed out.
+- **A renewal that was never answered says so.** Once the player it was sent for had signed out, every outcome was
+  reported as `flock.not_signed_in` with a fix saying nothing needs doing — including a timeout, a 500 and a request
+  that never left the device. The real failure is reported now, so an outage during a sign-out is visible instead of
+  looking like the ordinary race.
+- **A renewal answering for a different player than it was sent for is refused.** Nothing checked, so a crossed or
+  cached answer would have changed who the SDK thought was signed in, with no sign-in raised, and written that
+  player's pair into the first player's saved sign-in.
+- **Only the server refusing a renewal ends a sign-in.** Any answer at all used to retire the tokens and raise
+  `Flock.events.auth_expired`: a 500, 502 or 503 from a server restarting or a gateway, a 429 rate limit, a 404, or
+  a captive portal answering a sign-in page with a 200. A backend deploy could therefore sign out every player whose
+  access token had lapsed, throwing away refresh tokens that were still good. Now only a 401 or a 403 — the answers
+  that mean the token will never work again — end the sign-in. Everything else keeps it, and the call can be made
+  again.
+- **A token renewal is sent once and never retried.** The server replaces both tokens as it answers, so a second
+  attempt after a lost reply carried a refresh token that was already dead, was refused, and ended a sign-in that
+  nothing was wrong with.
+- **Restoring the saved sign-in a session is already on no longer sends the same refresh token twice.** Calling
+  `try_restore_session()` while a renewal was on its way made the next caller open a second exchange with the same
+  refresh token. The server answers one of the two and refuses the other, and that refusal signed the player out and
+  deleted their saved sign-in. Restoring the pair a session already holds is now understood to be the same sign-in;
+  restoring anybody else's is still a sign-in of its own.
+- **A session the SDK replaces is told its sign-in is over.** Calling `initialize()` again, or swapping the token
+  store, builds a new session over the same transport and the same saved sign-in. A renewal still on its way for the
+  session being dropped used to answer into those: it put the previous player's token back on the transport and
+  their pair back on disk while the SDK reported nobody signed in, and a refused one signed out whatever the new
+  initialization had done.
+- **A renewal discarded after its sign-in ended saves the pair that works, where the dead one is still saved.**
+  The server replaces both tokens as it answers, so the pair that was sent stops working. Where the saved sign-in
+  still holds exactly that pair — a session replaced by a new initialization, say — the next launch would restore
+  it, be refused, and ask the player to sign in again. The live pair is written there instead. A saved sign-in that
+  was cleared or taken over by another player is left exactly as it is.
+- **A call made through a provider kept from before `initialize()` now says which client it belongs to.**
+  Calling `initialize()` again builds the SDK over, which ends the sign-in the previous one held. A game holding
+  `Flock.notifications`, `Flock.player` or any other provider in a variable across that call was told its call
+  "needs a signed-in player. Sign in first." — the one piece of advice that cannot help, because the player is
+  signed in on the client that replaced it, and signing in again leaves the kept provider refusing exactly as
+  before. The refusal now names the re-initialization, says to read the provider off `Flock` again, and says the
+  saved sign-in was left alone so `Flock.auth.try_restore_session()` picks the player straight back up. The same
+  answer now comes back from a renewal, a sign-out and a restore made through a kept provider, which each used to
+  mislead in their own way: the renewal said "sign in before refreshing", the sign-out reported the player signed
+  out while they were still signed in on the current client, and the restore answered "nothing was saved" — while
+  actually putting the earlier environment's token on the transport the current client is using, so every later
+  call went out as the earlier player.
+- **Cancelling a renewal you asked for no longer cancels everyone else's.** `Flock.auth.refresh_token()` hands back
+  a handle a game may cancel. That handle used to be the exchange itself, so cancelling it completed the renewal
+  every other caller was waiting on, and a recovery from a rejected call happening at the same time read its renewal
+  as cancelled and gave up. Every caller now gets a handle of its own.
+
+### Changed
+
+- **`FlockSession.generation()` is gone.** The session keeps two counters now — one for every token change, one for
+  the sign-in — and both are read through methods marked for the SDK's own use rather than exposed on the class.
+  Nothing in the documented API returned or took the old value; a game that reached through `Flock.session()` for it
+  is the only thing affected.
+
 ## [0.17.2] - 2026-10-18
 
 ### Fixed
@@ -682,7 +772,7 @@ Every failure says what is wrong and how to fix it.
 
 ### Changed
 
-- **Sixteen methods renamed to match the canonical SDK.** `sign_in_with_email` is now
+- **Sixteen methods renamed for one consistent naming convention.** `sign_in_with_email` is now
   `login_with_email` (and the same for device, Google, Apple and Steam), `restore_session` is
   `try_restore_session`, `request_password_reset` is `forgot_password`, `check_name_available` is
   `is_name_available`, `Flock.player.get_data` is `get_data_by_id`, and the shop's redundant

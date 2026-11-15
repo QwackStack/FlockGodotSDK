@@ -59,10 +59,9 @@ const _CLEAN_KEY := "_flock_clean"
 ##
 ## [b]An OS reclaiming a backgrounded app is not a crash.[/b] Mobile platforms
 ## kill backgrounded processes as routine memory management, and reporting that
-## as a crash inflates a game's crash rate with events nobody can act on. The
-## canonical SDK draws the same line and calls the two `background_kill` and
-## `abnormal`; without the distinction every backgrounded session on iOS reads as
-## a failure.
+## as a crash inflates a game's crash rate with events nobody can act on. The two
+## are called `background_kill` and `abnormal`; without the distinction every
+## backgrounded session on iOS reads as a failure.
 const _STATE_KEY := "_flock_state"
 
 ## The session was killed while backgrounded — routine, not a fault.

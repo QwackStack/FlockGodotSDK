@@ -105,6 +105,37 @@ Expired tokens are otherwise invisible: any call the server rejects triggers a s
 retried once, so you never have to think about token lifetime. `Flock.events.auth_expired` fires when
 a session cannot be recovered and the player must sign in again.
 
+A renewal belongs to the player it was sent for. If that player signs out, or is replaced by another
+player, before the server answers, the answer is discarded: it signs nobody back in, signs nobody out,
+saves nothing and raises nothing. So a game that signs one player out and the next one in on the same
+device never has the first player's tokens land on the second. The same holds for a call the server
+rejects: if the player changed while it was in flight, the call is not sent a second time as whoever
+is signed in now — you get the rejection your own call was given. If you called `refresh_token()`
+yourself and the player changed under it, it completes with `flock.not_signed_in`, and nothing needs
+doing: whoever is signed in now is unaffected.
+
+**Only the server refusing the token signs a player out**, and which answers mean that is decided by
+the error code the server sent, never by the status alone. Every route checks your API key before it
+reaches its own handler, so a missing or wrong key answers 401 with the player's token never looked
+at — reading that as a dead refresh token would sign out every player on the device over a setting in
+your build. Every other failure keeps the session too: a request that never arrived, a server that is
+busy or restarting, a rate limit, a gateway, or a captive portal answering in the server's place. A
+player whose game happens to start during a backend deploy is not signed out by it.
+
+A renewal is also never spent twice. The server replaces both tokens as it answers, so the pair that
+was sent stops working the moment it is answered; a second send of the same refresh token would be
+refused and would end a sign-in that was perfectly healthy. If the saved sign-in already holds a pair
+newer than the one that was refused — because another part of your game, or an earlier `initialize()`,
+renewed it — the player carries on with that pair instead of being signed out.
+
+**Re-initializing ends the sign-in that client was holding.** `Flock.initialize()` can be called
+again to move between environments, and it builds the SDK over: the player it had signed in is no
+longer signed in, and a provider you kept in a variable across that call — `Flock.notifications`,
+`Flock.player`, any of them — belongs to the client that was replaced and refuses everything with
+`flock.not_signed_in`. Read providers off `Flock` where you use them rather than holding them. The
+saved session is deliberately left alone, so `Flock.auth.try_restore_session()` picks the player back
+up on the new client without asking them for anything.
+
 **What the encryption gives you.** The file is real ciphertext, and the key is derived from the device
 and the game, so a copied file is undecryptable on another machine. It is **not** platform-secure
 storage — Godot exposes no Keychain, Keystore or DPAPI binding, and anyone able to run code on the

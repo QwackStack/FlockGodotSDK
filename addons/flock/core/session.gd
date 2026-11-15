@@ -23,20 +23,67 @@ var _access_token: String = ""
 var _refresh_token: String = ""
 var _auth_method: String = ""
 
-## Bumped every time the access token is replaced.
+## What a caller is told when the player it asked for is no longer signed in.
 ##
-## [b]Not a thread guard.[/b] Canonical needs one because a semaphore lets a
-## second caller wake up after another thread already refreshed; GDScript is
-## single-threaded, so that race cannot happen and [method refresh] collapses to
-## a null check. This counter answers a different question that does still
-## arise: a request already in flight with the [i]old[/i] token can come back 401
-## after a refresh has completed, and must retry with the new token rather than
-## refreshing a second time.
-var _generation: int = 0
+## [b]It must not say "sign in again".[/b] On a player change or a restored
+## session somebody [i]is[/i] signed in, and the generic advice for this code
+## suggests calling [method FlockAuthProvider.try_restore_session] — which is one
+## of the things that ends a sign-in this way in the first place.
+const SIGN_IN_ENDED_MESSAGE := \
+	"That player's sign-in ended before their token renewal was answered, so the answer was not used."
+const EARLIER_CLIENT_FIX := (
+	"Read the provider off Flock again rather than keeping hold of the one you had — Flock.auth, "
+	+ "Flock.notifications and the rest all answer for the client in use now. The player's saved "
+	+ "sign-in was left alone, so Flock.auth.try_restore_session() picks them straight back up."
+)
+const SIGN_IN_ENDED_FIX := \
+	"Nothing needs doing: whoever is signed in now is unaffected, and their own tokens are untouched. " + \
+	"If you asked for this renewal yourself and still want one, ask again and it will renew the player signed in now."
 
-## The refresh currently in flight, or null. A second caller attaches to this
+## How many times the access token has been replaced, whatever replaced it.
+##
+## [b]Not a thread guard.[/b] Nothing here can interleave two callers between the
+## check and the assignment, so [method refresh] collapses to a null check. This
+## counter answers a different question that does still arise: a request already
+## in flight with the [i]old[/i] token can come back 401 after a renewal has
+## completed, and must be sent again with the new token rather than renewing a
+## second time.
+var _times_token_changed: int = 0
+
+## Set once the client was built again and this session let go. Never set by a
+## sign-out, which is the other way a session ends with no tokens.
+var _was_replaced_by_a_new_client: bool = false
+
+## How many times a player has signed in on this session.
+##
+## [b]A renewal does not move it[/b] — that is the whole difference from
+## [member _times_token_changed], and the reason both are kept. That one answers
+## "has the token changed since I sent this"; this one answers "is the player I
+## sent it for still the one signed in". A sign-in, a sign-out, a restored session
+## that is somebody else's, and this session being replaced each move it on.
+var _times_signed_in: int = 0
+
+## The renewal currently in flight, or null. A second caller attaches to this
 ## handle instead of starting another exchange.
+## Every refresh token this process has sent and not yet had answered, each with
+## the exchange that sent it.
+##
+## [b]Shared on purpose, and the only thing here that is.[/b]
+## [member _refresh_in_flight] cannot cover this: calling
+## [method FlockClient.initialize] again builds a new session over the same saved
+## file, so the new one reads the pair the old one is at that moment renewing and
+## sends the same refresh token a second time. The server rotates on the first
+## answer and refuses the second, and that refusal ended a sign-in nothing was
+## wrong with — after the first leg had already written a working pair to disk,
+## which the refusal then deleted. A session that finds its own token here waits
+## for that answer and takes the pair it saved instead of sending it again.
+static var _renewals_on_their_way: Dictionary = {}
+
 var _refresh_in_flight: FlockRequest = null
+
+## The sign-in [member _refresh_in_flight] was sent for. Read only while that
+## handle is set, and the two are written and cleared together.
+var _refresh_in_flight_sign_in: int = 0
 
 
 func _init(http: FlockHttpClient, events: FlockEvents, store: FlockTokenStore) -> void:
@@ -59,8 +106,19 @@ func auth_method() -> String:
 	return _auth_method
 
 
-func generation() -> int:
-	return _generation
+## How many times the access token has been replaced. [b]For the SDK's own use[/b]
+## — [FlockProviderBase] reads it before a call and again after a rejection, to
+## tell a token that was already stale when the call went out from one replaced
+## while the call was in flight.
+func _token_change_count() -> int:
+	return _times_token_changed
+
+
+## The sign-in this session is on. [b]For the SDK's own use[/b]: it exists so a
+## renewal, and a call being sent a second time, can tell whether the player they
+## were made for is still the one signed in. Not a number a game has any use for.
+func _sign_in_number() -> int:
+	return _times_signed_in
 
 
 func store() -> FlockTokenStore:
@@ -77,12 +135,30 @@ func is_access_token_expired() -> bool:
 
 # ── Transitions ──────────────────────────────────────────────────────────────
 
-## Adopts the tokens from a successful login, register, or refresh response, and
-## persists them.
+## Adopts the tokens from a successful login or register response, and persists
+## them. [b]This starts a new sign-in[/b] and moves [member _sign_in_number] on.
+##
+## A renewal takes its tokens through [method _take_tokens] instead, because the
+## player stays signed in across one.
 ##
 ## Returns false when the response did not carry what a session needs, so a
 ## caller reports a failure rather than a half-signed-in state.
 func adopt(response: Variant, method: String = "") -> bool:
+	if _was_replaced_by_a_new_client:
+		return false
+	if not _take_tokens(response, method):
+		return false
+	_times_signed_in += 1
+	return true
+
+
+## Takes the tokens from a response without starting a new sign-in.
+##
+## Everything a sign-in does to the session except moving the sign-in number: the
+## player id, the pair, the bearer, the stored copy and
+## [member _times_token_changed], which moves on every token change, a renewal
+## included.
+func _take_tokens(response: Variant, method: String, only_for_player: String = "") -> bool:
 	if typeof(response) != TYPE_DICTIONARY:
 		return false
 
@@ -90,28 +166,67 @@ func adopt(response: Variant, method: String = "") -> bool:
 	if access.is_empty():
 		return false
 
-	_player_id = str(response.get(FlockTokenStore.KEY_PLAYER_ID, _player_id))
+	var answered_for := str(response.get(FlockTokenStore.KEY_PLAYER_ID, _player_id))
+	# A renewal names the player it was sent for, and an answer naming another one
+	# is not this session's to take — whatever crossed them, a shared proxy or the
+	# server. Taking it would change who the session is with no sign-in raised,
+	# and write that player's pair into this one's save.
+	if not only_for_player.is_empty() and answered_for != only_for_player:
+		return false
+
+	_player_id = answered_for
 	_access_token = access
 	_refresh_token = str(response.get(FlockTokenStore.KEY_REFRESH_TOKEN, _refresh_token))
 	if not method.is_empty():
 		_auth_method = method
 
-	_generation += 1
+	_times_token_changed += 1
 	_http.set_bearer(_access_token)
 	_persist()
 	return true
 
 
-## Drops the session locally. Does not call the server — [method revoke] is the
-## caller's job when the server should be told.
+## Drops the session locally [b]and deletes the saved one[/b]. Does not call the
+## server — [method revoke] is the caller's job when the server should be told.
 func clear() -> void:
+	forget_tokens_in_memory()
+	_store.clear_tokens()
+
+
+## Ends the sign-in in memory and leaves the saved one where it is.
+##
+## Used when the client replaces this session — a new initialization, or a token
+## store swapped in. The sign-in is over as far as this object is concerned, so a
+## renewal still on its way is discarded when it answers instead of writing its
+## tokens onto the session that replaced this one, through the transport and the
+## store they share. The saved sign-in is deliberately kept: restoring it is how
+## the session that replaces this one picks the player back up.
+## Pass [code]true[/code] for [param replaced_by_a_new_client] when the client
+## itself was built again, so a provider the game kept from before that call can
+## be told what really happened rather than being told to sign in.
+func forget_tokens_in_memory(replaced_by_a_new_client: bool = false) -> void:
+	if replaced_by_a_new_client:
+		_was_replaced_by_a_new_client = true
 	_player_id = ""
 	_access_token = ""
 	_refresh_token = ""
 	_auth_method = ""
-	_generation += 1
+	_times_token_changed += 1
+	_times_signed_in += 1
 	_http.clear_bearer()
-	_store.clear_tokens()
+
+
+## True when this session was let go because the client was built again, rather
+## than because the player signed out.
+##
+## The two are identical from the outside — no tokens, no player — and a game
+## that kept hold of a provider from before that call is holding a piece of the
+## client that has been replaced. Every call it makes refuses for want of a
+## sign-in, while the player is signed in perfectly well on the client that
+## replaced it, so "sign in first" would send the developer somewhere that cannot
+## help. This is what lets the refusal say which of the two it is.
+func was_replaced_by_a_new_client() -> bool:
+	return _was_replaced_by_a_new_client
 
 
 ## Loads a persisted session into memory without validating it.
@@ -120,6 +235,12 @@ func clear() -> void:
 ## already be expired — that is [FlockAuthProvider]'s problem to resolve, not
 ## this method's, which is why nothing here calls the network.
 func restore_from_store() -> bool:
+	# A session the client replaced shares the transport with the one that
+	# replaced it. Restoring here would put the earlier environment's token on
+	# that transport under whoever is signed in now, so every later call would go
+	# out as the earlier player while the SDK reported the current one.
+	if _was_replaced_by_a_new_client:
+		return false
 	var stored := _store.read_tokens()
 	if stored.is_empty():
 		return false
@@ -128,11 +249,26 @@ func restore_from_store() -> bool:
 	if access.is_empty():
 		return false
 
-	_player_id = str(stored.get(FlockTokenStore.KEY_PLAYER_ID, ""))
+	var restored_player := str(stored.get(FlockTokenStore.KEY_PLAYER_ID, ""))
+	var restored_refresh := str(stored.get(FlockTokenStore.KEY_REFRESH_TOKEN, ""))
+
+	# Restoring the pair this session is already on is not a new sign-in, and
+	# calling it one would do real harm: a renewal already on its way would stop
+	# being this sign-in's, so the next caller would send the same refresh token a
+	# second time. The server answers one of the two and refuses the other, and
+	# that refusal would end a sign-in nothing was wrong with. Restoring anyone
+	# else's pair is a sign-in of its own and does move the number.
+	var same_sign_in := not _player_id.is_empty() \
+		and restored_player == _player_id \
+		and restored_refresh == _refresh_token
+
+	_player_id = restored_player
 	_access_token = access
-	_refresh_token = str(stored.get(FlockTokenStore.KEY_REFRESH_TOKEN, ""))
+	_refresh_token = restored_refresh
 	_auth_method = str(stored.get(FlockTokenStore.KEY_AUTH_METHOD, ""))
-	_generation += 1
+	_times_token_changed += 1
+	if not same_sign_in:
+		_times_signed_in += 1
 	_http.set_bearer(_access_token)
 	return true
 
@@ -141,54 +277,197 @@ func restore_from_store() -> bool:
 
 ## Exchanges the refresh token for a new access token.
 ##
-## [b]Single-flight.[/b] Concurrent callers share one exchange: the second one
-## finds the in-flight handle and attaches to it. No lock is involved because
-## GDScript cannot interleave two callers between the check and the assignment.
+## [b]One renewal at a time.[/b] Callers that ask at once share one exchange: the
+## second finds the one in flight and attaches to it. No lock is involved, because
+## nothing here can interleave two callers between the check and the assignment.
 ##
-## On failure the session is cleared and [signal FlockEvents.auth_expired] is
-## raised — a refresh token the server rejects will not start working again, and
-## leaving the tokens in place would make every later call fail one at a time
-## instead of telling the game once that the player must sign in again.
+## [b]Scoped to one sign-in.[/b] The renewal remembers which sign-in it was sent
+## for, and an answer that lands after that player signed out, was swapped for
+## another or was replaced by a restored session is discarded: it takes no tokens,
+## clears nothing and raises nothing. Without that, one player's renewal would
+## sign them back in over the player who is here now, and a refusal of their token
+## would sign the player who is here now out.
+##
+## [b]Only the server refusing the token ends the sign-in[/b] — a 401 or a 403,
+## which means that refresh token will never work again. Then, and only then, the
+## session is cleared and [signal FlockEvents.auth_expired] is raised, because
+## leaving dead tokens in place would make every later call fail one at a time
+## instead of telling the game once that the player must sign in again. Every
+## other failure keeps the session: a request that never arrived, a server that is
+## busy or restarting, a rate limit, and anything that answered in the server's
+## place all pass, and the call can be made again.
 func refresh() -> FlockRequest:
+	return _refresh_for_sign_in(_times_signed_in)
+
+
+## Renews the tokens of sign-in [param for_sign_in_number] and of no other: once
+## that sign-in has ended it fails without sending anything.
+##
+## [b]For the SDK's own use.[/b] A caller that read the sign-in number before it
+## sent a request passes that number back here, so a renewal it asks for after a
+## 401 cannot be spent on whoever signed in meanwhile.
+func _refresh_for_sign_in(for_sign_in_number: int,
+		may_take_a_newer_saved_sign_in: bool = true) -> FlockRequest:
+	if _was_replaced_by_a_new_client:
+		return FlockRequest.completed_with(belongs_to_an_earlier_client("Renewing a token"))
+	if for_sign_in_number != _times_signed_in:
+		return FlockRequest.completed_with(_sign_in_ended())
+
 	if _refresh_token.is_empty() or _player_id.is_empty():
 		return FlockRequest.failed(
 			FlockError.NOT_SIGNED_IN,
 			"There is no refresh token to use. Sign in before refreshing.")
 
-	if _refresh_in_flight != null:
-		return _attach_to_in_flight()
+	# Only a renewal for the player signed in now may be shared. One still in
+	# flight for a sign-in that has ended will be discarded when it answers, so a
+	# caller attaching to it would be handed a failure for someone else's player.
+	if _refresh_in_flight != null and _refresh_in_flight_sign_in == for_sign_in_number:
+		return _attach_to(_refresh_in_flight)
 
-	var out := FlockRequest.new()
-	_refresh_in_flight = out
+	# Another session of this process already sent this exact refresh token and is
+	# waiting for the answer. Sending it a second time gets one leg refused, and
+	# that refusal would end a sign-in that is perfectly healthy.
+	var already_sent: FlockRequest = _renewals_on_their_way.get(_refresh_token, null)
+	if already_sent != null and may_take_a_newer_saved_sign_in:
+		return _carry_on_once_the_token_is_answered(
+			already_sent, for_sign_in_number, _refresh_token)
+
+	var shared := FlockRequest.new()
+	var sent_refresh_token := _refresh_token
+	_refresh_in_flight = shared
+	_refresh_in_flight_sign_in = for_sign_in_number
+	_renewals_on_their_way[sent_refresh_token] = shared
 
 	var inner := _http.send("refresh_player_token", {
 		FlockTokenStore.KEY_PLAYER_ID: _player_id,
-		FlockTokenStore.KEY_REFRESH_TOKEN: _refresh_token,
+		FlockTokenStore.KEY_REFRESH_TOKEN: sent_refresh_token,
 	})
-	_settle_refresh(out, inner)
+	_settle_refresh(shared, inner, for_sign_in_number, sent_refresh_token, _player_id)
+
+	# Even the caller that started it gets a handle of its own. The exchange's own
+	# handle is never handed out, because a game that cancels the renewal it asked
+	# for would otherwise complete the exchange every other caller is waiting on,
+	# and they would each read their renewal as cancelled.
+	return _attach_to(shared)
+
+
+## Waits for the answer to a refresh token another session already sent, then
+## carries on with the pair that answer saved.
+##
+## Falls through to sending after all when there is no newer saved pair to take:
+## the token this session holds is then the only one it has, and the server's
+## answer is what says whether the sign-in is really over.
+func _carry_on_once_the_token_is_answered(already_sent: FlockRequest,
+		for_sign_in_number: int, sent_refresh_token: String) -> FlockRequest:
+	var out := FlockRequest.new()
+	var settle := func(_answer: FlockResult) -> void:
+		if for_sign_in_number != _times_signed_in:
+			out.complete(_sign_in_ended())
+			return
+		if _take_a_newer_saved_sign_in(sent_refresh_token):
+			_events.raise(_events.token_refreshed)
+			out.complete(FlockResult.success())
+			return
+		var sending := _refresh_for_sign_in(for_sign_in_number, false)
+		_when_sending_is_done(sending, out)
+	if already_sent.is_done() and already_sent.result != null:
+		settle.call(already_sent.result)
+		return out
+	already_sent.completed.connect(settle, CONNECT_ONE_SHOT)
 	return out
 
 
-func _settle_refresh(out: FlockRequest, inner: FlockRequest) -> void:
+func _when_sending_is_done(sending: FlockRequest, out: FlockRequest) -> void:
+	if sending.is_done() and sending.result != null:
+		out.complete(sending.result)
+		return
+	sending.completed.connect(
+		func(result: FlockResult) -> void: out.complete(result), CONNECT_ONE_SHOT)
+
+
+## Takes the saved pair when it is this player's and is not the pair that was just
+## sent — so another session, or another run of the game, renewed this sign-in
+## while this one was asking. The sign-in carries on; it was never in trouble.
+func _take_a_newer_saved_sign_in(sent_refresh_token: String) -> bool:
+	var saved := _store.read_tokens()
+	if saved.is_empty():
+		return false
+	var saved_refresh := str(saved.get(FlockTokenStore.KEY_REFRESH_TOKEN, ""))
+	if saved_refresh.is_empty() or saved_refresh == sent_refresh_token:
+		return false
+	if str(saved.get(FlockTokenStore.KEY_PLAYER_ID, "")) != _player_id:
+		return false
+	var access := str(saved.get(FlockTokenStore.KEY_ACCESS_TOKEN, ""))
+	if access.is_empty():
+		return false
+	_access_token = access
+	_refresh_token = saved_refresh
+	_times_token_changed += 1
+	_http.set_bearer(_access_token)
+	# Deliberately not persisted: this pair came off the save, so writing it back
+	# could only overwrite something newer that arrived in between.
+	return true
+
+
+func _settle_refresh(out: FlockRequest, inner: FlockRequest, for_sign_in_number: int,
+		sent_refresh_token: String, sent_for_player: String) -> void:
 	if inner.is_done() and inner.result != null:
-		_finish_refresh(out, inner.result)
+		_finish_refresh(out, inner.result, for_sign_in_number, sent_refresh_token, sent_for_player)
 		return
 	inner.completed.connect(
-		func(result: FlockResult) -> void: _finish_refresh(out, result),
+		func(result: FlockResult) -> void:
+			_finish_refresh(out, result, for_sign_in_number, sent_refresh_token, sent_for_player),
 		CONNECT_ONE_SHOT)
 
 
-func _finish_refresh(out: FlockRequest, result: FlockResult) -> void:
-	_refresh_in_flight = null
+func _finish_refresh(out: FlockRequest, result: FlockResult, for_sign_in_number: int,
+		sent_refresh_token: String, sent_for_player: String) -> void:
+	# Released by the renewal that registered it, and only that one. A late answer
+	# must not release the handle a newer renewal put here, or the next caller
+	# would start a second exchange while that one is still on its way.
+	if _refresh_in_flight == out:
+		_refresh_in_flight = null
+		_refresh_in_flight_sign_in = 0
+	# Released by the exchange that registered it, and before anything is
+	# announced: a session waiting on this token is answered on a later frame, so
+	# whatever this one saves is already on disk by the time it looks.
+	if _renewals_on_their_way.get(sent_refresh_token, null) == out:
+		_renewals_on_their_way.erase(sent_refresh_token)
 
-	if result.ok and adopt(result.value):
+	# The player this was sent for is gone — signed out, swapped for another,
+	# replaced by somebody else's restored session, or this whole session replaced
+	# by a new initialization. Taking these tokens would sign that player back in
+	# over whoever is here now, and clearing on a refusal would sign the player who
+	# is here now out over a token that was never theirs. So nothing is taken,
+	# nothing is cleared and no event is raised — but the pair that came back is
+	# live, and the one that was sent is already dead on the server, so it is
+	# written wherever that dead one is still saved.
+	if for_sign_in_number != _times_signed_in:
+		_save_renewed_pair_where_the_sent_one_is_saved(result, sent_refresh_token)
+		# Only a renewal that was actually answered ended with nothing to do. One
+		# that timed out, 500ed or never left the device is reported as what it
+		# was: "the sign-in ended, nothing needs doing" would name a cause that is
+		# not the cause, and hide an outage the caller may need to see.
+		out.complete(_sign_in_ended() if result.ok else result)
+		return
+
+	if result.ok and _take_tokens(result.value, "", sent_for_player):
 		_events.raise(_events.token_refreshed)
 		out.complete(FlockResult.success())
 		return
 
-	# A transport failure is not proof the session is dead — the request may
-	# never have arrived. Only an answer from the server retires the tokens.
-	if result.error != null and result.error.reached_server():
+	# Only the server refusing the token ends the sign-in. A request that never
+	# arrived is no proof the session is dead, and neither is the server being
+	# busy, restarting or rate limiting, nor a gateway or a captive portal
+	# answering in its place.
+	if result.error != null and _is_token_refused(result.error):
+		# The save may already hold the pair another session's renewal rotated
+		# this very token to. Clearing would then delete a working sign-in, and
+		# the player did nothing wrong — so they carry on with it instead.
+		if _take_a_newer_saved_sign_in(sent_refresh_token):
+			_events.raise(_events.token_refreshed)
+			out.complete(FlockResult.success())
+			return
 		clear()
 		_events.raise(_events.auth_expired)
 
@@ -196,10 +475,130 @@ func _finish_refresh(out: FlockRequest, result: FlockResult) -> void:
 		FlockError.INVALID_RESPONSE, "Refresh response carried no access token"))
 
 
-## A handle that completes with whatever the in-flight refresh reports.
-func _attach_to_in_flight() -> FlockRequest:
+## The refusal every call on a session the client replaced is given.
+##
+## Shared with [FlockProviderBase] so a game meets one answer whichever way it
+## reaches a piece of a client that has been rebuilt — a provider it kept, a
+## renewal, a restore or a sign-out.
+static func belongs_to_an_earlier_client(action: String) -> FlockResult:
+	return FlockResult.failure(FlockError.make(
+		FlockError.NOT_SIGNED_IN,
+		("%s needs a signed-in player, and this part of the SDK belongs to an earlier client: "
+			+ "Flock was initialized again, which ended that client's sign-in.") % [action]
+		).with_fix(EARLIER_CLIENT_FIX))
+
+
+## Empties [member _renewals_on_their_way]. For tests only: it is static, so one
+## test's leftover token would otherwise make the next test wait for an answer
+## that is never coming.
+static func forget_every_renewal_on_its_way() -> void:
+	_renewals_on_their_way.clear()
+
+
+## The failure a caller is given when the player it asked to renew is no longer
+## the one signed in. It carries its own fix, so the generic advice for this code
+## — which tells the game to sign in or restore a session — is never what the
+## developer reads here.
+static func _sign_in_ended() -> FlockResult:
+	var error := FlockError.make(FlockError.NOT_SIGNED_IN, SIGN_IN_ENDED_MESSAGE)
+	error.fix = SIGN_IN_ENDED_FIX
+	return FlockResult.failure(error)
+
+
+## The one code `/v1/player/token/refresh` answers when it refuses the token. Read
+## off the backend on 2026-11-15: three raise paths, every one of them this.
+const REFRESH_TOKEN_REFUSED_CODE := "player.invalid_refresh_token"
+
+## Every code that means this refresh token will never work again.
+##
+## An inclusion list on purpose: a code that is not here keeps the sign-in, so a
+## cause nobody has met yet errs towards leaving a working token alone. The first
+## is the route's own; `request.unauthorized` and `request.forbidden` are the
+## framework's generic pair for an auth status it raised itself; the last two are
+## what this SDK falls back to when an auth status carried no code at all.
+const CODES_THAT_RETIRE_A_REFRESH_TOKEN := [
+	REFRESH_TOKEN_REFUSED_CODE,
+	"request.unauthorized",
+	"request.forbidden",
+	FlockError.UNAUTHORIZED,
+	FlockError.FORBIDDEN,
+]
+
+## The 401s the backend raises before any handler runs — about the game's own API
+## key, with the player's token never read. A renewal cannot help with either, and
+## neither says anything about the player's sign-in.
+const CODES_THAT_ARE_THE_GAMES_OWN_SETUP := ["game.missing_api_key", "game.invalid_api_key"]
+
+
+## True when the server itself refused the refresh token — the one answer that
+## means the token will never work again.
+##
+## [b]Matched on the code, not the status.[/b] Every client route passes the
+## backend's API-key check before its own handler, and a missing or wrong key is a
+## 401 of its own with the player's token never read. Keying on the status alone
+## therefore signed out every player on the device and deleted their saved sign-in
+## because a build shipped with a stale key — and fixing the key could not bring
+## them back, because the save was gone. An auth status carrying no code at all is
+## still read as a refusal: there is nothing to tell it apart by.
+##
+## [b]Deliberately narrow.[/b] Everything else leaves the token alone, because
+## throwing away a refresh token that is still good signs a player out over an
+## outage that would have passed. A backend restart answering 503, a rate limit
+## answering 429, a gateway answering 502 and a captive portal answering a login
+## page with a 200 would otherwise each end every lapsed player's sign-in at once.
+static func _is_token_refused(error: FlockError) -> bool:
+	if error.code in CODES_THAT_RETIRE_A_REFRESH_TOKEN:
+		return true
+	# An auth status carrying no code at all: there is nothing to tell it apart
+	# by, so it is read as a refusal.
+	return error.code.is_empty() and (error.status == 401 or error.status == 403)
+
+
+## Writes the renewed pair into the saved sign-in, when that save still holds the
+## exact pair this renewal was sent with.
+##
+## The server rotates both tokens as it answers, so the pair that was sent stops
+## working the moment the answer exists. Usually that does not matter, because the
+## thing that ended the sign-in also cleared the save (a sign-out) or replaced it
+## (another player signing in). The case that does matter is a sign-in ended with
+## the save left behind — this session replaced by a new initialization, say:
+## there the save still names that player and still holds the now-dead token, so
+## the next launch would restore it, be refused, and sign the player out. Writing
+## the live pair there costs nothing and keeps that launch working.
+##
+## The save having the exact token that was sent is the whole condition: anything
+## else means somebody has written over it since, and theirs is the pair to keep.
+func _save_renewed_pair_where_the_sent_one_is_saved(
+		result: FlockResult, sent_refresh_token: String) -> void:
+	if not result.ok or sent_refresh_token.is_empty():
+		return
+	if typeof(result.value) != TYPE_DICTIONARY:
+		return
+
+	var renewed: Dictionary = result.value
+	var access := str(renewed.get(FlockTokenStore.KEY_ACCESS_TOKEN, ""))
+	if access.is_empty():
+		return
+
+	var saved := _store.read_tokens()
+	if saved.is_empty():
+		return
+	if str(saved.get(FlockTokenStore.KEY_REFRESH_TOKEN, "")) != sent_refresh_token:
+		return
+
+	_store.write_tokens({
+		FlockTokenStore.KEY_PLAYER_ID: str(saved.get(FlockTokenStore.KEY_PLAYER_ID, "")),
+		FlockTokenStore.KEY_ACCESS_TOKEN: access,
+		FlockTokenStore.KEY_REFRESH_TOKEN: str(
+			renewed.get(FlockTokenStore.KEY_REFRESH_TOKEN, sent_refresh_token)),
+		FlockTokenStore.KEY_AUTH_METHOD: str(saved.get(FlockTokenStore.KEY_AUTH_METHOD, "")),
+	})
+
+
+## A handle of the caller's own that completes with whatever [param shared]
+## reports. Cancelling it affects nothing but itself.
+func _attach_to(shared: FlockRequest) -> FlockRequest:
 	var out := FlockRequest.new()
-	var shared := _refresh_in_flight
 	if shared.is_done() and shared.result != null:
 		out.complete(shared.result)
 		return out

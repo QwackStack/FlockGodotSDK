@@ -51,7 +51,7 @@ namespace Flock
         /// <summary>The transaction vocabulary a purchase reports itself under.</summary>
         /// <remarks>
         /// <para><b>The API declares no enum for either field — both are free strings with lowercase defaults — so these exist to stop the SDKs disagreeing.</b> A dashboard grouping purchases by status gets two buckets for one concept the moment one engine writes <c>Purchased</c> and another writes <c>purchased</c>, and nothing surfaces that as an error. Measured against the live server: it accepts either spelling, which is exactly why the convention has to be held by the clients.</para>
-        /// <para><b>These match the canonical SDK's shop provider verbatim, deliberately.</b> Worth recording that canonical is internally inconsistent here: its shop sends <c>Purchase</c>/<c>Started</c>/<c>Purchased</c> while its own public convenience overload defaults to lowercase <c>purchase</c>/<c>completed</c>. Godot reproduces the split rather than tidying it, because the PascalCase values are what is already in the dashboard and a unilateral fix would fragment the data further, not less. Filed as a cross-SDK finding instead.</para>
+        /// <para><b>These values are fixed by what dashboards already hold, not chosen here.</b> The shop path sends <c>Purchase</c>/<c>Started</c>/<c>Purchased</c> while the public convenience overload defaults to lowercase <c>purchase</c>/<c>completed</c>. That split is inconsistent and is kept anyway, because the PascalCase values are what is already in the dashboard and a unilateral fix would fragment the data further, not less. Filed as a cross-SDK finding instead.</para>
         /// </remarks>
         public const string TRANSACTION_PURCHASE = "Purchase";
         public const string STATUS_STARTED = "Started";
@@ -79,7 +79,7 @@ namespace Flock
 
         /// <summary>Records that the player declined or withdrew.</summary>
         /// <remarks>
-        /// <para><b>Withdrawing stops collection; it does NOT erase what was already collected.</b> Those are two different requests and the canonical SDK separates them deliberately — objecting to further processing is not the same as demanding erasure, and a player who does want the queued data gone calls <c>clear_local_data</c>. Collapsing them also has a practical cost: a mis-tap on a consent toggle would silently destroy a session's telemetry with no way to undo it.</para>
+        /// <para><b>Withdrawing stops collection; it does NOT erase what was already collected.</b> Those are two different requests, kept apart deliberately — objecting to further processing is not the same as demanding erasure, and a player who does want the queued data gone calls <c>clear_local_data</c>. Collapsing them also has a practical cost: a mis-tap on a consent toggle would silently destroy a session's telemetry with no way to undo it.</para>
         /// <para>The live session is dropped without being reported, because sending its end would be one more piece of processing after consent was withdrawn.</para>
         /// </remarks>
         public void WithdrawConsent() => _provider.Call("withdraw_consent");

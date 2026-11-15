@@ -467,6 +467,14 @@ func verify_email(code: String) -> FlockRequest:
 ##
 ## Completes with a [bool]: true when a stored session was restored.
 func try_restore_session() -> FlockRequest:
+	# Said plainly rather than answered "nothing was saved": there may well be a
+	# saved sign-in, and this piece of the SDK is simply no longer the one that
+	# can pick it up. Restoring here would also put the earlier environment's
+	# token on the transport the replacing session is using.
+	if _session.was_replaced_by_a_new_client():
+		return FlockRequest.completed_with(
+			FlockSession.belongs_to_an_earlier_client("Restoring the saved sign-in"))
+
 	var out := FlockRequest.new()
 
 	if not _session.restore_from_store():
@@ -482,7 +490,9 @@ func try_restore_session() -> FlockRequest:
 	var on_done := func(result: FlockResult) -> void:
 		if not result.ok:
 			# refresh() has already cleared the session and raised auth_expired
-			# if the server rejected it. Nothing usable was restored either way.
+			# if the server refused the token, and has done neither if the
+			# sign-in ended while the answer was on its way. Nothing usable was
+			# restored in any of those cases.
 			_finish_restore(out, false)
 			return
 		_announce(FlockAuthInfo.METHOD_SESSION_RESTORE)
@@ -524,6 +534,12 @@ func refresh_token() -> FlockRequest:
 func sign_out() -> FlockRequest:
 	if _signing_out != null and not _signing_out.is_done():
 		return _signing_out
+	# Answering "already signed out" here would tell the game the player is out
+	# while they are signed in perfectly well on the client that replaced this
+	# one, and the game would show them a sign-in screen they do not need.
+	if _session.was_replaced_by_a_new_client():
+		return FlockRequest.completed_with(
+			FlockSession.belongs_to_an_earlier_client("Signing out"))
 	if not _session.is_signed_in():
 		return FlockRequest.succeeded()
 

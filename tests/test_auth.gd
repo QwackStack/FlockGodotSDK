@@ -57,6 +57,15 @@ class RouteFake extends FlockHttpClient:
 			return
 		_handle_exchange.call_deferred(answer[0], answer[1], answer[2], answer[3])
 
+	## Delivers the oldest held answer and no other, so a test can run a caller in
+	## the gap between two answers that are both on their way. [method release]
+	## delivers them all at once, which leaves no such gap.
+	func release_oldest() -> void:
+		if held.is_empty():
+			return
+		var answer: Array = held.pop_front()
+		_handle_exchange.call_deferred(answer[0], answer[1], answer[2], answer[3])
+
 	## Delivers every held answer, in the order the requests were sent.
 	func release() -> void:
 		var pending := held.duplicate()
@@ -98,7 +107,12 @@ func run(t) -> void:
 	_token_store(t)
 	await _session(t)
 	await _refresh_seam(t)
+	await _renewal_across_sign_ins(t)
+	await _renewal_failures(t)
+	await _renewal_across_clients(t)
 	await _provider(t)
+	await _retry_across_sign_ins(t)
+	await _renewal_handles(t)
 
 
 # ── FlockJwt ─────────────────────────────────────────────────────────────────
@@ -188,13 +202,13 @@ func _session(t) -> void:
 	t.equal(session.player_id(), "")
 
 	t.test("adopting a login response signs in and arms the bearer")
-	var generation := session.generation()
+	var token_changes := session._token_change_count()
 	t.check(session.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL))
 	t.check(session.is_signed_in())
 	t.equal(session.player_id(), "p-1")
 	t.equal(session.auth_method(), FlockAuthInfo.METHOD_EMAIL)
 	t.check(http.has_bearer(), "the transport must carry the token after sign-in")
-	t.check(session.generation() > generation, "the generation must move on every token change")
+	t.check(session._token_change_count() > token_changes, "the token-change count must move on every token change")
 
 	t.test("adopting persists to the token store")
 	t.equal(session.store().read_tokens()[FlockTokenStore.KEY_PLAYER_ID], "p-1")
@@ -251,11 +265,11 @@ func _refresh_seam(t) -> void:
 	events2.token_refreshed.connect(func() -> void: refreshed["n"] += 1)
 	session2.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
 	http2.routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
-	var generation := session2.generation()
+	var token_changes2 := session2._token_change_count()
 	var ok: FlockResult = await t.await_request(session2.refresh())
 	await t.settle()
 	t.check(ok.ok)
-	t.check(session2.generation() > generation)
+	t.check(session2._token_change_count() > token_changes2)
 	t.equal(refreshed["n"], 1)
 	t.check(not session2.is_access_token_expired(), "the new token should be live")
 
@@ -318,6 +332,325 @@ func _refresh_seam(t) -> void:
 	http5.routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 7200.0))}]}
 	await t.await_request(session5.refresh())
 	t.equal(http5.count(REFRESH), 2)
+
+	t.test("renewing twice inside one sign-in keeps the same sign-in number")
+	# The counter must answer "is this the same signed-in player", so a renewal
+	# must not move it. If it did, the second renewal of a sign-in would discard
+	# its own answer.
+	t.equal(session5._sign_in_number(), 1, "one sign-in, however many renewals")
+
+
+# ── A renewal answered after the player it was sent for has gone ─────────────
+#
+# The session that sent a renewal may not be the session its answer lands in: a
+# sign-out, another player signing in, or a restored session can all come first.
+# Applying such an answer signs the player who left back in over whoever is here
+# now; refusing one signs the player who is here now out. Every test holds the
+# answer back with `"held": true` and releases it after the transition, which is
+# the only way to put a real transition inside the window.
+
+func _renewal_across_sign_ins(t) -> void:
+	t.section("FlockSession (a renewal answered after its sign-in ended)")
+
+	t.test("an answer that lands after a sign-out takes nothing and raises nothing")
+	var kit := _kit(t)
+	var session: FlockSession = kit["session"]
+	var events: FlockEvents = kit["events"]
+	var http: RouteFake = kit["http"]
+	var seen := {"refreshed": 0, "expired": 0}
+	events.token_refreshed.connect(func() -> void: seen["refreshed"] += 1)
+	events.auth_expired.connect(func() -> void: seen["expired"] += 1)
+	session.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http.routes = {REFRESH: [{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var renewing := session.refresh()
+	session.clear()
+	http.release()
+	var answered: FlockResult = await t.await_request(renewing)
+	await t.settle()
+	t.check(not answered.ok, "the caller is told its sign-in ended")
+	t.equal(answered.error.code, FlockError.NOT_SIGNED_IN)
+	t.check(not session.is_signed_in(), "a signed-out player must not be signed back in")
+	t.equal(seen["refreshed"], 0, "nothing was renewed")
+	t.equal(seen["expired"], 0, "and nothing expired")
+
+	t.test("the counter-case: the same held answer is taken when nobody signed out")
+	# Without this, a guard that discarded every held answer would pass above.
+	var kit2 := _kit(t)
+	var session2: FlockSession = kit2["session"]
+	var events2: FlockEvents = kit2["events"]
+	var http2: RouteFake = kit2["http"]
+	var renewed2 := {"n": 0}
+	events2.token_refreshed.connect(func() -> void: renewed2["n"] += 1)
+	session2.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http2.routes = {REFRESH: [{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var renewing2 := session2.refresh()
+	http2.release()
+	var taken: FlockResult = await t.await_request(renewing2)
+	await t.settle()
+	t.check(taken.ok, "a held answer for the player still signed in is taken")
+	t.check(not session2.is_access_token_expired(), "with its new token live")
+	t.equal(renewed2["n"], 1)
+
+	t.test("an answer that lands after another player signed in is not applied to them")
+	# The defect this ticket exists for: one player's renewal overwriting the
+	# next player's tokens, in memory, on the transport and on disk.
+	var kit3 := _kit(t)
+	var session3: FlockSession = kit3["session"]
+	var http3: RouteFake = kit3["http"]
+	var store3: FlockTokenStore = kit3["store"]
+	session3.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http3.routes = {REFRESH: [{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var for_first_player := session3.refresh()
+	session3.clear()
+	session3.adopt(_login_payload("p-2", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http3.release()
+	await t.await_request(for_first_player)
+	await t.settle()
+	t.equal(session3.player_id(), "p-2", "the player signed in now stays signed in")
+	var kept: Dictionary = store3.read_tokens()
+	t.equal(str(kept.get(FlockTokenStore.KEY_PLAYER_ID, "")), "p-2",
+		"and the saved sign-in is still theirs, not the earlier player's")
+	t.equal(str(kept.get(FlockTokenStore.KEY_REFRESH_TOKEN, "")), "r-p-2")
+
+	t.test("a refusal that lands after another player signed in does not sign them out")
+	# The same window, the other answer: a 401 for a token that was never this
+	# player's must not clear their session or raise auth_expired at them.
+	var kit4 := _kit(t)
+	var session4: FlockSession = kit4["session"]
+	var events4: FlockEvents = kit4["events"]
+	var http4: RouteFake = kit4["http"]
+	var expired4 := {"n": 0}
+	events4.auth_expired.connect(func() -> void: expired4["n"] += 1)
+	session4.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http4.routes = {REFRESH: [{"held": true, "status": 401, "text": ""}]}
+	var refused_for_first := session4.refresh()
+	session4.clear()
+	session4.adopt(_login_payload("p-2", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http4.release()
+	await t.await_request(refused_for_first)
+	await t.settle()
+	t.check(session4.is_signed_in(), "the player signed in now is still signed in")
+	t.equal(session4.player_id(), "p-2")
+	t.equal(expired4["n"], 0, "auth_expired must not be raised at a player who was never refused")
+
+	t.test("the counter-case: a refusal for the player still signed in does clear and raise")
+	var kit5 := _kit(t)
+	var session5: FlockSession = kit5["session"]
+	var events5: FlockEvents = kit5["events"]
+	var expired5 := {"n": 0}
+	events5.auth_expired.connect(func() -> void: expired5["n"] += 1)
+	session5.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit5["http"].routes = {REFRESH: [{"held": true, "status": 401, "text": ""}]}
+	var refused_for_current := session5.refresh()
+	kit5["http"].release()
+	await t.await_request(refused_for_current)
+	await t.settle()
+	t.check(not session5.is_signed_in(), "a refusal of the current player's token does end their sign-in")
+	t.equal(expired5["n"], 1)
+
+	t.test("an answer that lands after a restored session is discarded")
+	# Restoring reads a saved pair that may be another player's than the one in
+	# memory, so it is a sign-in of its own.
+	var kit6 := _kit(t)
+	var session6: FlockSession = kit6["session"]
+	var http6: RouteFake = kit6["http"]
+	var store6: FlockTokenStore = kit6["store"]
+	session6.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http6.routes = {REFRESH: [{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var before_restore := session6.refresh()
+	store6.write_tokens(_stored("p-3", 3600.0))
+	t.check(session6.restore_from_store(), "a saved sign-in is there to restore")
+	http6.release()
+	var after: FlockResult = await t.await_request(before_restore)
+	await t.settle()
+	t.check(not after.ok)
+	t.equal(session6.player_id(), "p-3", "the restored player stays")
+
+	t.test("a renewal started after a player change does not attach to the earlier one")
+	# Attaching would hand the new player's caller an answer that is about to be
+	# discarded, and leave their own renewal unsent.
+	var kit7 := _kit(t)
+	var session7: FlockSession = kit7["session"]
+	var http7: RouteFake = kit7["http"]
+	session7.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http7.routes = {REFRESH: [
+		{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))},
+		{"held": true, "text": JSON.stringify(_login_payload("p-2", 7200.0))},
+	]}
+	var earlier := session7.refresh()
+	session7.clear()
+	session7.adopt(_login_payload("p-2", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	var later := session7.refresh()
+	t.equal(http7.count(REFRESH), 2, "the new player's renewal is sent, not attached to the old one")
+
+	t.test("a discarded answer does not release the renewal that is still in flight")
+	# The handle is released by the renewal that registered it and no other.
+	# Only the earlier, discarded answer is delivered here, so the later renewal
+	# is still on its way when the next caller arrives: it must attach to that
+	# one rather than start a third exchange.
+	http7.release_oldest()
+	await t.settle()
+	var discarded: FlockResult = await t.await_request(earlier)
+	t.check(not discarded.ok, "the earlier player's answer was discarded")
+	var attached := session7.refresh()
+	t.equal(http7.count(REFRESH), 2,
+		"the caller attached to the renewal still in flight instead of sending a third")
+
+	http7.release()
+	var applied: FlockResult = await t.await_request(later)
+	await t.settle()
+	t.check(applied.ok, "the later renewal is the one applied")
+	t.check((await t.await_request(attached)).ok, "and the attached caller sees its outcome")
+	t.equal(session7.player_id(), "p-2")
+
+	t.test("restoring the pair already held does not send the same token twice")
+	# Restoring what this session is already on is the same sign-in. Calling it a
+	# new one would push the renewal in flight out of it, so the next caller would
+	# send the same refresh token again — and the server, having answered one of
+	# them, refuses the other and ends a sign-in nothing was wrong with.
+	var kit8 := _kit(t)
+	var session8: FlockSession = kit8["session"]
+	var http8: RouteFake = kit8["http"]
+	var store8: FlockTokenStore = kit8["store"]
+	var expired8 := {"n": 0}
+	kit8["events"].auth_expired.connect(func() -> void: expired8["n"] += 1)
+	session8.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	store8.write_tokens(_stored("p-1", -60.0))
+	http8.routes = {REFRESH: [{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var first_renewal := session8.refresh()
+	t.check(session8.restore_from_store(), "the saved pair is this session's own")
+	var joined := session8.refresh()
+	t.equal(http8.count(REFRESH), 1, "one renewal, not two sends of one refresh token")
+	http8.release()
+	t.check((await t.await_request(first_renewal)).ok)
+	t.check((await t.await_request(joined)).ok, "the second caller joined the first")
+	await t.settle()
+	t.check(session8.is_signed_in(), "and nobody was signed out")
+	t.equal(expired8["n"], 0)
+
+	t.test("the counter-case: restoring somebody else's pair is a sign-in of its own")
+	var kit9 := _kit(t)
+	var session9: FlockSession = kit9["session"]
+	var http9: RouteFake = kit9["http"]
+	session9.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit9["store"].write_tokens(_stored("p-9", 3600.0))
+	http9.routes = {REFRESH: [
+		{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))},
+		{"held": true, "text": JSON.stringify(_login_payload("p-9", 3600.0))},
+	]}
+	var for_p1 := session9.refresh()
+	t.check(session9.restore_from_store())
+	session9.refresh()
+	t.equal(http9.count(REFRESH), 2, "a different player means a renewal of its own")
+	http9.release()
+	t.check(not (await t.await_request(for_p1)).ok, "and the earlier player's answer is discarded")
+
+	t.test("a session replaced by the client keeps the saved sign-in and ends its own")
+	# What a new initialize() or a swapped token store does to the session it
+	# drops. The sign-in has to end, or a renewal on its way writes the old
+	# player's tokens through the transport and store the new session shares.
+	var kit10 := _kit(t)
+	var session10: FlockSession = kit10["session"]
+	session10.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	var sign_in_before := session10._sign_in_number()
+	session10.forget_tokens_in_memory()
+	t.check(not session10.is_signed_in(), "the sign-in is over for the session being dropped")
+	t.check(session10._sign_in_number() > sign_in_before, "so its renewals stop being its own")
+	t.check(not kit10["store"].read_tokens().is_empty(),
+		"but the saved sign-in stays, because the session replacing it restores that")
+
+	t.test("the counter-case: signing out does delete the saved sign-in")
+	var kit11 := _kit(t)
+	kit11["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	kit11["session"].clear()
+	t.check(kit11["store"].read_tokens().is_empty(), "a sign-out leaves nothing saved")
+
+	t.test("a discarded renewal saves its live pair where the dead one is still saved")
+	# The server rotated the pair as it answered, so what was sent is already dead.
+	# Where the save still holds that dead pair, the next launch would restore it,
+	# be refused and sign the player out — so the live pair is written there.
+	var kit12 := _kit(t)
+	var session12: FlockSession = kit12["session"]
+	var store12: FlockTokenStore = kit12["store"]
+	session12.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http_routes_renewing(kit12, "p-1", "r-p-1-renewed")
+	var dropped := session12.refresh()
+	session12.forget_tokens_in_memory()
+	kit12["http"].release()
+	t.check(not (await t.await_request(dropped)).ok, "the answer itself is still discarded")
+	await t.settle()
+	t.equal(str(store12.read_tokens().get(FlockTokenStore.KEY_REFRESH_TOKEN, "")), "r-p-1-renewed",
+		"the saved sign-in now holds the pair that works")
+
+	t.test("the counter-case: it writes nothing where somebody else's pair is saved")
+	var kit13 := _kit(t)
+	var session13: FlockSession = kit13["session"]
+	var store13: FlockTokenStore = kit13["store"]
+	session13.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http_routes_renewing(kit13, "p-1", "r-p-1-renewed")
+	var dropped13 := session13.refresh()
+	session13.clear()
+	store13.write_tokens(_stored("p-7", 3600.0))
+	kit13["http"].release()
+	await t.await_request(dropped13)
+	await t.settle()
+	t.equal(str(store13.read_tokens().get(FlockTokenStore.KEY_REFRESH_TOKEN, "")), "r-p-7",
+		"the other player's saved sign-in is left exactly as it was")
+
+
+## A held renewal answering with a new pair for [param player_id], whose refresh
+## token is [param renewed_refresh_token] rather than the one that was sent.
+func http_routes_renewing(kit: Dictionary, player_id: String, renewed_refresh_token: String) -> void:
+	var renewed := _login_payload(player_id, 3600.0)
+	renewed["refresh_token"] = renewed_refresh_token
+	(kit["http"] as RouteFake).routes = {REFRESH: [{"held": true, "text": JSON.stringify(renewed)}]}
+
+
+# ── What ends a sign-in when a renewal fails ─────────────────────────────────
+#
+# Only the server refusing the token. Everything else keeps it, because throwing
+# away a refresh token that still works signs a player out over an outage that
+# would have passed — and a backend restart answers every lapsed player at once.
+
+func _renewal_failures(t) -> void:
+	t.section("FlockSession (what ends a sign-in)")
+
+	for answer in [
+		{"status": 503, "what": "a server restarting"},
+		{"status": 500, "what": "a server error"},
+		{"status": 502, "what": "a gateway answering for it"},
+		{"status": 429, "what": "a rate limit"},
+		{"status": 404, "what": "a route that is not there"},
+		{"status": 200, "text": "<html>sign in to the wifi</html>", "what": "a captive portal"},
+	]:
+		t.test("%s does not sign the player out" % [answer["what"]])
+		var kit := _kit(t)
+		var session: FlockSession = kit["session"]
+		var expired := {"n": 0}
+		kit["events"].auth_expired.connect(func() -> void: expired["n"] += 1)
+		session.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+		kit["http"].max_attempts = 1
+		kit["http"].routes = {REFRESH: [{"status": answer["status"], "text": str(answer.get("text", ""))}]}
+		var failed: FlockResult = await t.await_request(session.refresh())
+		await t.settle()
+		t.check(not failed.ok, "the renewal still reports its failure")
+		t.check(session.is_signed_in(), "but the player keeps a refresh token that may still work")
+		t.check(not kit["store"].read_tokens().is_empty(), "and the saved sign-in survives")
+		t.equal(expired["n"], 0, "auth_expired must not fire for an outage")
+
+	t.test("the counter-case: a 401 and a 403 each do end the sign-in")
+	for refusal in [401, 403]:
+		var kit2 := _kit(t)
+		var session2: FlockSession = kit2["session"]
+		var expired2 := {"n": 0}
+		kit2["events"].auth_expired.connect(func() -> void: expired2["n"] += 1)
+		session2.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+		kit2["http"].max_attempts = 1
+		kit2["http"].routes = {REFRESH: [{"status": refusal, "text": ""}]}
+		await t.await_request(session2.refresh())
+		await t.settle()
+		t.check(not session2.is_signed_in(), "%d means that token will never work again" % [refusal])
+		t.equal(expired2["n"], 1, "and the game is told once, for %d" % [refusal])
 
 
 # ── The 401 seam and the provider ────────────────────────────────────────────
@@ -631,3 +964,322 @@ func _b64(claims: Dictionary) -> String:
 
 func _b64_raw(payload: String) -> String:
 	return Marshalls.utf8_to_base64(payload).replace("+", "-").replace("/", "_").rstrip("=")
+
+
+# ── A rejection answered after the player changed ────────────────────────────
+#
+# The same defect class as a renewal outliving its sign-in, one layer up. A call
+# is sent as one player; its 401 can land after another player has signed in. The
+# call must not be sent again then, because it would go as whoever is here now —
+# reading or writing their data under a call the game made for somebody else.
+
+func _retry_across_sign_ins(t) -> void:
+	t.section("FlockProviderBase (a rejection answered after the player changed)")
+
+	t.test("a rejection that lands after a player change is not sent again")
+	var kit := _kit(t)
+	var http: RouteFake = kit["http"]
+	var session: FlockSession = kit["session"]
+	var probe := ProbeProvider.new(http, session, kit["events"])
+	session.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http.max_attempts = 1
+	http.routes = {
+		REFRESH: [{"text": JSON.stringify(_login_payload("p-2", 3600.0))}],
+		AUTH_TEST: [{"held": true, "status": 401, "text": ""}, {"text": '{"sub":"p-2"}'}],
+	}
+	var asked_as_p1 := probe.call_route("player_auth_test")
+	session.clear()
+	session.adopt(_login_payload("p-2", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http.release()
+	var answered: FlockResult = await t.await_request(asked_as_p1)
+	await t.settle()
+	t.check(not answered.ok, "the caller is told what its own call was answered")
+	t.equal(answered.error.status, 401)
+	t.equal(http.count(AUTH_TEST), 1, "the call was never sent again as the next player")
+	t.equal(http.count(REFRESH), 0, "and no renewal was spent on them either")
+
+	t.test("the counter-case: the same rejection inside one sign-in is retried")
+	# Without this, a seam that simply stopped retrying would pass above.
+	var kit2 := _kit(t)
+	var http2: RouteFake = kit2["http"]
+	var session2: FlockSession = kit2["session"]
+	var probe2 := ProbeProvider.new(http2, session2, kit2["events"])
+	session2.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	http2.max_attempts = 1
+	http2.routes = {
+		REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 3600.0))}],
+		AUTH_TEST: [{"held": true, "status": 401, "text": ""}, {"text": '{"sub":"p-1"}'}],
+	}
+	var asked := probe2.call_route("player_auth_test")
+	http2.release()
+	var recovered: FlockResult = await t.await_request(asked)
+	await t.settle()
+	t.check(recovered.ok, "the player is still the one who asked, so the call goes again")
+	t.equal(http2.count(REFRESH), 1)
+	t.equal(http2.count(AUTH_TEST), 2)
+
+
+# ── One caller's renewal is its own ──────────────────────────────────────────
+
+func _renewal_handles(t) -> void:
+	t.section("FlockSession (a caller's renewal handle is its own)")
+
+	t.test("cancelling one caller's renewal leaves the others with the real answer")
+	# `Flock.auth.refresh_token()` hands its handle to the game, and a game may
+	# cancel what it asked for. If that handle were the exchange itself, the cancel
+	# would complete it for everybody waiting, and a 401 recovery happening at the
+	# same time would read its renewal as cancelled and give up.
+	var kit := _kit(t)
+	var session: FlockSession = kit["session"]
+	var http: RouteFake = kit["http"]
+	session.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http.routes = {REFRESH: [{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var gives_up := session.refresh()
+	var still_waiting := session.refresh()
+	t.equal(http.count(REFRESH), 1, "the precondition: both are on one exchange")
+	gives_up.cancel()
+	http.release()
+	var waited: FlockResult = await t.await_request(still_waiting)
+	await t.settle()
+	t.check(waited.ok, "the caller that did not cancel gets the renewal that happened")
+	t.check(session.is_signed_in(), "and the session took the new token")
+	t.equal((await t.await_request(gives_up)).error.code, FlockError.CANCELLED,
+		"while the one that cancelled sees only its own cancellation")
+
+	t.test("a renewal for a sign-in that is over says what to do, and it is not 'sign in'")
+	# The generic advice for this code tells the game to sign in or restore a
+	# session — and restoring one is itself a way to end a sign-in like this. A
+	# developer reading that would be sent in a circle.
+	var kit2 := _kit(t)
+	var session2: FlockSession = kit2["session"]
+	session2.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit2["http"].routes = {REFRESH: [{"held": true, "text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var for_p1 := session2.refresh()
+	session2.clear()
+	session2.adopt(_login_payload("p-2", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	kit2["http"].release()
+	var ended: FlockResult = await t.await_request(for_p1)
+	await t.settle()
+	t.check(not ended.error.hint().is_empty(), "every failure says how to fix it")
+	t.check(not ended.error.hint().to_lower().contains("sign in,"),
+		"and this one must not send a signed-in game to sign in again")
+	t.check(not ended.error.hint().to_lower().contains("try_restore_session"),
+		"nor to restore a session, which is one of the things that ends a sign-in this way")
+	t.check(session2.is_signed_in(), "the precondition: somebody is in fact signed in")
+
+
+# ── One saved sign-in, two sessions of it ────────────────────────────────────
+#
+# Calling initialize() again builds a second session over the same saved file and
+# the same transport, so the pair one of them is renewing is the pair the other
+# reads off disk. Nothing inside a single session can see that, which is why the
+# register of tokens on their way is shared by all of them.
+
+func _renewal_across_clients(t) -> void:
+	t.section("FlockSession (one saved sign-in, two sessions)")
+
+	t.test("a refresh token already on its way is not sent a second time")
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit := _kit(t)
+	var first: FlockSession = kit["session"]
+	first.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http_routes_renewing(kit, "p-1", "r-renewed")
+	first.refresh()
+	await t.settle()
+	t.equal(kit["http"].count(REFRESH), 1, "the first session sent it")
+	# Exactly what initialize() does: let the old session go, build a new one over
+	# the same transport and the same store.
+	first.forget_tokens_in_memory(true)
+	var second := FlockSession.new(kit["http"], kit["events"], kit["store"])
+	t.check(second.restore_from_store(), "the new session reads that pair off disk")
+	var second_renewal := second.refresh()
+	await t.settle()
+	t.equal(kit["http"].count(REFRESH), 1,
+		"the second must wait for the answer, not spend the same token again")
+
+	t.test("and it carries on with the pair that answer saved")
+	kit["http"].release()
+	await t.settle()
+	await t.settle()
+	var carried: FlockResult = second_renewal.result
+	t.check(carried != null and carried.ok, "the waiting session is renewed, not refused")
+	t.equal(second._refresh_token, "r-renewed", "and holds the pair the answer rotated to")
+	t.equal(str(kit["store"].read_tokens().get(FlockTokenStore.KEY_REFRESH_TOKEN, "")),
+		"r-renewed", "which is the pair on disk, so the next launch restores a live one")
+
+	t.test("the counter-case: a session holding a different token sends its own")
+	# Without this, the check above would be satisfied by never renewing at all.
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit2 := _kit(t)
+	var one: FlockSession = kit2["session"]
+	one.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http_routes_renewing(kit2, "p-1", "r-renewed")
+	one.refresh()
+	await t.settle()
+	var other := FlockSession.new(kit2["http"], kit2["events"], FlockTokenStore.new())
+	other.adopt(_login_payload("p-2", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	other.refresh()
+	await t.settle()
+	t.equal(kit2["http"].count(REFRESH), 2, "another player's token is its own exchange")
+
+	t.test("a refusal does not delete a saved sign-in that has moved on")
+	# The same race answered the other way round: another leg spent this token and
+	# saved the pair it rotated to, so the server refuses the one sent here.
+	# Clearing would delete a sign-in that works, seconds after the SDK wrote it.
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit3 := _kit(t)
+	var refused: FlockSession = kit3["session"]
+	var expired := {"n": 0}
+	kit3["events"].auth_expired.connect(func() -> void: expired["n"] += 1)
+	refused.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit3["store"].write_tokens({
+		FlockTokenStore.KEY_PLAYER_ID: "p-1",
+		FlockTokenStore.KEY_ACCESS_TOKEN: _token(Time.get_unix_time_from_system() + 3600.0),
+		FlockTokenStore.KEY_REFRESH_TOKEN: "r-from-the-other-leg",
+		FlockTokenStore.KEY_AUTH_METHOD: FlockAuthInfo.METHOD_EMAIL,
+	})
+	kit3["http"].max_attempts = 1
+	kit3["http"].routes = {REFRESH: [{"status": 401, "text": JSON.stringify({"detail":
+		{"code": FlockSession.REFRESH_TOKEN_REFUSED_CODE,
+		"message": "Invalid or expired refresh token"}})}]}
+	var kept: FlockResult = await t.await_request(refused.refresh())
+	await t.settle()
+	t.check(kept.ok, "the sign-in carries on with the saved pair")
+	t.check(refused.is_signed_in())
+	t.equal(refused._refresh_token, "r-from-the-other-leg")
+	t.check(not kit3["store"].read_tokens().is_empty(), "and the saved sign-in is still there")
+	t.equal(expired["n"], 0, "nobody is told their sign-in expired")
+
+	t.test("the counter-case: a refusal with nothing newer saved does end the sign-in")
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit4 := _kit(t)
+	var dead: FlockSession = kit4["session"]
+	var expired4 := {"n": 0}
+	kit4["events"].auth_expired.connect(func() -> void: expired4["n"] += 1)
+	dead.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit4["http"].max_attempts = 1
+	kit4["http"].routes = {REFRESH: [{"status": 401, "text": JSON.stringify({"detail":
+		{"code": FlockSession.REFRESH_TOKEN_REFUSED_CODE,
+		"message": "Invalid or expired refresh token"}})}]}
+	await t.await_request(dead.refresh())
+	await t.settle()
+	t.check(not dead.is_signed_in(), "the saved pair is the one that was refused")
+	t.equal(expired4["n"], 1, "so the game is told, once")
+
+	t.test("a 401 about the game's own API key does not sign the player out")
+	# The backend checks the API key before the renewal handler is entered, so
+	# this 401 never looked at the player's token. Signing out on the status alone
+	# emptied every player's save because a build shipped with a stale key.
+	for code in FlockSession.CODES_THAT_ARE_THE_GAMES_OWN_SETUP:
+		FlockSession.forget_every_renewal_on_its_way()
+		var kit5 := _kit(t)
+		var keyed: FlockSession = kit5["session"]
+		var expired5 := {"n": 0}
+		kit5["events"].auth_expired.connect(func() -> void: expired5["n"] += 1)
+		keyed.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+		kit5["http"].max_attempts = 1
+		kit5["http"].routes = {REFRESH: [{"status": 401, "text": JSON.stringify({"detail": {"code": code, "message": "Invalid API Key"}})}]}
+		var key_failure: FlockResult = await t.await_request(keyed.refresh())
+		await t.settle()
+		t.check(not key_failure.ok, "the renewal still reports the failure for %s" % [code])
+		t.check(keyed.is_signed_in(), "%s is the game's setup, not the player's token" % [code])
+		t.check(not kit5["store"].read_tokens().is_empty(), "the save survives %s" % [code])
+		t.equal(expired5["n"], 0, "and auth_expired must not fire for %s" % [code])
+
+	t.test("a renewal that was never answered says so, even once the sign-in has ended")
+	# Reporting "the sign-in ended, nothing needs doing" names a cause that is not
+	# the cause and hides an outage — and it is what let a broken renewal read as
+	# the ordinary sign-out race in the live tester.
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit6 := _kit(t)
+	var outage: FlockSession = kit6["session"]
+	outage.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit6["http"].max_attempts = 1
+	kit6["http"].routes = {REFRESH: [{"held": true, "status": 503, "text": ""}]}
+	var during := outage.refresh()
+	await t.settle()
+	outage.clear()
+	kit6["http"].release()
+	await t.settle()
+	await t.settle()
+	var reported: FlockResult = during.result
+	t.check(reported != null and not reported.ok)
+	t.equal(reported.error.status, 503, "the caller is told what actually happened")
+	t.check(reported.error.code != FlockError.NOT_SIGNED_IN,
+		"a 503 is not the sign-in ending: %s" % [reported.error.code])
+
+	t.test("the counter-case: one answered after it ended reports the ended sign-in")
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit7 := _kit(t)
+	var ended: FlockSession = kit7["session"]
+	ended.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	http_routes_renewing(kit7, "p-1", "r-renewed")
+	var over := ended.refresh()
+	await t.settle()
+	ended.clear()
+	kit7["http"].release()
+	await t.settle()
+	await t.settle()
+	var over_result: FlockResult = over.result
+	t.check(over_result != null and not over_result.ok)
+	t.equal(over_result.error.code, FlockError.NOT_SIGNED_IN)
+	t.check(not over_result.error.hint().is_empty(), "and it carries its own fix")
+
+	t.test("a renewal answering for another player is refused, and changes nothing")
+	# The whole subject of this area is that one player's tokens must not land on
+	# another. An answer naming somebody else is the one case the session could
+	# still have taken on trust.
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit8 := _kit(t)
+	var crossed: FlockSession = kit8["session"]
+	crossed.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	var somebody_else := _login_payload("p-2", 3600.0)
+	kit8["http"].max_attempts = 1
+	kit8["http"].routes = {REFRESH: [{"text": JSON.stringify(somebody_else)}]}
+	var crossed_result: FlockResult = await t.await_request(crossed.refresh())
+	await t.settle()
+	t.check(not crossed_result.ok, "an answer for another player is not taken")
+	t.equal(crossed.player_id(), "p-1", "the session is still the player it was")
+	t.check(crossed._access_token != str(somebody_else["access_token"]),
+		"and the other player's token is not on this session")
+
+	t.test("the counter-case: an answer for the same player is taken")
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit9 := _kit(t)
+	var same: FlockSession = kit9["session"]
+	same.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	kit9["http"].max_attempts = 1
+	kit9["http"].routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
+	var same_result: FlockResult = await t.await_request(same.refresh())
+	await t.settle()
+	t.check(same_result.ok, "the ordinary renewal still works")
+	t.equal(same.player_id(), "p-1")
+
+	t.test("a session the client replaced renews nothing and restores nothing")
+	# It shares the transport with the session that replaced it, so restoring here
+	# would put the earlier environment's token on that transport under whoever is
+	# signed in now, and every later call would go out as the earlier player.
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit10 := _kit(t)
+	var replaced: FlockSession = kit10["session"]
+	replaced.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	replaced.forget_tokens_in_memory(true)
+	var live := FlockSession.new(kit10["http"], kit10["events"], kit10["store"])
+	live.adopt(_login_payload("p-2", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	t.check(not replaced.restore_from_store(), "a replaced session restores nothing")
+	t.equal(live.player_id(), "p-2", "the live session is untouched")
+	var replaced_renewal: FlockResult = await t.await_request(replaced.refresh())
+	t.equal(replaced_renewal.error.code, FlockError.NOT_SIGNED_IN)
+	t.check(replaced_renewal.error.message.contains("initialized again"),
+		"and says which client it belongs to: %s" % [replaced_renewal.error.message])
+	t.check(not replaced.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL),
+		"and it cannot be signed in again")
+
+	t.test("the counter-case: a session that merely signed out restores normally")
+	FlockSession.forget_every_renewal_on_its_way()
+	var kit11 := _kit(t)
+	var out_session: FlockSession = kit11["session"]
+	out_session.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	out_session.forget_tokens_in_memory()
+	t.check(out_session.restore_from_store(), "the saved sign-in is still its to pick up")
+	t.equal(out_session.player_id(), "p-1")
