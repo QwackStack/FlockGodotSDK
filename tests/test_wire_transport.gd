@@ -63,14 +63,22 @@ func _endpoints(t) -> void:
 	t.check(FlockEndpoints.get_endpoint("player_list_accounts")["retryable"],
 		"listing accounts is a read and stays retryable")
 
-	t.test("the non-retryable set is exactly these eight and nothing else")
-	# Named rather than counted: a count would pass just as happily if eight
+	t.test("renewing a token is flagged non-retryable")
+	# The server rotates both tokens as it answers. A second attempt after a lost
+	# reply therefore carries a refresh token the server has already replaced, is
+	# refused, and ends a sign-in that nothing was wrong with.
+	t.check(not FlockEndpoints.get_endpoint("refresh_player_token")["retryable"],
+		"a renewal must be sent once and no more")
+
+	t.test("the non-retryable set is exactly these nine and nothing else")
+	# Named rather than counted: a count would pass just as happily if nine
 	# entirely different routes had been flipped. `schedule_notification` joined in
 	# N2 — a re-send is a second reminder the game can never cancel.
+	# `refresh_player_token` joined in 0.18.0, for the rotation above.
 	var expected := [
 		"add_game_funds", "perform_transaction", "consume_inventory_entry",
 		"player_link_device", "player_link_email", "player_link_oauth", "player_unlink",
-		"schedule_notification",
+		"schedule_notification", "refresh_player_token",
 	]
 	var non_retryable: Array[String] = []
 	for key in FlockEndpoints.ALL:

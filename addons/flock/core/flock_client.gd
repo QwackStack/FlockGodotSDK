@@ -211,6 +211,12 @@ func initialize(config: FlockConfig) -> FlockResult:
 	# writing the previous environment's session.
 	if not _token_store_injected:
 		_token_store = _build_token_store(config)
+	# The session being replaced is told its sign-in is over, so a renewal still
+	# on its way cannot write the old player's tokens into the transport and the
+	# store this new session shares with it. The saved sign-in is left alone —
+	# restoring it is how the new session picks that player back up.
+	if _session != null:
+		_session.forget_tokens_in_memory(true)
 	_session = FlockSession.new(_http, events, _token_store)
 	auth = FlockAuthProvider.new(_http, _session, events, _cache)
 	game = FlockGameProvider.new(_http, _session, events, _cache)
@@ -368,6 +374,9 @@ func set_token_store(store: FlockTokenStore) -> void:
 	_token_store = store
 	_token_store_injected = store != null
 	if _session != null:
+		# Ends the old session's sign-in before dropping it, so a renewal still on
+		# its way is discarded rather than written into the session replacing it.
+		_session.forget_tokens_in_memory(true)
 		_session = FlockSession.new(_http, events, _token_store)
 		# The new session starts signed out, so the transport must stop carrying the
 		# old one's token — every request would otherwise still go out as a player the

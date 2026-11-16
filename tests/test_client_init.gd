@@ -238,6 +238,11 @@ func _client(t) -> void:
 	client.session().adopt(
 		{"player_id": "p-swap", "access_token": "a-swap", "refresh_token": "r-swap"}, "email")
 	t.check(client.http().has_bearer(), "the precondition: the old session put its token on the transport")
+	var dropped: FlockSession = client.session()
+	var dropped_sign_in := dropped._sign_in_number()
+	# Kept the way a game keeps one: read off the client once and held in a
+	# variable across the call that replaces the client underneath it.
+	var kept_auth: FlockAuthProvider = client.auth
 	client.set_token_store(FlockTokenStore.new())
 	for member in ["auth", "game", "game_config", "player", "shop", "commands", "leaderboard",
 			"assets", "analytics", "notifications"]:
@@ -249,6 +254,87 @@ func _client(t) -> void:
 	# The new session starts signed out. Left in place, the old bearer rode along on
 	# every request while the SDK reported nobody signed in.
 	t.check(not client.http().has_bearer(), "the previous player's token is still on the transport")
+
+	t.test("and the session it dropped is told its sign-in is over")
+	# A renewal still on its way for the dropped session outlives it: the closure
+	# holding it keeps it alive, and it writes through the transport and the store
+	# that both sessions share. Unless its sign-in has ended, its own guard says
+	# the answer is current, so it puts the previous player's token back on the
+	# transport and their pair back in the store while the SDK reports nobody
+	# signed in. Driven through set_token_store(), the real entry point: a test
+	# that called the session's own method would stay green if the client stopped
+	# calling it.
+	t.check(dropped._sign_in_number() > dropped_sign_in,
+		"the dropped session must stop believing its player is signed in")
+	t.check(not dropped.is_signed_in())
+
+	t.test("and it knows it was replaced rather than signed out")
+	# The two end identically — no player, no tokens — so only this tells them
+	# apart, and the refusal a game reads is chosen by it. A sign-out claiming it
+	# would send every signed-out game looking for a client that was never there.
+	t.check(dropped.was_replaced_by_a_new_client(),
+		"the dropped session should know the client was built again")
+	t.check(not client.session().was_replaced_by_a_new_client(),
+		"a session that was never replaced must not claim it")
+	var signed_out := FlockSession.new(client.http(), client.events, FlockTokenStore.new())
+	signed_out.adopt(
+		{"player_id": "p-out", "access_token": "a-out", "refresh_token": "r-out"}, "email")
+	signed_out.clear()
+	t.check(not signed_out.was_replaced_by_a_new_client(),
+		"signing out must not look like being replaced")
+
+	t.test("and a provider kept from before that call says which client it belongs to")
+	# "Sign in first" is the one piece of advice that cannot work here: the player
+	# is signed in, on the client that replaced this one, and signing in again
+	# leaves the provider the game kept exactly as refused as it was. So the
+	# refusal is pinned by what it must say and by what its fix must not.
+	var refused: FlockResult = kept_auth.auth_test().result
+	t.check(refused != null and not refused.ok, "a provider from the old client must refuse")
+	t.equal(refused.error.code, FlockError.NOT_SIGNED_IN)
+	t.check(refused.error.message.contains("initialized again"),
+		"the refusal should name the re-initialize: %s" % [refused.error.message])
+	t.check(refused.error.hint().contains("try_restore_session"),
+		"the fix should say how to pick the player back up: %s" % [refused.error.hint()])
+	t.check(not refused.error.hint().contains("Sign in first"),
+		"the fix must not send the developer to sign in again")
+
+	t.test("and a restore through it is refused, not answered 'nothing was saved'")
+	# The dangerous one. Restoring here reads the earlier environment's saved pair
+	# and puts its token on the transport the replacing session is using, so every
+	# later call goes out as the earlier player while the SDK reports the current
+	# one. It is also the method the refusal above tells the developer to call,
+	# which is exactly why it has to be refused on the provider they kept.
+	var kept_restore: FlockResult = kept_auth.try_restore_session().result
+	t.check(kept_restore != null and not kept_restore.ok, "a kept provider restores nothing")
+	t.check(kept_restore.error.message.contains("initialized again"),
+		"and says why: %s" % [kept_restore.error.message])
+	t.check(not client.http().has_bearer(),
+		"and above all leaves the shared transport without the earlier player's token")
+
+	t.test("and a sign-out through it is refused, not reported as done")
+	# Reporting success would send the game to a sign-in screen for a player who
+	# is signed in perfectly well on the client that replaced this one.
+	var kept_sign_out: FlockResult = kept_auth.sign_out().result
+	t.check(kept_sign_out != null and not kept_sign_out.ok, "a kept provider signs nobody out")
+	t.check(kept_sign_out.error.message.contains("initialized again"))
+
+	t.test("and a renewal through it says the same, not 'sign in before refreshing'")
+	var kept_renewal: FlockResult = kept_auth.refresh_token().result
+	t.check(kept_renewal != null and not kept_renewal.ok)
+	t.check(kept_renewal.error.message.contains("initialized again"),
+		"got: %s" % [kept_renewal.error.message])
+	t.check(not kept_renewal.error.message.contains("Sign in before refreshing"),
+		"the one piece of advice that cannot help on this path")
+
+	t.test("while a provider that is simply signed out still just says to sign in")
+	# The counter-case, and the reason the check above is not satisfied by any
+	# refusal at all: this one shares the code and must keep the plain advice.
+	var plain: FlockResult = client.auth.auth_test().result
+	t.check(plain != null and not plain.ok)
+	t.equal(plain.error.code, FlockError.NOT_SIGNED_IN)
+	t.check(plain.error.message.contains("Sign in first"))
+	t.check(not plain.error.message.contains("initialized again"),
+		"a plain signed-out refusal must not blame a re-initialize")
 
 	# Not added to the scene tree, so nothing frees it automatically.
 	client.free()

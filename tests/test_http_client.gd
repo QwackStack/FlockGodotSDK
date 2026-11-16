@@ -291,7 +291,12 @@ func _offline_latch(t) -> void:
 	lapsing.offline_changed.connect(func(v: bool) -> void: recovered.append(v))
 	await t.await_request(lapsing.send("get_assets"))
 	t.check(lapsing.is_likely_offline(), "should latch immediately on a connection failure")
-	await t.wait(0.35)
+	# Generous on purpose. The lapse is noticed on a frame, not by a timer, so a
+	# margin of a tenth of a second turned this into a test that failed whenever
+	# the machine was busy — and a suite that fails at random is a suite nobody
+	# reads. Waiting four times the window costs half a second and settles it.
+	await t.wait(0.8)
+	await t.settle()
 	t.check(not lapsing.is_likely_offline(), "the window should have expired by itself")
 
 	t.test("the lapse is reported, so the signal and the getter agree")

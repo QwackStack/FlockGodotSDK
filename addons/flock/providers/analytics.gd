@@ -119,11 +119,11 @@ const LOG_DEBUG := "debug"
 ## accepts either spelling, which is exactly why the convention has to be held
 ## by the clients.
 ##
-## [b]These match the canonical SDK's shop provider verbatim, deliberately.[/b]
-## Worth recording that canonical is internally inconsistent here: its shop sends
-## `Purchase`/`Started`/`Purchased` while its own public convenience overload
-## defaults to lowercase `purchase`/`completed`. Godot reproduces the split
-## rather than tidying it, because the PascalCase values are what is already in
+## [b]These values are fixed by what dashboards already hold, not chosen here.[/b]
+## The shop path sends `Purchase`/`Started`/`Purchased` while the public
+## convenience overload defaults to lowercase `purchase`/`completed`. That split
+## is inconsistent and is kept anyway, because the PascalCase values are what is
+## already in
 ## the dashboard and a unilateral fix would fragment the data further, not less.
 ## Filed as a cross-SDK finding instead.
 const TRANSACTION_PURCHASE := "Purchase"
@@ -203,8 +203,8 @@ func grant_consent() -> void:
 ## Records that the player declined or withdrew.
 ##
 ## [b]Withdrawing stops collection; it does NOT erase what was already
-## collected.[/b] Those are two different requests and the canonical SDK
-## separates them deliberately — objecting to further processing is not the same
+## collected.[/b] Those are two different requests, kept apart deliberately —
+## objecting to further processing is not the same
 ## as demanding erasure, and a player who does want the queued data gone calls
 ## [method clear_local_data]. Collapsing them also has a practical cost: a
 ## mis-tap on a consent toggle would silently destroy a session's telemetry with
@@ -333,9 +333,8 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 	# the only copy of this session's end: clearing it before the send means a
 	# transient failure — a lift, a dropped connection, a 500 — loses the session
 	# entirely, because nothing is left for the next launch to deliver. This is
-	# the canonical SDK's rule and its own comment states it outright ("spool
-	# first, clear after"); the first version of this method cleared first and had
-	# exactly that hole.
+	# the rule in one line: spool first, clear after. The first version of this
+	# method cleared first and had exactly that hole.
 	if _termination != null:
 		_termination.mark_ended(summary)
 
@@ -494,7 +493,7 @@ func record_transaction(amount: float, currency_code: String = "USD",
 	# [b]Deliberately NOT gated on consent, only on the master switch.[/b] A
 	# transaction record is kept under a different basis from analytics consent —
 	# it is part of the commercial record of a purchase, not behavioural
-	# telemetry — and the canonical SDK states the same exemption. Gating it would
+	# telemetry. Gating it would
 	# mean a player who opted out of analytics silently stops generating the
 	# financial records a refund or a dispute is resolved from.
 	if _config != null and not _config.analytics_enabled:
@@ -696,8 +695,7 @@ func _on_paused() -> void:
 	# may never be given another frame — the OS can kill it outright — so the
 	# moment it goes to the background is the last reliable chance to deliver what
 	# it has recorded. Waiting for the next interval tick means losing the whole
-	# session's telemetry on a platform that reclaims memory aggressively. The
-	# canonical SDK flushes on pause for the same reason.
+	# session's telemetry on a platform that reclaims memory aggressively.
 	if is_collecting() and _spool != null and _spool.count() > 0:
 		flush()
 	if _termination != null:
@@ -784,8 +782,8 @@ func _on_crashed() -> void:
 ## Signing out ends the session, because it stops being that player's session.
 ##
 ## [b]Left running, it would attribute the next player's play to the previous
-## one[/b] — the same cross-player hazard the write queue is scoped against, and
-## the reason the canonical SDK ends with reason `Logout` on `ClearTokens`. The
+## one[/b] — the same cross-player hazard the write queue is scoped against, which
+## is why signing out ends the session with reason `logout`. The
 ## end is delivered if it can be; if not, the marker keeps it for the next launch
 ## like any other undelivered end.
 func _on_logged_out() -> void:

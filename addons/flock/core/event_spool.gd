@@ -32,8 +32,8 @@ extends RefCounted
 ## drain could not see them.
 ##
 ## [b]The exception is an event recorded before anyone signed in[/b], which has
-## no `player_id` to carry. Those are attributed to whoever authenticates next —
-## matching the canonical SDK — which is right on a single-player device and
+## no `player_id` to carry. Those are attributed to whoever authenticates next,
+## which is right on a single-player device and
 ## over-attributes on a shared one. Recorded as a caveat rather than solved,
 ## because the alternative is discarding events a player legitimately generated
 ## before signing in. Log entries are never affected: `LogEventRequest` carries

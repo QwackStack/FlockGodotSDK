@@ -213,9 +213,8 @@ func purchase(shop_item_id: String, player_id: String = "") -> FlockRequest:
 		buyer = _session.player_id()
 
 	# The item is read first for its price and currency, which are what the
-	# transaction records carry — the same reason the canonical SDK fetches it.
-	# P5 dropped this call while there was no analytics provider to spend it on,
-	# and noted it would come back with one.
+	# transaction records carry. P5 dropped this call while there was no analytics
+	# provider to spend it on, and noted it would come back with one.
 	var out := FlockRequest.new()
 	_when_done(get_item(shop_item_id), func(found: FlockResult) -> void:
 		var item: FlockShopItem = found.value if found.ok else null
@@ -270,8 +269,8 @@ func consume(inventory_id: String) -> FlockRequest:
 ## [b]The wrapping is the point, not the calls.[/b] Every one of these is
 ## fire-and-forget, guarded on the provider existing, and its result is never
 ## read — so telemetry being unavailable, refused or slow cannot change what a
-## buyer sees. The canonical SDK wraps each of its three in its own try/catch for
-## exactly this reason, and that shape is what P5 said to copy.
+## buyer sees. Each one is guarded on its own for exactly this reason, which is
+## the shape P5 said to use.
 ##
 ## A purchase whose item could not be read still reports: losing the price is
 ## better than losing the record that a purchase happened.
