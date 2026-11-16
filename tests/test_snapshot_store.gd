@@ -347,7 +347,11 @@ func _failure_reporting(t) -> void:
 		"a failed write must report false rather than claiming success")
 
 	t.test("a failed write leaves no partial file behind")
-	t.check(not FileAccess.file_exists(store.path_for("blocked/deeper", "x") + ".tmp"))
+	var strays := 0
+	for name in DirAccess.get_files_at(ROOT):
+		if FlockTemporaryFiles.is_temporary(name):
+			strays += 1
+	t.equal(strays, 0, "no temporary file of either form is left beside the blocked folder")
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────

@@ -45,14 +45,16 @@ extends RefCounted
 ## Oldest entries are dropped first — a cap that discarded the newest would make
 ## the spool useless exactly when it is doing its job.
 ##
-## [b]Kept per game[/b] ([method FlockAnalyticsState.game_scope]), so an entry is
-## only ever sent to the game it was recorded for: another game's backend has
-## never seen the player and refuses the entry, and the drain then drops it.
+## [b]Kept per launch[/b], in this launch's own folder under its game's scope
+## ([FlockAnalyticsLaunches]): an entry is only ever sent to the game it was
+## recorded for, since another game's backend has never seen the player and
+## refuses the entry; and two copies of one game running at once never write over
+## each other's spool. A launch that has ended hands its entries to the next one.
 
 const _SPOOL_KEY := FlockAnalyticsState.SPOOLED_EVENTS_KEY
 
 var _cache: FlockCache
-var _game_key: String
+var _scope: String
 var _max_entries: int
 var _verbose: bool
 
@@ -65,20 +67,61 @@ var _loaded: bool = false
 var dropped_to_cap: int = 0
 
 
-## [param game_key] is [method FlockConfig.game_key]'s answer for the game whose
-## entries this spool holds.
-func _init(cache: FlockCache, game_key: String, max_entries: int,
+## [param scope] is where the spool is written — [method
+## FlockAnalyticsLaunches.own_scope]. An empty one keeps nothing.
+func _init(cache: FlockCache, scope: String, max_entries: int,
 		verbose_logging: bool = false) -> void:
 	_cache = cache
-	_game_key = game_key
+	_scope = scope
 	_max_entries = max(0, max_entries)
 	_verbose = verbose_logging
 
 
-## Where the spool is written: per game, and not version-scoped — see the class
-## note.
+## Where the spool is written: this launch's folder, and not version-scoped — see
+## the class note.
 func scope() -> String:
-	return FlockAnalyticsState.game_scope(_game_key)
+	return _scope
+
+
+## Moves the spool to [param scope], writing every entry it holds there. For a
+## launch that had to move into a new folder ([method FlockAnalyticsLaunches.keep_alive]),
+## and with an empty scope for one that let go of its folder: what it still holds
+## then stays in memory, and nothing is written into a folder another launch may
+## be taking over.
+func move_to(scope: String) -> void:
+	_load()
+	_scope = scope
+	if not _entries.is_empty():
+		_persist()
+
+
+## Adds entries an ended launch left, as rows of [method FlockSpooledEvent.to_dict],
+## after the ones already here, keeping the cap by dropping the oldest. Answers
+## whether they reached disk.
+##
+## [b]All or nothing.[/b] When the save fails the spool is put back as it was: the
+## ended launch keeps those entries for a later launch, and an entry held in both
+## places would be sent twice.
+func add_rows(rows: Array) -> bool:
+	if not is_enabled() or _scope.is_empty():
+		return false
+	_load()
+	var before := _entries.duplicate()
+	var dropped_before := dropped_to_cap
+	for item in rows:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var entry := FlockSpooledEvent.from_dict(item)
+		if entry != null:
+			_entries.append(entry)
+	while _entries.size() > _max_entries:
+		_entries.remove_at(0)
+		dropped_to_cap += 1
+	if _persist():
+		return true
+	_entries = before
+	dropped_to_cap = dropped_before
+	return false
 
 
 ## Whether the spool can hold anything at all.
@@ -87,6 +130,9 @@ func scope() -> String:
 ## a project turns spooling off entirely. Checked [b]before[/b] a caller builds
 ## an expensive entry, so an error storm does not pay to walk a stack trace for
 ## something that would be discarded on arrival.
+##
+## A spool with no folder to write into (an empty scope) is still enabled: it holds
+## its entries in memory and drains them, and only what is unsent at quit is lost.
 func is_enabled() -> bool:
 	return _cache != null and _cache.is_enabled() and _max_entries > 0
 
@@ -229,9 +275,9 @@ func _load() -> void:
 	# off with a cap of zero must not have entries from a previous build's spool
 	# resurface and start draining. "Off" has to mean holding nothing, not merely
 	# accepting nothing.
-	if not is_enabled():
+	if not is_enabled() or _scope.is_empty():
 		return
-	var hit := _cache.store().read(scope(), _SPOOL_KEY)
+	var hit := _cache.store().read(_scope, _SPOOL_KEY)
 	if not hit.found or typeof(hit.data) != TYPE_ARRAY:
 		return
 	for item in (hit.data as Array):
@@ -243,12 +289,12 @@ func _load() -> void:
 
 
 func _persist() -> bool:
-	if _cache == null or not _cache.is_enabled():
+	if _cache == null or not _cache.is_enabled() or _scope.is_empty():
 		return false
 	var rows: Array = []
 	for entry in _entries:
 		rows.append(entry.to_dict())
-	return _cache.store().write(scope(), _SPOOL_KEY, rows)
+	return _cache.store().write(_scope, _SPOOL_KEY, rows)
 
 
 func _log(message: String) -> void:

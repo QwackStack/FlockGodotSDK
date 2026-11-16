@@ -199,9 +199,9 @@ namespace Flock
         /// </remarks>
         public void Shutdown() => _provider.Call("shutdown");
 
-        /// <summary>Reports a session the previous launch never got to end.</summary>
+        /// <summary>Reports every session that launches which have ended never got to end — one per ended launch, oldest first.</summary>
         /// <remarks>
-        /// <para>Called by <see cref="FlockClient"/> once, before anything arms a new marker — a marker found after arming would be this process's own.</para>
+        /// <para>Called by <see cref="FlockClient"/> once, before anything arms a new marker. With collection off the sessions are dropped unreported: their markers already left the disk when they were taken over, so nothing is read again every launch.</para>
         /// </remarks>
         public void ReportLostSession() => _provider.Call("report_lost_session");
     }

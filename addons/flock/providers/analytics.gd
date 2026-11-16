@@ -811,16 +811,24 @@ func _on_offline_changed(is_offline: bool) -> void:
 
 # ── Internals: startup recovery ──────────────────────────────────────────────
 
-## Reports a session the previous launch never got to end.
+## Reports every session that launches which have ended never got to end — one
+## per ended launch, oldest first.
 ##
-## Called by [FlockClient] once, before anything arms a new marker — a marker
-## found after arming would be this process's own.
+## Called by [FlockClient] once, before anything arms a new marker. With
+## collection off the sessions are dropped unreported: their markers already left
+## the disk when they were taken over, so nothing is read again every launch.
 func report_lost_session() -> void:
-	if _termination == null or not is_collecting():
+	if _termination == null:
 		return
-	var lost := _termination.take_unreported()
-	if lost.is_empty():
-		return
+	while true:
+		var lost := _termination.take_unreported()
+		if lost.is_empty():
+			return
+		if is_collecting():
+			_report_one_lost_session(lost)
+
+
+func _report_one_lost_session(lost: Dictionary) -> void:
 	var id := str(lost.get("session_id", ""))
 	if id.is_empty():
 		return
@@ -841,14 +849,14 @@ func report_lost_session() -> void:
 			# Ordinary: a clean quit cannot reliably send, so this is simply the
 			# delivery. Not a warning — telling a developer their game crashed when
 			# it quit properly is its own bug.
-			print("[Flock] analytics: delivering the previous session's end.")
+			print("[Flock] analytics: delivering the end of a session an earlier launch quit.")
 		FlockTerminationTracker.CLASS_BACKGROUND_KILL:
 			# Also not a crash. Mobile platforms reclaim backgrounded processes as
 			# routine memory management, and counting that as a fault inflates a
 			# crash rate with events nobody can act on.
-			print("[Flock] analytics: the previous session was ended by the OS while backgrounded; reporting it now.")
+			print("[Flock] analytics: a session an earlier launch left was ended by the OS while backgrounded; reporting it now.")
 		_:
-			push_warning("[Flock] analytics: the previous session ended abnormally while in the foreground; reporting it now.")
+			push_warning("[Flock] analytics: a session an earlier launch left ended abnormally while in the foreground; reporting it now.")
 	# [b]The classification is reported, not merely printed.[/b] Until this event
 	# existed the SDK worked out whether the previous run crashed, was reclaimed
 	# by the OS while backgrounded, or quit cleanly — and then wrote the answer to
@@ -968,7 +976,8 @@ func _last_alive_at(marker: Dictionary) -> String:
 ## game's.
 func _next_session_number() -> int:
 	if _cache == null or not _cache.is_enabled() or _config == null \
-			or not _config.analytics_persist_session or _spool == null:
+			or not _config.analytics_persist_session or _spool == null \
+			or _state_scope().is_empty():
 		return 1
 	var hit := _cache.store().read(_state_scope(), FlockAnalyticsState.SESSION_NUMBER_KEY)
 	var previous := 0
@@ -981,16 +990,19 @@ func _next_session_number() -> int:
 
 func _persist_session_number(number: int) -> void:
 	if _cache == null or not _cache.is_enabled() or _config == null \
-			or not _config.analytics_persist_session or _spool == null:
+			or not _config.analytics_persist_session or _spool == null \
+			or _state_scope().is_empty():
 		return
 	_cache.store().write(_state_scope(), FlockAnalyticsState.SESSION_NUMBER_KEY, {"value": number})
 
 
-## This game's analytics state, taken from the spool rather than worked out again
-## from the config: the config is a resource the game can still edit, and the
-## session number must stay beside the spool it was built with.
+## This game's analytics state — where its session number is kept — taken from
+## the spool rather than worked out again from the config: the config is a
+## resource the game can still edit, and the session number must stay with the
+## game the spool was built for. The spool is in a launch folder under that game;
+## the number is the game's, shared by every launch.
 func _state_scope() -> String:
-	return _spool.scope()
+	return FlockAnalyticsLaunches.game_scope_of(_spool.scope())
 
 
 static func _device_type() -> String:

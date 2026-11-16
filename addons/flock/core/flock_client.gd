@@ -124,6 +124,18 @@ var _cache: FlockCache
 var _asset_cache: FlockAssetCache
 var _asset_downloader: FlockAssetDownloader
 var _lifecycle_pump: FlockLifecyclePump
+
+## This launch's folder for its analytics files, and the ended launches it took
+## over ([FlockAnalyticsLaunches]). Null when the offline cache is off.
+var _analytics_launches: FlockAnalyticsLaunches
+
+## Refreshes the launch's lock where it is a heartbeat rather than held by the
+## system. A timer of its own, not the lifecycle pump: the pump stops while the
+## window is unfocused, which is exactly when a second copy beside this one is
+## in focus and would otherwise read this one as ended.
+var _launch_keep_alive: Timer
+var _analytics_spool: FlockEventSpool
+var _analytics_tracker: FlockTerminationTracker
 var _session: FlockSession
 var _token_store: FlockTokenStore
 
@@ -203,6 +215,9 @@ func initialize(config: FlockConfig) -> FlockResult:
 		# nearly every project only ever had one, so the first game to start takes
 		# them over — once, and never over its own.
 		FlockAnalyticsState.take_over_earlier_state(snapshots, game_key)
+		# Temporary files a crash left mid-write, anywhere in the store. Only old
+		# ones: a young one may be another copy of the game writing right now.
+		snapshots.delete_left_over_files()
 	_cache = FlockCache.new(snapshots, _http.is_likely_offline, config.verbose_logging)
 
 	# Rebuilt from config on every initialize(), unless a game injected its own.
@@ -234,6 +249,12 @@ func initialize(config: FlockConfig) -> FlockResult:
 	# duly reported one on every subsequent run.
 	if analytics != null:
 		analytics.shutdown()
+	# After the shutdown has written the session's end into the marker: the
+	# folder is let go for the launch made below to take over.
+	if _analytics_launches != null:
+		_stop_writing_into_the_launch_folder()
+		_analytics_launches.release()
+		_analytics_launches = null
 
 	# Analytics owns three pieces of persisted state (the spool, the consent
 	# decision, the crash marker) and one Node. The pump is parented here for the
@@ -249,15 +270,26 @@ func initialize(config: FlockConfig) -> FlockResult:
 		add_child(_lifecycle_pump)
 	_lifecycle_pump.heartbeat_interval_seconds = config.analytics_heartbeat_interval_seconds
 	_lifecycle_pump.flush_interval_seconds = config.analytics_event_buffer_flush_interval_seconds
+	# A folder of this launch's own for the spool and the marker, so a second
+	# copy of the game running beside this one never touches them; and whatever
+	# launches that have ended left behind, handed to this one.
+	if snapshots != null:
+		_analytics_launches = FlockAnalyticsLaunches.start(snapshots, game_key, config.verbose_logging)
+	var launch_scope := _analytics_launches.own_scope() if _analytics_launches != null else ""
+	_analytics_spool = FlockEventSpool.new(
+		_cache,
+		launch_scope,
+		config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
+		config.verbose_logging)
+	_analytics_tracker = FlockTerminationTracker.new(_cache, launch_scope)
+	if _analytics_launches != null:
+		_analytics_launches.hand_over(_analytics_spool, _analytics_tracker)
+	_start_launch_keep_alive()
 	analytics = FlockAnalyticsProvider.new(
 		_http, _session, events, _cache, config,
-		FlockEventSpool.new(
-			_cache,
-			game_key,
-			config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
-			config.verbose_logging),
+		_analytics_spool,
 		FlockConsentStore.new(_cache, config.analytics_require_explicit_consent),
-		FlockTerminationTracker.new(_cache, game_key),
+		_analytics_tracker,
 		_lifecycle_pump)
 	# Before anything can arm a marker of its own: a marker found after arming
 	# would be this process's, and reporting it would invent a crash.
@@ -320,6 +352,64 @@ func initialize(config: FlockConfig) -> FlockResult:
 func _exit_tree() -> void:
 	if analytics != null:
 		analytics.shutdown()
+	# Last, once the session's end is in the marker: a later launch may take the
+	# folder over at once rather than waiting for it to fall silent.
+	if _analytics_launches != null:
+		_analytics_launches.release()
+
+
+## The spool and the marker of a launch about to be let go stop writing into its
+## folder: the launch that takes it over may be deleting it, and a late write — a
+## request still in flight finishing, a sign-in the old provider still hears —
+## would make it again without a lock, where nothing would ever claim it.
+## What the old spool still holds stays in memory.
+func _stop_writing_into_the_launch_folder() -> void:
+	if _analytics_spool != null:
+		_analytics_spool.move_to("")
+	if _analytics_tracker != null:
+		_analytics_tracker.move_to("")
+
+
+func _start_launch_keep_alive() -> void:
+	var needed := _analytics_launches != null and _analytics_launches.needs_keep_alive()
+	if not needed:
+		if _launch_keep_alive != null:
+			_launch_keep_alive.stop()
+		return
+	if _launch_keep_alive == null:
+		_launch_keep_alive = make_launch_keep_alive_timer()
+		_launch_keep_alive.timeout.connect(_keep_launch_alive)
+		add_child(_launch_keep_alive)
+	_launch_keep_alive.start()
+
+
+## Refreshes the launch's lock; when another copy took the folder over meanwhile,
+## moves the spool and the marker into the new folder the launch made.
+func _keep_launch_alive() -> void:
+	if _analytics_launches == null or not _analytics_launches.keep_alive():
+		return
+	# Moved, or — when no new folder could be made — an empty scope, which keeps
+	# both from writing into the folder another launch took.
+	var moved_to := _analytics_launches.own_scope()
+	if _analytics_spool != null:
+		_analytics_spool.move_to(moved_to)
+	if _analytics_tracker != null:
+		_analytics_tracker.move_to(moved_to)
+
+
+## The timer that refreshes a launch's lock where it is a heartbeat.
+##
+## [b]Real time, whatever the game does with its own clock.[/b] It runs while the
+## tree is paused, and ignores [member Engine.time_scale]: a game paused with a
+## time scale of 0, or in slow motion, is still running, and a lock refreshed on
+## game time would fall silent and be taken over by another copy.
+static func make_launch_keep_alive_timer() -> Timer:
+	var timer := Timer.new()
+	timer.name = "FlockLaunchKeepAlive"
+	timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	timer.ignore_time_scale = true
+	timer.wait_time = FlockLaunchFolder.KEEP_ALIVE_EVERY_SECONDS
+	return timer
 
 
 func _notification(what: int) -> void:

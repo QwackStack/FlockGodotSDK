@@ -5,11 +5,14 @@ extends RefCounted
 ## state an earlier build left behind.
 ##
 ## [codeblock]
-## _state/analytics/consent                         the player's decision, for the whole install
-## _state/analytics/<game key>/spooled_events       events and log entries not yet sent
-## _state/analytics/<game key>/termination_marker   the session the next launch reports
-## _state/analytics/<game key>/session_number       the last session number used
+## _state/analytics/consent                                         the player's decision, for the whole install
+## _state/analytics/<game key>/session_number                       the last session number used
+## _state/analytics/<game key>/launches/<launch>/spooled_events     events and log entries not yet sent
+## _state/analytics/<game key>/launches/<launch>/termination_marker the session a later launch reports
 ## [/codeblock]
+##
+## [b]The spool and the marker are kept per launch[/b], so two copies of one game
+## running at once never touch each other's — see [FlockAnalyticsLaunches].
 ##
 ## [b]State, not cache[/b], so all of it lives under
 ## [constant FlockSnapshotStore.STATE_SCOPE] and a version bump cannot delete it.
@@ -98,7 +101,11 @@ static func erase_every_game(store: FlockSnapshotStore) -> void:
 	if store == null:
 		return
 	var scopes: Array[String] = [install_scope()]
-	scopes.append_array(store.child_scopes(install_scope()))
+	for game in store.child_scopes(install_scope()):
+		scopes.append(game)
+		# Every launch's, ended or running: a running copy keeps what it holds in
+		# memory, and writes only that back.
+		scopes.append_array(store.child_scopes("%s/%s" % [game, FlockAnalyticsLaunches.LEAF]))
 	for scope in scopes:
 		store.delete(scope, SPOOLED_EVENTS_KEY)
 		store.delete(scope, TERMINATION_MARKER_KEY)
