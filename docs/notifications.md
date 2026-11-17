@@ -8,9 +8,9 @@ templates a game schedules from, reminders the server delivers later, and push t
 Every call needs a signed-in player — an inbox belongs to one.
 
 ```gdscript
-var page := await Flock.notifications.get_inbox().completed        # newest first, 50 a page
-var unread := await Flock.notifications.get_unread_count().completed
-var bell := await Flock.notifications.get_summary(5).completed     # the count and the newest 5, one call
+var page: FlockResult = await Flock.notifications.get_inbox().completed        # newest first, 50 a page
+var unread: FlockResult = await Flock.notifications.get_unread_count().completed
+var bell: FlockResult = await Flock.notifications.get_summary(5).completed     # the count and the newest 5, one call
 
 await Flock.notifications.mark_read(page.value.items[0].id).completed
 await Flock.notifications.mark_all_read().completed
@@ -96,8 +96,8 @@ signing out, and never touches anyone else's.
 Scheduling works from the templates authored in the dashboard, addressed by **name**:
 
 ```gdscript
-var all := await Flock.notifications.get_templates().completed          # every active template
-var one := await Flock.notifications.get_template_by_name("EnergyFull").completed
+var all: FlockResult = await Flock.notifications.get_templates().completed          # every active template
+var one: FlockResult = await Flock.notifications.get_template_by_name("EnergyFull").completed
 ```
 
 Neither needs a signed-in player — the catalogue belongs to the game. The name match is exact: case
@@ -113,13 +113,13 @@ the first read after reconnecting asks the server.
 
 ```gdscript
 # In four hours...
-var made := await Flock.notifications.schedule_in("EnergyFull", 4 * 3600, {"hearts": 5}).completed
+var made: FlockResult = await Flock.notifications.schedule_in("EnergyFull", 4 * 3600, {"hearts": 5}).completed
 # ...or at a fixed moment, in UTC.
 await Flock.notifications.schedule_at("DailyReward", "2027-01-31T18:00:00Z").completed
 
-var pending := await Flock.notifications.get_scheduled().completed      # this player's, from the server
+var pending: FlockResult = await Flock.notifications.get_scheduled().completed      # this player's, from the server
 await Flock.notifications.cancel_scheduled(made.value.id).completed
-var cancelled := await Flock.notifications.cancel_all_scheduled().completed   # how many
+var cancelled: FlockResult = await Flock.notifications.cancel_all_scheduled().completed   # how many
 ```
 
 ```csharp
@@ -158,7 +158,7 @@ delivered schedule whose template was switched off before it fell due produced n
 # The token comes from the push plugin your game uses.
 await Flock.notifications.register_device_token(token).completed          # platform from the build
 await Flock.notifications.register_device_token(apns_hex, FlockDeviceToken.PLATFORM_IOS).completed
-var retired := await Flock.notifications.unregister_device_token(token).completed   # true if it was active
+var retired: FlockResult = await Flock.notifications.unregister_device_token(token).completed   # true if it was active
 ```
 
 - **This SDK does not obtain tokens itself yet.** Pass the FCM registration token on Android or web,

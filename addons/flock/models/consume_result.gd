@@ -5,7 +5,7 @@ extends RefCounted
 ## the wallet afterwards.
 ##
 ## [codeblock]
-## var result := await Flock.shop.consume(inventory_id).completed
+## var result: FlockResult = await Flock.shop.consume(inventory_id).completed
 ## if result.ok:
 ##     for reward in result.value.granted:
 ##         print("+%d %s" % [reward.amount, reward.code])

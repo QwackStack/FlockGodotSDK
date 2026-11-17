@@ -5,12 +5,12 @@ The catalogue, buying, consuming, and what a player owns.
 ← [Back to the README](../README.md)
 
 ```gdscript
-var shops := await Flock.shop.get_all().completed
-var items := await Flock.shop.get_items_by_shop(shop_id).completed
+var shops: FlockResult = await Flock.shop.get_all().completed
+var items: FlockResult = await Flock.shop.get_items_by_shop(shop_id).completed
 
 # shop_item_id is the shop item's id (FlockShopItem.id, from the shop's shop_items):
 # not the item's name, and not the shop's id.
-var bought := await Flock.shop.purchase(shop_item_id).completed
+var bought: FlockResult = await Flock.shop.purchase(shop_item_id).completed
 if not bought.ok:
     push_warning(bought.error.describe())   # what went wrong, then "Fix: ..."
 if bought.ok:
@@ -20,7 +20,7 @@ if bought.ok:
         print("granted ", grant.amount, " ", grant.code)
 
 await Flock.shop.consume(inventory_entry_id).completed
-var inventory := await Flock.shop.get_my_inventory().completed
+var inventory: FlockResult = await Flock.shop.get_my_inventory().completed
 ```
 
 A purchase can legitimately create no inventory row (a currency pack) and move no currency, which is

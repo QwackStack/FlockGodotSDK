@@ -4,7 +4,7 @@ extends RefCounted
 ## One player's saved row against one template.
 ##
 ## [codeblock]
-## var result := await Flock.player.get_my_data_by_template(template_id).completed
+## var result: FlockResult = await Flock.player.get_my_data_by_template(template_id).completed
 ## if result.ok:
 ##     var level := result.value.data.get_int("Level", 1)
 ## [/codeblock]

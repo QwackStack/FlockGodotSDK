@@ -4,7 +4,7 @@ extends RefCounted
 ## One storefront and everything it sells.
 ##
 ## [codeblock]
-## var result := await Flock.shop.get_by_name("TestShop").completed
+## var result: FlockResult = await Flock.shop.get_by_name("TestShop").completed
 ## if result.ok:
 ##     for item in result.value.shop_items:
 ##         print(item.name, " ", item.price, " ", item.currency)

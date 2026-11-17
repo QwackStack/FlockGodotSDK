@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-11-17
+
+Several players can be signed in at once on one machine, for couch and booth games.
+
+### Added
+
+- **Local players.** `Flock.add_local_player()` returns a `FlockLocalPlayer` with its own `auth`, `player`,
+  `commands` and `leaderboard`, the same four surfaces `Flock` offers under those names, over a sign-in and a connection of the player's
+  own. Players sign in and play at the same time without one changing who another's calls act for, and the player
+  signed in through `Flock.auth` is not affected. A local player's sign-in is kept in memory only, and their
+  sign-ins and sign-outs are raised on `FlockLocalPlayer.events`, not on `Flock.events`, so analytics stays with
+  the main player. `Flock.remove_local_player()` signs a player out and ends them: every later call through them
+  fails with `flock.not_signed_in` and says to add a new one (a board's configuration already read is still
+  answered from memory). `Flock.initialize()` ends every
+  local player. In C#: `FlockClient.AddLocalPlayer()` and `FlockClient.RemoveLocalPlayerAsync()`.
+
+- **Why it matters for games that sign players in turn.** With one signed-in player, a game signing two players
+  one after the other could have the first player's "my data" read sent after the second player had signed in, so
+  the first player's score was read from and written to the second player's row. Signing each player in as a local
+  player avoids it.
+- **One sign-in per player on a machine.** A local player signing in as a player already signed in here, as the
+  main player or as another local player, is refused with `flock.player_already_signed_in` and its fix. The
+  sign-in already here keeps working: the server keeps one sign-in per player, so the SDK hands it the new
+  tokens the refused attempt was given.
+
+### Fixed
+
+- **Code samples that did not compile.** Every documentation sample of the form
+  `var result := await Flock....completed` failed with "Cannot infer the type", because an awaited signal has no
+  static type. They now read `var result: FlockResult = await ...`, in the README, `docs/` and the doc comments.
+
 ## [0.19.0] - 2026-11-16
 
 Two copies of one game on one machine no longer damage each other's analytics or files.

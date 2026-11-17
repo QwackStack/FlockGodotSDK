@@ -4,7 +4,7 @@ extends RefCounted
 ## One notification in the signed-in player's inbox.
 ##
 ## [codeblock]
-## var inbox := await Flock.notifications.get_inbox().completed
+## var inbox: FlockResult = await Flock.notifications.get_inbox().completed
 ## if inbox.ok:
 ##     for n in inbox.value.items:
 ##         print(n.title, " (read)" if n.is_read() else "")

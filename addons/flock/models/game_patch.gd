@@ -5,7 +5,7 @@ extends RefCounted
 ## ships without a build.
 ##
 ## [codeblock]
-## var result := await Flock.game_config.get_patches_for_config(config_id).completed
+## var result: FlockResult = await Flock.game_config.get_patches_for_config(config_id).completed
 ## if result.ok and not result.value.is_empty():
 ##     print("patched by ", result.value[0].name)
 ## [/codeblock]

@@ -25,7 +25,7 @@ await FlockClient.Auth.LoginWithDeviceAsync();
 Player names are unique per game, so check one before spending a registration on it:
 
 ```gdscript
-var free := await Flock.auth.is_name_available("Ada").completed
+var free: FlockResult = await Flock.auth.is_name_available("Ada").completed
 ```
 
 **OAuth providers** — Google, Apple and Steam. Your game obtains the credential from the platform;
@@ -57,7 +57,7 @@ await Flock.auth.link_email(email, password).completed
 await Flock.auth.link_device(device_id).completed
 await Flock.auth.link_oauth("google", token).completed
 
-var accounts := await Flock.auth.list_linked_accounts().completed
+var accounts: FlockResult = await Flock.auth.list_linked_accounts().completed
 await Flock.auth.unlink("device_id").completed
 ```
 
@@ -79,13 +79,55 @@ await Flock.auth.verify_email(code).completed
 The two email routes deliberately carry **no local signed-in guard** — the server decides, and
 answers 401 when there is no session.
 
+## Local players
+
+For couch and booth games, several players can be signed in at once on one machine. Each **local player**
+has a sign-in and a connection of their own, and the same `auth`, `player`, `commands` and `leaderboard`
+surfaces `Flock` has:
+
+```gdscript
+var sara := Flock.add_local_player()
+var signed_in: FlockResult = await sara.auth.login_with_device("typed-name:sara").completed
+if signed_in.error_code() == "player.invalid_login_credentials":
+    # No player has this device id yet.
+    signed_in = await sara.auth.register_with_device("typed-name:sara", "Sara").completed
+
+var template: FlockPlayerTemplate = (await sara.player.get_template_by_name("MatchScore").completed).value
+var row: FlockPlayerData = (await sara.player.get_my_data_by_template(template.id).completed).value
+await sara.commands.update_player_data_field(row.id, "Score", 1200).completed
+
+await Flock.remove_local_player(sara).completed
+```
+
+```csharp
+FlockLocalPlayer sara = FlockClient.AddLocalPlayer();
+await sara.Auth.LoginWithDeviceAsync("typed-name:sara");
+await FlockClient.RemoveLocalPlayerAsync(sara);
+```
+
+- **One player never changes who another's calls act for**, however their calls interleave. The player
+  signed in through `Flock.auth` is a separate player again, and is not affected.
+- **Kept in memory only.** A local player's sign-in is not saved; sign them in again on the next launch.
+- **Their events are their own.** Sign-ins and sign-outs are raised on `sara.events`, not `Flock.events`,
+  and analytics stays with the player signed in through `Flock.auth`.
+- **Who they are.** `sara.auth.player_id()` and `sara.auth.is_signed_in()`, as for the main player.
+- **One sign-in per player on a machine.** A local player signing in as a player already signed in here —
+  the main player or another local player — is refused with `flock.player_already_signed_in`, and the
+  sign-in already here keeps working. (The server keeps one sign-in per player, so the refused attempt
+  has replaced it; the SDK hands the new tokens to the sign-in already here.) Removing a local player signs
+  that player out on the server too.
+- **Removing ends them.** `Flock.remove_local_player()` signs the player out. Requests already on the wire
+  finish; every later call through them fails with `flock.not_signed_in` and says to add a new one, except a
+  board's configuration already read, which is answered from memory. Removing a player twice is refused with
+  `flock.invalid_argument`. `Flock.initialize()` ends every local player.
+
 ## Sessions
 
 
 A signed-in session is kept in an encrypted file under `user://` and restored on the next launch:
 
 ```gdscript
-var result := await Flock.auth.try_restore_session().completed
+var result: FlockResult = await Flock.auth.try_restore_session().completed
 if result.value:
     start_game()
 else:

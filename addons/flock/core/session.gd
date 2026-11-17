@@ -23,6 +23,10 @@ var _access_token: String = ""
 var _refresh_token: String = ""
 var _auth_method: String = ""
 
+## The fix a call needing a signed-in player gives when there is none. Empty
+## means the general advice; a local player's session names its own sign-in.
+var not_signed_in_fix: String = ""
+
 ## What a caller is told when the player it asked for is no longer signed in.
 ##
 ## [b]It must not say "sign in again".[/b] On a player change or a restored

@@ -7,7 +7,7 @@ Access to Flock's game backend services from Godot, in **GDScript and C#**.
 > platform — pass the token your push plugin gives you. See the [CHANGELOG](CHANGELOG.md).
 
 ```gdscript
-var board := await Flock.leaderboard.get_standings("HighScores").completed
+var board: FlockResult = await Flock.leaderboard.get_standings("HighScores").completed
 for entry in board.value.items:
     print(entry.rank, " ", entry.player_name, " ", entry.score)
 ```
@@ -125,7 +125,7 @@ func _ready() -> void:
     Flock.events.when_initialized(_on_ready)
 
 func _on_ready() -> void:
-    var result := await Flock.auth.login_with_device().completed
+    var result: FlockResult = await Flock.auth.login_with_device().completed
     if result.ok:
         print("signed in as ", Flock.auth.player_id())
     else:
@@ -151,7 +151,7 @@ signal. This is the same shape as Godot's own async APIs (`create_timer().timeou
 `tween.finished`), so both styles work:
 
 ```gdscript
-var result := await Flock.auth.login_with_email(email, password).completed   # await
+var result: FlockResult = await Flock.auth.login_with_email(email, password).completed   # await
 
 Flock.auth.login_with_email(email, password).completed.connect(_on_signed_in)  # connect
 ```
@@ -162,7 +162,7 @@ Await the handle's signal, not the method — `await Flock.auth.login_with_email
 Every result is a **`FlockResult`** with `ok`, `value` and `error`:
 
 ```gdscript
-var result := await Flock.auth.auth_test().completed
+var result: FlockResult = await Flock.auth.auth_test().completed
 if not result.ok:
     push_warning(result.error.describe())   # what went wrong, then "Fix: ..."
     return
@@ -218,7 +218,7 @@ in the [GDScript and C# guide](docs/csharp.md).**
 |---|---|
 | [Setup window](docs/setup.md) | `Project > Tools > Flock` — setup checklist, every config setting, resolving the game version, the play guard |
 | [GDScript and C#](docs/csharp.md) | The two-language layer, what crosses the boundary, naming rules, cancellation |
-| [Authentication](docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; sessions and token refresh |
+| [Authentication](docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; local players; sessions and token refresh |
 | [Events](docs/events.md) | The `Flock.events` hub, deferred emission, and replay for late subscribers |
 | [Game and remote config](docs/game-config.md) | Game and version metadata, dashboard config, patches, per-player features |
 | [Player data](docs/player-data.md) | Templates, rows, bans, writes, and the offline write queue |

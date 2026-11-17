@@ -4,7 +4,7 @@ extends RefCounted
 ## One board's public configuration, looked up by name.
 ##
 ## [codeblock]
-## var result := await Flock.leaderboard.get_by_name("HighScores").completed
+## var result: FlockResult = await Flock.leaderboard.get_by_name("HighScores").completed
 ## if result.ok:
 ##     var board: FlockLeaderboard = result.value
 ##     print(board.format_score(42.0))   # "42" on an integer board

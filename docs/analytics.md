@@ -27,7 +27,7 @@ A session is the unit everything else is attributed to. One starts automatically
 off, and ends on quit.
 
 ```gdscript
-var result := await Flock.analytics.start_session().completed
+var result: FlockResult = await Flock.analytics.start_session().completed
 if result.ok:
     print("session ", result.value)
 
@@ -135,7 +135,7 @@ related events.
 ## Transactions
 
 ```gdscript
-var result := await Flock.analytics.record_transaction(4.99, "USD").completed
+var result: FlockResult = await Flock.analytics.record_transaction(4.99, "USD").completed
 if result.ok and result.value.has_transaction_id():
     reconcile(result.value.transaction_id)
 ```
@@ -191,7 +191,7 @@ interval, on reconnect, on authentication, when the game is backgrounded, and at
 
 ```gdscript
 print(Flock.analytics.spooled_count(), " waiting, ", Flock.analytics.dropped_count(), " dropped")
-var result := await Flock.analytics.flush().completed
+var result: FlockResult = await Flock.analytics.flush().completed
 ```
 
 Backgrounding is a flush trigger because a backgrounded mobile game may never get another frame — it

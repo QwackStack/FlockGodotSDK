@@ -7,10 +7,10 @@ Boards, standings, and where the player stands.
 Boards are addressed **by name**; there is no id-addressed read on this API.
 
 ```gdscript
-var board := await Flock.leaderboard.get_by_name("HighScores").completed
-var page := await Flock.leaderboard.get_standings("HighScores", 1, 50).completed
-var mine := await Flock.leaderboard.get_my_rank("HighScores").completed
-var near := await Flock.leaderboard.get_around_me("HighScores", 5).completed
+var board: FlockResult = await Flock.leaderboard.get_by_name("HighScores").completed
+var page: FlockResult = await Flock.leaderboard.get_standings("HighScores", 1, 50).completed
+var mine: FlockResult = await Flock.leaderboard.get_my_rank("HighScores").completed
+var near: FlockResult = await Flock.leaderboard.get_around_me("HighScores", 5).completed
 
 if mine.value.is_ranked():
     print("you are #", mine.value.rank)

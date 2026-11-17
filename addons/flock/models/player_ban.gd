@@ -4,7 +4,7 @@ extends RefCounted
 ## Whether a player is banned, and from what.
 ##
 ## [codeblock]
-## var result := await Flock.player.get_ban().completed
+## var result: FlockResult = await Flock.player.get_ban().completed
 ## if result.ok and result.value.is_banned():
 ##     for feature in result.value.features():
 ##         print(feature, ": ", result.value.ban_for(feature).reason)

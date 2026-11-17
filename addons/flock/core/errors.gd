@@ -23,6 +23,8 @@ const INVALID_RESPONSE := "flock.invalid_response"
 const NOT_INITIALIZED := "flock.not_initialized"
 ## The call needs a signed-in player and there is none.
 const NOT_SIGNED_IN := "flock.not_signed_in"
+## A local player signed in as a player already signed in on this machine.
+const PLAYER_ALREADY_SIGNED_IN := "flock.player_already_signed_in"
 ## A caller-supplied argument was rejected before anything was sent.
 const INVALID_ARGUMENT := "flock.invalid_argument"
 ## The caller cancelled the request.

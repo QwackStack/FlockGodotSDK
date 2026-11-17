@@ -10,9 +10,9 @@ Reading the game's own metadata, and the configuration authored in the dashboard
 No sign-in needed; the API key identifies the game.
 
 ```gdscript
-var game := await Flock.game.get_game().completed
-var version := await Flock.game.get_game_version(version_id).completed
-var by_name := await Flock.game.get_game_version_by_name("1.4.0").completed
+var game: FlockResult = await Flock.game.get_game().completed
+var version: FlockResult = await Flock.game.get_game_version(version_id).completed
+var by_name: FlockResult = await Flock.game.get_game_version_by_name("1.4.0").completed
 
 if version.value.is_production():
     disable_debug_menu()
@@ -27,11 +27,11 @@ if version.value.is_production():
 Dashboard-authored configuration, with per-version patches on top:
 
 ```gdscript
-var configs := await Flock.game_config.get_configs().completed
-var one := await Flock.game_config.get_config_by_name("Gameplay").completed
+var configs: FlockResult = await Flock.game_config.get_configs().completed
+var one: FlockResult = await Flock.game_config.get_config_by_name("Gameplay").completed
 
 # patch-else-config, resolved for you — this is the call to reach for
-var data := await Flock.game_config.resolve_config_data(config_id).completed
+var data: FlockResult = await Flock.game_config.resolve_config_data(config_id).completed
 print(data.value.get_int("MaxLives", 3))
 ```
 
@@ -46,5 +46,5 @@ arrives as a float, so an `integer` field would otherwise never be one.
 Per-player feature flags:
 
 ```gdscript
-var features := await Flock.game_config.get_player_features().completed
+var features: FlockResult = await Flock.game_config.get_player_features().completed
 ```

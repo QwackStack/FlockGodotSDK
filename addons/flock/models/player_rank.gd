@@ -4,7 +4,7 @@ extends RefCounted
 ## Where the signed-in player stands on one board.
 ##
 ## [codeblock]
-## var result := await Flock.leaderboard.get_my_rank("HighScores").completed
+## var result: FlockResult = await Flock.leaderboard.get_my_rank("HighScores").completed
 ## if result.ok:
 ##     var mine: FlockPlayerRank = result.value
 ##     if mine.is_ranked():

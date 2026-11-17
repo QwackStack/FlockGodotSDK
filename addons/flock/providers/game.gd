@@ -4,7 +4,7 @@ extends FlockProviderBase
 ## The game and its versions — reached as `Flock.game`.
 ##
 ## [codeblock]
-## var result := await Flock.game.get_game_version().completed
+## var result: FlockResult = await Flock.game.get_game_version().completed
 ## if result.ok:
 ##     print("running ", result.value.name, " on ", result.value.env)
 ## [/codeblock]
