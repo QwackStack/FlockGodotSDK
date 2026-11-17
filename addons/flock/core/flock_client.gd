@@ -139,6 +139,8 @@ var _analytics_tracker: FlockTerminationTracker
 var _session: FlockSession
 var _token_store: FlockTokenStore
 var _local_players: Array[FlockLocalPlayer] = []
+## Players removed whose sign-out has not answered yet: still to be ended.
+var _local_players_being_removed: Array[FlockLocalPlayer] = []
 ## Connections of removed local players, each with a weak hold on that player's
 ## session. Every surface of the player holds the session, so once it is gone
 ## nothing can call through the connection, and it is freed when idle.
@@ -189,9 +191,10 @@ func initialize(config: FlockConfig) -> FlockResult:
 	_http.apply_config(config)
 	_http.clear_bearer()
 	# Each local player's connection was set up from the previous config.
-	for local in _local_players:
+	for local in _local_players + _local_players_being_removed:
 		_release_local_player(local, FlockLocalPlayer.ENDED_BY_INITIALIZE_REASON)
 	_local_players.clear()
+	_local_players_being_removed.clear()
 	_free_unused_connections()
 	# A copy: the game may edit its config resource afterwards, and local players
 	# must connect with the settings in force.
@@ -307,7 +310,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	commands = FlockCommandProvider.new(_http, _session, events, _cache, player)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
-	_wire_sign_out()
+	_wire_auth()
 
 	# Asset bytes get their own store and their own transport, both rebuilt per
 	# initialize() for the same reason the snapshot store is: the directory, the
@@ -489,7 +492,7 @@ func set_token_store(store: FlockTokenStore) -> void:
 				provider._session = _session
 		# A rebuilt auth starts with no sign-out steps, and a sign-out that forgot
 		# to release the player's push tokens would still look like it worked.
-		_wire_sign_out()
+		_wire_auth()
 
 
 ## Adds a player who signs in beside the others on this machine — for couch and
@@ -534,13 +537,17 @@ func remove_local_player(local: FlockLocalPlayer) -> FlockRequest:
 			"That local player is not one of this client's: it was already removed, or Flock was initialized again since it was added."
 			).with_fix("Remove each local player once. After Flock.initialize(), add and sign in the players again.")))
 	_local_players.erase(local)
+	_local_players_being_removed.append(local)
 	# A request of its own, completed only once the player is released. Handing
 	# back the sign-out's request would not do: it reads as done before its signal
 	# fires, and a caller that takes the result on is_done() would carry on with
 	# the player not yet released.
 	var out := FlockRequest.new()
 	var finish := func(result: FlockResult) -> void:
-		_release_local_player(local, FlockLocalPlayer.REMOVED_REASON)
+		# Unless initialize() ended this player while the sign-out was answering.
+		if _local_players_being_removed.has(local):
+			_local_players_being_removed.erase(local)
+			_release_local_player(local, FlockLocalPlayer.REMOVED_REASON)
 		_free_unused_connections()
 		out.complete(result)
 	var signing_out := local.auth.sign_out()
@@ -562,8 +569,9 @@ func _session_signed_in_as(player_id: String, asking: FlockSession) -> FlockSess
 	return null
 
 
-func _release_local_player(local: FlockLocalPlayer, reason: String) -> void:
-	local._release(reason)
+func _release_local_player(local: FlockLocalPlayer, reason: String,
+		fix: String = FlockLocalPlayer.ENDED_FIX) -> void:
+	local._release(reason, fix)
 	_released_connections.append({"session": weakref(local._session), "connection": local._http})
 
 
@@ -579,11 +587,26 @@ func _free_unused_connections() -> void:
 			_released_connections.erase(entry)
 
 
-## Hands auth the steps other providers need run while a player is still signed
-## in. One place, called wherever auth is (re)built, so a swap cannot drop a step.
-func _wire_sign_out() -> void:
+## Hands auth what it needs from the rest of the client: the steps other
+## providers need run while a player is still signed in, and the local players to
+## end when the main player signs in as one of them. One place, called wherever
+## auth is (re)built, so a swap cannot drop either.
+func _wire_auth() -> void:
 	if auth != null and notifications != null:
 		auth._add_sign_out_step(notifications._release_device_tokens)
+	if auth != null:
+		auth._end_local_players_signed_in_as = _end_local_players_signed_in_as
+
+
+# Ends every local player signed in as [param player_id], because the main player
+# has just signed in as them. Not signed out on the server: the server keeps one
+# sign-in per player, and that sign-in is now the main player's.
+func _end_local_players_signed_in_as(player_id: String) -> void:
+	for local in _local_players.duplicate():
+		if local._session.is_signed_in() and local._session.player_id() == player_id:
+			_local_players.erase(local)
+			_release_local_player(local, FlockLocalPlayer.SIGNED_IN_AS_MAIN_PLAYER_REASON,
+				FlockLocalPlayer.SIGNED_IN_AS_MAIN_PLAYER_FIX)
 
 
 ## The store [method initialize] builds when the game has not supplied one.

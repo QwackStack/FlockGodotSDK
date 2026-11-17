@@ -47,7 +47,10 @@ var _removed := false
 
 const REMOVED_REASON := "This local player was removed with Flock.remove_local_player()."
 const ENDED_BY_INITIALIZE_REASON := "Flock was initialized again, which ended this local player."
-const _ENDED_FIX := "Add a new one with Flock.add_local_player() and sign them in again."
+const ENDED_FIX := "Add a new one with Flock.add_local_player() and sign them in again."
+const SIGNED_IN_AS_MAIN_PLAYER_REASON := "This local player was ended because the main player signed in as the same player."
+const SIGNED_IN_AS_MAIN_PLAYER_FIX := ("Sign each player in once on a machine: use the main player (Flock.auth) for them, "
+	+ "or add a new local player and sign them in as someone else.")
 const _NOT_SIGNED_IN_FIX := ("Sign this local player in first, through their own auth: "
 	+ "login_with_device(), login_with_email() or a register call. A local player has no saved sign-in to restore.")
 
@@ -90,11 +93,11 @@ func _init(http: FlockHttpClient, cache: FlockCache, verbose_logging: bool,
 # Ends this player's sign-in in memory and closes their connection: requests on
 # the wire finish, requests still waiting for a slot and every later call fail
 # with the fix above.
-func _release(reason: String) -> void:
+func _release(reason: String, fix: String = ENDED_FIX) -> void:
 	_removed = true
 	# Clears the in-memory saved sign-in too, so nothing can restore it.
 	_session.clear()
-	_http.close(reason, _ENDED_FIX)
+	_http.close(reason, fix)
 	# The surfaces connect closures to this player's own events, and each closure
 	# holds its surface: a loop that would keep the player alive for good. The
 	# player has ended, so nothing still needs to hear from these events.

@@ -115,7 +115,9 @@ await FlockClient.RemoveLocalPlayerAsync(sara);
   the main player or another local player — is refused with `flock.player_already_signed_in`, and the
   sign-in already here keeps working. (The server keeps one sign-in per player, so the refused attempt
   has replaced it; the SDK hands the new tokens to the sign-in already here.) Removing a local player signs
-  that player out on the server too.
+  that player out on the server too. The other way round, the **main player** signing in as a player a local
+  player holds goes through, and that local player is ended: their later calls fail with
+  `flock.not_signed_in` and say the main player signed in as them.
 - **Removing ends them.** `Flock.remove_local_player()` signs the player out. Requests already on the wire
   finish; every later call through them fails with `flock.not_signed_in` and says to add a new one, except a
   board's configuration already read, which is answered from memory. Removing a player twice is refused with

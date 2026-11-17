@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-11-17
+
+### Changed
+
+- **The main player signing in as a player a local player holds now ends that local player.** The main sign-in goes
+  through; the local player is ended (not signed out on the server, whose one sign-in for that player is now the main
+  player's), and every later call through them says so, with a fix naming `Flock.auth`. Before, both were let in, the
+  local player's renewal then failed, and the two could overwrite each other's offline writes.
+
+## [0.20.1] - 2026-11-17
+
+### Fixed
+
+- **A local player removed while signing in as a player already signed in here no longer leaves that sign-in on a
+  dead token.** The server had already replaced the player's sign-in, so the sign-in already here is now handed the new
+  tokens even when the answer lands after the local player was removed.
+- **A renewal on its way while a sign-in is handed new tokens no longer reports the sign-in as ended.** Taking over the
+  tokens is not a new sign-in, and a renewal answered afterwards no longer overwrites the newer tokens.
+- **`Flock.initialize()` during a local player's removal** ends that player with the re-initialize cause, rather than
+  later with the removal's.
+
 ## [0.20.0] - 2026-11-17
 
 Several players can be signed in at once on one machine, for couch and booth games.

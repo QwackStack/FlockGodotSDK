@@ -130,6 +130,67 @@ func run(t) -> void:
 	twin._session.forget_tokens_in_memory()
 	await t.await_request(client.remove_local_player(twin))
 
+	t.test("a removed player's late sign-in as a player held here still hands the new tokens over")
+	var main_session: FlockSession = client.session()
+	main_session.adopt({"player_id": "held-player", "access_token": "held-old", "refresh_token": "held-old-refresh"})
+	var leaving: FlockLocalPlayer = client.add_local_player()
+	var leaving_answer := FlockRequest.new()
+	var leaving_signing_in: FlockRequest = leaving.auth._authenticate(leaving_answer, "device")
+	await t.await_request(client.remove_local_player(leaving))
+	leaving_answer.complete(FlockResult.success(
+		{"player_id": "held-player", "access_token": "held-newest", "refresh_token": "held-newest-refresh"}))
+	var leaving_result: FlockResult = await t.await_request(leaving_signing_in)
+	t.equal(leaving_result.error_code(), FlockError.NOT_SIGNED_IN, "the removed player stays removed")
+	t.equal(main_session._refresh_token, "held-newest-refresh",
+		"the server replaced the held player's token all the same, so the holder must carry the new one")
+
+	t.test("a handover keeps the holder's sign-in going, renewals on their way included")
+	var sign_in_number: int = main_session._times_signed_in
+	main_session.take_handed_over_tokens(
+		{"player_id": "held-player", "access_token": "handed", "refresh_token": "handed-refresh"})
+	t.equal(main_session._times_signed_in, sign_in_number, "a handover is not a new sign-in")
+	# A renewal sent with the replaced token, refused by the server: the holder
+	# carries on with the handed-over pair.
+	var refused_renewal := FlockRequest.new()
+	main_session._finish_refresh(refused_renewal, FlockResult.failure(FlockError.make(
+		"player.invalid_refresh_token", "Invalid or expired refresh token", 401)),
+		sign_in_number, "held-newest-refresh", "held-player")
+	var refused_result: FlockResult = await t.await_request(refused_renewal)
+	t.check(refused_result.ok, "a renewal refused after a handover must not end the sign-in")
+	t.check(main_session.is_signed_in() and main_session._refresh_token == "handed-refresh")
+	# A renewal the server answered before the handover's sign-in replaced it: the
+	# handed-over pair is the newer one and stays.
+	var answered_renewal := FlockRequest.new()
+	main_session._finish_refresh(answered_renewal, FlockResult.success(
+		{"player_id": "held-player", "access_token": "renewed", "refresh_token": "renewed-refresh"}),
+		sign_in_number, "held-newest-refresh", "held-player")
+	var answered_result: FlockResult = await t.await_request(answered_renewal)
+	t.check(answered_result.ok)
+	t.equal(main_session._refresh_token, "handed-refresh", "a renewal answered after a handover must not overwrite it")
+	main_session.forget_tokens_in_memory()
+
+	t.test("the main player signing in as a player a local player holds ends that local player")
+	var holding: FlockLocalPlayer = client.add_local_player()
+	holding._session.adopt({"player_id": "taken-player", "access_token": "local", "refresh_token": "local-refresh"})
+	var bystander: FlockLocalPlayer = client.add_local_player()
+	bystander._session.adopt({"player_id": "someone-else", "access_token": "other", "refresh_token": "other-refresh"})
+	var main_answer := FlockRequest.new()
+	var main_signing_in: FlockRequest = client.auth._authenticate(main_answer, "device")
+	main_answer.complete(FlockResult.success(
+		{"player_id": "taken-player", "access_token": "main", "refresh_token": "main-refresh"}))
+	var main_result: FlockResult = await t.await_request(main_signing_in)
+	t.check(main_result.ok, "the main sign-in goes through")
+	t.equal(client.session().player_id(), "taken-player")
+	t.check(not holding.is_signed_in() and not client._local_players.has(holding))
+	var after_main: FlockResult = await t.await_request(holding.leaderboard.get_standings("Board"))
+	t.check(after_main.error.message.contains("main player signed in"), "the cause names the main sign-in")
+	t.check(after_main.error.hint().contains("Flock.auth"), "the fix names the main player")
+	t.check(bystander.is_signed_in() and client._local_players.has(bystander),
+		"a local player signed in as someone else is left alone")
+	client.session().forget_tokens_in_memory()
+	bystander._session.forget_tokens_in_memory()
+	await t.await_request(client.remove_local_player(bystander))
+
 	t.test("a local player not signed in yet is told to sign in through their own auth")
 	var fresh: FlockLocalPlayer = client.add_local_player()
 	var unsigned: FlockResult = await t.await_request(fresh.player.get_my_data_by_template("template-1"))
@@ -147,6 +208,15 @@ func run(t) -> void:
 	t.equal(late.error_code(), FlockError.NOT_SIGNED_IN)
 	t.check(not fresh.auth.is_signed_in() and fresh.auth.player_id().is_empty())
 	t.check(not fresh._http.has_bearer())
+
+	t.test("initializing again while a removal is still signing out ends that player with its own cause")
+	var still_leaving: FlockLocalPlayer = client.add_local_player()
+	client._local_players.erase(still_leaving)
+	client._local_players_being_removed.append(still_leaving)
+	client.initialize(_config())
+	var still_leaving_result: FlockResult = await t.await_request(still_leaving.leaderboard.get_standings("Board"))
+	t.check(still_leaving_result.error.message.contains("initialized again"))
+	t.equal(client._local_players_being_removed.size(), 0)
 
 	t.test("initializing again ends every local player")
 	client.initialize(_config())
@@ -169,4 +239,7 @@ func _config() -> FlockConfig:
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
 	config.persist_session = false
+	# This client is never in the tree, so nothing may send: a main sign-in would
+	# otherwise start an analytics session over a connection that cannot.
+	config.analytics_enabled = false
 	return config

@@ -23,6 +23,10 @@ extends FlockProviderBase
 ## as a given player id, or null. Empty for the main player.
 var _session_signed_in_as: Callable = Callable()
 
+## For the main player only: ends the local players signed in as a given player
+## id, once the main player has signed in as them. Empty for a local player.
+var _end_local_players_signed_in_as: Callable = Callable()
+
 # ── Email ────────────────────────────────────────────────────────────────────
 
 ## Signs in with an email address and password.
@@ -627,28 +631,35 @@ func _authenticate(request: FlockRequest, method: String) -> FlockRequest:
 		if not result.ok:
 			out.complete(result)
 			return
+		# The server keeps one sign-in per player, and this answer has just replaced
+		# it. A player already signed in here is handed the new tokens, so that
+		# sign-in keeps renewing, and this one is refused. Checked before the closed
+		# connection below: a removed player's late answer has replaced the server's
+		# token all the same.
+		if _session_signed_in_as.is_valid() and typeof(result.value) == TYPE_DICTIONARY:
+			var answered_for := str((result.value as Dictionary).get(FlockTokenStore.KEY_PLAYER_ID, ""))
+			var holder: FlockSession = _session_signed_in_as.call(answered_for) if not answered_for.is_empty() else null
+			if holder != null:
+				holder.take_handed_over_tokens(result.value)
+				if _http.is_closed():
+					out.complete(_http.closed_failure())
+					return
+				out.complete(FlockResult.failure(FlockError.make(FlockError.PLAYER_ALREADY_SIGNED_IN,
+					"Player %s is already signed in on this machine, so this local player was not signed in."
+					% [answered_for])))
+				return
 		# A sign-in answered after its connection was closed (a removed local
 		# player) must not sign that player back in.
 		if _http.is_closed():
 			out.complete(_http.closed_failure())
 			return
-		# The server keeps one sign-in per player, and this answer has just replaced
-		# it. A player already signed in here is handed the new tokens, so that
-		# sign-in keeps renewing, and this one is refused.
-		if _session_signed_in_as.is_valid() and typeof(result.value) == TYPE_DICTIONARY:
-			var answered_for := str((result.value as Dictionary).get(FlockTokenStore.KEY_PLAYER_ID, ""))
-			var holder: FlockSession = _session_signed_in_as.call(answered_for) if not answered_for.is_empty() else null
-			if holder != null:
-				holder.adopt(result.value, holder.auth_method())
-				out.complete(FlockResult.failure(FlockError.make(FlockError.PLAYER_ALREADY_SIGNED_IN,
-					"Player %s is already signed in on this machine, so this local player was not signed in."
-					% [answered_for])))
-				return
 		if not _session.adopt(result.value, method):
 			out.complete(FlockResult.fail(
 				FlockError.INVALID_RESPONSE,
 				"Sign-in succeeded but the response carried no access token."))
 			return
+		if _end_local_players_signed_in_as.is_valid():
+			_end_local_players_signed_in_as.call(_session.player_id())
 		_announce(method)
 		out.complete(result)
 
