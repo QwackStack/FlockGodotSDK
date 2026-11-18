@@ -1,7 +1,7 @@
 extends Node
 
 ## A leaderboard where every score is its own entry, under the player's name and
-## a code the game makes up, like "Ahmed #4821".
+## a code the game makes up, like "Ahmed#4821".
 ##
 ## Built for a booth: after a match each player types a name and gets a score.
 ## Every recorded score is a new entry, so a second "Ahmed", or the same Ahmed
@@ -11,7 +11,7 @@ extends Node
 ## [codeblock]
 ## var recorded: FlockResult = await $NameLeaderboard.record_score("Ahmed", 1200)
 ## if recorded.ok:
-##     print("You are on the board as ", recorded.value)   # "Ahmed #4821"
+##     print("You are on the board as ", recorded.value)   # "Ahmed#4821"
 ## else:
 ##     print(recorded.error.describe())
 ##
@@ -48,12 +48,13 @@ const _ENTRY_DEVICE_PREFIX := "board-entry:"
 ## How many codes to try when the entry name is already taken by another entry.
 const _CODE_ATTEMPTS := 5
 
-## Makes up the code shown after the name. Replaceable for a test.
-var _pick_code: Callable = func() -> int: return randi_range(1000, 9999)
+## Makes up the code shown after the name, 0 to 9999, always written with four
+## digits ("#0042"). Replaceable for a test.
+var _pick_code: Callable = func() -> int: return randi_range(0, 9999)
 
 
 ## Records [param score] as a new entry for the player who typed [param typed_name].
-## Completes with the entry's name on the board, like "Ahmed #4821", as the value.
+## Completes with the entry's name on the board, like "Ahmed#0042", as the value.
 ##
 ## Safe to call for both players at once, and from several machines at once.
 func record_score(typed_name: String, score: int) -> FlockResult:
@@ -82,7 +83,7 @@ func _record_entry(local: FlockLocalPlayer, typed_name: String, score: int) -> F
 	var entry_name := ""
 	var registered: FlockResult = null
 	for attempt in _CODE_ATTEMPTS:
-		entry_name = "%s #%d" % [typed_name, _pick_code.call()]
+		entry_name = "%s#%04d" % [typed_name, _pick_code.call()]
 		registered = await local.auth.register_with_device(device_id, entry_name).completed
 		if registered.error_code() != "player.name_already_registered":
 			break
