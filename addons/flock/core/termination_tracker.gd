@@ -29,9 +29,12 @@ extends RefCounted
 ##
 ## [b]State, not cache.[/b] A crashed session is not refetchable by definition.
 ##
-## [b]Kept per game[/b] ([method FlockAnalyticsState.game_scope]): a marker is
-## reported only by a launch of the game it was written by, because another
-## game's backend has never seen that session or its player.
+## [b]Kept per launch[/b], in this launch's own folder under its game's scope
+## ([FlockAnalyticsLaunches]): a marker is reported only by a launch of the game it
+## was written by, because another game's backend has never seen that session or
+## its player; and only once its launch has ended, so a second copy of the game
+## running beside this one never reports this one's live session as a crash. The
+## markers ended launches left are handed to [method receive_markers] at start.
 
 const _MARKER_KEY := FlockAnalyticsState.TERMINATION_MARKER_KEY
 
@@ -77,8 +80,12 @@ var _backgrounded: bool = false
 
 var _cache: FlockCache
 
-## The game whose marker this is — [method FlockConfig.game_key]'s answer.
-var _game_key: String
+## Where this launch's marker is written — [method FlockAnalyticsLaunches.own_scope].
+## Empty when the launch holds no folder, which turns tracking off.
+var _scope: String
+
+## Markers ended launches left, oldest first, waiting for [method take_unreported].
+var _found_markers: Array[Dictionary] = []
 
 ## Which process this tracker belongs to.
 ##
@@ -94,15 +101,35 @@ var _run_id: int
 ## Whether a marker is currently armed, so a repeated arm does not rewrite it.
 var _armed: bool = false
 
+## The marker as last written, or empty once disarmed — so a launch that moves
+## into a new folder can write it there at once.
+var _last_written: Dictionary = {}
 
-func _init(cache: FlockCache, game_key: String, run_id: int = OS.get_process_id()) -> void:
+
+func _init(cache: FlockCache, scope: String, run_id: int = OS.get_process_id()) -> void:
 	_cache = cache
-	_game_key = game_key
+	_scope = scope
 	_run_id = run_id
 
 
 func is_enabled() -> bool:
-	return _cache != null and _cache.is_enabled()
+	return _cache != null and _cache.is_enabled() and not _scope.is_empty()
+
+
+## Takes the markers ended launches left ([method FlockAnalyticsLaunches.hand_over]),
+## for [method take_unreported] to answer one at a time.
+func receive_markers(markers: Array[Dictionary]) -> void:
+	_found_markers.append_array(markers)
+
+
+## Moves this launch's marker to [param scope], writing it there at once. For a
+## launch that had to move into a new folder — waiting for the next refresh would
+## leave a crash in between unreported, and with the heartbeat off there is none —
+## and with an empty scope for one that let go of its folder.
+func move_to(scope: String) -> void:
+	_scope = scope
+	if not _last_written.is_empty() and is_enabled():
+		_cache.store().write(_scope, _MARKER_KEY, _last_written)
 
 
 ## Records that a session is live, so a launch that does not disarm leaves
@@ -118,7 +145,8 @@ func arm(session_summary: Dictionary) -> bool:
 	var stamped := session_summary.duplicate()
 	stamped[_RUN_KEY] = _run_id
 	stamped[_STATE_KEY] = _backgrounded
-	return _cache.store().write(_scope(), _MARKER_KEY, stamped)
+	_last_written = stamped
+	return _cache.store().write(_scope, _MARKER_KEY, stamped)
 
 
 ## Refreshes the armed marker with the session's current state.
@@ -132,7 +160,9 @@ func refresh(session_summary: Dictionary) -> bool:
 		return false
 	var stamped := session_summary.duplicate()
 	stamped[_RUN_KEY] = _run_id
-	return _cache.store().write(_scope(), _MARKER_KEY, stamped)
+	stamped[_STATE_KEY] = _backgrounded
+	_last_written = stamped
+	return _cache.store().write(_scope, _MARKER_KEY, stamped)
 
 
 ## Records a session that ended properly but could not be sent before the process
@@ -145,7 +175,8 @@ func mark_ended(session_summary: Dictionary) -> bool:
 	stamped[_RUN_KEY] = _run_id
 	stamped[_CLEAN_KEY] = true
 	stamped[_STATE_KEY] = _backgrounded
-	return _cache.store().write(_scope(), _MARKER_KEY, stamped)
+	_last_written = stamped
+	return _cache.store().write(_scope, _MARKER_KEY, stamped)
 
 
 ## Whether [param marker] describes a session that ended cleanly.
@@ -170,41 +201,43 @@ static func classify(marker: Dictionary) -> String:
 func note_backgrounded(is_backgrounded: bool) -> void:
 	_backgrounded = is_backgrounded
 	if _armed and is_enabled():
-		var hit := _cache.store().read(_scope(), _MARKER_KEY)
+		var hit := _cache.store().read(_scope, _MARKER_KEY)
 		if hit.found and typeof(hit.data) == TYPE_DICTIONARY:
 			var marker: Dictionary = hit.data
 			marker[_STATE_KEY] = is_backgrounded
-			_cache.store().write(_scope(), _MARKER_KEY, marker)
+			_last_written = marker
+			_cache.store().write(_scope, _MARKER_KEY, marker)
 
 
 ## Clears the marker outright. Used where there is genuinely nothing to report —
 ## a consent withdrawal, or a game clearing its local data.
 func disarm() -> void:
 	_armed = false
+	_last_written = {}
 	if is_enabled():
-		_cache.store().delete(_scope(), _MARKER_KEY)
+		_cache.store().delete(_scope, _MARKER_KEY)
 
 
-## The session left behind by a previous launch, or an empty dictionary.
+## The next session an ended launch left behind, or an empty dictionary when there
+## are no more.
 ##
-## [b]Erases the marker as it answers.[/b] Reporting a crashed session twice
-## would double-count it in the dashboard forever, and a caller that has to
-## remember a separate clear is a caller that will not. Never answers this
-## process's own armed marker: only a marker found before arming can belong to a
-## previous run, which is why the provider calls this first.
+## [b]Answered once.[/b] Each marker was deleted from its ended launch's folder the
+## moment it was read ([FlockAnalyticsLaunches]) and lives only here; this hands it
+## out and forgets it, so reporting a crashed session twice — which would
+## double-count it in the dashboard forever — cannot happen.
+##
+## [b]A marker written by this same process is answered as a clean end[/b], never
+## a crash: it can only come from a launch this process let go of by
+## re-initializing the SDK. That session did end — the re-initialize ended it —
+## but nothing was sent for it on the way: the shutdown leaves the end in the
+## marker for a later launch to deliver, and this launch is that later launch.
+## Skipping it would leave the session open on the server for good.
 func take_unreported() -> Dictionary:
-	if not is_enabled() or _armed:
+	if _found_markers.is_empty():
 		return {}
-	var hit := _cache.store().read(_scope(), _MARKER_KEY)
-	if not hit.found or typeof(hit.data) != TYPE_DICTIONARY:
-		_cache.store().delete(_scope(), _MARKER_KEY)
-		return {}
-	var marker: Dictionary = hit.data
-	# Left alone rather than erased: it belongs to a session still running in
-	# this process, and deleting it would lose the crash report it exists to be.
+	var marker: Dictionary = _found_markers.pop_front()
 	if int(marker.get(_RUN_KEY, -1)) == _run_id:
-		return {}
-	_cache.store().delete(_scope(), _MARKER_KEY)
+		marker[_CLEAN_KEY] = true
 	marker.erase(_RUN_KEY)
 	return marker
 
@@ -219,5 +252,3 @@ func is_armed() -> bool:
 	return _armed
 
 
-func _scope() -> String:
-	return FlockAnalyticsState.game_scope(_game_key)

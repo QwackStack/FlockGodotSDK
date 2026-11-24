@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-11-16
+
+Two copies of one game on one machine no longer damage each other's analytics or files.
+
+### Fixed
+
+- **A second copy of the game no longer reports the first, still running, as crashed.** Two copies running at
+  once — two windows side by side, the editor's Play beside an exported build — shared one termination marker and
+  one spool. The second copy read the first's live session as a crash, reported it and closed it on the server,
+  and the two wrote over each other's spool, so one copy's unsent events were lost. Each launch now keeps its
+  spool and marker in a folder of its own, `_state/analytics/<game key>/launches/<UTC time>-<8 hex>/`, and a
+  launch takes another's folder over only once that launch has ended: its lost session is reported once, and its
+  unsent events join the new launch's spool. On Windows a launch counts as running while its process lives. On
+  other desktop systems it writes a heartbeat every 30 seconds and counts as ended after two minutes without one;
+  a launch that quit normally is taken over at once. On Android and iOS, where only one copy can run, every other
+  launch has ended and is taken over at once. What 0.18.0 and earlier kept is taken over by the first launch after
+  the update.
+- **Two copies writing the same file no longer share a temporary file.** Every save went through a temporary file
+  named after its destination (`session.dat.tmp`), so two copies saving at once could rename each other's
+  half-written bytes into place or delete them mid-write. The session file, snapshots, the asset cache and its
+  index, and asset downloads now write to `<destination>.<32 hex>.tmp` (`.part` for downloads), a file of their
+  own. Temporary files a crash left behind are deleted once they are over a minute old; signing out deletes the
+  session's temporary files whatever their age.
+- **A session ended by calling `initialize()` again is now delivered.** The shutdown before a re-initialize leaves
+  the session's end on disk for a later launch to send; the new session then wrote over it, and the session stayed
+  open on the server. The launch the re-initialize starts now delivers it, as a clean end.
+
 ## [0.18.0] - 2026-11-15
 
 A correctness release for signing in, signing out and renewing tokens. Several of these could hand one player's

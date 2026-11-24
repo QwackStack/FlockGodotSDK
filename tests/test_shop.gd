@@ -1240,11 +1240,12 @@ func _analytics_kit(t, routes: Dictionary, with_analytics: bool = true) -> Dicti
 		var config := FlockConfig.new()
 		config.analytics_heartbeat_interval_seconds = 0.0
 		config.analytics_event_buffer_flush_interval_seconds = 0.0
+		var scope := FlockAnalyticsLaunches.launches_scope(config.game_key()) + "/shop-test"
 		analytics = FlockAnalyticsProvider.new(
 			http, session, events, cache, config,
-			FlockEventSpool.new(cache, config.game_key(), 100),
+			FlockEventSpool.new(cache, scope, 100),
 			FlockConsentStore.new(cache, false),
-			FlockTerminationTracker.new(cache, config.game_key(), 6001),
+			FlockTerminationTracker.new(cache, scope, 6001),
 			null)
 
 	return {

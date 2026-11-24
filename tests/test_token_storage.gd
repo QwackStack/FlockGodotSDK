@@ -55,8 +55,12 @@ func _round_trip(t) -> void:
 	store.write_tokens(_tokens("p-2"))
 	t.equal(FlockEncryptedTokenStore.new(path, KEY_SEED).read_tokens()[FlockTokenStore.KEY_PLAYER_ID], "p-2")
 
-	t.test("no .tmp file survives a write")
-	t.check(not FileAccess.file_exists(path + ".tmp"))
+	t.test("no temporary file survives a write")
+	var left := 0
+	for name in DirAccess.get_files_at(path.get_base_dir()):
+		if FlockTemporaryFiles.belongs_to(name, path.get_file()):
+			left += 1
+	t.equal(left, 0, "each write's own temporary file is renamed into place")
 
 	t.test("clear removes the session from disk, not just from memory")
 	store.clear_tokens()

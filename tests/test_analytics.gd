@@ -42,6 +42,9 @@ const OTHER_API_KEY := "key-456"
 ## characters). The component tests below build their stores for this game.
 const GAME_KEY := "d97e45133d7fe50f"
 
+## A launch folder of GAME_KEY's, for the tests of the spool on its own.
+const SPOOL_SCOPE := "_state/analytics/" + GAME_KEY + "/launches/20260101-000000-0badf00d"
+
 const EVENTS_BATCH := "/v1/analytics/events"
 const EVENTS_SINGLE := "/v1/analytics/events/single"
 const SESSIONS := "/v1/analytics/sessions"
@@ -299,7 +302,7 @@ func _spool_on_disk(t) -> void:
 	# loses what they recorded. Structural rather than behavioural because the
 	# bug lives in the gap between two launches of different builds.
 	var cache := _cache()
-	var spool := FlockEventSpool.new(cache, GAME_KEY, 5)
+	var spool := FlockEventSpool.new(cache, SPOOL_SCOPE, 5)
 	t.check(spool.scope().begins_with(FlockSnapshotStore.STATE_SCOPE + "/"),
 		"the spool scope must start with the reserved state segment, got '%s'" % [spool.scope()])
 	t.check(not spool.scope().contains("gv-"), "the spool must not be scoped by game version")
@@ -308,13 +311,13 @@ func _spool_on_disk(t) -> void:
 	t.equal(spool.count(), 1, "spooled")
 	# The pruner deletes every top-level directory that is not the live version.
 	cache.store().prune_other_versions("gv-2")
-	var after := FlockEventSpool.new(cache, GAME_KEY, 5)
+	var after := FlockEventSpool.new(cache, SPOOL_SCOPE, 5)
 	t.equal(after.count(), 1,
 		"a version bump deleted the spool — this is the X11 data-loss bug")
 
 	_cleanup()
 	t.test("C2 — the cap evicts the OLDEST, and the count is not the cap")
-	var capped := FlockEventSpool.new(_cache(), GAME_KEY, 3)
+	var capped := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 3)
 	for i in 5:
 		capped.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"n": i}))
 	t.equal(capped.count(), 3, "held at the cap")
@@ -327,7 +330,7 @@ func _spool_on_disk(t) -> void:
 
 	_cleanup()
 	t.test("C2 — a cap of zero turns spooling off entirely")
-	var off := FlockEventSpool.new(_cache(), GAME_KEY, 0)
+	var off := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 0)
 	t.check(not off.is_enabled(), "disabled")
 	t.check(not off.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {})), "refuses")
 	t.equal(off.count(), 0, "holds nothing")
@@ -336,7 +339,7 @@ func _spool_on_disk(t) -> void:
 	t.test("C2 — take does not remove; only drop does")
 	# An entry must not leave the spool until the server has answered for it, or
 	# a failed send loses exactly the batch it was trying to deliver.
-	var s := FlockEventSpool.new(_cache(), GAME_KEY, 10)
+	var s := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 10)
 	for i in 3:
 		s.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"n": i}))
 	t.equal(s.take(FlockSpooledEvent.KIND_EVENT, 2).size(), 2, "took two")
@@ -347,7 +350,7 @@ func _spool_on_disk(t) -> void:
 
 	_cleanup()
 	t.test("C2 — the two streams are independent")
-	var mixed := FlockEventSpool.new(_cache(), GAME_KEY, 10)
+	var mixed := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 10)
 	mixed.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"n": 1}))
 	mixed.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_LOG, {"message": "m"}))
 	t.equal(mixed.count(FlockSpooledEvent.KIND_EVENT), 1, "one event")
@@ -359,16 +362,16 @@ func _spool_on_disk(t) -> void:
 
 	_cleanup()
 	t.test("C2 — the spool survives a fresh instance over the same files")
-	var written := FlockEventSpool.new(_cache(), GAME_KEY, 10)
+	var written := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 10)
 	written.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"event_name": "persisted"}))
-	var reread := FlockEventSpool.new(_cache(), GAME_KEY, 10)
+	var reread := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 10)
 	t.equal(reread.count(), 1, "read back off disk")
 	t.equal(str(reread.take(FlockSpooledEvent.KIND_EVENT, 1)[0].body["event_name"]), "persisted",
 		"body survived")
 
 	_cleanup()
 	t.test("C2 — orphans are attributed, tagged entries are not reassigned")
-	var orphans := FlockEventSpool.new(_cache(), GAME_KEY, 10)
+	var orphans := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 10)
 	orphans.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"player_id": ""}))
 	orphans.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"player_id": "p-old"}))
 	orphans.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_LOG, {"message": "m"}))
@@ -683,78 +686,125 @@ func _consent(t) -> void:
 func _termination(t) -> void:
 	_cleanup()
 
-	# Two launches, modelled as two run ids over the SAME files. Building the
-	# second over a fresh directory is how this test goes wrong, and did on
-	# another engine — it would then be asserting that an empty store is empty.
+	# Each launch is a real one: a folder of its own under the SAME files, its
+	# lock held until it ends. Building the next launch over a fresh directory is
+	# how this test goes wrong, and did on another engine — it would then be
+	# asserting that an empty store is empty.
 	const RUN_ONE := 1001
 	const RUN_TWO := 1002
 
 	t.test("C3 — a clean exit leaves nothing to report")
 	var cache := _cache()
-	var clean := FlockTerminationTracker.new(cache, GAME_KEY, RUN_ONE)
-	clean.arm({"session_id": "s-1", "duration_seconds": 12.0})
-	clean.disarm()
-	t.check(FlockTerminationTracker.new(cache, GAME_KEY, RUN_TWO).take_unreported().is_empty(),
+	var clean := _launch(cache, RUN_ONE)
+	clean["tracker"].arm({"session_id": "s-1", "duration_seconds": 12.0})
+	clean["tracker"].disarm()
+	_crash(clean)
+	t.check(_next_launch_marker(cache, RUN_TWO).is_empty(),
 		"a disarmed marker must leave nothing behind")
 
 	t.test("C3 — a crash leaves the session to be reported next launch")
-	var crashed := FlockTerminationTracker.new(cache, GAME_KEY, RUN_ONE)
-	crashed.arm({"session_id": "s-2", "duration_seconds": 34.0, "screens_viewed": 5})
-	# No disarm — this is the process dying.
-
-	var relaunch := FlockTerminationTracker.new(cache, GAME_KEY, RUN_TWO)
-	var lost := relaunch.take_unreported()
+	var crashed := _launch(cache, RUN_ONE)
+	crashed["tracker"].arm({"session_id": "s-2", "duration_seconds": 34.0, "screens_viewed": 5})
+	_crash(crashed)
+	var relaunch := _launch(cache, RUN_TWO)
+	var lost: Dictionary = relaunch["tracker"].take_unreported()
 	t.check(not lost.is_empty(), "the crashed session must be found")
 	t.equal(str(lost.get("session_id")), "s-2", "and named")
-	t.equal(float(lost.get("duration_seconds")), 34.0, "with what it had accumulated")
-
+	t.equal(float(lost.get("duration_seconds", 0.0)), 34.0, "with what it had accumulated")
 	t.check(not lost.has("_flock_run"),
 		"the bookkeeping stamp must not be handed to the caller as session data")
+	t.check(relaunch["tracker"].take_unreported().is_empty(),
+		"and that launch is handed it once, not again")
+	relaunch["launches"].release()
 
 	t.test("C3 — a crashed session is reported exactly once")
 	# The half that fails when the marker is answered but never erased.
-	var second := FlockTerminationTracker.new(cache, GAME_KEY, RUN_TWO)
-	t.check(second.take_unreported().is_empty(),
+	t.check(_next_launch_marker(cache, RUN_TWO).is_empty(),
 		"reporting must erase the marker, or every launch reports the same crash forever")
 
-	t.test("C3 — a marker written by THIS run is not a crash")
-	# Re-initializing the SDK builds a fresh tracker over the same files while a
-	# session is still live. Without the run stamp that looked identical to a
-	# crash, and the live sweep duly reported one that never happened.
-	var live_run := FlockTerminationTracker.new(cache, GAME_KEY, RUN_ONE)
-	live_run.arm({"session_id": "s-live", "duration_seconds": 3.0})
-	var same_process := FlockTerminationTracker.new(cache, GAME_KEY, RUN_ONE)
-	t.check(same_process.take_unreported().is_empty(),
-		"a re-initialize during a live session must not report a crash")
-	t.check(not FlockTerminationTracker.new(cache, GAME_KEY, RUN_TWO).take_unreported().is_empty(),
-		"and the marker must still be there for a genuine next launch to find")
+	t.test("C3 — a second copy of the game never reports a running copy's session")
+	# The defect launch folders exist for: two copies on one machine, the second
+	# reading the first's live marker as a crash.
+	var running := _launch(cache, RUN_ONE)
+	running["tracker"].arm({"session_id": "s-running", "duration_seconds": 3.0})
+	t.check(_next_launch_marker(cache, RUN_TWO).is_empty(),
+		"a copy still running must not be reported as crashed by the copy beside it")
+	_crash(running)
+	t.equal(str(_next_launch_marker(cache, RUN_TWO).get("session_id", "")), "s-running",
+		"the control: once it has ended, the next launch does report it")
+
+	t.test("C3 — a marker written by THIS process is delivered as a clean end, never a crash")
+	# Re-initializing the SDK lets go of the launch and starts another in the same
+	# process. Without the run stamp the old launch's marker looked identical to a
+	# crash, and the live sweep duly reported one that never happened. Skipping it
+	# instead left that session open on the server for good: the shutdown before a
+	# re-initialize sends nothing, it leaves the end for the next launch.
+	var before_reinit := _launch(cache, RUN_ONE)
+	before_reinit["tracker"].arm({"session_id": "s-live", "duration_seconds": 3.0})
+	before_reinit["tracker"].mark_ended({"session_id": "s-live", "duration_seconds": 4.0})
+	before_reinit["launches"].release()
+	var same_process := _next_launch_marker(cache, RUN_ONE)
+	t.equal(str(same_process.get("session_id", "")), "s-live",
+		"the session a re-initialize ended is delivered by the launch after it")
+	var armed_reinit := _launch(cache, RUN_ONE)
+	armed_reinit["tracker"].arm({"session_id": "s-armed", "duration_seconds": 3.0})
+	armed_reinit["launches"].release()
+	var still_armed := _next_launch_marker(cache, RUN_ONE)
+	t.check(FlockTerminationTracker.ended_cleanly(still_armed),
+		"even one still armed (ending on quit turned off) is a clean end, not a crash")
+	var other_process := _launch(cache, RUN_ONE)
+	other_process["tracker"].arm({"session_id": "s-other", "duration_seconds": 3.0})
+	other_process["launches"].release()
+	var from_elsewhere := _next_launch_marker(cache, RUN_TWO)
+	t.equal(str(from_elsewhere.get("session_id", "")), "s-other",
+		"the control: the same marker from another process is reported")
+	t.check(not FlockTerminationTracker.ended_cleanly(from_elsewhere),
+		"and as the crash it is")
+
+	t.test("C3 — with collection off, an ended launch's lost session is dropped, not kept to read every launch")
+	var quiet := _launch(cache, RUN_ONE, FlockConfig.game_key_of(API_URL, API_KEY))
+	quiet["tracker"].arm({"session_id": "s-quiet", "duration_seconds": 3.0})
+	_crash(quiet)
+	var off_kit := _kit(t, ROOT)
+	off_kit["config"].analytics_enabled = false
+	off_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
+	off_kit["provider"].report_lost_session()
+	await t.settle()
+	t.equal(off_kit["http"].count(SESSIONS), 0, "nothing is reported while collection is off")
+	t.check(_next_launch_marker_after_kit(off_kit, RUN_TWO).is_empty(),
+		"and the session is not left for a later launch to read again")
+	_teardown(off_kit)
 
 	t.test("C3 — the heartbeat refreshes an armed marker, so a crash loses at most one interval")
-	var live := FlockTerminationTracker.new(cache, GAME_KEY, RUN_ONE)
-	live.arm({"session_id": "s-3", "duration_seconds": 1.0})
-	live.refresh({"session_id": "s-3", "duration_seconds": 61.0})
-	var found := FlockTerminationTracker.new(cache, GAME_KEY, RUN_TWO).take_unreported()
-	t.equal(float(found.get("duration_seconds")), 61.0, "the refreshed value is what survives")
+	var live := _launch(cache, RUN_ONE)
+	live["tracker"].arm({"session_id": "s-3", "duration_seconds": 1.0})
+	live["tracker"].refresh({"session_id": "s-3", "duration_seconds": 61.0})
+	_crash(live)
+	t.equal(float(_next_launch_marker(cache, RUN_TWO).get("duration_seconds", 0.0)), 61.0,
+		"the refreshed value is what survives")
 
 	t.test("C3 — refreshing without arming invents nothing")
 	# A marker written by a refresh that never armed would manufacture a crash
 	# report for a session that is ending cleanly.
-	var unarmed := FlockTerminationTracker.new(cache, GAME_KEY, RUN_ONE)
-	t.check(not unarmed.refresh({"session_id": "s-4"}), "refusing to refresh")
-	t.check(FlockTerminationTracker.new(cache, GAME_KEY, RUN_TWO).take_unreported().is_empty(),
-		"nothing was written")
+	var unarmed := _launch(cache, RUN_ONE)
+	t.check(not unarmed["tracker"].refresh({"session_id": "s-4"}), "refusing to refresh")
+	_crash(unarmed)
+	t.check(_next_launch_marker(cache, RUN_TWO).is_empty(), "nothing was written")
 
 	t.test("C3 — a process never reports its OWN armed marker")
-	var mine := FlockTerminationTracker.new(cache, GAME_KEY, RUN_ONE)
-	mine.arm({"session_id": "s-5"})
-	t.check(mine.take_unreported().is_empty(),
+	var mine := _launch(cache, RUN_ONE)
+	mine["tracker"].arm({"session_id": "s-5"})
+	t.check(mine["tracker"].take_unreported().is_empty(),
 		"a marker found after arming belongs to this run, and reporting it invents a crash")
+	mine["tracker"].disarm()
+	_crash(mine)
 
 	t.test("C3 — the crash marker is state and survives a version bump")
-	var bumped := FlockTerminationTracker.new(cache, GAME_KEY, RUN_ONE)
-	bumped.arm({"session_id": "s-6", "duration_seconds": 5.0})
+	var bumped := _launch(cache, RUN_ONE)
+	bumped["tracker"].arm({"session_id": "s-6", "duration_seconds": 5.0})
+	_crash(bumped)
 	cache.store().prune_other_versions("gv-77")
-	t.check(not FlockTerminationTracker.new(cache, GAME_KEY, RUN_TWO).take_unreported().is_empty(),
+	t.check(not _next_launch_marker(cache, RUN_TWO).is_empty(),
 		"a build that crashed and then shipped an update must still report the lost session")
 
 	await t.settle()
@@ -789,7 +839,7 @@ func _heartbeat_makes_no_call(t) -> void:
 	# happened, because the previous run exited with a live session still marked.
 	# A clean shutdown has to leave nothing behind.
 	provider.shutdown()
-	var left := FlockTerminationTracker.new(kit["cache"], kit["game"], 4242).take_unreported()
+	var left := _next_launch_marker_after_kit(kit, 4242)
 	t.check(not left.is_empty(),
 		"a clean quit cannot reliably send, so the end is left for the next launch")
 	t.check(FlockTerminationTracker.ended_cleanly(left),
@@ -800,9 +850,10 @@ func _heartbeat_makes_no_call(t) -> void:
 	# tell a developer their game crashed every time it quit properly.
 	var crash_cache := FlockCache.new(FlockSnapshotStore.new(ROOT + "/crash"),
 		func() -> bool: return false)
-	var died := FlockTerminationTracker.new(crash_cache, GAME_KEY, 7001)
-	died.arm({"session_id": "s-crash"})
-	var found_crash := FlockTerminationTracker.new(crash_cache, GAME_KEY, 7002).take_unreported()
+	var died := _launch(crash_cache, 7001)
+	died["tracker"].arm({"session_id": "s-crash"})
+	_crash(died)
+	var found_crash := _next_launch_marker(crash_cache, 7002)
 	t.check(not found_crash.is_empty(), "the crashed session is found")
 	t.check(not FlockTerminationTracker.ended_cleanly(found_crash),
 		"and is NOT flagged clean")
@@ -835,7 +886,7 @@ func _heartbeat_makes_no_call(t) -> void:
 	t.check(opened.ok, "a session to end")
 	var lost_end = await t.await_request(fail_kit["provider"].end_session())
 	t.check(not lost_end.ok, "the end could not be delivered")
-	var kept_marker := FlockTerminationTracker.new(fail_kit["cache"], fail_kit["game"], 5150).take_unreported()
+	var kept_marker := _next_launch_marker_after_kit(fail_kit, 5150)
 	t.check(not kept_marker.is_empty(),
 		"an undeliverable session end must survive for the next launch, not vanish")
 	t.equal(str(kept_marker.get("session_id")), "s-keep", "and name the session it belongs to")
@@ -853,7 +904,7 @@ func _heartbeat_makes_no_call(t) -> void:
 	await t.await_request(ok_kit["provider"].start_session())
 	var delivered_end = await t.await_request(ok_kit["provider"].end_session())
 	t.check(delivered_end.ok, "the end was delivered")
-	t.check(FlockTerminationTracker.new(ok_kit["cache"], ok_kit["game"], 5151).take_unreported().is_empty(),
+	t.check(_next_launch_marker_after_kit(ok_kit, 5151).is_empty(),
 		"and nothing is left for the next launch to re-report")
 	_teardown(ok_kit)
 	_cleanup()
@@ -909,29 +960,31 @@ func _heartbeat_makes_no_call(t) -> void:
 	# nobody can act on, which is why the two are classified apart.
 	var kill_cache := FlockCache.new(FlockSnapshotStore.new(ROOT + "/kill"),
 		func() -> bool: return false)
-	var backgrounded := FlockTerminationTracker.new(kill_cache, GAME_KEY, 8001)
-	backgrounded.arm({"session_id": "s-bg"})
-	backgrounded.note_backgrounded(true)
-	var bg_marker := FlockTerminationTracker.new(kill_cache, GAME_KEY, 8002).take_unreported()
+	var backgrounded := _launch(kill_cache, 8001)
+	backgrounded["tracker"].arm({"session_id": "s-bg"})
+	backgrounded["tracker"].note_backgrounded(true)
+	_crash(backgrounded)
+	var bg_marker := _next_launch_marker(kill_cache, 8002)
 	t.equal(FlockTerminationTracker.classify(bg_marker),
 		FlockTerminationTracker.CLASS_BACKGROUND_KILL, "killed while backgrounded")
 
 	var fg_cache := FlockCache.new(FlockSnapshotStore.new(ROOT + "/fg"),
 		func() -> bool: return false)
-	var foreground := FlockTerminationTracker.new(fg_cache, GAME_KEY, 8003)
-	foreground.arm({"session_id": "s-fg"})
-	var fg_marker := FlockTerminationTracker.new(fg_cache, GAME_KEY, 8004).take_unreported()
+	var foreground := _launch(fg_cache, 8003)
+	foreground["tracker"].arm({"session_id": "s-fg"})
+	_crash(foreground)
+	var fg_marker := _next_launch_marker(fg_cache, 8004)
 	t.equal(FlockTerminationTracker.classify(fg_marker),
 		FlockTerminationTracker.CLASS_ABNORMAL,
 		"a session that died in the foreground IS a crash")
 
 	var clean_cache := FlockCache.new(FlockSnapshotStore.new(ROOT + "/cl"),
 		func() -> bool: return false)
-	var tidy := FlockTerminationTracker.new(clean_cache, GAME_KEY, 8005)
-	tidy.arm({"session_id": "s-cl"})
-	tidy.mark_ended({"session_id": "s-cl"})
-	t.equal(FlockTerminationTracker.classify(
-		FlockTerminationTracker.new(clean_cache, GAME_KEY, 8006).take_unreported()),
+	var tidy := _launch(clean_cache, 8005)
+	tidy["tracker"].arm({"session_id": "s-cl"})
+	tidy["tracker"].mark_ended({"session_id": "s-cl"})
+	tidy["launches"].release()
+	t.equal(FlockTerminationTracker.classify(_next_launch_marker(clean_cache, 8006)),
 		FlockTerminationTracker.CLASS_CLEAN, "and a clean end is neither")
 
 	t.test("C3 — but the heartbeat does record locally")
@@ -1166,13 +1219,11 @@ func _client_wiring(t) -> void:
 	# armed forever, and the next launch reports a crash that never happened.
 	config.analytics_enabled = true
 	client.initialize(config)
-	var orphan_check := FlockTerminationTracker.new(
-		FlockCache.new(FlockSnapshotStore.new(ROOT), func() -> bool: return false),
-		config.game_key(), 9191)
 	client.initialize(config)
 	await t.settle()
 	t.check(client.analytics != null, "the provider was rebuilt")
-	t.check(orphan_check.take_unreported().is_empty(),
+	var orphan_check := _next_launch_marker(_cache_at(ROOT), 9191, config.game_key())
+	t.check(orphan_check.is_empty() or FlockTerminationTracker.ended_cleanly(orphan_check),
 		"re-initializing left a crash marker armed for a session that never crashed")
 
 	t.test("C2 — the master switch turns collection off")
@@ -1266,8 +1317,8 @@ func _kept_per_game(t) -> void:
 	var fake = client.http()
 	_start_game(client, API_KEY, dir)
 	t.check(client.analytics.track_event("recorded_for_game_a"), "recorded under game A")
-	t.check(FlockSnapshotStore.new(dir).has("_state/analytics/" + game_a, "spooled_events"),
-		"game A's spool is kept at _state/analytics/<game key>")
+	t.equal(_launch_scopes_holding(dir, game_a, "spooled_events").size(), 1,
+		"game A's spool is kept in a launch folder at _state/analytics/<game key>/launches")
 	_start_game(client, OTHER_API_KEY, dir)
 	fake.routes = {
 		SESSIONS: [{"status": 200, "text": '{"session_id":"s-of-game-b"}'}],
@@ -1295,9 +1346,10 @@ func _kept_per_game(t) -> void:
 	_cleanup()
 
 	t.test("C3 — a termination marker is reported only by the game that wrote it")
-	# Left by a previous launch of game A: another run id over the same files.
-	FlockTerminationTracker.new(_cache_at(dir), game_a, 3001).arm(
-		{"session_id": "s-of-game-a", "duration_seconds": 30.0})
+	# Left by a launch of game A that crashed, in another process.
+	var crashed_a := _launch(_cache_at(dir), 3001, game_a)
+	crashed_a["tracker"].arm({"session_id": "s-of-game-a", "duration_seconds": 30.0})
+	_crash(crashed_a)
 	client = _client_with_fake_transport(t)
 	fake = client.http()
 	fake.routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
@@ -1430,8 +1482,10 @@ func _kept_per_game(t) -> void:
 		"the session number is kept with game A's spool and marker")
 	t.check(not placed.has("_state/analytics/" + game_b, "session_number"),
 		"not under the game the edited resource now names")
-	t.check(placed.has("_state/analytics/" + game_a, "termination_marker"),
-		"and the marker is game A's too")
+	t.equal(_launch_scopes_holding(dir, game_a, "termination_marker").size(), 1,
+		"and the marker is in game A's launch folder too")
+	t.equal(_launch_scopes_holding(dir, game_b, "termination_marker").size(), 0,
+		"not in one of the game the edited resource now names")
 	await _free_client(t, client)
 	_cleanup()
 
@@ -1439,14 +1493,16 @@ func _kept_per_game(t) -> void:
 	client = _client_with_fake_transport(t)
 	_start_game(client, API_KEY, dir)
 	client.analytics.track_event("recorded_for_game_a")
-	FlockTerminationTracker.new(_cache_at(dir), game_a, 4001).arm({"session_id": "s-of-game-a"})
+	var crashed := _launch(_cache_at(dir), 4001, game_a)
+	crashed["tracker"].arm({"session_id": "s-of-game-a"})
+	_crash(crashed)
 	_start_game(client, OTHER_API_KEY, dir)
 	client.analytics.track_event("recorded_for_game_b")
 	client.analytics.clear_local_data()
 	t.equal(client.analytics.spooled_count(), 0, "the running game's entries are erased")
-	t.equal(FlockEventSpool.new(_cache_at(dir), game_a, 100).count(), 0,
-		"and so are another game's: the player asked for their data on this install to go")
-	t.check(FlockTerminationTracker.new(_cache_at(dir), game_a, 4002).take_unreported().is_empty(),
+	t.equal(_launch_scopes_holding(dir, game_a, "spooled_events").size(), 0,
+		"and so are another game's, in every launch folder: the player asked for their data on this install to go")
+	t.check(_next_launch_marker(_cache_at(dir), 4002, game_a).is_empty(),
 		"and another game's termination marker")
 	await _free_client(t, client)
 	_cleanup()
@@ -1474,15 +1530,19 @@ func _kit(t, root: String = ROOT) -> Dictionary:
 	config.analytics_event_buffer_flush_interval_seconds = 0.0
 	var pump := FlockLifecyclePump.new()
 	t.root.add_child(pump)
+	# A launch of its own, as the client gives one, with whatever launches that
+	# ended before it left handed over.
+	var launches := FlockAnalyticsLaunches.start(cache.store(), config.game_key())
+	var spool := FlockEventSpool.new(cache, launches.own_scope(), config.analytics_max_cached_events)
+	var tracker := FlockTerminationTracker.new(cache, launches.own_scope())
+	launches.hand_over(spool, tracker)
 	var provider := FlockAnalyticsProvider.new(
-		http, session, events, cache, config,
-		FlockEventSpool.new(cache, config.game_key(), config.analytics_max_cached_events),
-		FlockConsentStore.new(cache, false),
-		FlockTerminationTracker.new(cache, config.game_key()),
-		pump)
+		http, session, events, cache, config, spool,
+		FlockConsentStore.new(cache, false), tracker, pump)
 	return {
 		"http": http, "events": events, "cache": cache, "session": session,
 		"config": config, "pump": pump, "provider": provider, "game": config.game_key(),
+		"launches": launches,
 	}
 
 
@@ -1539,8 +1599,53 @@ func _free_client(t, client: Node) -> void:
 	client.free()
 
 
+## The launch folders of [param game] under [param directory] holding a file for
+## [param key], read as the store lays them out.
+func _launch_scopes_holding(directory: String, game: String, key: String) -> Array[String]:
+	var store := FlockSnapshotStore.new(directory)
+	var holding: Array[String] = []
+	for scope in store.child_scopes(FlockAnalyticsLaunches.launches_scope(game)):
+		if store.has(scope, key):
+			holding.append(scope)
+	return holding
+
+
 func _cache_at(directory: String) -> FlockCache:
 	return FlockCache.new(FlockSnapshotStore.new(directory), func() -> bool: return false)
+
+
+## One launch of [param game]'s analytics over [param cache], as the client makes
+## one: a folder of its own, held, with a tracker and a spool in it and whatever
+## launches that ended before it left handed over. [param run_id] stands for the
+## process.
+func _launch(cache: FlockCache, run_id: int, game: String = GAME_KEY) -> Dictionary:
+	var launches := FlockAnalyticsLaunches.start(cache.store(), game)
+	var tracker := FlockTerminationTracker.new(cache, launches.own_scope(), run_id)
+	var spool := FlockEventSpool.new(cache, launches.own_scope(), 100)
+	launches.hand_over(spool, tracker)
+	return {"launches": launches, "tracker": tracker, "spool": spool}
+
+
+## Ends [param launch] the way a crash does: nothing written, the lock simply let
+## go — what the system does when a process dies.
+func _crash(launch: Dictionary) -> void:
+	launch.erase("launches")
+
+
+## The first lost session the next launch of [param game] is handed, or {}. That
+## launch then quits cleanly.
+func _next_launch_marker(cache: FlockCache, run_id: int, game: String = GAME_KEY) -> Dictionary:
+	var next := _launch(cache, run_id, game)
+	var marker: Dictionary = next["tracker"].take_unreported()
+	next["launches"].release()
+	return marker
+
+
+## What the next launch is handed once [param kit]'s launch has quit.
+func _next_launch_marker_after_kit(kit: Dictionary, run_id: int) -> Dictionary:
+	if kit.has("launches"):
+		kit["launches"].release()
+	return _next_launch_marker(kit["cache"], run_id, kit["game"])
 
 
 ## What a build before 0.17.2 left: one spool, one termination marker (a previous
@@ -1929,15 +2034,17 @@ func _session_events(t) -> void:
 		var label: String = case[0]
 		var backgrounded: bool = case[1]
 		var expected: String = case[2]
-		var crash_kit := _kit(t, ROOT + "/term_" + expected)
-		crash_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
-		var foreign := FlockTerminationTracker.new(crash_kit["cache"], crash_kit["game"], 2001)
-		foreign.arm({
+		var foreign := _launch(_cache_at(ROOT + "/term_" + expected), 2001,
+				FlockConfig.game_key_of(API_URL, API_KEY))
+		foreign["tracker"].arm({
 			"session_id": "dead-1", "session_number": 7,
 			"started_at": "2026-09-12T10:00:00Z", "duration_seconds": 90.0,
 			"screens_viewed": 4,
 		})
-		foreign.note_backgrounded(backgrounded)
+		foreign["tracker"].note_backgrounded(backgrounded)
+		_crash(foreign)
+		var crash_kit := _kit(t, ROOT + "/term_" + expected)
+		crash_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
 		crash_kit["provider"].report_lost_session()
 		var term := _spooled_event(crash_kit["cache"], crash_kit["config"],
 				FlockAnalyticsProvider.EVENT_APP_TERMINATION)
@@ -1957,9 +2064,10 @@ func _session_events(t) -> void:
 ## second spool over the same cache, so it is the bytes on disk being asserted
 ## rather than anything still in memory.
 func _spooled_event(cache: FlockCache, config: FlockConfig, event_name: String) -> Dictionary:
-	var spool := FlockEventSpool.new(cache, config.game_key(), config.analytics_max_cached_events)
-	for entry in spool.take(FlockSpooledEvent.KIND_EVENT, 100):
-		var body: Dictionary = entry.body
-		if str(body.get("event_name", "")) == event_name:
-			return body
+	for scope in cache.store().child_scopes(FlockAnalyticsLaunches.launches_scope(config.game_key())):
+		var spool := FlockEventSpool.new(cache, scope, config.analytics_max_cached_events)
+		for entry in spool.take(FlockSpooledEvent.KIND_EVENT, 100):
+			var body: Dictionary = entry.body
+			if str(body.get("event_name", "")) == event_name:
+				return body
 	return {}

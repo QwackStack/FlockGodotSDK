@@ -146,7 +146,9 @@ func write(scope: String, key: String, value: Variant) -> bool:
 		"data": value,
 	}
 
-	var temp_path := path + ".tmp"
+	# A temporary file of this write's own: two copies of the game writing one
+	# key at once must not share one (FlockTemporaryFiles).
+	var temp_path := FlockTemporaryFiles.path_for(path)
 	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
 		_log("could not open %s (error %d)" % [temp_path, FileAccess.get_open_error()])
@@ -337,6 +339,19 @@ func _move_tree(from: String, to: String) -> int:
 
 
 # ── Paths ────────────────────────────────────────────────────────────────────
+
+## The absolute folder [param scope] is written to, for a caller keeping files of
+## its own beside the snapshots (a launch's lock).
+func directory_of(scope: String) -> String:
+	return _scope_directory(scope)
+
+
+## Deletes temporary files a crash left anywhere under this store — only those
+## older than [constant FlockTemporaryFiles.LEFT_OVER_AFTER_SECONDS], since a
+## younger one may be another copy of the game writing right now.
+func delete_left_over_files() -> int:
+	return FlockTemporaryFiles.delete_left_over(_root, true)
+
 
 ## Absolute path a snapshot occupies. Public so tests can assert layout directly
 ## rather than inferring it from behaviour.
