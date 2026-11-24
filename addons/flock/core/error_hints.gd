@@ -141,6 +141,9 @@ const HINTS := {
 		"This call needs a signed-in player. Sign in, or call `Flock.auth.try_restore_session()` and "
 		+ "branch on its value — `false` means there was nothing stored, which is a normal first "
 		+ "launch rather than an error.",
+	FlockError.PLAYER_ALREADY_SIGNED_IN:
+		"Sign each player in once on a machine: use the main player or the local player already signed "
+		+ "in as them, or remove that local player first. The sign-in already here keeps working.",
 	FlockError.NETWORK_UNREACHABLE:
 		"The request never reached the server. Check `FlockConfig.api_url`, and treat this as the "
 		+ "offline case rather than as a failure — `Flock.events.offline_changed` reports it.",

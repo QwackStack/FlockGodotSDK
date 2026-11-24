@@ -58,6 +58,11 @@ var verbose_logging: bool = false
 var offline_latch_seconds: float = 30.0
 
 var _bearer: String = ""
+
+## Set when whatever owns this connection has ended it: every later send fails
+## with this cause and fix, while requests already sent finish normally.
+var _closed_reason: String = ""
+var _closed_fix: String = ""
 var _in_flight: int = 0
 var _queue: Array[Dictionary] = []
 
@@ -90,6 +95,46 @@ func clear_bearer() -> void:
 
 func has_bearer() -> bool:
 	return not _bearer.is_empty()
+
+
+## Takes every transport setting from [param config]. One place, so the main
+## connection and each local player's are always set up alike.
+func apply_config(config: FlockConfig) -> void:
+	configure(config.api_url, config.api_key, config.game_version_id)
+	timeout_seconds = config.request_timeout_seconds
+	max_attempts = config.max_attempts
+	max_concurrent_requests = config.max_concurrent_requests
+	retry_base_delay_seconds = config.retry_base_delay_seconds
+	retry_use_jitter = config.retry_use_jitter
+	retry_max_delay_seconds = config.retry_max_delay_seconds
+	retry_backoff_multiplier = config.retry_backoff_multiplier
+	verbose_logging = config.verbose_logging
+	offline_latch_seconds = config.offline_latch_seconds
+
+
+## Refuses every later send with [param reason] and [param fix]. Requests
+## already sent are left to finish.
+func close(reason: String, fix: String) -> void:
+	_closed_reason = reason
+	_closed_fix = fix
+	_bearer = ""
+	# Waiting for a slot is not sent yet: fail it rather than send it later
+	# with no sign-in on it.
+	var failure := closed_failure()
+	for state in _queue.duplicate():
+		(state["request"] as FlockRequest).complete(failure)
+	_queue.clear()
+
+
+## Whether [method close] has ended this connection.
+func is_closed() -> bool:
+	return not _closed_reason.is_empty()
+
+
+## The failure every call gets once this connection is closed.
+func closed_failure() -> FlockResult:
+	return FlockResult.failure(FlockError.make(FlockError.NOT_SIGNED_IN, _closed_reason).with_fix(_closed_fix))
+
 
 
 ## Whether a request is likely to fail because the server cannot be reached.
@@ -134,6 +179,9 @@ func send(
 		# A key that is not in the generated table is a programming error.
 		return FlockRequest.failed(
 			FlockError.INVALID_ARGUMENT, "Unknown endpoint '%s'" % [endpoint_key])
+
+	if is_closed():
+		return FlockRequest.completed_with(closed_failure())
 
 	if api_url.is_empty() or api_key.is_empty():
 		return FlockRequest.failed(
@@ -256,8 +304,11 @@ func _finish_or_retry(state: Dictionary, result: FlockResult) -> void:
 		return
 	tree.create_timer(delay).timeout.connect(func() -> void:
 		# Checked when the retry is due, not when it was scheduled: a re-initialize
-		# in between means this would go to an address the SDK no longer uses.
-		if _is_current(state):
+		# in between means this would go to an address the SDK no longer uses, and
+		# a connection closed in between must send nothing more.
+		if is_closed():
+			_complete(state, closed_failure())
+		elif _is_current(state):
 			_dispatch(state)
 		else:
 			_complete(state, result), CONNECT_ONE_SHOT)

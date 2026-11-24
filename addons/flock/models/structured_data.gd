@@ -4,7 +4,7 @@ extends RefCounted
 ## A bag of typed values off the wire, ready to read.
 ##
 ## [codeblock]
-## var result := await Flock.game_config.resolve_config_data(id).completed
+## var result: FlockResult = await Flock.game_config.resolve_config_data(id).completed
 ## if result.ok:
 ##     var damage := result.value.get_int("Enemy.damage", 10)
 ## [/codeblock]

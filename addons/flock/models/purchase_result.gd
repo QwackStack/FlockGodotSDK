@@ -5,7 +5,7 @@ extends RefCounted
 ## the wallet afterwards.
 ##
 ## [codeblock]
-## var result := await Flock.shop.purchase(item_id).completed
+## var result: FlockResult = await Flock.shop.purchase(item_id).completed
 ## if result.ok:
 ##     var purchase: FlockPurchaseResult = result.value
 ##     if purchase.has_inventory_row():

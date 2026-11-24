@@ -7,7 +7,7 @@ extends RefCounted
 ## no game id on the wire, so this is "the game whose key initialized the SDK".
 ##
 ## [codeblock]
-## var result := await Flock.game.get_game().completed
+## var result: FlockResult = await Flock.game.get_game().completed
 ## if result.ok:
 ##     print(result.value.name, " (", result.value.stage, ")")
 ## [/codeblock]

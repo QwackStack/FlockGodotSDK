@@ -7,7 +7,7 @@ extends RefCounted
 ## [codeblock]
 ## var page := 1
 ## while true:
-##     var result := await Flock.notifications.get_inbox(false, page).completed
+##     var result: FlockResult = await Flock.notifications.get_inbox(false, page).completed
 ##     if not result.ok:
 ##         break
 ##     for n in result.value.items:

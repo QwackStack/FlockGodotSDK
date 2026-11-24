@@ -4,7 +4,7 @@ extends FlockProviderBase
 ## Writing to a player's saved data — reached as [code]Flock.commands[/code].
 ##
 ## [codeblock]
-## var result := await Flock.commands.update_player_data_field(row_id, "Level", 7).completed
+## var result: FlockResult = await Flock.commands.update_player_data_field(row_id, "Level", 7).completed
 ## if result.ok:
 ##     print("saved" if not result.value.was_queued else "queued until reconnect")
 ## [/codeblock]

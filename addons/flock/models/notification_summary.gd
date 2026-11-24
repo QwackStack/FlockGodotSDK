@@ -5,7 +5,7 @@ extends RefCounted
 ## what [method FlockNotificationProvider.get_summary] answers.
 ##
 ## [codeblock]
-## var result := await Flock.notifications.get_summary().completed
+## var result: FlockResult = await Flock.notifications.get_summary().completed
 ## if result.ok:
 ##     badge.text = str(result.value.unread_count)
 ##     for n in result.value.items:

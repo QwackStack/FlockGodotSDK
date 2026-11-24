@@ -5,9 +5,9 @@ extends FlockProviderBase
 ## [code]Flock.shop[/code].
 ##
 ## [codeblock]
-## var shop := await Flock.shop.get_by_name("TestShop").completed
+## var shop: FlockResult = await Flock.shop.get_by_name("TestShop").completed
 ## if shop.ok:
-##     var buying := await Flock.shop.purchase(shop.value.shop_items[0].id).completed
+##     var buying: FlockResult = await Flock.shop.purchase(shop.value.shop_items[0].id).completed
 ##     if buying.ok and buying.value.has_wallet():
 ##         print("balance now ", buying.value.wallet.data.get_int("game_currencies.Gold", 0))
 ## [/codeblock]

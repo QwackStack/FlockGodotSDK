@@ -6,7 +6,7 @@ extends FlockProviderBase
 ## [codeblock]
 ## Flock.analytics.track_event("level_complete", {"level": 3, "seconds": 41.2})
 ## Flock.analytics.record_screen("shop")
-## var result := await Flock.analytics.record_transaction(4.99).completed
+## var result: FlockResult = await Flock.analytics.record_transaction(4.99).completed
 ## if result.ok and result.value.has_transaction_id():
 ##     reconcile(result.value.transaction_id)
 ## [/codeblock]

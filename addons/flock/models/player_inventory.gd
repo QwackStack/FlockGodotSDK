@@ -4,7 +4,7 @@ extends RefCounted
 ## One thing a player owns, bought from a shop.
 ##
 ## [codeblock]
-## var result := await Flock.shop.get_my_inventory().completed
+## var result: FlockResult = await Flock.shop.get_my_inventory().completed
 ## for row in result.value.items:
 ##     if not row.is_used():
 ##         print("can consume ", row.id)

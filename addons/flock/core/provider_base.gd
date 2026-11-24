@@ -149,9 +149,15 @@ func _require_sign_in(action: String) -> FlockRequest:
 	# just signed in is on the client that replaced this one.
 	if _session != null and _session.was_replaced_by_a_new_client():
 		return FlockRequest.completed_with(FlockSession.belongs_to_an_earlier_client(action))
-	return FlockRequest.failed(
-		FlockError.NOT_SIGNED_IN,
+	# A connection its owner ended (a removed local player) says so, and how to
+	# carry on, rather than telling the game to sign in on it.
+	if _http != null and _http.is_closed():
+		return FlockRequest.completed_with(_http.closed_failure())
+	var error := FlockError.make(FlockError.NOT_SIGNED_IN,
 		"%s needs a signed-in player. Sign in first." % [action])
+	if _session != null and not _session.not_signed_in_fix.is_empty():
+		error.fix = _session.not_signed_in_fix
+	return FlockRequest.completed_with(FlockResult.failure(error))
 
 
 # ── Coalescing and finishing reads ───────────────────────────────────────────

@@ -8,7 +8,7 @@ extends RefCounted
 ## as `X-Game-Version-ID` on every request that has one.
 ##
 ## [codeblock]
-## var result := await Flock.game.get_game_version().completed
+## var result: FlockResult = await Flock.game.get_game_version().completed
 ## if result.ok and result.value.is_production():
 ##     disable_debug_menu()
 ## [/codeblock]

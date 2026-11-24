@@ -4,7 +4,7 @@ extends RefCounted
 ## What the write-only analytics and log routes answer.
 ##
 ## [codeblock]
-## var result := await Flock.analytics.record_transaction(4.99).completed
+## var result: FlockResult = await Flock.analytics.record_transaction(4.99).completed
 ## if result.ok and result.value.has_transaction_id():
 ##     reconcile(result.value.transaction_id)
 ## [/codeblock]

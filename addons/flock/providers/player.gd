@@ -5,7 +5,7 @@ extends FlockProviderBase
 ## [code]Flock.player[/code].
 ##
 ## [codeblock]
-## var result := await Flock.player.get_my_data_by_template(template_id).completed
+## var result: FlockResult = await Flock.player.get_my_data_by_template(template_id).completed
 ## if result.ok:
 ##     var level := result.value.data.get_int("Level", 1)
 ## [/codeblock]
@@ -231,7 +231,7 @@ func get_my_data(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
 ## The signed-in player's row for one template — [b]the code generation seam[/b].
 ##
 ## [codeblock]
-## var result := await Flock.player.get_my_data_by_template(id).completed
+## var result: FlockResult = await Flock.player.get_my_data_by_template(id).completed
 ## if result.ok and result.value != null:
 ##     var level := result.value.data.get_int("Level", 1)
 ## [/codeblock]

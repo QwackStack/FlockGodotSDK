@@ -4,11 +4,11 @@ extends FlockProviderBase
 ## The game's asset library — reached as `Flock.assets`.
 ##
 ## [codeblock]
-## var listing := await Flock.assets.get_all().completed
+## var listing: FlockResult = await Flock.assets.get_all().completed
 ## for asset in listing.value:
 ##     print(asset.name, " ", asset.size_bytes)
 ##
-## var icon := await Flock.assets.get_texture(asset_id).completed
+## var icon: FlockResult = await Flock.assets.get_texture(asset_id).completed
 ## if icon.ok:
 ##     $Sprite2D.texture = icon.value
 ## [/codeblock]
