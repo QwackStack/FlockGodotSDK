@@ -42,6 +42,9 @@ The analytics queue keeps what the server would take.
 - **Nothing queued is sent while consent is withdrawn.** Withdrawing still erases nothing; the entries are
   sent once consent is given again, or erased by `clear_local_data()`.
 - **Entries waiting for a player no longer hold back the ones queued behind them.**
+- **Off Windows, a game that calls `Flock.initialize()` before the `Flock` node is in the scene tree** (from another
+  autoload's `_init()`, say) now keeps its launch folder alive: the refresh timer starts once the node enters the tree.
+  Before, it never started, and after two minutes another copy of the game could take the running launch's folder over.
 
 ## [0.20.2] - 2026-11-17
 

@@ -1936,7 +1936,7 @@ func _launch(cache: FlockCache, run_id: int, game: String = GAME_KEY) -> Diction
 ## Ends [param launch] the way a crash does: nothing written, the lock simply let
 ## go — what the system does when a process dies.
 func _crash(launch: Dictionary) -> void:
-	launch.erase("launches")
+	preload("res://tests/test_launch_folders.gd").crash(launch)
 
 
 ## The first lost session the next launch of [param game] is handed, or {}. That

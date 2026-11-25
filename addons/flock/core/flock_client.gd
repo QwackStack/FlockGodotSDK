@@ -389,7 +389,11 @@ func _start_launch_keep_alive() -> void:
 		_launch_keep_alive = make_launch_keep_alive_timer()
 		_launch_keep_alive.timeout.connect(_keep_launch_alive)
 		add_child(_launch_keep_alive)
-	_launch_keep_alive.start()
+	# Initialized before this node is in the scene tree (from another autoload's
+	# _init, say), a timer cannot start yet; it starts as it enters the tree.
+	_launch_keep_alive.autostart = true
+	if _launch_keep_alive.is_inside_tree():
+		_launch_keep_alive.start()
 
 
 ## Refreshes the launch's lock; when another copy took the folder over meanwhile,

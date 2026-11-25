@@ -58,6 +58,7 @@ func _launch_folder(t) -> void:
 	var crashed := FlockLaunchFolder.create(parent)
 	var crashed_path := crashed.directory
 	crashed = null  # the lock let go without a word, as the system does
+	silence(crashed_path)
 	var claimed := FlockLaunchFolder.claim_ended(crashed_path)
 	t.check(claimed != null, "a lock nobody holds is a launch that has ended")
 	t.check(claimed.delete_everything(), "and its folder is deleted")
@@ -233,7 +234,7 @@ func _taking_over(t) -> void:
 	var ended := _launch(cache)
 	ended["spool"].add(_event("only_once"))
 	ended["tracker"].arm({"session_id": "s-once"})
-	ended.erase("launches")
+	crash(ended)
 	var one := FlockAnalyticsLaunches.start(cache.store(), GAME)
 	var two := FlockAnalyticsLaunches.start(cache.store(), GAME)
 	t.equal(one.ended_launch_count() + two.ended_launch_count(), 1,
@@ -246,7 +247,7 @@ func _taking_over(t) -> void:
 	var crashed := _launch(cache)
 	crashed["spool"].add(_event("kept_for_later"))
 	crashed["tracker"].arm({"session_id": "s-kept"})
-	crashed.erase("launches")
+	crash(crashed)
 	var unlucky_launches := FlockAnalyticsLaunches.start(cache.store(), GAME)
 	# A folder where the spool's file should go: the save cannot land.
 	DirAccess.make_dir_recursive_absolute(cache.store().path_for(
@@ -306,7 +307,7 @@ func _taking_over(t) -> void:
 	# Both running at once, so neither takes the other over; then both end.
 	var olds: Array = []
 	for name in ["recorded_first", "recorded_second"]:
-		var old := FlockAnalyticsLaunches.start(cache.store(), GAME, false, true, tick)
+		var old := FlockAnalyticsLaunches.start(cache.store(), GAME, false, FlockLaunchFolder.system_holds_open_files(), tick)
 		var old_spool := FlockEventSpool.new(cache, old.own_scope(), 10)
 		var old_tracker := FlockTerminationTracker.new(cache, old.own_scope(), 3)
 		old.hand_over(old_spool, old_tracker)
@@ -623,6 +624,24 @@ func _client(t) -> void:
 	var store := FlockSnapshotStore.new(dir)
 	var launches_dir := store.directory_of(FlockAnalyticsLaunches.launches_scope(config.game_key()))
 
+	t.test("a client initialized before it is in the scene tree keeps its launch alive once it enters")
+	# Where the lock is a heartbeat, a launch whose timer never ran falls silent
+	# after two minutes and another copy of the game takes its folder over.
+	var outside: Node = preload("res://addons/flock/core/flock_client.gd").new()
+	var outside_fake := AuthSuite.RouteFake.new()
+	outside._http = outside_fake
+	outside.add_child(outside_fake)
+	var outside_config: FlockConfig = config.duplicate()
+	outside_config.offline_cache_directory = _dir("client_outside")
+	t.check(outside.initialize(outside_config).ok, "initialized outside the tree")
+	var beat: Timer = outside._launch_keep_alive
+	t.root.add_child(outside)
+	if FlockLaunchFolder.system_holds_open_files():
+		t.check(beat == null, "where the system holds the lock, no timer is made (the counter-case)")
+	else:
+		t.check(beat != null and not beat.is_stopped(), "the heartbeat runs once the client is in the tree")
+	outside.queue_free()
+
 	t.test("initialize() sweeps temporary files a crash left in the snapshot store")
 	var stray := store.path_for("_state/anything", "k") + ".tmp"
 	_write(stray, "left by a crash mid-write")
@@ -715,3 +734,27 @@ func _delete_tree(path: String) -> void:
 	for directory_name in dir.get_directories():
 		_delete_tree(path.path_join(directory_name))
 	DirAccess.remove_absolute(path)
+
+
+## Ends the launch in [param launch] (its "launches" entry) as a crash does, the
+## way this system sees one: its lock is let go, and where the lock is a heartbeat
+## (off Windows) its last beat is made older than
+## [constant FlockLaunchFolder.SILENT_FOR_SECONDS]. Without the second half a
+## crashed launch reads as running for two minutes, which a test cannot wait.
+static func crash(launch: Dictionary) -> void:
+	var folder_directory: String = (launch["launches"] as FlockAnalyticsLaunches)._own_folder.directory
+	launch.erase("launches")
+	silence(folder_directory)
+
+
+## The heartbeat half of [method crash], for a bare [FlockLaunchFolder].
+static func silence(folder_directory: String) -> void:
+	if FlockLaunchFolder.system_holds_open_files():
+		return
+	var lock_path := FlockLaunchFolder.find_lock(folder_directory)
+	var lock := FileAccess.open(lock_path, FileAccess.WRITE) if not lock_path.is_empty() else null
+	if lock == null:
+		return
+	var long_ago := int(Time.get_unix_time_from_system()) - FlockLaunchFolder.SILENT_FOR_SECONDS - 1
+	lock.store_string(str(long_ago).lpad(16))
+	lock.close()
