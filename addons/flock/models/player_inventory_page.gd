@@ -4,7 +4,7 @@ extends RefCounted
 ## One page of a player's inventory, plus enough to know whether there are more.
 ##
 ## [codeblock]
-## var result := await Flock.shop.get_my_inventory().completed
+## var result: FlockResult = await Flock.shop.get_my_inventory().completed
 ## if result.ok:
 ##     for row in result.value.items:
 ##         print(row.shop_item_id, " ", row.status)

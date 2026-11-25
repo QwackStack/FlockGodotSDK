@@ -124,8 +124,29 @@ var _cache: FlockCache
 var _asset_cache: FlockAssetCache
 var _asset_downloader: FlockAssetDownloader
 var _lifecycle_pump: FlockLifecyclePump
+
+## This launch's folder for its analytics files, and the ended launches it took
+## over ([FlockAnalyticsLaunches]). Null when the offline cache is off.
+var _analytics_launches: FlockAnalyticsLaunches
+
+## Refreshes the launch's lock where it is a heartbeat rather than held by the
+## system. A timer of its own, not the lifecycle pump: the pump stops while the
+## window is unfocused, which is exactly when a second copy beside this one is
+## in focus and would otherwise read this one as ended.
+var _launch_keep_alive: Timer
+var _analytics_spool: FlockEventSpool
+var _analytics_tracker: FlockTerminationTracker
 var _session: FlockSession
 var _token_store: FlockTokenStore
+var _local_players: Array[FlockLocalPlayer] = []
+## Players removed whose sign-out has not answered yet: still to be ended.
+var _local_players_being_removed: Array[FlockLocalPlayer] = []
+## Connections of removed local players, each with a weak hold on that player's
+## session. Every surface of the player holds the session, so once it is gone
+## nothing can call through the connection, and it is freed when idle.
+var _released_connections: Array[Dictionary] = []
+## The config the last successful [method initialize] used; local players' connections are set up from it.
+var _config: FlockConfig
 
 ## True once a game supplied its own store, which then survives re-initialization
 ## because the SDK has no business replacing something it did not choose.
@@ -167,17 +188,17 @@ func initialize(config: FlockConfig) -> FlockResult:
 		# re-initializing cannot stack duplicate republishers on one transport.
 		_http.offline_changed.connect(_on_transport_offline_changed)
 
-	_http.configure(config.api_url, config.api_key, config.game_version_id)
-	_http.timeout_seconds = config.request_timeout_seconds
-	_http.max_attempts = config.max_attempts
-	_http.max_concurrent_requests = config.max_concurrent_requests
-	_http.retry_base_delay_seconds = config.retry_base_delay_seconds
-	_http.retry_use_jitter = config.retry_use_jitter
-	_http.retry_max_delay_seconds = config.retry_max_delay_seconds
-	_http.retry_backoff_multiplier = config.retry_backoff_multiplier
-	_http.verbose_logging = config.verbose_logging
-	_http.offline_latch_seconds = config.offline_latch_seconds
+	_http.apply_config(config)
 	_http.clear_bearer()
+	# Each local player's connection was set up from the previous config.
+	for local in _local_players + _local_players_being_removed:
+		_release_local_player(local, FlockLocalPlayer.ENDED_BY_INITIALIZE_REASON)
+	_local_players.clear()
+	_local_players_being_removed.clear()
+	_free_unused_connections()
+	# A copy: the game may edit its config resource afterwards, and local players
+	# must connect with the settings in force.
+	_config = config.duplicate()
 
 	events.verbose_logging = config.verbose_logging
 
@@ -203,6 +224,9 @@ func initialize(config: FlockConfig) -> FlockResult:
 		# nearly every project only ever had one, so the first game to start takes
 		# them over — once, and never over its own.
 		FlockAnalyticsState.take_over_earlier_state(snapshots, game_key)
+		# Temporary files a crash left mid-write, anywhere in the store. Only old
+		# ones: a young one may be another copy of the game writing right now.
+		snapshots.delete_left_over_files()
 	_cache = FlockCache.new(snapshots, _http.is_likely_offline, config.verbose_logging)
 
 	# Rebuilt from config on every initialize(), unless a game injected its own.
@@ -234,6 +258,12 @@ func initialize(config: FlockConfig) -> FlockResult:
 	# duly reported one on every subsequent run.
 	if analytics != null:
 		analytics.shutdown()
+	# After the shutdown has written the session's end into the marker: the
+	# folder is let go for the launch made below to take over.
+	if _analytics_launches != null:
+		_stop_writing_into_the_launch_folder()
+		_analytics_launches.release()
+		_analytics_launches = null
 
 	# Analytics owns three pieces of persisted state (the spool, the consent
 	# decision, the crash marker) and one Node. The pump is parented here for the
@@ -249,15 +279,26 @@ func initialize(config: FlockConfig) -> FlockResult:
 		add_child(_lifecycle_pump)
 	_lifecycle_pump.heartbeat_interval_seconds = config.analytics_heartbeat_interval_seconds
 	_lifecycle_pump.flush_interval_seconds = config.analytics_event_buffer_flush_interval_seconds
+	# A folder of this launch's own for the spool and the marker, so a second
+	# copy of the game running beside this one never touches them; and whatever
+	# launches that have ended left behind, handed to this one.
+	if snapshots != null:
+		_analytics_launches = FlockAnalyticsLaunches.start(snapshots, game_key, config.verbose_logging)
+	var launch_scope := _analytics_launches.own_scope() if _analytics_launches != null else ""
+	_analytics_spool = FlockEventSpool.new(
+		_cache,
+		launch_scope,
+		config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
+		config.verbose_logging)
+	_analytics_tracker = FlockTerminationTracker.new(_cache, launch_scope)
+	if _analytics_launches != null:
+		_analytics_launches.hand_over(_analytics_spool, _analytics_tracker)
+	_start_launch_keep_alive()
 	analytics = FlockAnalyticsProvider.new(
 		_http, _session, events, _cache, config,
-		FlockEventSpool.new(
-			_cache,
-			game_key,
-			config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
-			config.verbose_logging),
+		_analytics_spool,
 		FlockConsentStore.new(_cache, config.analytics_require_explicit_consent),
-		FlockTerminationTracker.new(_cache, game_key),
+		_analytics_tracker,
 		_lifecycle_pump)
 	# Before anything can arm a marker of its own: a marker found after arming
 	# would be this process's, and reporting it would invent a crash.
@@ -269,7 +310,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	commands = FlockCommandProvider.new(_http, _session, events, _cache, player)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
-	_wire_sign_out()
+	_wire_auth()
 
 	# Asset bytes get their own store and their own transport, both rebuilt per
 	# initialize() for the same reason the snapshot store is: the directory, the
@@ -320,6 +361,68 @@ func initialize(config: FlockConfig) -> FlockResult:
 func _exit_tree() -> void:
 	if analytics != null:
 		analytics.shutdown()
+	# Last, once the session's end is in the marker: a later launch may take the
+	# folder over at once rather than waiting for it to fall silent.
+	if _analytics_launches != null:
+		_analytics_launches.release()
+
+
+## The spool and the marker of a launch about to be let go stop writing into its
+## folder: the launch that takes it over may be deleting it, and a late write — a
+## request still in flight finishing, a sign-in the old provider still hears —
+## would make it again without a lock, where nothing would ever claim it.
+## What the old spool still holds stays in memory.
+func _stop_writing_into_the_launch_folder() -> void:
+	if _analytics_spool != null:
+		_analytics_spool.move_to("")
+	if _analytics_tracker != null:
+		_analytics_tracker.move_to("")
+
+
+func _start_launch_keep_alive() -> void:
+	var needed := _analytics_launches != null and _analytics_launches.needs_keep_alive()
+	if not needed:
+		if _launch_keep_alive != null:
+			_launch_keep_alive.stop()
+		return
+	if _launch_keep_alive == null:
+		_launch_keep_alive = make_launch_keep_alive_timer()
+		_launch_keep_alive.timeout.connect(_keep_launch_alive)
+		add_child(_launch_keep_alive)
+	# Initialized before this node is in the scene tree (from another autoload's
+	# _init, say), a timer cannot start yet; it starts as it enters the tree.
+	_launch_keep_alive.autostart = true
+	if _launch_keep_alive.is_inside_tree():
+		_launch_keep_alive.start()
+
+
+## Refreshes the launch's lock; when another copy took the folder over meanwhile,
+## moves the spool and the marker into the new folder the launch made.
+func _keep_launch_alive() -> void:
+	if _analytics_launches == null or not _analytics_launches.keep_alive():
+		return
+	# Moved, or — when no new folder could be made — an empty scope, which keeps
+	# both from writing into the folder another launch took.
+	var moved_to := _analytics_launches.own_scope()
+	if _analytics_spool != null:
+		_analytics_spool.move_to(moved_to)
+	if _analytics_tracker != null:
+		_analytics_tracker.move_to(moved_to)
+
+
+## The timer that refreshes a launch's lock where it is a heartbeat.
+##
+## [b]Real time, whatever the game does with its own clock.[/b] It runs while the
+## tree is paused, and ignores [member Engine.time_scale]: a game paused with a
+## time scale of 0, or in slow motion, is still running, and a lock refreshed on
+## game time would fall silent and be taken over by another copy.
+static func make_launch_keep_alive_timer() -> Timer:
+	var timer := Timer.new()
+	timer.name = "FlockLaunchKeepAlive"
+	timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	timer.ignore_time_scale = true
+	timer.wait_time = FlockLaunchFolder.KEEP_ALIVE_EVERY_SECONDS
+	return timer
 
 
 func _notification(what: int) -> void:
@@ -393,14 +496,121 @@ func set_token_store(store: FlockTokenStore) -> void:
 				provider._session = _session
 		# A rebuilt auth starts with no sign-out steps, and a sign-out that forgot
 		# to release the player's push tokens would still look like it worked.
-		_wire_sign_out()
+		_wire_auth()
 
 
-## Hands auth the steps other providers need run while a player is still signed
-## in. One place, called wherever auth is (re)built, so a swap cannot drop a step.
-func _wire_sign_out() -> void:
+## Adds a player who signs in beside the others on this machine — for couch and
+## booth games. Returns the player at once, signed out: sign them in through their
+## [member FlockLocalPlayer.auth], then use its [code]player[/code],
+## [code]commands[/code] and [code]leaderboard[/code] the way you use
+## [code]Flock[/code]'s.
+##
+## [codeblock]
+## var sara := Flock.add_local_player()
+## var signed_in: FlockResult = await sara.auth.login_with_device("typed-name:sara").completed
+## [/codeblock]
+##
+## Each local player has their own sign-in, so they can sign in and play at the
+## same time without one changing who another's calls act for. Kept in memory
+## only. Before [method initialize] has succeeded it returns null and logs an
+## error saying so.
+func add_local_player() -> FlockLocalPlayer:
+	if not _initialized:
+		push_error("[Flock] add_local_player() needs Flock initialized first. "
+			+ "Fix: wait for Flock.events.initialized, or check Flock.is_initialized().")
+		return null
+	_free_unused_connections()
+	var connection := FlockHttpClient.new()
+	connection.name = "FlockLocalPlayerConnection"
+	add_child(connection, true)
+	connection.apply_config(_config)
+	var local := FlockLocalPlayer.new(connection, _cache, _config.verbose_logging, _session_signed_in_as)
+	_local_players.append(local)
+	return local
+
+
+## Signs [param local] out and ends them. Completes with the sign-out's result;
+## the player is removed either way. Requests already on the wire finish; every
+## later call through them fails with [constant FlockError.NOT_SIGNED_IN] and a fix
+## (a board's configuration already read is still answered from memory).
+## A player already removed, or added before the last [method initialize], is
+## refused with [constant FlockError.INVALID_ARGUMENT].
+func remove_local_player(local: FlockLocalPlayer) -> FlockRequest:
+	if local == null or not _local_players.has(local):
+		return FlockRequest.completed_with(FlockResult.failure(FlockError.make(FlockError.INVALID_ARGUMENT,
+			"That local player is not one of this client's: it was already removed, or Flock was initialized again since it was added."
+			).with_fix("Remove each local player once. After Flock.initialize(), add and sign in the players again.")))
+	_local_players.erase(local)
+	_local_players_being_removed.append(local)
+	# A request of its own, completed only once the player is released. Handing
+	# back the sign-out's request would not do: it reads as done before its signal
+	# fires, and a caller that takes the result on is_done() would carry on with
+	# the player not yet released.
+	var out := FlockRequest.new()
+	var finish := func(result: FlockResult) -> void:
+		# Unless initialize() ended this player while the sign-out was answering.
+		if _local_players_being_removed.has(local):
+			_local_players_being_removed.erase(local)
+			_release_local_player(local, FlockLocalPlayer.REMOVED_REASON)
+		_free_unused_connections()
+		out.complete(result)
+	var signing_out := local.auth.sign_out()
+	if signing_out.is_done() and signing_out.result != null:
+		finish.call(signing_out.result)
+	else:
+		signing_out.completed.connect(finish, CONNECT_ONE_SHOT)
+	return out
+
+
+# The session signed in on this machine as [param player_id] — the main player's or
+# another local player's — or null. [param asking] is the session asking, left out.
+func _session_signed_in_as(player_id: String, asking: FlockSession) -> FlockSession:
+	if _session != null and _session != asking and _session.is_signed_in() and _session.player_id() == player_id:
+		return _session
+	for local in _local_players:
+		if local._session != asking and local._session.is_signed_in() and local._session.player_id() == player_id:
+			return local._session
+	return null
+
+
+func _release_local_player(local: FlockLocalPlayer, reason: String,
+		fix: String = FlockLocalPlayer.ENDED_FIX) -> void:
+	local._release(reason, fix)
+	_released_connections.append({"session": weakref(local._session), "connection": local._http})
+
+
+# Frees the connection of every removed local player nothing holds any more, once
+# it has no request on the wire, so no caller is left awaiting a freed node.
+func _free_unused_connections() -> void:
+	for entry in _released_connections.duplicate():
+		var connection: FlockHttpClient = entry["connection"]
+		if not is_instance_valid(connection):
+			_released_connections.erase(entry)
+		elif entry["session"].get_ref() == null and connection.in_flight_count() == 0:
+			connection.queue_free()
+			_released_connections.erase(entry)
+
+
+## Hands auth what it needs from the rest of the client: the steps other
+## providers need run while a player is still signed in, and the local players to
+## end when the main player signs in as one of them. One place, called wherever
+## auth is (re)built, so a swap cannot drop either.
+func _wire_auth() -> void:
 	if auth != null and notifications != null:
 		auth._add_sign_out_step(notifications._release_device_tokens)
+	if auth != null:
+		auth._end_local_players_signed_in_as = _end_local_players_signed_in_as
+
+
+# Ends every local player signed in as [param player_id], because the main player
+# has just signed in as them. Not signed out on the server: the server keeps one
+# sign-in per player, and that sign-in is now the main player's.
+func _end_local_players_signed_in_as(player_id: String) -> void:
+	for local in _local_players.duplicate():
+		if local._session.is_signed_in() and local._session.player_id() == player_id:
+			_local_players.erase(local)
+			_release_local_player(local, FlockLocalPlayer.SIGNED_IN_AS_MAIN_PLAYER_REASON,
+				FlockLocalPlayer.SIGNED_IN_AS_MAIN_PLAYER_FIX)
 
 
 ## The store [method initialize] builds when the game has not supplied one.

@@ -4,7 +4,7 @@ extends RefCounted
 ## One page of player-data rows, plus enough to know whether there are more.
 ##
 ## [codeblock]
-## var result := await Flock.player.get_all_data("", 1, 100).completed
+## var result: FlockResult = await Flock.player.get_all_data("", 1, 100).completed
 ## if result.ok and result.value.has_more():
 ##     # ask for result.value.page + 1
 ## [/codeblock]

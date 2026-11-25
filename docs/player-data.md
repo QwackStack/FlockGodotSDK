@@ -10,11 +10,11 @@ Templates, rows and bans; and the writes that change them, including the offline
 Templates describe what a kind of player record looks like; rows are the records themselves.
 
 ```gdscript
-var templates := await Flock.player.get_templates().completed
-var mine := await Flock.player.get_my_data().completed
-var one := await Flock.player.get_my_data_by_template(template_id).completed
+var templates: FlockResult = await Flock.player.get_templates().completed
+var mine: FlockResult = await Flock.player.get_my_data().completed
+var one: FlockResult = await Flock.player.get_my_data_by_template(template_id).completed
 
-var ban := await Flock.player.get_ban().completed
+var ban: FlockResult = await Flock.player.get_ban().completed
 if ban.value.is_banned():
     for feature in ban.value.features():
         print("banned from ", feature, ": ", ban.value.ban_for(feature).reason)
@@ -65,7 +65,7 @@ and now survives a game-version bump.
 
 ```gdscript
 var pending := Flock.commands.pending_write_count()
-var delivered := await Flock.commands.flush_pending_writes().completed
+var delivered: FlockResult = await Flock.commands.flush_pending_writes().completed
 ```
 
 **`add_game_funds` is never queued and never retried.** Neither is a shop purchase. The SDK cannot
@@ -75,7 +75,7 @@ honestly.
 If a write moves a value a leaderboard watches, the board's answer comes back **on that write**:
 
 ```gdscript
-var result := await Flock.commands.update_player_data_field(row.id, "Score", 900).completed
+var result: FlockResult = await Flock.commands.update_player_data_field(row.id, "Score", 900).completed
 for refusal in result.value.refusals:
     print(refusal.leaderboard_name, " refused: ", refusal.reason)   # gain_limit, score_bounds
 ```

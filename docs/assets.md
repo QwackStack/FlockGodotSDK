@@ -7,20 +7,20 @@ The game's uploaded files: metadata, downloads, textures, audio, and the binary 
 The game's uploaded files — read the library, then fetch bytes in the shape you want them.
 
 ```gdscript
-var listing := await Flock.assets.get_all().completed
+var listing: FlockResult = await Flock.assets.get_all().completed
 for asset in listing.value:
     print(asset.name, " ", asset.size_bytes)
 
-var icon := await Flock.assets.get_texture(asset_id).completed
+var icon: FlockResult = await Flock.assets.get_texture(asset_id).completed
 if icon.ok:
     $Sprite2D.texture = icon.value
 
-var sfx := await Flock.assets.get_audio_stream(asset_id).completed
+var sfx: FlockResult = await Flock.assets.get_audio_stream(asset_id).completed
 if sfx.ok:
     $AudioStreamPlayer.stream = sfx.value
 
-var raw := await Flock.assets.get_bytes(asset_id).completed
-var path := await Flock.assets.get_file_path(asset_id).completed
+var raw: FlockResult = await Flock.assets.get_bytes(asset_id).completed
+var path: FlockResult = await Flock.assets.get_file_path(asset_id).completed
 ```
 
 ```csharp

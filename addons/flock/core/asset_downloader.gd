@@ -35,8 +35,9 @@ const _EXPIRED_MARKER := "Request has expired"
 
 const _EXPIRED_CODE := "AccessDenied"
 
-## Suffix a download occupies while it is still arriving. Never renamed into
-## place unless the transfer really succeeded.
+## Ending of the file a download occupies while it is still arriving,
+## `<destination>.<32 hex>.part`. Never renamed into place unless the transfer
+## really succeeded.
 const PART_SUFFIX := ".part"
 
 ## Seconds before a transfer is abandoned. `0` — the default — means no timeout.
@@ -83,7 +84,7 @@ func download(url: String, dest_path: String) -> FlockRequest:
 	var state := {
 		"url": url,
 		"dest": dest_path,
-		"part": dest_path + PART_SUFFIX,
+		"part": "",
 		"attempt": 1,
 		"out": out,
 	}
@@ -112,10 +113,15 @@ func queued_count() -> int:
 func _start(state: Dictionary) -> void:
 	_in_flight += 1
 
-	var part: String = state["part"]
-	# A leftover .part from a killed process would otherwise be appended to.
-	if FileAccess.file_exists(part):
-		DirAccess.remove_absolute(part)
+	# A file of this attempt's own, `<destination>.<32 hex>.part`: two copies of
+	# the game downloading one asset must not write into, or delete, each other's
+	# transfer. A previous attempt's file was deleted when it failed.
+	var part := FlockTemporaryFiles.path_for(state["dest"], PART_SUFFIX)
+	state["part"] = part
+	# Partial files a killed download left in this folder, once over a minute old.
+	# The asset cache sweeps its own folder too, but a download made with caching
+	# off has nothing else to clean up after it.
+	FlockTemporaryFiles.delete_left_over(str(state["dest"]).get_base_dir(), false)
 
 	var http := HTTPRequest.new()
 	http.timeout = timeout_seconds

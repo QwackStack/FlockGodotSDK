@@ -130,7 +130,10 @@ func write_tokens(tokens: Dictionary) -> bool:
 	# Written to a temporary file and renamed over the destination, the same way
 	# snapshots are: a crash mid-write would otherwise leave a half-encrypted
 	# file, which decrypts to nothing and silently signs the player out.
-	var temp_path := _path + ".tmp"
+	# A temporary file of this write's own, so two copies of the game saving at
+	# once never rename each other's half-written bytes into place.
+	FlockTemporaryFiles.delete_left_over_for(_path)
+	var temp_path := FlockTemporaryFiles.path_for(_path)
 	var file := FileAccess.open_encrypted_with_pass(temp_path, FileAccess.WRITE, _key)
 	if file == null:
 		push_warning("Flock: could not open the session file for writing (error %d)."
@@ -152,11 +155,12 @@ func write_tokens(tokens: Dictionary) -> bool:
 ## Removes the stored session. Runs on sign-out, so it must leave nothing behind
 ## even if the file was already unreadable.
 func clear_tokens() -> void:
+	# Every temporary file first, however young: a sign-out outranks another
+	# copy's save of the session finishing a moment later, and deleting the
+	# session first would leave a moment for that save to land behind it.
+	FlockTemporaryFiles.delete_all_for(_path)
 	if FileAccess.file_exists(_path):
 		DirAccess.remove_absolute(_path)
-	var temp_path := _path + ".tmp"
-	if FileAccess.file_exists(temp_path):
-		DirAccess.remove_absolute(temp_path)
 
 
 # ── Internals ────────────────────────────────────────────────────────────────

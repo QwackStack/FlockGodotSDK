@@ -62,6 +62,12 @@ namespace Flock
         /// <para>A backstop rather than a policy, exactly as on the write queue: the classifier decides what to drop, and this only bounds how long something it cannot classify may hold up everything behind it.</para>
         /// </remarks>
         public const int MAX_SEND_ATTEMPTS = 50;
+        /// <summary>The longest event name the server can store. A longer one makes it fail the whole batch the event is sent in, so <c>track_event</c> refuses it.</summary>
+        public const int MAX_EVENT_NAME_LENGTH = 200;
+        /// <summary>The longest event category the server can store; see <c>MAX_EVENT_NAME_LENGTH</c>.</summary>
+        public const int MAX_EVENT_CATEGORY_LENGTH = 100;
+        /// <summary>The longest the periodic flush waits, however long the server has been failing.</summary>
+        public const float MAX_FLUSH_WAIT_SECONDS = 900.0f;
 
         /// <summary>Whether anything is being collected right now.</summary>
         /// <remarks>
@@ -131,7 +137,8 @@ namespace Flock
 
         /// <summary>Records one analytics event.</summary>
         /// <remarks>
-        /// <para><b>Never touches the network.</b> The event is spooled and drained later, so this is safe on a hot path, safe while offline, and safe before sign-in — an event recorded before anyone signs in is attributed to whoever authenticates next. Answers whether it reached disk. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
+        /// <para><b>Never touches the network.</b> The event is spooled and drained later, so this is safe on a hot path, safe while offline, and safe before sign-in — an event recorded before anyone signs in is attributed to whoever authenticates next. Answers whether it reached disk.</para>
+        /// <para>A name over <c>MAX_EVENT_NAME_LENGTH</c> characters or a category over <c>MAX_EVENT_CATEGORY_LENGTH</c> is refused with a warning (false): the server cannot store it and would fail every event sent with it. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public bool TrackEvent(string eventName, Godot.Collections.Dictionary properties = null, string eventCategory = "") =>
             _provider.Call("track_event", eventName, properties ?? new Godot.Collections.Dictionary(), eventCategory).AsBool();
@@ -175,15 +182,16 @@ namespace Flock
 
         /// <summary>Sends everything spooled.</summary>
         /// <remarks>
-        /// <para>Completes with an [int] — how many spooled entries reached the server.</para>
+        /// <para>Completes with a <see cref="FlockFlushResult"/>: how many queued entries the server took, and how many were dropped because it refused them for good, with why the first went. Entries the server refuses for what they hold (400, 409, 413, 422) are sent again one at a time, so only the entry it cannot take is dropped; one player's events are never sent with another's. Asked while a flush is already running, it completes with that flush's result.</para>
+        /// <para>Sends nothing while <c>is_collecting</c> is false: what was collected before consent was withdrawn stays queued, unsent, until it is given again or <c>clear_local_data</c> erases it.</para>
         /// <para>Never fails for a network reason — an undeliverable spool is a spool that stays on disk, which is the whole point of it.</para>
         /// </remarks>
-        public async Task<FlockResult<int>> FlushAsync(CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockFlushResult>> FlushAsync(CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("flush").AsGodotObject();
-            return new FlockResult<int>(
+            return new FlockResult<FlockFlushResult>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => v.AsInt32());
+                v => FlockConvert.Model(v, o => new FlockFlushResult(o)));
         }
 
         /// <summary>Deletes everything held locally: the spool and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
@@ -199,9 +207,9 @@ namespace Flock
         /// </remarks>
         public void Shutdown() => _provider.Call("shutdown");
 
-        /// <summary>Reports a session the previous launch never got to end.</summary>
+        /// <summary>Reports every session that launches which have ended never got to end — one per ended launch, oldest first.</summary>
         /// <remarks>
-        /// <para>Called by <see cref="FlockClient"/> once, before anything arms a new marker — a marker found after arming would be this process's own.</para>
+        /// <para>Called by <see cref="FlockClient"/> once, before anything arms a new marker. With collection off the sessions are dropped unreported: their markers already left the disk when they were taken over, so nothing is read again every launch.</para>
         /// </remarks>
         public void ReportLostSession() => _provider.Call("report_lost_session");
     }

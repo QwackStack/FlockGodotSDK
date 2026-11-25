@@ -4,7 +4,7 @@ extends RefCounted
 ## One config authored in the dashboard — a named bundle of typed values.
 ##
 ## [codeblock]
-## var result := await Flock.game_config.get_config_by_name("gameplay").completed
+## var result: FlockResult = await Flock.game_config.get_config_by_name("gameplay").completed
 ## if result.ok:
 ##     var lives := result.value.data.get_int("starting_lives", 3)
 ## [/codeblock]

@@ -7,6 +7,124 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-11-24
+
+The analytics queue keeps what the server would take.
+
+### Changed
+
+- **`Flock.analytics.flush()` completes with a `FlockFlushResult`** instead of a number: `sent` (the entries the
+  server took), `refused` (the entries dropped because the server refused them for good, or after 50 answered
+  failures), `first_refusal` (why the first went, with the server's error code) and `nothing_lost()`. C#'s
+  `FlushAsync` returns `FlockResult<FlockFlushResult>`. Before, a flush that dropped entries reported only what it
+  sent, as if nothing was lost. A `flush()` asked while another is running completes with that one's result; it
+  completed at once with nothing before.
+- **`track_event()` refuses an event name over 200 characters or a category over 100** (`MAX_EVENT_NAME_LENGTH`,
+  `MAX_EVENT_CATEGORY_LENGTH`): it returns `false` and logs a warning naming the limits. The server cannot store
+  such an event and answered 500 for the whole batch it was in, which was then sent again until its sends ran out.
+
+### Fixed
+
+- **A batch the server refuses for what it holds (400, 409, 413, 422) is sent again one entry at a time**, and
+  only an entry refused alone is dropped. Before, one malformed entry cost every entry sent with it. An entry
+  erased meanwhile (`clear_local_data()`) is not sent.
+- **A refusal of the request rather than its entries keeps the queue**: the game's version or key refused
+  (`game_version.*`, `game.*`) or an address the server does not have (a 404 with no code of its own). Before,
+  each such refusal dropped the batch, so the first drain after a setup mistake emptied the queue.
+- **One player's events are never sent with another's.** The server refuses a whole batch for one event whose
+  player it cannot find, so a deleted player's events cost every other player's queued beside them.
+- **A server outage no longer empties the queue in minutes.** The interval flush waits twice as long after each
+  failure the server answers (a 5xx, a 408, a 429), up to 15 minutes, and goes back to the interval after any
+  delivery or once the queue is empty. Before, it sent every 10 seconds, and each failure counted toward an
+  entry's 50 sends, so about eight minutes of outage dropped everything queued; now it takes about eleven hours.
+- **A 401, a 403 with no code of its own and a success that cannot be read** (a captive portal's page) no
+  longer count toward an entry's 50 sends or lengthen the wait: none of them says the server is failing.
+- **Nothing queued is sent while consent is withdrawn.** Withdrawing still erases nothing; the entries are
+  sent once consent is given again, or erased by `clear_local_data()`.
+- **Entries waiting for a player no longer hold back the ones queued behind them.**
+- **Off Windows, a game that calls `Flock.initialize()` before the `Flock` node is in the scene tree** (from another
+  autoload's `_init()`, say) now keeps its launch folder alive: the refresh timer starts once the node enters the tree.
+  Before, it never started, and after two minutes another copy of the game could take the running launch's folder over.
+
+## [0.20.2] - 2026-11-17
+
+### Changed
+
+- **The main player signing in as a player a local player holds now ends that local player.** The main sign-in goes
+  through; the local player is ended (not signed out on the server, whose one sign-in for that player is now the main
+  player's), and every later call through them says so, with a fix naming `Flock.auth`. Before, both were let in, the
+  local player's renewal then failed, and the two could overwrite each other's offline writes.
+
+## [0.20.1] - 2026-11-17
+
+### Fixed
+
+- **A local player removed while signing in as a player already signed in here no longer leaves that sign-in on a
+  dead token.** The server had already replaced the player's sign-in, so the sign-in already here is now handed the new
+  tokens even when the answer lands after the local player was removed.
+- **A renewal on its way while a sign-in is handed new tokens no longer reports the sign-in as ended.** Taking over the
+  tokens is not a new sign-in, and a renewal answered afterwards no longer overwrites the newer tokens.
+- **`Flock.initialize()` during a local player's removal** ends that player with the re-initialize cause, rather than
+  later with the removal's.
+
+## [0.20.0] - 2026-11-17
+
+Several players can be signed in at once on one machine, for couch and booth games.
+
+### Added
+
+- **Local players.** `Flock.add_local_player()` returns a `FlockLocalPlayer` with its own `auth`, `player`,
+  `commands` and `leaderboard`, the same four surfaces `Flock` offers under those names, over a sign-in and a connection of the player's
+  own. Players sign in and play at the same time without one changing who another's calls act for, and the player
+  signed in through `Flock.auth` is not affected. A local player's sign-in is kept in memory only, and their
+  sign-ins and sign-outs are raised on `FlockLocalPlayer.events`, not on `Flock.events`, so analytics stays with
+  the main player. `Flock.remove_local_player()` signs a player out and ends them: every later call through them
+  fails with `flock.not_signed_in` and says to add a new one (a board's configuration already read is still
+  answered from memory). `Flock.initialize()` ends every
+  local player. In C#: `FlockClient.AddLocalPlayer()` and `FlockClient.RemoveLocalPlayerAsync()`.
+
+- **Why it matters for games that sign players in turn.** With one signed-in player, a game signing two players
+  one after the other could have the first player's "my data" read sent after the second player had signed in, so
+  the first player's score was read from and written to the second player's row. Signing each player in as a local
+  player avoids it.
+- **One sign-in per player on a machine.** A local player signing in as a player already signed in here, as the
+  main player or as another local player, is refused with `flock.player_already_signed_in` and its fix. The
+  sign-in already here keeps working: the server keeps one sign-in per player, so the SDK hands it the new
+  tokens the refused attempt was given.
+
+### Fixed
+
+- **Code samples that did not compile.** Every documentation sample of the form
+  `var result := await Flock....completed` failed with "Cannot infer the type", because an awaited signal has no
+  static type. They now read `var result: FlockResult = await ...`, in the README, `docs/` and the doc comments.
+
+## [0.19.0] - 2026-11-16
+
+Two copies of one game on one machine no longer damage each other's analytics or files.
+
+### Fixed
+
+- **A second copy of the game no longer reports the first, still running, as crashed.** Two copies running at
+  once — two windows side by side, the editor's Play beside an exported build — shared one termination marker and
+  one spool. The second copy read the first's live session as a crash, reported it and closed it on the server,
+  and the two wrote over each other's spool, so one copy's unsent events were lost. Each launch now keeps its
+  spool and marker in a folder of its own, `_state/analytics/<game key>/launches/<UTC time>-<8 hex>/`, and a
+  launch takes another's folder over only once that launch has ended: its lost session is reported once, and its
+  unsent events join the new launch's spool. On Windows a launch counts as running while its process lives. On
+  other desktop systems it writes a heartbeat every 30 seconds and counts as ended after two minutes without one;
+  a launch that quit normally is taken over at once. On Android and iOS, where only one copy can run, every other
+  launch has ended and is taken over at once. What 0.18.0 and earlier kept is taken over by the first launch after
+  the update.
+- **Two copies writing the same file no longer share a temporary file.** Every save went through a temporary file
+  named after its destination (`session.dat.tmp`), so two copies saving at once could rename each other's
+  half-written bytes into place or delete them mid-write. The session file, snapshots, the asset cache and its
+  index, and asset downloads now write to `<destination>.<32 hex>.tmp` (`.part` for downloads), a file of their
+  own. Temporary files a crash left behind are deleted once they are over a minute old; signing out deletes the
+  session's temporary files whatever their age.
+- **A session ended by calling `initialize()` again is now delivered.** The shutdown before a re-initialize leaves
+  the session's end on disk for a later launch to send; the new session then wrote over it, and the session stayed
+  open on the server. The launch the re-initialize starts now delivers it, as a clean end.
+
 ## [0.18.0] - 2026-11-15
 
 A correctness release for signing in, signing out and renewing tokens. Several of these could hand one player's

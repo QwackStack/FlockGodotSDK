@@ -4,7 +4,7 @@ extends RefCounted
 ## One file uploaded to the game's asset library — its record, not its bytes.
 ##
 ## [codeblock]
-## var listing := await Flock.assets.get_all().completed
+## var listing: FlockResult = await Flock.assets.get_all().completed
 ## for asset in listing.value:
 ##     print(asset.name, " ", asset.extension_type, " ", asset.size_bytes)
 ## [/codeblock]

@@ -4,12 +4,12 @@ extends FlockProviderBase
 ## Boards, standings and where the player stands — reached as `Flock.leaderboard`.
 ##
 ## [codeblock]
-## var page := await Flock.leaderboard.get_standings("HighScores").completed
+## var page: FlockResult = await Flock.leaderboard.get_standings("HighScores").completed
 ## if page.ok:
 ##     for entry in page.value.items:
 ##         print(entry.rank, " ", entry.player_id, " ", entry.score)
 ##
-## var mine := await Flock.leaderboard.get_my_rank("HighScores").completed
+## var mine: FlockResult = await Flock.leaderboard.get_my_rank("HighScores").completed
 ## if mine.ok and mine.value.is_ranked():
 ##     print("you are #", mine.value.rank)
 ## [/codeblock]

@@ -4,7 +4,7 @@ extends RefCounted
 ## One leaderboard that turned away an update a player-data write would have fed.
 ##
 ## [codeblock]
-## var result := await Flock.commands.update_player_data_field(row_id, "Score", 900).completed
+## var result: FlockResult = await Flock.commands.update_player_data_field(row_id, "Score", 900).completed
 ## if result.ok and result.value.has_refusals():
 ##     for refusal in result.value.refusals:
 ##         push_warning("%s did not take it: %s" % [refusal.leaderboard_name, refusal.reason])

@@ -4,7 +4,7 @@ extends FlockProviderBase
 ## Remote config — reached as [code]Flock.game_config[/code].
 ##
 ## [codeblock]
-## var result := await Flock.game_config.resolve_config_data(config_id).completed
+## var result: FlockResult = await Flock.game_config.resolve_config_data(config_id).completed
 ## if result.ok:
 ##     var damage := result.value.get_int("Enemy.damage", 10)
 ## [/codeblock]
@@ -236,7 +236,7 @@ func get_patches_for_config(config_id: String) -> FlockRequest:
 ## exists.
 ##
 ## [codeblock]
-## var result := await Flock.game_config.resolve_config_data(id).completed
+## var result: FlockResult = await Flock.game_config.resolve_config_data(id).completed
 ## if result.ok:
 ##     var damage := result.value.get_int("Enemy.damage", 10)
 ## [/codeblock]

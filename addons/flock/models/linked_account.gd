@@ -10,7 +10,7 @@ extends RefCounted
 ## just changed.
 ##
 ## [codeblock]
-## var result := await Flock.auth.list_linked_accounts().completed
+## var result: FlockResult = await Flock.auth.list_linked_accounts().completed
 ## for account in result.value:
 ##     print(account.provider, " ", account.provider_user_id)
 ## [/codeblock]

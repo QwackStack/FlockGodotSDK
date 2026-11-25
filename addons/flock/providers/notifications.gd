@@ -9,7 +9,7 @@ extends FlockProviderBase
 ##     Flock.events.notification_received.connect(func(n): toast(n.title))
 ##
 ## func refresh_bell() -> void:
-##     var summary := await Flock.notifications.get_summary().completed
+##     var summary: FlockResult = await Flock.notifications.get_summary().completed
 ##     if summary.ok:
 ##         for n in summary.value.items:
 ##             preview(n)

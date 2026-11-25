@@ -23,6 +23,10 @@ var _access_token: String = ""
 var _refresh_token: String = ""
 var _auth_method: String = ""
 
+## The fix a call needing a signed-in player gives when there is none. Empty
+## means the general advice; a local player's session names its own sign-in.
+var not_signed_in_fix: String = ""
+
 ## What a caller is told when the player it asked for is no longer signed in.
 ##
 ## [b]It must not say "sign in again".[/b] On a player change or a restored
@@ -150,6 +154,16 @@ func adopt(response: Variant, method: String = "") -> bool:
 		return false
 	_times_signed_in += 1
 	return true
+
+
+## Takes the tokens another sign-in of the same player was just given, keeping
+## this sign-in going: the server keeps one sign-in per player, so the pair this
+## session held has just stopped working. Not a new sign-in, so a renewal already
+## on its way for this one still belongs to it.
+func take_handed_over_tokens(response: Variant) -> bool:
+	if _was_replaced_by_a_new_client:
+		return false
+	return _take_tokens(response, "", _player_id)
 
 
 ## Takes the tokens from a response without starting a new sign-in.
@@ -449,6 +463,12 @@ func _finish_refresh(out: FlockRequest, result: FlockResult, for_sign_in_number:
 		# was: "the sign-in ended, nothing needs doing" would name a cause that is
 		# not the cause, and hide an outage the caller may need to see.
 		out.complete(_sign_in_ended() if result.ok else result)
+		return
+
+	# Tokens handed over while this renewal was on its way are the newer pair the
+	# server gave this player; the renewal's answer must not overwrite them.
+	if result.ok and _refresh_token != sent_refresh_token:
+		out.complete(FlockResult.success())
 		return
 
 	if result.ok and _take_tokens(result.value, "", sent_for_player):

@@ -169,7 +169,7 @@ func store(asset_id: String, updated_at: String, bytes: PackedByteArray) -> bool
 	# tmp + rename, like the snapshot store: a half-written asset must never be
 	# readable under its final name. DirAccess.rename replaces an existing
 	# destination in one call, so there is no first-write-vs-overwrite branch.
-	var temp_path := path + ".part"
+	var temp_path := FlockTemporaryFiles.path_for(path)
 	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
 		_log("could not open %s (error %d)" % [temp_path, FileAccess.get_open_error()])
@@ -301,6 +301,10 @@ func _ensure_loaded() -> void:
 		return
 	_loaded = true
 	_index = {}
+	# Once per launch, before anything is written: temporary files and partial
+	# downloads a crash left. Only old ones — a young one may be another copy of
+	# the game writing or downloading right now.
+	FlockTemporaryFiles.delete_left_over(_directory, false)
 
 	var path := _path_of_file(INDEX_FILE)
 	if not FileAccess.file_exists(path):
@@ -345,7 +349,7 @@ func _save_index() -> void:
 	if DirAccess.make_dir_recursive_absolute(_directory) != OK:
 		return
 	var path := _path_of_file(INDEX_FILE)
-	var temp_path := path + ".tmp"
+	var temp_path := FlockTemporaryFiles.path_for(path)
 	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
 		return

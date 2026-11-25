@@ -6,7 +6,7 @@ extends RefCounted
 ## [method FlockLeaderboardProvider.get_around_me] answer.
 ##
 ## [codeblock]
-## var result := await Flock.leaderboard.get_standings("HighScores").completed
+## var result: FlockResult = await Flock.leaderboard.get_standings("HighScores").completed
 ## if result.ok:
 ##     for entry in result.value.items:
 ##         print(entry.rank, " ", entry.player_id)

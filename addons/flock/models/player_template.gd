@@ -4,7 +4,7 @@ extends RefCounted
 ## The shape one kind of player record takes — authored in the dashboard.
 ##
 ## [codeblock]
-## var result := await Flock.player.get_template_by_name("progress").completed
+## var result: FlockResult = await Flock.player.get_template_by_name("progress").completed
 ## if result.ok:
 ##     print(result.value.data.field_names())
 ## [/codeblock]
