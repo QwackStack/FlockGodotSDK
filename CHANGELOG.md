@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-11-24
+
+The analytics queue keeps what the server would take.
+
+### Changed
+
+- **`Flock.analytics.flush()` completes with a `FlockFlushResult`** instead of a number: `sent` (the entries the
+  server took), `refused` (the entries dropped because the server refused them for good, or after 50 answered
+  failures), `first_refusal` (why the first went, with the server's error code) and `nothing_lost()`. C#'s
+  `FlushAsync` returns `FlockResult<FlockFlushResult>`. Before, a flush that dropped entries reported only what it
+  sent, as if nothing was lost. A `flush()` asked while another is running completes with that one's result; it
+  completed at once with nothing before.
+- **`track_event()` refuses an event name over 200 characters or a category over 100** (`MAX_EVENT_NAME_LENGTH`,
+  `MAX_EVENT_CATEGORY_LENGTH`): it returns `false` and logs a warning naming the limits. The server cannot store
+  such an event and answered 500 for the whole batch it was in, which was then sent again until its sends ran out.
+
+### Fixed
+
+- **A batch the server refuses for what it holds (400, 409, 413, 422) is sent again one entry at a time**, and
+  only an entry refused alone is dropped. Before, one malformed entry cost every entry sent with it. An entry
+  erased meanwhile (`clear_local_data()`) is not sent.
+- **A refusal of the request rather than its entries keeps the queue**: the game's version or key refused
+  (`game_version.*`, `game.*`) or an address the server does not have (a 404 with no code of its own). Before,
+  each such refusal dropped the batch, so the first drain after a setup mistake emptied the queue.
+- **One player's events are never sent with another's.** The server refuses a whole batch for one event whose
+  player it cannot find, so a deleted player's events cost every other player's queued beside them.
+- **A server outage no longer empties the queue in minutes.** The interval flush waits twice as long after each
+  failure the server answers (a 5xx, a 408, a 429), up to 15 minutes, and goes back to the interval after any
+  delivery or once the queue is empty. Before, it sent every 10 seconds, and each failure counted toward an
+  entry's 50 sends, so about eight minutes of outage dropped everything queued; now it takes about eleven hours.
+- **A 401, a 403 with no code of its own and a success that cannot be read** (a captive portal's page) no
+  longer count toward an entry's 50 sends or lengthen the wait: none of them says the server is failing.
+- **Nothing queued is sent while consent is withdrawn.** Withdrawing still erases nothing; the entries are
+  sent once consent is given again, or erased by `clear_local_data()`.
+- **Entries waiting for a player no longer hold back the ones queued behind them.**
+
 ## [0.20.2] - 2026-11-17
 
 ### Changed

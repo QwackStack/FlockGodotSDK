@@ -132,6 +132,10 @@ there is no exchange to hand you. `record_screen()` is `track_event()` with the 
 The optional third argument on `track_event()` is an event category, which is how the dashboard groups
 related events.
 
+A name longer than 200 characters (`FlockAnalyticsProvider.MAX_EVENT_NAME_LENGTH`) or a category longer
+than 100 (`MAX_EVENT_CATEGORY_LENGTH`) is refused: `track_event()` returns `false` and logs a warning
+naming the limits. The server cannot store it, and would fail every event sent in the same batch.
+
 ## Transactions
 
 ```gdscript
@@ -192,10 +196,44 @@ interval, on reconnect, on authentication, when the game is backgrounded, and at
 ```gdscript
 print(Flock.analytics.spooled_count(), " waiting, ", Flock.analytics.dropped_count(), " dropped")
 var result: FlockResult = await Flock.analytics.flush().completed
+var flushed: FlockFlushResult = result.value
+if not flushed.nothing_lost():
+    push_warning("%d entries refused: %s" % [flushed.refused, flushed.first_refusal])
+```
+
+```csharp
+FlockResult<FlockFlushResult> result = await FlockClient.Analytics.FlushAsync();
+if (result.Ok && !result.Value.NothingLost)
+    GD.PushWarning($"{result.Value.Refused} entries refused: {result.Value.FirstRefusal}");
 ```
 
 Backgrounding is a flush trigger because a backgrounded mobile game may never get another frame — it
 is the last reliable chance to deliver. You rarely need `flush()` by hand.
+
+`flush()` completes with a `FlockFlushResult`: `sent`, the entries the server took; `refused`, the
+entries dropped because the server refused them for good (or because they failed 50 answered sends,
+`MAX_SEND_ATTEMPTS`); and `first_refusal`, why the first went, with the server's error code. Entries
+neither sent nor refused are still queued for a later flush, so `nothing_lost()` does not mean the
+queue is empty.
+
+What the drain does with a failure:
+
+- **The server refuses a batch for what it holds** (400, 409, 413, 422): each entry is sent again on
+  its own, and only an entry the server refuses alone is dropped.
+- **The server refuses the request itself** (the game's version or key, or an address it does not
+  have): the entries are kept for when the setup is fixed, and each such send counts toward the 50.
+- **Each batch holds one player's events.** The server refuses a whole batch for one event whose
+  player it cannot find, so one deleted player never costs another's events.
+- **The server fails** (a 5xx, a 408, a 429): the entries are kept, and the interval flush waits twice
+  as long each time, up to 15 minutes, so an outage is not met with a request every interval. Any
+  delivery, or an empty queue, brings it back to `analytics_event_buffer_flush_interval_seconds`. A
+  failure the server never answered (offline, a timeout), a 401, a 403 with no code of its own and a
+  success that cannot be read (a captive portal's page) leave the wait as it is and spend none of an
+  entry's 50 sends.
+
+Withdrawing consent stops sending as well as recording: what was queued stays queued, unsent, until
+consent is given again or `clear_local_data()` erases it. A `flush()` asked while another runs completes
+with that one's result.
 
 The spool survives a version bump: it is state, not cache, so shipping a build with a new
 `game_version_id` cannot delete a player's undelivered events. It is bounded by

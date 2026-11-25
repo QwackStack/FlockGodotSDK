@@ -73,6 +73,13 @@ class AnalyticsFake extends AuthSuite.RouteFake:
 	func is_likely_offline() -> bool:
 		return super() if offline_override == null else bool(offline_override)
 
+	## Every body sent, in order, beside its route: [member bodies] keeps only the last.
+	var sent: Array[Dictionary] = []
+
+	func _dispatch(state: Dictionary) -> void:
+		sent.append({"route": _match(str(state["url"])), "body": str(state["body"])})
+		super(state)
+
 
 func run(t) -> void:
 	t.section("C2/C3 — analytics")
@@ -90,6 +97,7 @@ func run(t) -> void:
 	await _termination(t)
 	await _heartbeat_makes_no_call(t)
 	await _draining(t)
+	await _queue_correctness(t)
 	await _numbers(t)
 	await _client_wiring(t)
 	_game_key(t)
@@ -1020,7 +1028,7 @@ func _draining(t) -> void:
 	t.equal(provider.spooled_count(), 3, "three spooled")
 	var delivered = await t.await_request(provider.flush())
 	t.check(delivered.ok, "flush succeeded")
-	t.equal(int(delivered.value), 3, "three delivered")
+	t.equal(delivered.value.sent, 3, "three delivered")
 	t.equal(provider.spooled_count(), 0, "spool emptied")
 	t.check(kit["http"].calls.has(EVENTS_BATCH), "the batch route was used, not the single one")
 	t.check(not kit["http"].calls.has(EVENTS_SINGLE),
@@ -1038,7 +1046,7 @@ func _draining(t) -> void:
 	t.equal(pre["provider"].spooled_count(), 1, "spooled while signed out")
 	var held = await t.await_request(pre["provider"].flush())
 	t.check(held.ok, "the flush completes")
-	t.equal(int(held.value), 0, "nothing was sent")
+	t.equal(held.value.sent, 0, "nothing was sent")
 	t.equal(pre["provider"].spooled_count(), 1,
 		"an unattributed event must be HELD, never sent and dropped")
 	t.check(not pre["http"].calls.has(EVENTS_BATCH),
@@ -1106,7 +1114,8 @@ func _draining(t) -> void:
 	kit2["provider"].track_event("kept")
 	var failed = await t.await_request(kit2["provider"].flush())
 	t.check(failed.ok, "a flush that could not deliver is not itself a failure")
-	t.equal(int(failed.value), 0, "nothing delivered")
+	t.equal(failed.value.sent, 0, "nothing delivered")
+	t.check(failed.value.nothing_lost(), "and nothing dropped: it is kept for a later flush")
 	t.equal(kit2["provider"].spooled_count(), 1,
 		"an undeliverable event must stay on disk, not be dropped")
 
@@ -1127,7 +1136,9 @@ func _draining(t) -> void:
 	kit3["provider"].track_event("malformed")
 	var refused = await t.await_request(kit3["provider"].flush())
 	t.check(refused.ok, "the flush completes")
-	t.equal(int(refused.value), 0, "nothing was delivered")
+	t.equal(refused.value.sent, 0, "nothing was delivered")
+	t.equal(refused.value.refused, 1, "the flush reports the entry it dropped")
+	t.check(refused.value.first_refusal.contains("422"), "and why: %s" % [refused.value.first_refusal])
 	t.equal(kit3["provider"].spooled_count(), 0,
 		"an entry the server refuses can never succeed and must not wedge the spool")
 
@@ -1144,6 +1155,302 @@ func _draining(t) -> void:
 	_teardown(kit4)
 	await t.settle()
 	_cleanup()
+
+
+# ── The queue keeps what the server would take ───────────────────────────────
+
+func _queue_correctness(t) -> void:
+	_cleanup()
+
+	t.test("G3 — a batch refused for what it holds is sent again one entry at a time")
+	# One entry can make the server refuse the whole body (422 for one malformed
+	# event). Dropping the batch threw away the entries it would have taken.
+	var kit := _kit(t)
+	kit["http"].routes = {EVENTS_BATCH: [
+		{"status": 422, "text": '{"detail":{"code":"request.validation_failed","message":"body.events.1: bad"}}'},
+		{"status": 200, "text": '{"ok":true,"count":1}'},
+		{"status": 422, "text": '{"detail":{"code":"request.validation_failed","message":"body.events.0: bad"}}'},
+		{"status": 200, "text": '{"ok":true,"count":1}'},
+	]}
+	kit["provider"].track_event("first")
+	kit["provider"].track_event("the_bad_one")
+	kit["provider"].track_event("third")
+	var flushed: FlockResult = await t.await_request(kit["provider"].flush())
+	var report: FlockFlushResult = flushed.value
+	t.equal(report.sent, 2, "the two entries the server takes alone are delivered")
+	t.equal(report.refused, 1, "only the entry refused alone is dropped")
+	t.check(report.first_refusal.contains("422") and report.first_refusal.contains("request.validation_failed"), "and the report says why, with the code: %s" % [report.first_refusal])
+	t.check(not report.nothing_lost(), "nothing_lost() reads the drop")
+	t.equal(kit["provider"].spooled_count(), 0, "nothing is left queued")
+	t.equal(kit["http"].count(EVENTS_BATCH), 4, "one batch send, then one send per entry")
+	t.check(kit["http"].sent[2]["body"].contains("the_bad_one") and not kit["http"].sent[2]["body"].contains("third"),
+		"the entry refused alone was sent alone")
+	_teardown(kit)
+	_cleanup()
+
+	t.test("G3 — a refusal that is not about the content is not split (the counter-case)")
+	# 404 analytics.player_not_found is about the batch's player, whom every entry
+	# shares, so sending them apart would only repeat the refusal.
+	var whole := _kit(t)
+	whole["http"].routes = {EVENTS_BATCH: [{"status": 404, "text":
+		'{"detail":{"code":"analytics.player_not_found","message":"Player not found"}}'}]}
+	whole["provider"].track_event("a")
+	whole["provider"].track_event("b")
+	var whole_report: FlockFlushResult = (await t.await_request(whole["provider"].flush())).value
+	t.equal(whole["http"].count(EVENTS_BATCH), 1, "one send")
+	t.equal(whole_report.refused, 2, "and both dropped, reported")
+	_teardown(whole)
+	_cleanup()
+
+	t.test("G3 — a failure while sending one at a time keeps the rest")
+	var stops := _kit(t)
+	stops["http"].max_attempts = 1
+	stops["http"].routes = {EVENTS_BATCH: [
+		{"status": 400, "text": '{"detail":{"code":"request.bad","message":"bad"}}'},
+		{"status": 200, "text": '{"ok":true,"count":1}'},
+		{"status": 503, "text": '{"detail":"down"}'},
+	]}
+	stops["provider"].track_event("one")
+	stops["provider"].track_event("two")
+	stops["provider"].track_event("three")
+	var stop_report: FlockFlushResult = (await t.await_request(stops["provider"].flush())).value
+	t.equal(stop_report.sent, 1, "the first went alone")
+	t.equal(stop_report.refused, 0, "a server failure drops nothing")
+	t.equal(stops["provider"].spooled_count(), 2, "the entry that met it and the one after it are kept")
+	t.equal(stops["http"].count(EVENTS_BATCH), 3, "and nothing is sent after the failure")
+	_teardown(stops)
+	_cleanup()
+
+	t.test("G3 — one player's events are never sent with another's")
+	# The server checks every event's player and refuses the whole batch for one it
+	# cannot find, so a deleted player's events cost everyone else's.
+	var mixed := _kit(t)
+	mixed["http"].routes = {EVENTS_BATCH: [
+		{"status": 200, "text": '{"ok":true,"count":2}'},
+		{"status": 404, "text": '{"detail":{"code":"analytics.player_not_found","message":"Player not found"}}'},
+	]}
+	mixed["provider"].track_event("p1_first")
+	mixed["provider"]._spool.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT,
+		{"player_id": "p-deleted", "event_name": "deleted_players", "timestamp": "2026-01-01T00:00:00Z", "properties": {}}))
+	mixed["provider"].track_event("p1_second")
+	var mixed_report: FlockFlushResult = (await t.await_request(mixed["provider"].flush())).value
+	t.equal(mixed["http"].count(EVENTS_BATCH), 2, "two batches, one per player")
+	var first_body: String = mixed["http"].sent[0]["body"]
+	t.check(first_body.contains("p1_first") and first_body.contains("p1_second") and not first_body.contains("p-deleted"),
+		"the first batch holds the first player's events only: " + first_body)
+	t.equal(mixed_report.sent, 2, "the first player's events are delivered")
+	t.equal(mixed_report.refused, 1, "only the deleted player's is dropped")
+	_teardown(mixed)
+	_cleanup()
+
+	t.test("G3 — a batch given up after its answered failures is reported")
+	var spent := _kit(t)
+	spent["http"].max_attempts = 1
+	spent["http"].routes = {EVENTS_BATCH: [{"status": 503, "text": '{"detail":"down"}'}]}
+	spent["provider"].track_event("worn_out")
+	spent["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 1)[0].attempts = FlockAnalyticsProvider.MAX_SEND_ATTEMPTS - 1
+	var spent_report: FlockFlushResult = (await t.await_request(spent["provider"].flush())).value
+	t.equal(spent_report.refused, 1, "dropped at the budget, and counted")
+	t.check(spent_report.first_refusal.contains("given up"), "with why: " + spent_report.first_refusal)
+	_teardown(spent)
+	_cleanup()
+
+	t.test("G3 — a 401 spends no attempt")
+	var key := _kit(t)
+	key["http"].routes = {EVENTS_BATCH: [{"status": 401, "text": '{"detail":{"code":"game.invalid_api_key","message":"bad key"}}'}]}
+	key["provider"].track_event("kept")
+	await t.await_request(key["provider"].flush())
+	t.equal(key["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 1)[0].attempts, 0,
+		"a 401 is about the key or the sign-in, not the server failing")
+	_teardown(key)
+	_cleanup()
+
+	t.test("G3 — the periodic flush waits longer after each failure the server answered")
+	var wait := _kit(t)
+	wait["config"].analytics_event_buffer_flush_interval_seconds = 10.0
+	wait["http"].max_attempts = 1
+	wait["http"].routes = {EVENTS_BATCH: [{"status": 503, "text": '{"detail":"down"}'}]}
+	var provider = wait["provider"]
+	provider.track_event("during_an_outage")
+	await _periodic_flush(t, provider)
+	t.equal(provider._flush_wait_seconds, 20.0, "doubled from the interval")
+	var sends: int = wait["http"].count(EVENTS_BATCH)
+	provider._on_flush_due()
+	await t.settle()
+	t.equal(wait["http"].count(EVENTS_BATCH), sends, "and the next interval inside the wait sends nothing")
+	provider._next_interval_flush_at_msec = 0
+	await _periodic_flush(t, provider)
+	t.equal(provider._flush_wait_seconds, 40.0, "doubled again")
+	provider._flush_wait_seconds = 800.0
+	provider._next_interval_flush_at_msec = 0
+	await _periodic_flush(t, provider)
+	t.equal(provider._flush_wait_seconds, FlockAnalyticsProvider.MAX_FLUSH_WAIT_SECONDS, "never past the most")
+
+	t.test("G3 — a failure nobody answered leaves the wait, a delivery ends it")
+	wait["http"].routes = {EVENTS_BATCH: [{"result_code": HTTPRequest.RESULT_CANT_CONNECT, "status": 0}]}
+	provider._flush_wait_seconds = 40.0
+	provider._next_interval_flush_at_msec = 0
+	await _periodic_flush(t, provider)
+	t.equal(provider._flush_wait_seconds, 40.0, "offline spent nothing on the server: unchanged")
+	# Delivered by a flush that is not the interval's (a pause, a sign-in, the
+	# game's own): the wait and its deadline end there too.
+	wait["http"].routes = {EVENTS_BATCH: [{"status": 200, "text": '{"ok":true,"count":1}'}]}
+	provider._next_interval_flush_at_msec = Time.get_ticks_msec() + 900000
+	var delivered: FlockFlushResult = (await t.await_request(provider.flush())).value
+	t.equal(delivered.sent, 1, "the game's own flush delivered it")
+	t.equal(provider._flush_wait_seconds, 0.0, "delivered: back to every interval")
+	t.check(provider._next_interval_flush_at_msec <= Time.get_ticks_msec(), "and the deadline ended with it")
+	provider.track_event("after_the_outage")
+	var before_tick: int = wait["http"].count(EVENTS_BATCH)
+	await _periodic_flush(t, provider)
+	t.equal(wait["http"].count(EVENTS_BATCH), before_tick + 1, "so the next interval sends at once")
+
+	t.test("G3 — an empty queue ends the wait's deadline")
+	provider._flush_wait_seconds = 900.0
+	provider._next_interval_flush_at_msec = Time.get_ticks_msec() + 900000
+	provider._on_flush_due()
+	t.equal(provider._next_interval_flush_at_msec, 0, "nothing queued: no deadline left over")
+	_teardown(wait)
+	_cleanup()
+
+	t.test("G3 — a 401, a bare 403 and an unreadable 2xx neither spend a send nor stretch the wait")
+	for canned in [
+			{"status": 401, "text": '{"detail":{"code":"game.invalid_api_key","message":"bad key"}}'},
+			{"status": 403, "text": ''},
+			{"status": 200, "text": '<html>sign in to the hotel wifi</html>'}]:
+		var gentle := _kit(t)
+		gentle["config"].analytics_event_buffer_flush_interval_seconds = 10.0
+		gentle["http"].max_attempts = 1
+		gentle["http"].routes = {EVENTS_BATCH: [canned]}
+		gentle["provider"].track_event("kept")
+		await _periodic_flush(t, gentle["provider"])
+		t.equal(gentle["provider"].spooled_count(), 1, "HTTP %d: kept" % [canned["status"]])
+		t.equal(gentle["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 1)[0].attempts, 0,
+			"HTTP %d: no send spent" % [canned["status"]])
+		t.equal(gentle["provider"]._flush_wait_seconds, 0.0, "HTTP %d: the wait unchanged" % [canned["status"]])
+		_teardown(gentle)
+		_cleanup()
+
+	t.test("G3 — a refusal of the request, not its entries, keeps the queue")
+	# A version id of another game (404 game_version.game_version_not_found) or an
+	# address the server does not have would refuse every batch alike: dropping
+	# would empty the queue for a setup mistake.
+	for canned in [
+			{"status": 404, "text": '{"detail":{"code":"game_version.game_version_not_found","message":"no such version"}}'},
+			{"status": 404, "text": ''}]:
+		var setup := _kit(t)
+		setup["http"].routes = {EVENTS_BATCH: [canned]}
+		setup["provider"].track_event("a")
+		setup["provider"].track_event("b")
+		var setup_report: FlockFlushResult = (await t.await_request(setup["provider"].flush())).value
+		t.equal(setup_report.refused, 0, "nothing dropped (%s)" % [canned["text"]])
+		t.equal(setup["provider"].spooled_count(), 2, "both kept")
+		t.equal(setup["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 1)[0].attempts, 1,
+			"and the send counts toward the 50, so a setup never fixed cannot hold them forever")
+		_teardown(setup)
+		_cleanup()
+
+	t.test("G3 — a 409 for one entry is split like a 422")
+	var clash := _kit(t)
+	clash["http"].routes = {EVENTS_BATCH: [
+		{"status": 409, "text": '{"detail":{"code":"request.integrity_error","message":"session_id"}}'},
+		{"status": 200, "text": '{"ok":true,"count":1}'},
+		{"status": 409, "text": '{"detail":{"code":"request.integrity_error","message":"session_id"}}'},
+	]}
+	clash["provider"].track_event("fine")
+	clash["provider"].track_event("clashing")
+	var clash_report: FlockFlushResult = (await t.await_request(clash["provider"].flush())).value
+	t.equal(clash_report.sent, 1, "the entry the server takes is delivered")
+	t.equal(clash_report.refused, 1, "the one it refuses alone is dropped")
+	_teardown(clash)
+	_cleanup()
+
+	t.test("G3 — a flush asked while one runs reads that flush's result")
+	var second := _kit(t)
+	second["http"].routes = {EVENTS_BATCH: [{"status": 404, "held": true, "text":
+		'{"detail":{"code":"analytics.player_not_found","message":"Player not found"}}'}]}
+	second["provider"].track_event("refused_later")
+	var first_handle: FlockRequest = second["provider"].flush()
+	var second_handle: FlockRequest = second["provider"].flush()
+	t.check(second_handle == first_handle, "the second caller is handed the running flush")
+	second["http"].release()
+	var second_report: FlockFlushResult = (await t.await_request(second_handle)).value
+	t.equal(second_report.refused, 1, "and reads the drop it made, not an empty answer")
+	_teardown(second)
+	_cleanup()
+
+	t.test("G3 — entries erased while sent one at a time are never sent")
+	var erased := _kit(t)
+	erased["http"].routes = {EVENTS_BATCH: [
+		{"status": 422, "text": '{"detail":{"code":"request.validation_failed","message":"bad"}}'},
+		{"status": 200, "held": true, "text": '{"ok":true,"count":1}'},
+	]}
+	erased["provider"].track_event("one")
+	erased["provider"].track_event("two")
+	erased["provider"].track_event("three")
+	var erasing: FlockRequest = erased["provider"].flush()
+	for i in 50:
+		if not erased["http"].held.is_empty():
+			break
+		await t.settle()
+	erased["provider"].clear_local_data()
+	erased["http"].release()
+	await t.await_request(erasing)
+	t.equal(erased["http"].count(EVENTS_BATCH), 2, "the batch, the entry already on its way, and nothing after the erase")
+	_teardown(erased)
+	_cleanup()
+
+	t.test("G3 — nothing is sent while consent is withdrawn, and nothing is erased")
+	var withdrawn := _kit(t)
+	withdrawn["http"].routes = {EVENTS_BATCH: [{"status": 200, "text": '{"ok":true,"count":1}'}]}
+	withdrawn["provider"].track_event("collected_before")
+	withdrawn["provider"].withdraw_consent()
+	var unsent: FlockFlushResult = (await t.await_request(withdrawn["provider"].flush())).value
+	t.equal(withdrawn["http"].count(EVENTS_BATCH), 0, "no request")
+	t.equal(unsent.sent, 0, "nothing sent")
+	t.equal(withdrawn["provider"].spooled_count(), 1, "and the entry stays queued")
+	withdrawn["provider"].grant_consent()
+	var resent: FlockFlushResult = (await t.await_request(withdrawn["provider"].flush())).value
+	t.equal(resent.sent, 1, "sent once consent is given again (the counter-case)")
+	_teardown(withdrawn)
+	_cleanup()
+
+	t.test("G3 — entries waiting for a player never hold back the ones behind them")
+	var behind := _kit(t)
+	behind["config"].analytics_cache_flush_batch_size = 1
+	behind["http"].routes = {EVENTS_BATCH: [{"status": 200, "text": '{"ok":true,"count":1}'}]}
+	for i in 3:
+		behind["provider"]._spool.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT,
+			{"player_id": "", "event_name": "held_%d" % [i], "timestamp": "2026-01-01T00:00:00Z", "properties": {}}))
+	behind["provider"].track_event("deliverable")
+	var behind_report: FlockFlushResult = (await t.await_request(behind["provider"].flush())).value
+	t.equal(behind_report.sent, 1, "the attributed event behind three held ones is delivered")
+	t.equal(behind["provider"].spooled_count(), 3, "and the held ones wait for a player")
+	_teardown(behind)
+	_cleanup()
+
+	t.test("G3 — an event name or category the server cannot store is refused")
+	var names := _kit(t)
+	var before: int = names["provider"].spooled_count()
+	t.check(not names["provider"].track_event("n".repeat(FlockAnalyticsProvider.MAX_EVENT_NAME_LENGTH + 1)),
+		"a name one over the limit is refused")
+	t.check(not names["provider"].track_event("ok", {}, "c".repeat(FlockAnalyticsProvider.MAX_EVENT_CATEGORY_LENGTH + 1)),
+		"a category one over the limit is refused")
+	t.equal(names["provider"].spooled_count(), before, "and neither is queued")
+	t.check(names["provider"].track_event("n".repeat(FlockAnalyticsProvider.MAX_EVENT_NAME_LENGTH), {},
+		"c".repeat(FlockAnalyticsProvider.MAX_EVENT_CATEGORY_LENGTH)), "exactly at the limits is recorded (the counter-case)")
+	_teardown(names)
+	await t.settle()
+	_cleanup()
+
+
+## Runs one periodic flush, as the pump's interval would, and waits for it to end.
+func _periodic_flush(t, provider) -> void:
+	provider._on_flush_due()
+	for i in 200:
+		if not provider._flush_in_flight:
+			break
+		await t.settle()
 
 
 # ── Numbers on the wire ──────────────────────────────────────────────────────
@@ -1332,14 +1639,14 @@ func _kept_per_game(t) -> void:
 	t.equal(fake.count(SESSIONS), 1, "signing in to game B started its session (the control)")
 	t.equal(fake.count(EVENTS_BATCH), 0, "but its drain sent nothing of game A's to game B's backend")
 	var sent_to_b: FlockResult = await t.await_request(client.analytics.flush())
-	t.equal(sent_to_b.value, 0, "and a flush by hand delivers nothing either")
+	t.equal(sent_to_b.value.sent, 0, "and a flush by hand delivers nothing either")
 	t.equal(fake.count(EVENTS_BATCH), 0, "and sends nothing")
 
 	t.test("C3 — and is sent when its own game starts again")
 	_start_game(client, API_KEY, dir)
 	t.equal(client.analytics.spooled_count(), 1, "game A's entry waited for game A")
 	var sent_to_a: FlockResult = await t.await_request(client.analytics.flush())
-	t.equal(sent_to_a.value, 1, "and is delivered once game A starts again")
+	t.equal(sent_to_a.value.sent, 1, "and is delivered once game A starts again")
 	t.check(str(fake.bodies.get(EVENTS_BATCH, "")).contains("recorded_for_game_a"),
 		"the entry delivered is the one recorded under game A")
 	await _free_client(t, client)

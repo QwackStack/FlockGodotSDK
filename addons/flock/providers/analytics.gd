@@ -138,6 +138,16 @@ const STATUS_PURCHASED := "Purchased"
 ## classify may hold up everything behind it.
 const MAX_SEND_ATTEMPTS := 50
 
+## The longest event name the server can store. A longer one makes it fail the
+## whole batch the event is sent in, so [method track_event] refuses it.
+const MAX_EVENT_NAME_LENGTH := 200
+
+## The longest event category the server can store; see [constant MAX_EVENT_NAME_LENGTH].
+const MAX_EVENT_CATEGORY_LENGTH := 100
+
+## The longest the periodic flush waits, however long the server has been failing.
+const MAX_FLUSH_WAIT_SECONDS := 900.0
+
 var _config: FlockConfig
 var _spool: FlockEventSpool
 var _consent: FlockConsentStore
@@ -146,8 +156,20 @@ var _pump: FlockLifecyclePump
 
 var _session_state: FlockAnalyticsSession = null
 var _flush_in_flight: bool = false
+# The drain under way, handed to every flush() asked for while it runs, so each
+# caller reads the drain that actually happened.
+var _running_flush: FlockRequest = null
 var _fps_elapsed: float = 0.0
 var _starting_session: bool = false
+
+# The periodic flush waits longer each time the server answers a send with a
+# failure (a 5xx, a 429), doubling up to MAX_FLUSH_WAIT_SECONDS, so an outage is
+# not met with a request every interval from every player, and the attempt
+# budget is not spent in minutes. A delivery, or an empty queue, brings it back.
+var _flush_wait_seconds: float = 0.0
+var _next_interval_flush_at_msec: int = 0
+# Whether the drain under way stopped on a failure the server answered.
+var _drain_stopped_answered: bool = false
 
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
@@ -374,10 +396,20 @@ func record_screen(screen_name: String) -> void:
 ## this is safe on a hot path, safe while offline, and safe before sign-in — an
 ## event recorded before anyone signs in is attributed to whoever authenticates
 ## next. Answers whether it reached disk.
+##
+## A name over [constant MAX_EVENT_NAME_LENGTH] characters or a category over
+## [constant MAX_EVENT_CATEGORY_LENGTH] is refused with a warning (false): the
+## server cannot store it and would fail every event sent with it.
 ## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func track_event(event_name: String, properties: Dictionary = {},
 		event_category: String = "") -> bool:
 	if not is_collecting() or event_name.is_empty():
+		return false
+	if event_name.length() > MAX_EVENT_NAME_LENGTH or event_category.length() > MAX_EVENT_CATEGORY_LENGTH:
+		push_warning(("[Flock] analytics: event '%s' not recorded: its name has %d characters and its category %d, "
+			+ "and the server stores at most %d and %d. Give it a shorter name and category.")
+			% [event_name.left(MAX_EVENT_NAME_LENGTH), event_name.length(), event_category.length(),
+				MAX_EVENT_NAME_LENGTH, MAX_EVENT_CATEGORY_LENGTH])
 		return false
 	var body := {
 		"player_id": _session.player_id() if _session != null else "",
@@ -548,16 +580,31 @@ func dropped_count() -> int:
 
 ## Sends everything spooled.
 ##
-## Completes with an [int] — how many spooled entries reached the server.
+## Completes with a [FlockFlushResult]: how many queued entries the server took,
+## and how many were dropped because it refused them for good, with why the first
+## went. Entries the server refuses for what they hold (400, 409, 413, 422) are
+## sent again one at a time, so only the entry it cannot take is dropped; one
+## player's events are never sent with another's. Asked while a flush is already
+## running, it completes with that flush's result.
+##
+## Sends nothing while [method is_collecting] is false: what was collected before
+## consent was withdrawn stays queued, unsent, until it is given again or
+## [method clear_local_data] erases it.
 ##
 ## Never fails for a network reason — an undeliverable spool is a spool that stays on disk, which is the
 ## whole point of it.
 func flush() -> FlockRequest:
-	if _spool == null or _flush_in_flight:
-		return FlockRequest.succeeded(0)
+	if _running_flush != null:
+		return _running_flush
+	if _spool == null or not is_collecting():
+		return FlockRequest.succeeded(FlockFlushResult.new())
 	_flush_in_flight = true
+	_drain_stopped_answered = false
+	# Held in a local: a drain with nothing to send finishes, and clears
+	# _running_flush, before this returns.
 	var out := FlockRequest.new()
-	_drain(FlockSpooledEvent.KIND_EVENT, out, 0)
+	_running_flush = out
+	_drain(FlockSpooledEvent.KIND_EVENT, out, FlockFlushResult.new())
 	return out
 
 
@@ -581,33 +628,82 @@ func clear_local_data() -> void:
 
 # ── Internals: draining ──────────────────────────────────────────────────────
 
-## Drains one kind, then the other, then finishes.
-func _drain(kind: String, out: FlockRequest, delivered: int) -> void:
-	if _spool == null:
-		_finish_flush(out, delivered)
-		return
-
-	var batch := _spool.take(kind, _batch_size())
-	# An event still waiting for a player cannot be delivered: the route answers
-	# 404 `analytics.player_not_found` for an empty player_id, which the classifier
-	# correctly reads as a permanent refusal and drops. So the event a player
-	# recorded before signing in would be thrown away by the very drain that was
-	# meant to deliver it once they did. Measured on the live sweep, seven times in
-	# one run. Held instead, until `authenticated` attributes it.
-	var deliverable: Array[FlockSpooledEvent] = []
-	for entry in batch:
-		if not entry.needs_player():
-			deliverable.append(entry)
-	if deliverable.size() != batch.size():
-		# Not an error: the entries are fine and simply not sendable yet.
-		batch = deliverable
+## Drains one kind, then the other, then finishes. [param alone] holds the
+## entries of a batch refused for what it holds, each sent on its own before the
+## drain goes on; one erased meanwhile ([method clear_local_data], a new spool) is
+## skipped, never sent.
+func _drain(kind: String, out: FlockRequest, flushed: FlockFlushResult,
+		alone: Array[FlockSpooledEvent] = []) -> void:
+	var batch: Array[FlockSpooledEvent] = []
+	while not alone.is_empty() and batch.is_empty():
+		var entry: FlockSpooledEvent = alone.pop_front()
+		if _spool != null and _spool.holds(entry):
+			batch.append(entry)
+	if batch.is_empty():
+		batch = _next_batch(kind)
 	if batch.is_empty():
 		if kind == FlockSpooledEvent.KIND_EVENT:
-			_drain(FlockSpooledEvent.KIND_LOG, out, delivered)
+			_drain(FlockSpooledEvent.KIND_LOG, out, flushed)
 		else:
-			_finish_flush(out, delivered)
+			_finish_flush(out, flushed)
 		return
 
+	_send_batch(kind, batch, func(outcome: String, why: String) -> void:
+		match outcome:
+			_SENT:
+				flushed.sent += batch.size()
+			_DROPPED:
+				flushed.refused += batch.size()
+				if flushed.first_refusal.is_empty():
+					flushed.first_refusal = why
+			_REFUSED_FOR_ITS_CONTENT:
+				alone = batch.duplicate()
+			_:
+				_finish_flush(out, flushed)
+				return
+		_drain(kind, out, flushed, alone))
+
+
+## The next batch to send: oldest first, and for gameplay events only one
+## player's. The server refuses a whole batch for one event it cannot take (a
+## deleted player's answers 404), so one player's refusal must never cost
+## another's events. The whole queue is looked through, so entries the batch
+## skips never hold back the ones behind them.
+##
+## An event still waiting for a player is left out: the route answers 404
+## `analytics.player_not_found` for an empty player_id, which the classifier reads
+## as a permanent refusal, so the event a player recorded before signing in would
+## be thrown away by the drain meant to deliver it. Held until `authenticated`
+## attributes it (measured on the live sweep, seven times in one run).
+func _next_batch(kind: String) -> Array[FlockSpooledEvent]:
+	var batch: Array[FlockSpooledEvent] = []
+	if _spool == null:
+		return batch
+	var player := ""
+	for entry in _spool.take(kind, _spool.count()):
+		if entry.needs_player():
+			continue
+		# Log entries carry no player, so they all read as one.
+		var entry_player := str(entry.body.get("player_id", ""))
+		if batch.is_empty():
+			player = entry_player
+		elif entry_player != player:
+			continue
+		batch.append(entry)
+		if batch.size() >= _batch_size():
+			break
+	return batch
+
+
+const _SENT := "sent"
+const _DROPPED := "dropped"
+const _REFUSED_FOR_ITS_CONTENT := "refused for its content"
+const _KEPT := "kept"
+
+
+## Sends one batch and settles it: removed when sent or dropped, kept otherwise.
+## Hands [param done] the outcome and, for a drop, why.
+func _send_batch(kind: String, batch: Array[FlockSpooledEvent], done: Callable) -> void:
 	var bodies: Array = []
 	for entry in batch:
 		bodies.append(entry.body)
@@ -616,36 +712,68 @@ func _drain(kind: String, out: FlockRequest, delivered: int) -> void:
 	_when_done(_send(endpoint, {"events": bodies}, {}, {}, false), func(result: FlockResult) -> void:
 		if result.ok:
 			_spool.remove(batch)
-			_drain(kind, out, delivered + batch.size())
+			done.call(_SENT, "")
 			return
 
-		var answered := result.error != null and result.error.status != 0
-		if answered:
+		var error := result.error
+		var status := error.status if error != null else 0
+		var code := error.code if error != null else ""
+		# A refusal of the request rather than of what it carries (the game's key or
+		# version, an address the server does not have) would refuse every batch the
+		# same way, so it keeps the entries for when the setup is fixed.
+		var about_the_request := code.begins_with("game.") or code.begins_with("game_version.") \
+			or (status == 404 and code.begins_with("flock."))
+		var refused := error != null and error.is_permanently_refused() and not about_the_request
+		# One entry can make the server refuse the whole body; sent apart, only that entry goes.
+		if refused and batch.size() > 1 and status in [400, 409, 413, 422]:
+			push_warning("[Flock] analytics: %d %s entries refused for what they hold (HTTP %d, %s), sent again one at a time: %s"
+				% [batch.size(), kind, status, code, error.describe()])
+			done.call(_REFUSED_FOR_ITS_CONTENT, "")
+			return
+
+		# Only a failure the server answered counts against the budget and the wait.
+		# A 401 or a bare 403 is about the key or the sign-in, and a 2xx that cannot
+		# be read is not the server's answer (a captive portal's page).
+		var counts := not refused and status != 0 and status != 401 \
+			and code != FlockError.INVALID_RESPONSE and code != FlockError.FORBIDDEN
+		if counts:
 			_spool.charge_attempt(batch)
-		var refused := result.error != null and result.error.is_permanently_refused()
-		var exhausted := answered and batch[0].attempts >= MAX_SEND_ATTEMPTS
+		var exhausted := counts and batch[0].attempts >= MAX_SEND_ATTEMPTS
 
 		if not refused and not exhausted:
-			# Nobody refused it and there is budget left. Keep it and stop, so
-			# the order the events happened in survives.
-			_finish_flush(out, delivered)
+			# Kept, and the drain stops, so the order the events happened in survives.
+			_drain_stopped_answered = counts
+			done.call(_KEPT, "")
 			return
 
+		var why: String
 		if refused:
-			push_warning("[Flock] analytics: dropping %d %s entr%s the server refused (HTTP %d): %s"
-				% [batch.size(), kind, "y" if batch.size() == 1 else "ies",
-					result.error.status, result.error.describe()])
+			why = "refused by the server (HTTP %d, %s): %s" % [status, code, error.describe()]
 		else:
-			push_warning("[Flock] analytics: dropping %d %s entr%s after %d failed sends — never became deliverable."
-				% [batch.size(), kind, "y" if batch.size() == 1 else "ies", batch[0].attempts])
+			why = "given up after %d failed sends (last HTTP %d, %s): %s" % [batch[0].attempts, status, code, error.describe()]
+		push_warning("[Flock] analytics: dropping %d %s entr%s, %s"
+			% [batch.size(), kind, "y" if batch.size() == 1 else "ies", why])
 		_spool.remove(batch)
-		# Dropped, not delivered — the count reports what reached the server.
-		_drain(kind, out, delivered))
+		done.call(_DROPPED, why))
 
 
-func _finish_flush(out: FlockRequest, delivered: int) -> void:
+## Ends the drain: sets the wait before the next interval flush from what it met,
+## then hands every caller the result.
+##
+## The wait doubles after a failure the server answered and ends after a delivery
+## or once the queue is empty, whichever flush met it; it is unchanged after a
+## failure nobody answered (nothing was spent on the server) or a drain that sent
+## nothing (it learnt nothing).
+func _finish_flush(out: FlockRequest, flushed: FlockFlushResult) -> void:
+	var interval := maxf(0.0, _config.analytics_event_buffer_flush_interval_seconds) if _config != null else 10.0
+	if _spool == null or _spool.count() == 0 or (flushed.sent + flushed.refused > 0 and not _drain_stopped_answered):
+		_flush_wait_seconds = 0.0
+	elif _drain_stopped_answered:
+		_flush_wait_seconds = minf(maxf(_flush_wait_seconds, interval) * 2.0, maxf(MAX_FLUSH_WAIT_SECONDS, interval))
+	_next_interval_flush_at_msec = Time.get_ticks_msec() + int(_flush_wait_seconds * 1000.0)
 	_flush_in_flight = false
-	out.complete(FlockResult.success(delivered))
+	_running_flush = null
+	out.complete(FlockResult.success(flushed))
 
 
 # ── Internals: lifecycle ─────────────────────────────────────────────────────
@@ -685,7 +813,13 @@ func _on_heartbeat() -> void:
 
 
 func _on_flush_due() -> void:
-	if not is_collecting() or _spool == null or _spool.count() == 0:
+	if not is_collecting() or _spool == null or _flush_in_flight:
+		return
+	if _spool.count() == 0:
+		_flush_wait_seconds = 0.0
+		_next_interval_flush_at_msec = 0
+		return
+	if Time.get_ticks_msec() < _next_interval_flush_at_msec:
 		return
 	flush()
 

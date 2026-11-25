@@ -251,8 +251,15 @@ func attribute_orphans(player_id: String) -> int:
 	return tagged
 
 
-## Drops everything. Used by a consent withdrawal, which must leave nothing
-## behind, and by a game clearing its local data.
+## Whether [param entry] is still queued (not sent, dropped or erased since).
+func holds(entry: FlockSpooledEvent) -> bool:
+	_load()
+	return _entries.has(entry)
+
+
+## Drops everything. Used by a game clearing its local data
+## ([method FlockAnalyticsProvider.clear_local_data]); withdrawing consent stops
+## collection and sending but erases nothing.
 func clear() -> void:
 	_load()
 	_entries = []
