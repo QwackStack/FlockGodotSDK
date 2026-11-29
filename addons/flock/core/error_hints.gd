@@ -99,6 +99,10 @@ const HINTS := {
 	"game.missing_api_key":
 		"No API key was sent. Set `FlockConfig.api_key` and call `Flock.initialize()` before any "
 		+ "other call.",
+	"game_version.game_version_not_found":
+		"The server has no game version with the id in `FlockConfig.game_version_id` for this API key. "
+		+ "Either the id does not exist, or it belongs to another game than `FlockConfig.api_key`: check "
+		+ "the two are a pair, copying both from the same game in the dashboard.",
 	"request.validation_failed":
 		"The server rejected the request body or headers; the message names the offending member "
 		+ "(`body.<name>` is a member the SDK sent, `header.<name>` a header). It is usually a value "
@@ -129,6 +133,17 @@ const HINTS := {
 		+ "in a short time: send writes less often, several values together. A limit on how many of a "
 		+ "thing a player may hold, such as pending scheduled notifications: cancel some, as waiting "
 		+ "will not help.",
+	# ── The studio's plan ───────────────────────────────────────────────────
+	"API_CALLS_LIMIT_EXCEEDED":
+		"The studio has made every API call its Flock plan allows for this period, so the server "
+		+ "refuses calls until the period resets or the plan is raised in the dashboard. Writes queued "
+		+ "while offline and analytics events are kept and sent again, with a growing wait, for up to 50 "
+		+ "answered attempts each.",
+	"ANALYTICS_EVENTS_LIMIT_EXCEEDED":
+		"The studio has recorded every analytics event its Flock plan allows for this period, so the "
+		+ "server refuses more until the period resets or the plan is raised in the dashboard. The "
+		+ "events this SDK queued are kept and sent again, with a growing wait, for up to 50 answered "
+		+ "attempts; other calls are not affected.",
 	"request.failed":
 		"The server could not complete the request; the message is its own reason. Try again later, "
 		+ "and check the server is running if it lasts.",
@@ -229,13 +244,26 @@ const HINTS := {
 	"shop.item_not_found":
 		"No shop item has that id in this game. " + SHOP_ITEM_ID_FROM_SHOP,
 	"shop_item.shop_not_found":
-		"No shop has that id in this game. `Flock.shop.get_items_by_shop()` takes the shop's id "
+		"No shop has that id in this game, or the shop is set to Inactive in the dashboard, which "
+		+ "players' reads cannot see. `Flock.shop.get_items_by_shop()` takes the shop's id "
 		+ "(`FlockShop.id`, read with `get_all()` or `get_by_name()`), not its name.",
 	"shop.shop_not_found":
 		"No shop by that name in this build's game version, or by that id in this game. A shop "
 		+ "belongs to one game version: create it in the dashboard under the version this build "
 		+ "runs (`FlockConfig.game_version_id`), and give its name exactly as the dashboard shows it, "
-		+ "letter case included.",
+		+ "letter case included. A shop set to Inactive in the dashboard answers this too: set it to "
+		+ "Active to sell from it again.",
+	"shop.item_not_for_sale":
+		"The item, or the shop it sits in, is set to Inactive in the dashboard, so it is not sold right "
+		+ "now. Set both to Active in the dashboard to sell it again. `Flock.shop.get_all()`, "
+		+ "`get_by_name()` and `get_items_by_shop()` leave inactive items out, but `get_item()` does not. "
+		+ "This refusal drops the shops this SDK had cached, so read the shop again and offer only what "
+		+ "it lists.",
+	"shop.player_mismatch":
+		"While the main player is signed in, `Flock.shop.purchase()` buys for that player only, and a "
+		+ "`player_id` naming anyone else, a local player included, is refused. Leave `player_id` empty. "
+		+ "A local player has no shop of its own: to buy for one, sign the main player out and sign in "
+		+ "as that player through `Flock.auth`.",
 	"shop.player_not_found":
 		"No player has that id in this game. Leave `player_id` off `Flock.shop.purchase()` so it acts "
 		+ "on the signed-in player; a player id from another game or another backend is not found.",
@@ -289,6 +317,181 @@ const HINTS := {
 		+ "calling `Flock.assets.get_texture()` or `get_audio_stream()` — images decode from jpg, "
 		+ "png, webp, bmp, tga, svg, ktx and dds, and audio from mp3, ogg and wav. Use "
 		+ "`Flock.assets.get_bytes()` for anything else.",
+
+	# ── Sign-in setup ───────────────────────────────────────────────────────
+	"player.game_jwk_not_configured":
+		"The game has no signing key on the server, so no player can be signed in: every sign-in, "
+		+ "registration and token renewal that gets as far as issuing tokens fails this way. Nothing in the "
+		+ "game fixes it, so this SDK sends the call once rather than again. A game created in the "
+		+ "dashboard gets its key then, so ask Flock support to issue one for this game.",
+
+	# ── Credentials and registration ────────────────────────────────────────
+	"player.email_already_registered":
+		"This email already has an account in this game. Sign in with "
+		+ "`Flock.auth.login_with_email()`, or start `Flock.auth.forgot_password()` if the player "
+		+ "lost the password. A registration whose answer was lost is sent again, so the account "
+		+ "may be the one the first attempt made.",
+	"player.google_account_already_registered":
+		"This Google account already has a player in this game. Sign in with "
+		+ "`Flock.auth.login_with_google()` instead of registering again.",
+	"player.apple_account_already_registered":
+		"This Apple account already has a player in this game. Sign in with "
+		+ "`Flock.auth.login_with_apple()` instead of registering again.",
+	"player.steam_account_already_registered":
+		"This Steam account already has a player in this game. Sign in with "
+		+ "`Flock.auth.login_with_steam()`, with a fresh session ticket, instead of registering again.",
+
+	# ── Account linking and email codes ─────────────────────────────────────
+	"player.invalid_link_request":
+		"The link named the wrong kind of credential. `Flock.auth.link_oauth()` takes a provider "
+		+ "that signs in with a token — google, apple, steam, facebook or discord; attach an email "
+		+ "with `link_email()` and a device with `link_device()`. `Flock.auth.unlink()` cannot "
+		+ "remove the Qwacks account link: the player manages that outside the game.",
+	"player.account_not_linked":
+		"This player has no credential from that provider to remove. Unlink only a provider "
+		+ "`Flock.auth.list_linked_accounts()` lists; an unlink repeated after its answer was lost "
+		+ "lands here too, because the first one already removed it.",
+	"player.player_not_found":
+		"The signed-in player no longer exists in this game: the access token is still valid, but "
+		+ "the player behind it was removed from the server. Call `Flock.auth.sign_out()`, then sign "
+		+ "in or register again.",
+	"player.no_email_account":
+		"This player has no email address to verify. Attach one with `Flock.auth.link_email()` "
+		+ "first; `Flock.auth.list_linked_accounts()` shows whether the player has one.",
+	"player.invalid_reset_code":
+		"The reset was refused. In the order worth checking: use the newest code, since each "
+		+ "`Flock.auth.forgot_password()` replaces the one before; a code lasts 30 minutes and works "
+		+ "once; and the email must be the account's exactly as registered, letter case included. "
+		+ "An unknown email gets this same answer on purpose — do not tell the player which it was. "
+		+ "A reset sent again after its answer was lost lands here too, though the first one set "
+		+ "the new password: try signing in with it.",
+	"player.invalid_verification_code":
+		"The code did not match. Use the newest one, since each "
+		+ "`Flock.auth.send_email_verification()` replaces the one before; a code lasts 30 minutes "
+		+ "and works once. A check sent again after its answer was lost lands here too, though the "
+		+ "first one verified the address: read `email_verified` from "
+		+ "`Flock.auth.list_linked_accounts()` before asking for a new code.",
+
+	# ── Analytics ───────────────────────────────────────────────────────────
+	"analytics.player_not_found":
+		"The signed-in player does not exist in the game `FlockConfig.api_key` belongs to. "
+		+ "Analytics sends the signed-in player's id, so the sign-in comes from another game or "
+		+ "server — a session kept from a run with a different `api_key` or `api_url` — or the "
+		+ "player was removed from the server. Call `Flock.auth.sign_out()` and sign in again; "
+		+ "events queued under that player are dropped, as the server will never take them.",
+	"analytics.session_not_found":
+		"No session with that id in the game `FlockConfig.api_key` belongs to: the server no longer "
+		+ "has it, usually because its data was reset since the session started, or the saved state "
+		+ "came from an earlier build run against another game. Its end cannot be recorded and nothing "
+		+ "needs fixing; the next "
+		+ "`Flock.analytics.start_session()` starts a new one.",
+	"analytics.invalid_currency_id":
+		"`currency_id` on `Flock.analytics.record_transaction()` must be a 26-character id of "
+		+ "letters and digits. Leave it empty unless you have one: the currency goes in "
+		+ "`currency_code`, such as USD.",
+
+	# ── Game and versions ───────────────────────────────────────────────────
+	"game.game_not_found":
+		"The game this API key belongs to was deleted in the dashboard; the key still passes, but "
+		+ "the game is gone. Set `FlockConfig.api_key` to a key of a game that exists.",
+	"game.missing_studio_id":
+		"The game this API key belongs to has no studio on the server. The SDK sends no studio, "
+		+ "whatever the message says, and nothing in the game can supply one: ask Flock support to "
+		+ "attach the game to its studio.",
+	"game_version.game_version_by_name_not_found":
+		"No version with that name in the game `FlockConfig.api_key` belongs to. The match is "
+		+ "exact, letter case and spaces included, so copy the name from the dashboard; a version "
+		+ "of another game is not found.",
+	"log_event.game_not_found":
+		"The server found no game for this API key, so the log entries have nowhere to go. Check "
+		+ "`FlockConfig.api_key` is a key of a game that exists in the dashboard.",
+
+	# ── Commands ────────────────────────────────────────────────────────────
+	"game_command.player_data_not_found":
+		"That row belongs to another player or another game. With a player signed in, these calls "
+		+ "write only that player's own rows: pass an id read for them with "
+		+ "`Flock.player.get_my_data()` or `get_my_data_by_template()`, not one kept across sign-ins "
+		+ "or read for another player. If the id is right, check `FlockConfig.api_key` is the key of "
+		+ "the game that owns the row. An id with no row at all answers `player_data.not_found`.",
+	"game_command.template_validation_failed":
+		"The row does not match its template; the message names the field. Every field the template "
+		+ "declares is required, nullable ones included, and no other field is allowed: check the "
+		+ "name (letter case included), that none is missing, and the value's type. "
+		+ "`Flock.commands.update_player_data()` replaces the whole row, so build it from the row you "
+		+ "read (`FlockPlayerData.data.to_dictionary()`). If the field named is one the call did not "
+		+ "write, the template changed after the row was saved: write the whole row with "
+		+ "`update_player_data()`, that field included. `unlock_achievement()` writes a date and time.",
+	"game_command.rate_limited":
+		"Too many writes to this one player-data row (by default the server takes 60 a minute per "
+		+ "row), so this write was refused. Wait up to a minute and send it again; meanwhile send the "
+		+ "fields together in one `Flock.commands.update_player_data()` rather than one "
+		+ "`update_player_data_field()` each, and save less often. Writes queued while offline count "
+		+ "too and stay queued: call `Flock.commands.flush_pending_writes()` after the wait.",
+	"game_command.currency_server_only":
+		"This game lets only the server change currency, so `Flock.commands.add_game_funds()` and "
+		+ "writes to the wallet row (the row of the template tagged currency) are refused. Hand out "
+		+ "currency through the shop (`Flock.shop.purchase()`, `consume()`), a trigger set up in the "
+		+ "dashboard, or the dashboard itself; or, if the game should grant it, turn off the game's "
+		+ "server-only currency setting.",
+	"game_command.not_a_wallet":
+		"The row `Flock.commands.add_game_funds()` wrote to is not a wallet: its template is not "
+		+ "tagged currency. A `currency_template_id` passed to it must be the id of the template "
+		+ "tagged currency. Without one, the SDK finds that template in the list it keeps for the "
+		+ "launch, so after moving the currency tag in the dashboard call "
+		+ "`Flock.player.clear_cache()` and try again.",
+	"game_command.not_an_achievement_record":
+		"The row `Flock.commands.unlock_achievement()` wrote to is not an achievements row: its "
+		+ "template is no longer tagged achievement. The SDK finds that template in the list it keeps "
+		+ "for the launch, so after moving the achievement tag in the dashboard call "
+		+ "`Flock.player.clear_cache()` and try again.",
+	"game_command.achievement_not_found":
+		"The achievements template declares no field by that name. Pass "
+		+ "`Flock.commands.unlock_achievement()` a field name from the `schema` of the template "
+		+ "tagged achievement (`Flock.player.get_template_by_tag(\"achievement\")`), letter case "
+		+ "included.",
+	"game_command.player_data_not_linked_to_template":
+		"The player's row has no player template, so the server cannot tell it is a wallet or an "
+		+ "achievements row. This SDK finds the row through its template, so the row was changed or "
+		+ "made outside the templates; no change to the call fixes it: the row has to be replaced on "
+		+ "the server by one made from its template.",
+	"game_command.player_template_not_found":
+		"The row's player template no longer exists on the server, so the write cannot be checked "
+		+ "against it. No change to the call fixes this: the row has to be repaired on the server.",
+	"player_data.player_not_found":
+		"No player has that id in this game. `Flock.player.get_all_data()` lists every player's rows "
+		+ "when `player_id` is empty, so use `get_my_data()` for the signed-in player's; a player id "
+		+ "from another game or another backend is not found. If a call acting on the signed-in "
+		+ "player meets this, that player belongs to another game or was removed from the server: check "
+		+ "`FlockConfig.api_key`, then call `Flock.auth.sign_out()` and sign in again.",
+
+	# ── Shop and inventory ──────────────────────────────────────────────────
+	"shop.malformed_reward":
+		"The item's stored rewards cannot be granted (a reward with no currency code, or an amount "
+		+ "that is not a whole number above zero), so the call was refused and nothing changed; no "
+		+ "change to the call works around it. For `Flock.shop.purchase()`, fix the item's rewards in "
+		+ "the dashboard, which checks them on save. For `Flock.shop.consume()`, the entry keeps the "
+		+ "rewards copied when it was bought, so fixing the item mends later purchases only: this "
+		+ "entry's rewards have to be corrected on the server.",
+	"shop.pack_grants_nothing":
+		"This currency pack has no rewards, so buying it would grant nothing; the purchase was "
+		+ "refused and nothing was charged. Add its rewards in the dashboard, or take the item off "
+		+ "sale.",
+	"player_inventory.inventory_entry_not_found":
+		"No inventory entry with that id. `Flock.shop.consume()` takes the entry's id "
+		+ "(`FlockPlayerInventory.id`, from `FlockPurchaseResult.inventory` or "
+		+ "`Flock.shop.get_my_inventory()`), not the shop item's or the purchase's; a currency pack "
+		+ "leaves no entry (`FlockPurchaseResult.has_inventory_row()` is false). With a player signed "
+		+ "in, another player's entry answers the same, as does another game's.",
+	"player_inventory.already_used":
+		"This inventory entry is used up: consumed, or taken back by a refund (its `status` is then "
+		+ "\"revoked\"). Offer only entries whose `FlockPlayerInventory.status` is "
+		+ "`FlockPlayerInventory.STATUS_UNUSED`, read fresh with `Flock.shop.get_my_inventory()`. A "
+		+ "consume that failed with no answer may still have gone through, so read the inventory "
+		+ "before calling `Flock.shop.consume()` again.",
+	"player_inventory.player_not_found":
+		"No player has that id in this game. Leave `player_id` off "
+		+ "`Flock.shop.get_player_inventory()`, or call `get_my_inventory()`, to read the signed-in "
+		+ "player's; a player id from another game or another backend is not found.",
 }
 
 

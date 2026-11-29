@@ -157,7 +157,15 @@ func reached_server() -> bool:
 	return code != NETWORK_UNREACHABLE and code != TIMEOUT
 
 
+## A sign-in the server cannot sign: the game has no signing key. A 500 that every
+## attempt answers the same until the key is issued on the server.
+const _GAME_HAS_NO_SIGNING_KEY := "player.game_jwk_not_configured"
+
+
 ## True when re-sending the same request could plausibly succeed.
+##
+## A 5xx is transient except [code]player.game_jwk_not_configured[/code], which no
+## attempt can clear.
 ##
 ## [b]Retry policy depends on this, so the exclusions matter more than the
 ## inclusions.[/b] A 402 is a quota or billing refusal and a 409 is a conflict —
@@ -171,6 +179,8 @@ func reached_server() -> bool:
 func is_transient() -> bool:
 	if code == NETWORK_UNREACHABLE or code == TIMEOUT:
 		return true
+	if code == _GAME_HAS_NO_SIGNING_KEY:
+		return false
 	if status == 408 or status == 429:
 		return true
 	return status >= 500
@@ -190,6 +200,11 @@ func is_transient() -> bool:
 ## permanent and discards something the server never saw. Keeping it is the
 ## recoverable mistake.
 ##
+## [b]Nor is a refusal of the game's setup[/b]: `game.*` and `game_version.*` codes
+## (the API key, a version of another game) and a bare 404 (an address no Flock
+## route answers) refuse every request alike and clear when the setup is fixed, so a
+## queue that dropped its entries for one would lose a player's writes to a typo.
+##
 ## [b]401 is not a refusal either[/b] — it clears on the next sign-in. And a 403
 ## is only this backend's answer when it carries a coded body; a bare one came
 ## from a proxy or gateway that never consulted the backend at all.
@@ -202,6 +217,12 @@ func is_transient() -> bool:
 ## discarded player data.
 func is_permanently_refused() -> bool:
 	if code == INVALID_RESPONSE:
+		return false
+	# About the game's setup, not what was sent: the key, the version, or an address
+	# no Flock route answers. Every request is refused the same way until the setup is
+	# fixed, and then the same request succeeds.
+	if code.begins_with("game.") or code.begins_with("game_version.") \
+			or (status == 404 and code.begins_with("flock.")):
 		return false
 	if status == 401 or code == UNAUTHORIZED:
 		return false

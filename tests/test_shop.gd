@@ -103,6 +103,7 @@ func run(t) -> void:
 	await _wallet_write_through(t)
 	await _purchase_analytics(t)
 	await _clear_cache(t)
+	await _item_not_for_sale(t)
 	await _client_wiring(t)
 	_cleanup()
 
@@ -848,6 +849,87 @@ func _clear_cache(t) -> void:
 	provider.clear_cache()
 	var scope := ProjectSettings.globalize_path(ROOT).path_join("gv-1").path_join("shop")
 	t.equal(_files_in(scope).size(), 0, "no snapshot should be left behind")
+
+
+## An item switched to Inactive in the dashboard is left out of players' shop
+## reads, and buying it answers 409 `shop.item_not_for_sale`. The cached shops
+## still offer it until something tells the provider, and the refusal is the only
+## thing that does.
+func _item_not_for_sale(t) -> void:
+	t.section("G9 — a purchase refused as not for sale drops the cached shops")
+
+	for case in [
+		{"code": "shop.item_not_for_sale", "status": 409, "drops": true},
+		# The counter-case: any other refusal leaves the catalogue alone.
+		{"code": "shop.insufficient_funds", "status": 422, "drops": false},
+	]:
+		var kit := _kit(t, true, false, true)
+		kit["http"].routes = _route_table()
+		kit["http"].routes[TRANSACTION] = [{"status": case["status"], "text":
+			'{"detail":{"code":"%s","message":"refused"}}' % case["code"]}]
+		var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+		await t.await_request(provider.get_all())
+		var refused: FlockResult = await t.await_request(provider.purchase("si-1"))
+
+		t.test("%s: the refusal carries its own code and a fix" % case["code"])
+		t.equal(refused.error_code(), case["code"])
+		t.check(FlockErrorHints.has_hint(case["code"]), "the code has its own fix")
+
+		t.test("%s: %s" % [case["code"],
+			"the shops are read again" if case["drops"] else "the shops stay cached"])
+		var snapshots := _files_in(scope_of(ROOT)).size()
+		t.check((snapshots == 0) if case["drops"] else (snapshots > 0),
+			"the snapshots on disk after the refusal (%d)" % snapshots)
+		var before: int = kit["http"].count(SHOPS)
+		await t.await_request(provider.get_all())
+		t.equal(kit["http"].count(SHOPS) - before, 1 if case["drops"] else 0,
+			"the listing after the refusal")
+		_cleanup()
+
+	# A listing sent before the refusal can land after it, carrying the catalogue
+	# as it was: kept, it would put the switched-off item back in front of players.
+	for refused_as_not_for_sale in [true, false]:
+		var label := "a not-for-sale refusal" if refused_as_not_for_sale else "another refusal"
+		t.test("a listing already out when %s lands: %s" % [label,
+			"its answer is not kept" if refused_as_not_for_sale else "its answer is kept"])
+		var kit := _kit(t, true, false, true)
+		kit["http"].routes = _route_table()
+		kit["http"].routes[SHOPS] = [{"text": _SHOPS_PAGE, "held": true}, {"text": _SHOPS_PAGE}]
+		kit["http"].routes[TRANSACTION] = [{"status": 409 if refused_as_not_for_sale else 422, "text":
+			'{"detail":{"code":"%s","message":"refused"}}'
+				% ("shop.item_not_for_sale" if refused_as_not_for_sale else "shop.insufficient_funds")}]
+		var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+		var listing := provider.get_all()
+		await t.await_request(provider.purchase("si-1"))
+		kit["http"].release()
+		var landed: FlockResult = await t.await_request(listing)
+		t.check(landed.ok, "the caller still gets its answer")
+		var before: int = kit["http"].count(SHOPS)
+		await t.await_request(provider.get_all())
+		t.equal(kit["http"].count(SHOPS) - before, 1 if refused_as_not_for_sale else 0,
+			"the listing after the late answer")
+		_cleanup()
+
+	# Spent elsewhere (another device, the dashboard): the cached balance the game
+	# checks before offering the item is what the server just refused.
+	for case in [["shop.insufficient_funds", 422, true], ["shop.currency_not_held", 422, true],
+			["shop.item_not_found", 404, false]]:
+		t.test("%s: %s" % [case[0],
+			"the cached wallet is read again" if case[2] else "the cached wallet is kept"])
+		var kit := _kit(t, true, false, true)
+		kit["http"].routes = _route_table()
+		kit["http"].routes[WALLET_ROW] = [{"text": _ENVELOPED_WALLET}]
+		kit["http"].routes[TRANSACTION] = [{"status": case[1], "text":
+			'{"detail":{"code":"%s","message":"refused"}}' % case[0]}]
+		var player := FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+		var provider := FlockShopProvider.new(
+			kit["http"], kit["session"], kit["events"], kit["cache"], player)
+		await t.await_request(player.get_data_by_id("pd-w"))
+		await t.await_request(provider.purchase("si-1"))
+		var reads: int = kit["http"].count(WALLET_ROW)
+		await t.await_request(player.get_data_by_id("pd-w"))
+		t.equal(kit["http"].count(WALLET_ROW) - reads, 1 if case[2] else 0, "the wallet read after the refusal")
+		_cleanup()
 
 
 # ── Client wiring ────────────────────────────────────────────────────────────

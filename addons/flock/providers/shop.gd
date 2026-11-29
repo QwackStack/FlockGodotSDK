@@ -42,6 +42,16 @@ const _KEY_ITEM := "item_"
 ## for the same reason.
 const DEFAULT_PAGE_SIZE := 100
 
+## The refusal of a purchase whose item, or its shop, is set to Inactive in the dashboard.
+const _CODE_ITEM_NOT_FOR_SALE := "shop.item_not_for_sale"
+
+## Refusals that say the wallet holds less than the SDK's copy of it may show.
+const _CODES_WALLET_OUT_OF_DATE := ["shop.insufficient_funds", "shop.currency_not_held"]
+
+## Moves on every [method clear_cache], so a catalogue read that was already out
+## when the catalogue was dropped can tell its answer is older than the drop.
+var _catalogue_clears := 0
+
 var _shops_by_id: Dictionary = {}
 var _shop_id_by_name: Dictionary = {}
 var _items_by_id: Dictionary = {}
@@ -197,11 +207,14 @@ func get_item(shop_item_id: String) -> FlockRequest:
 ## twice, so an ambiguous failure is surfaced rather than repeated. This is the
 ## money rule, and it is enforced by the endpoint table rather than here.
 ##
-## [b]Not cached itself, and it invalidates nothing here.[/b] The catalogue is
-## unchanged by a purchase, and nothing on the player's side of this provider is
-## cached. It does update one thing elsewhere: the wallet it reports is handed to
-## the player surface, which does cache it — so a balance read after a purchase
-## is the balance after the purchase.
+## [b]Not cached itself, and it invalidates nothing here but for one refusal.[/b]
+## The catalogue is unchanged by a purchase, and nothing on the player's side of
+## this provider is cached. A refusal with [code]shop.item_not_for_sale[/code] means
+## the item or its shop was set to Inactive in the dashboard after the catalogue was
+## read, so it calls [method clear_cache]: the next read lists what is sold now.
+## It does update one thing elsewhere: the wallet it reports is handed to the
+## player surface, which does cache it — so a balance read after a purchase is
+## the balance after the purchase.
 func purchase(shop_item_id: String, player_id: String = "") -> FlockRequest:
 	if shop_item_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A shop item id is required.")
@@ -232,6 +245,13 @@ func purchase(shop_item_id: String, player_id: String = "") -> FlockRequest:
 					_apply_wallet(bought.wallet)
 				return bought),
 			func(result: FlockResult) -> void:
+				# Switched off in the dashboard: the cached shops still offer it, so forget them.
+				if result.error_code() == _CODE_ITEM_NOT_FOR_SALE:
+					clear_cache()
+				# Spent elsewhere (another device, the dashboard): the balance a game reads
+				# before offering the item must come from the server next time.
+				elif result.error_code() in _CODES_WALLET_OUT_OF_DATE and _player != null:
+					_player.clear_player_data_cache()
 				_report_purchase(item, shop_item_id,
 					FlockAnalyticsProvider.STATUS_PURCHASED if result.ok
 					else FlockAnalyticsProvider.STATUS_FAILED)
@@ -336,14 +356,19 @@ func get_my_inventory(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockReq
 ## There is no player-side counterpart because nothing player-side is ever
 ## cached — sign-out needs no call here.
 func clear_cache() -> void:
+	_catalogue_clears += 1
+	_forget_catalogue_in_memory()
+	_in_flight.clear()
+	if _cache != null and _cache.is_enabled():
+		_cache.store().delete_scope(_scope())
+
+
+func _forget_catalogue_in_memory() -> void:
 	_shops_by_id.clear()
 	_shop_id_by_name.clear()
 	_items_by_id.clear()
 	_item_ids_by_shop.clear()
 	_pages.clear()
-	_in_flight.clear()
-	if _cache != null and _cache.is_enabled():
-		_cache.store().delete_scope(_scope())
 
 
 # ── Internals ────────────────────────────────────────────────────────────────
@@ -382,8 +407,17 @@ func _read(key: String, expected: int, fetch: Callable, build: Callable) -> Floc
 	var joined := _joining(key)
 	if joined != null:
 		return joined
+	var clears_at_start := _catalogue_clears
 	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish_read(reading, expected, build))
+	return _share(key, _finish_read(reading, expected, func(payload: Variant) -> Variant:
+		var built: Variant = build.call(payload)
+		if _catalogue_clears != clears_at_start:
+			# The catalogue was dropped while this read was out, so its answer may still
+			# offer what was switched off: its caller gets it, the cache does not keep it.
+			_forget_catalogue_in_memory()
+			if _cache != null and _cache.is_enabled():
+				_cache.store().delete(_scope(), key)
+		return built))
 
 
 ## Hands a wallet the server just sent to the player surface.

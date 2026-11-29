@@ -59,6 +59,9 @@ func _errors(t) -> void:
 	for status in [408, 429, 500, 502, 503]:
 		t.check(FlockError.from_status(status).is_transient(), "status %d should be transient" % status)
 
+	t.test("a game with no signing key is NOT transient, though it answers 500")
+	t.check(not FlockError.make("player.game_jwk_not_configured", "", 500).is_transient())
+
 	t.test("402 is NOT transient — a quota refusal refuses identically forever")
 	t.check(not FlockError.from_status(402).is_transient())
 	t.equal(FlockError.from_status(402).code, FlockError.PAYMENT_REQUIRED)

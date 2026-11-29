@@ -718,12 +718,9 @@ func _send_batch(kind: String, batch: Array[FlockSpooledEvent], done: Callable) 
 		var error := result.error
 		var status := error.status if error != null else 0
 		var code := error.code if error != null else ""
-		# A refusal of the request rather than of what it carries (the game's key or
-		# version, an address the server does not have) would refuse every batch the
-		# same way, so it keeps the entries for when the setup is fixed.
-		var about_the_request := code.begins_with("game.") or code.begins_with("game_version.") \
-			or (status == 404 and code.begins_with("flock."))
-		var refused := error != null and error.is_permanently_refused() and not about_the_request
+		# A refusal of the game's setup (its key or version, an address the server does
+		# not have) is not permanent: is_permanently_refused() keeps those entries.
+		var refused := error != null and error.is_permanently_refused()
 		# One entry can make the server refuse the whole body; sent apart, only that entry goes.
 		if refused and batch.size() > 1 and status in [400, 409, 413, 422]:
 			push_warning("[Flock] analytics: %d %s entries refused for what they hold (HTTP %d, %s), sent again one at a time: %s"

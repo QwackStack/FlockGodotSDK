@@ -65,6 +65,7 @@ namespace Flock
         /// <summary>True when this row has been consumed.</summary>
         /// <remarks>
         /// <para>Reads <c>used_at</c> rather than comparing <c>status</c> against a constant: the status vocabulary is the server's to widen, while a consumed row is exactly one that has a consumption time.</para>
+        /// <para><b>Not the same as "can still be consumed".</b> A row taken back by a refund has the status <c>revoked</c>, and a consumption time only if it was consumed first, so one never consumed is not used and still cannot be consumed. Offer a row to consume only while <c>status</c> is <c>STATUS_UNUSED</c>.</para>
         /// </remarks>
         public bool IsUsed =>
             _handle == null ? default : _handle.Call("is_used").AsBool();

@@ -1,0 +1,192 @@
+# Every error code the server can send on a `/v1` route, and the routes that send it. Read by
+# Tooling/check_error_codes.py; its docstring says what is checked and why.
+#
+# Format: `<code> <routes>` (comma-separated `METHOD /path`, or `*` for every route); under
+# [not received by this SDK], `<code> <reason>`. `#` starts a comment.
+#
+# [documented] is generated, never edited by hand:
+#   curl -s http://localhost:8001/openapi.json -o openapi.json
+#   python Tooling/check_error_codes.py --spec openapi.json --write
+# Last rewritten 2026-11-29 from the local backend (Qwacks `09705404`).
+#
+# The spec is not the whole contract: a route's codes are what its raise paths send, helpers and
+# dependencies included. [undocumented] holds the ones read in the backend's code that the spec does not
+# list on the route; their routes add to any [documented] ones.
+
+[documented]
+analytics.invalid_currency_id POST /v1/analytics/transactions
+analytics.player_not_found POST /v1/analytics/events, POST /v1/analytics/events/single, POST /v1/analytics/sessions, POST /v1/analytics/transactions
+analytics.session_not_found PATCH /v1/analytics/sessions/{session_id}
+asset.asset_not_found GET /v1/asset/{asset_id}
+game.game_not_found GET /v1/game
+game.invalid_api_key GET /v1/shop, GET /v1/shop/account-token, GET /v1/shop/by-name/{name}, GET /v1/shop/purchases, GET /v1/shop/purchases/{purchase_id}, GET /v1/shop/{shop_id}, POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+game.missing_api_key GET /v1/shop, GET /v1/shop/account-token, GET /v1/shop/by-name/{name}, GET /v1/shop/purchases, GET /v1/shop/purchases/{purchase_id}, GET /v1/shop/{shop_id}, POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+game.missing_studio_id GET /v1/game
+game_command.achievement_not_found POST /v1/game_command/unlock_achievement
+game_command.currency_not_found POST /v1/game_command/add_game_funds
+game_command.currency_server_only POST /v1/game_command/add_game_funds, POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key
+game_command.invalid_amount POST /v1/game_command/add_game_funds
+game_command.not_a_wallet POST /v1/game_command/add_game_funds
+game_command.not_an_achievement_record POST /v1/game_command/unlock_achievement
+game_command.player_data_not_found POST /v1/game_command/add_game_funds, POST /v1/game_command/unlock_achievement, POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key
+game_command.player_data_not_linked_to_template POST /v1/game_command/add_game_funds, POST /v1/game_command/unlock_achievement
+game_command.player_template_not_found POST /v1/game_command/unlock_achievement, POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key
+game_command.rate_limited POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key
+game_command.template_validation_failed POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key
+game_config.config_not_found GET /v1/game_config/by-name/{name}, GET /v1/game_config/me/by-name/{name}, GET /v1/game_config/{game_config_id}
+game_config.feature_config_not_found GET /v1/game_config/player/{player_id}/features
+game_config.invalid_tag GET /v1/game_config, GET /v1/game_config/version
+game_config.player_no_game_version GET /v1/game_config/me/by-name/{name}, GET /v1/game_config/player/{player_id}/features
+game_config.player_not_found GET /v1/game_config/me/by-name/{name}, GET /v1/game_config/player/{player_id}/features
+game_patch.game_config_not_found GET /v1/game_config/{game_config_id}/patches, GET /v1/game_patch/config/{game_config_id}
+game_patch.patch_not_found GET /v1/game_patch/{patch_id}
+game_version.game_version_by_name_not_found GET /v1/game_version/by-name/{name}
+game_version.game_version_not_found GET /v1/game_version, GET /v1/shop, GET /v1/shop/account-token, GET /v1/shop/by-name/{name}, GET /v1/shop/purchases, GET /v1/shop/purchases/{purchase_id}, GET /v1/shop/{shop_id}, POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+live_updates.disabled GET /v1/live/updates
+log_event.game_not_found POST /v1/log_event, POST /v1/log_event/single
+matchmaking.already_queued POST /v1/matchmaking/ticket
+matchmaking.match_not_found GET /v1/matchmaking/match/{match_id}
+matchmaking.not_party_leader POST /v1/matchmaking/ticket
+matchmaking.party_too_large POST /v1/matchmaking/ticket
+matchmaking.player_not_eligible POST /v1/matchmaking/ticket
+matchmaking.queue_not_found GET /v1/matchmaking/queues/by-name/{name}, POST /v1/matchmaking/ticket
+matchmaking.search_input_required POST /v1/matchmaking/ticket
+matchmaking.ticket_not_cancelable DELETE /v1/matchmaking/ticket/{ticket_id}
+matchmaking.ticket_not_found DELETE /v1/matchmaking/ticket/{ticket_id}, GET /v1/matchmaking/ticket/current, GET /v1/matchmaking/ticket/{ticket_id}
+matchmaking.version_mismatch POST /v1/matchmaking/ticket
+multiplayer.backfill_not_found DELETE /v1/multiplayer/sessions/{session_id}/backfill
+multiplayer.backfill_unavailable POST /v1/multiplayer/sessions/{session_id}/backfill
+multiplayer.cannot_kick_host POST /v1/multiplayer/sessions/{session_id}/kick
+multiplayer.invalid_join_code POST /v1/multiplayer/sessions/join
+multiplayer.invalid_join_token POST /v1/multiplayer/sessions/{session_id}/verify-join-token
+multiplayer.kicked POST /v1/multiplayer/relay-credentials, POST /v1/multiplayer/sessions/join, POST /v1/multiplayer/sessions/{session_id}/heartbeat, POST /v1/multiplayer/sessions/{session_id}/join, POST /v1/multiplayer/sessions/{session_id}/join-token, POST /v1/multiplayer/sessions/{session_id}/participants/me/connection-info
+multiplayer.max_players_below_seated PATCH /v1/multiplayer/sessions/{session_id}
+multiplayer.mint_rate_limited POST /v1/multiplayer/relay-credentials
+multiplayer.no_open_seats POST /v1/multiplayer/sessions/{session_id}/backfill
+multiplayer.not_a_participant POST /v1/multiplayer/sessions/{session_id}/leave
+multiplayer.not_host DELETE /v1/multiplayer/sessions/{session_id}/backfill, PATCH /v1/multiplayer/sessions/{session_id}, POST /v1/multiplayer/sessions/{session_id}/backfill, POST /v1/multiplayer/sessions/{session_id}/connection-info, POST /v1/multiplayer/sessions/{session_id}/end, POST /v1/multiplayer/sessions/{session_id}/host, POST /v1/multiplayer/sessions/{session_id}/join-code, POST /v1/multiplayer/sessions/{session_id}/kick, POST /v1/multiplayer/sessions/{session_id}/verify-join-token
+multiplayer.seat_mint_limit POST /v1/multiplayer/relay-credentials
+multiplayer.session_closed POST /v1/multiplayer/sessions/join, POST /v1/multiplayer/sessions/{session_id}/backfill, POST /v1/multiplayer/sessions/{session_id}/join
+multiplayer.session_full POST /v1/multiplayer/sessions, POST /v1/multiplayer/sessions/join, POST /v1/multiplayer/sessions/{session_id}/join
+multiplayer.session_not_found DELETE /v1/multiplayer/sessions/{session_id}/backfill, GET /v1/multiplayer/sessions/current, GET /v1/multiplayer/sessions/{session_id}, PATCH /v1/multiplayer/sessions/{session_id}, POST /v1/multiplayer/relay-credentials, POST /v1/multiplayer/sessions/{session_id}/backfill, POST /v1/multiplayer/sessions/{session_id}/connection-info, POST /v1/multiplayer/sessions/{session_id}/end, POST /v1/multiplayer/sessions/{session_id}/heartbeat, POST /v1/multiplayer/sessions/{session_id}/host, POST /v1/multiplayer/sessions/{session_id}/join, POST /v1/multiplayer/sessions/{session_id}/join-code, POST /v1/multiplayer/sessions/{session_id}/join-token, POST /v1/multiplayer/sessions/{session_id}/kick, POST /v1/multiplayer/sessions/{session_id}/leave, POST /v1/multiplayer/sessions/{session_id}/participants/me/connection-info, POST /v1/multiplayer/sessions/{session_id}/verify-join-token
+multiplayer.target_not_a_participant POST /v1/multiplayer/sessions/{session_id}/host, POST /v1/multiplayer/sessions/{session_id}/kick
+multiplayer.version_mismatch POST /v1/multiplayer/sessions, POST /v1/multiplayer/sessions/join, POST /v1/multiplayer/sessions/{session_id}/join
+notification_template.not_found GET /v1/notification_template/by-name
+party.already_in_party POST /v1/party, POST /v1/party/join
+party.cannot_kick_leader POST /v1/party/{party_id}/kick
+party.full POST /v1/party/join
+party.invalid_invite_code POST /v1/party/join
+party.not_a_member POST /v1/party/{party_id}/leave
+party.not_found DELETE /v1/party/{party_id}, GET /v1/party/{party_id}, PATCH /v1/party/{party_id}, POST /v1/matchmaking/ticket, POST /v1/multiplayer/sessions, POST /v1/party/{party_id}/kick, POST /v1/party/{party_id}/leave, POST /v1/party/{party_id}/transfer
+party.not_party_leader DELETE /v1/party/{party_id}, PATCH /v1/party/{party_id}, POST /v1/multiplayer/sessions, POST /v1/party/{party_id}/kick, POST /v1/party/{party_id}/transfer
+party.target_not_a_member POST /v1/party/{party_id}/kick, POST /v1/party/{party_id}/transfer
+payment_provider.checkout_failed POST /v1/shop/checkout
+payment_provider.credentials_unreadable POST /v1/shop/checkout, POST /v1/shop/validate-receipt
+payment_provider.encryption_unavailable POST /v1/shop/checkout, POST /v1/shop/validate-receipt
+payment_provider.missing_credential_fields POST /v1/shop/checkout, POST /v1/shop/validate-receipt
+payment_provider.provider_not_found POST /v1/shop/checkout, POST /v1/shop/validate-receipt
+payment_provider.provider_not_supported_here POST /v1/shop/validate-receipt
+payment_provider.receipt_belongs_to_another_player POST /v1/shop/validate-receipt
+payment_provider.receipt_invalid POST /v1/shop/validate-receipt
+payment_provider.receipt_pending POST /v1/shop/validate-receipt
+payment_provider.receipt_product_mismatch POST /v1/shop/validate-receipt
+payment_provider.store_credentials_rejected POST /v1/shop/validate-receipt
+payment_provider.store_unavailable POST /v1/shop/validate-receipt
+player.account_already_linked POST /v1/player/link/device, POST /v1/player/link/email, POST /v1/player/link/oauth/{provider}
+player.account_not_linked POST /v1/player/unlink/{provider}
+player.apple_account_already_registered POST /v1/player/register/apple
+player.cannot_unlink_last_credential POST /v1/player/unlink/{provider}
+player.device_already_registered POST /v1/player/register/device
+player.email_already_registered POST /v1/player/register
+player.expired_token GET /v1/player_template/{player_template_id}/player-data, GET /v1/shop/account-token, GET /v1/shop/purchases, GET /v1/shop/purchases/{purchase_id}, POST /v1/game_command/add_game_funds, POST /v1/game_command/unlock_achievement, POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key, POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+player.game_jwk_not_configured POST /v1/player/login, POST /v1/player/login/apple, POST /v1/player/login/device, POST /v1/player/login/google, POST /v1/player/login/steam, POST /v1/player/register, POST /v1/player/register/apple, POST /v1/player/register/device, POST /v1/player/register/google, POST /v1/player/register/steam, POST /v1/player/token/refresh
+player.game_version_id_required POST /v1/player/link/oauth/{provider}, POST /v1/player/login/apple, POST /v1/player/login/google, POST /v1/player/login/steam, POST /v1/player/register/apple, POST /v1/player/register/google, POST /v1/player/register/steam
+player.google_account_already_registered POST /v1/player/register/google
+player.invalid_device_registration_request POST /v1/player/register/device
+player.invalid_link_request POST /v1/player/link/device, POST /v1/player/link/email, POST /v1/player/link/oauth/{provider}
+player.invalid_login_credentials POST /v1/player/login, POST /v1/player/login/device
+player.invalid_refresh_token POST /v1/player/token/refresh
+player.invalid_registration_request POST /v1/player/register
+player.invalid_reset_code POST /v1/player/password/reset
+player.invalid_token GET /v1/player_template/{player_template_id}/player-data, GET /v1/shop/account-token, GET /v1/shop/purchases, GET /v1/shop/purchases/{purchase_id}, POST /v1/game_command/add_game_funds, POST /v1/game_command/unlock_achievement, POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key, POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+player.invalid_verification_code POST /v1/player/email/verify
+player.missing_token GET /v1/player_template/{player_template_id}/player-data, GET /v1/shop/account-token, GET /v1/shop/purchases, GET /v1/shop/purchases/{purchase_id}, POST /v1/game_command/add_game_funds, POST /v1/game_command/unlock_achievement, POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key, POST /v1/shop/checkout, POST /v1/shop/validate-receipt
+player.name_already_registered POST /v1/player/register, POST /v1/player/register/apple, POST /v1/player/register/device, POST /v1/player/register/google, POST /v1/player/register/steam
+player.no_email_account POST /v1/player/email/send-verification
+player.oauth_failed POST /v1/player/link/oauth/{provider}, POST /v1/player/login/apple, POST /v1/player/login/google, POST /v1/player/login/steam, POST /v1/player/register/apple, POST /v1/player/register/google, POST /v1/player/register/steam
+player.player_not_found GET /v1/player/accounts, POST /v1/player/email/send-verification, POST /v1/player/email/verify, POST /v1/player/link/device, POST /v1/player/link/email, POST /v1/player/link/oauth/{provider}, POST /v1/player/token/revoke, POST /v1/player/unlink/{provider}
+player.steam_account_already_registered POST /v1/player/register/steam
+player_ban.player_not_found GET /v1/player-ban
+player_data.not_found GET /v1/player_data/{player_data_id}
+player_data.player_not_found GET /v1/player_data
+player_inventory.already_used POST /v1/player_inventory/{inventory_id}/consume
+player_inventory.inventory_entry_not_found POST /v1/player_inventory/{inventory_id}/consume
+player_inventory.player_not_found GET /v1/player_inventory/player/{player_id}
+player_template.not_found GET /v1/player_template/{player_template_id}, GET /v1/player_template/{player_template_id}/player-data
+player_template.not_found_by_name GET /v1/player_template/by-name/{name}
+request.rate_limited GET /v1/live/updates, GET /v1/matchmaking/ticket/current, GET /v1/matchmaking/ticket/{ticket_id}, GET /v1/multiplayer/sessions, GET /v1/multiplayer/sessions/current, GET /v1/multiplayer/sessions/{session_id}, GET /v1/party/me, GET /v1/party/{party_id}, POST /v1/multiplayer/sessions/{session_id}/heartbeat, POST /v1/multiplayer/sessions/{session_id}/verify-join-token
+request.validation_failed GET /v1/game_config, GET /v1/game_config/version, GET /v1/shop/purchases, POST /v1/analytics/transactions, POST /v1/game_command/add_game_funds, POST /v1/game_command/unlock_achievement, POST /v1/game_command/update_player_data, POST /v1/game_command/update_player_data_key, POST /v1/player_inventory/{inventory_id}/consume, POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.currency_not_held POST /v1/shop/transaction
+shop.currency_template_not_found POST /v1/player_inventory/{inventory_id}/consume, POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.idempotency_key_reused POST /v1/shop/transaction
+shop.insufficient_funds POST /v1/shop/transaction
+shop.invalid_purchase_status GET /v1/shop/purchases
+shop.item_not_for_sale POST /v1/shop/checkout, POST /v1/shop/transaction
+shop.item_not_found POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.malformed_reward POST /v1/player_inventory/{inventory_id}/consume, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.not_a_real_currency_item POST /v1/shop/checkout
+shop.pack_grants_nothing POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.player_mismatch POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.player_not_found POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.player_required POST /v1/shop/transaction
+shop.purchase_not_found GET /v1/shop/purchases/{purchase_id}
+shop.real_currency_needs_checkout POST /v1/shop/transaction
+shop.real_currency_settlement_unavailable POST /v1/shop/checkout
+shop.reward_currency_not_held POST /v1/player_inventory/{inventory_id}/consume, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.shop_not_found GET /v1/shop/by-name/{name}, GET /v1/shop/{shop_id}
+shop.wallet_not_found POST /v1/player_inventory/{inventory_id}/consume, POST /v1/shop/checkout, POST /v1/shop/transaction, POST /v1/shop/validate-receipt
+shop.webhook_provider_unknown POST /v1/shop/checkout
+shop_item.shop_item_not_found GET /v1/shop_item/{shop_item_id}
+shop_item.shop_not_found GET /v1/shop_item/shop/{shop_id}
+
+[undocumented]
+# common/helpers/error_codes.py: the request-wide codes, which any route can answer (the framework's own
+# 404, 405, 422 and failures, mapped to codes).
+request.validation_failed *
+request.unauthorized *
+request.forbidden *
+request.not_found *
+request.method_not_allowed *
+request.conflict *
+request.payload_too_large *
+request.rate_limited *
+request.failed *
+# flock/dependencies/client_auth_required.py: the API key check on every /v1 route.
+game.missing_api_key *
+game.invalid_api_key *
+# flock/dependencies/player_auth_required.py: the sign-in check on every route that needs a player.
+player.missing_token *
+player.expired_token *
+player.invalid_token *
+# flock/dependencies/quota_gate.py and flock/packages/quota/enforce.py: the studio's plan limits, on every
+# client route, and on the analytics events routes for events.
+API_CALLS_LIMIT_EXCEEDED *
+ANALYTICS_EVENTS_LIMIT_EXCEEDED POST /v1/analytics/events, POST /v1/analytics/events/single
+# flock/packages/leaderboard/services/get_leaderboard_by_name.py: every leaderboard read by name.
+leaderboard.not_found GET /v1/leaderboard/by-name/{name}, GET /v1/leaderboard/by-name/{name}/standings, GET /v1/leaderboard/by-name/{name}/me, GET /v1/leaderboard/by-name/{name}/around-me
+# flock/packages/player/services/link_account.py: unlinking the Qwacks account link.
+player.invalid_link_request POST /v1/player/unlink/{provider}
+# flock/dependencies/client_auth_required.py: the API key check answers this on every /v1 route when
+# X-Game-Version-ID names a version of another game than the key's (an unknown id passes it, and the
+# routes that look the version up answer it instead).
+game_version.game_version_not_found *
+
+[not received by this SDK]
+# flock/packages/shop/services/perform_transaction.py: raised only for a request carrying an
+# idempotency_key, which this SDK never sends.
+shop.idempotency_key_reused this SDK sends no idempotency_key with a purchase
+# The SDK refuses these before sending, so the server never sees the request that raises them.
+game_command.invalid_amount Flock.commands.add_game_funds() refuses an amount of zero or less itself
+player.invalid_registration_request Flock.auth.register_with_email() refuses an empty email or password itself
+player.invalid_device_registration_request Flock.auth.register_with_device() refuses an empty device id itself, and always sends the device type
+shop.player_required Flock.shop.purchase() always names the buyer: the signed-in player, or the player_id given
