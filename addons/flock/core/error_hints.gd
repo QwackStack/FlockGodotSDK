@@ -375,9 +375,9 @@ const HINTS := {
 	# ── Analytics ───────────────────────────────────────────────────────────
 	"analytics.player_not_found":
 		"The signed-in player does not exist in the game `FlockConfig.api_key` belongs to. "
-		+ "Analytics sends the signed-in player's id, so the sign-in comes from another game or "
-		+ "server — a session kept from a run with a different `api_key` or `api_url` — or the "
-		+ "player was removed from the server. Call `Flock.auth.sign_out()` and sign in again; "
+		+ "Analytics sends the signed-in player's id, and a saved sign-in is only restored under the "
+		+ "`api_key` it was made with, so the player was removed from the server, or the sign-in was "
+		+ "made on another server under the same key. Call `Flock.auth.sign_out()` and sign in again; "
 		+ "events queued under that player are dropped, as the server will never take them.",
 	"analytics.session_not_found":
 		"No session with that id in the game `FlockConfig.api_key` belongs to: the server no longer "

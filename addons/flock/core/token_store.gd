@@ -16,7 +16,9 @@ extends RefCounted
 ##
 ## A subclass overrides the three methods below. It must treat every failure as
 ## "no session" rather than raising: an unreadable token file should send the
-## player to a login screen, never crash the game.
+## player to a login screen, never crash the game. [b]It must keep the dictionary
+## [method write_tokens] receives whole[/b], members it does not know included: a
+## record missing [constant KEY_API_KEY_HASH] is never restored.
 
 ## Keys a stored session is expected to carry. Kept here so a subclass writing
 ## the file and [FlockSession] reading it cannot drift apart.
@@ -24,6 +26,9 @@ const KEY_PLAYER_ID := "player_id"
 const KEY_ACCESS_TOKEN := "access_token"
 const KEY_REFRESH_TOKEN := "refresh_token"
 const KEY_AUTH_METHOD := "auth_method"
+## A hash of the API key the sign-in was made with, never the key itself. A sign-in
+## is restored only under the same key, as another key may be another game's.
+const KEY_API_KEY_HASH := "api_key_hash"
 
 var _tokens: Dictionary = {}
 

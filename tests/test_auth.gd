@@ -94,6 +94,8 @@ class ProbeProvider extends FlockProviderBase:
 
 
 const LOGIN_DEVICE := "/v1/player/login/device"
+## The key every kit here is configured with, as a saved sign-in carries it.
+var _saved_key_hash := "key-123".sha256_text().substr(0, 16)
 const LOGIN := "/v1/player/login"
 const REGISTER_DEVICE := "/v1/player/register/device"
 const REGISTER := "/v1/player/register"
@@ -234,12 +236,72 @@ func _session(t) -> void:
 		FlockTokenStore.KEY_ACCESS_TOKEN: _token(Time.get_unix_time_from_system() + 3600.0),
 		FlockTokenStore.KEY_REFRESH_TOKEN: "r-9",
 		FlockTokenStore.KEY_AUTH_METHOD: FlockAuthInfo.METHOD_DEVICE,
+		FlockTokenStore.KEY_API_KEY_HASH: _saved_key_hash,
 	})
 	var before := http.calls.size()
 	t.check(session.restore_from_store())
 	t.equal(session.player_id(), "p-9")
 	t.check(http.has_bearer())
 	t.equal(http.calls.size(), before, "restoring must not touch the network")
+
+	# Owner-55 (2026-11-29): a sign-in belongs to the API key it was made with.
+	# Restored under another key, every call would go out as a player that game
+	# does not have (analytics sends the player id in the body).
+	t.test("a sign-in saved under another API key or by an older SDK is not restored")
+	for saved_under in ["key-456", ""]:
+		var kit_other := _kit(t)
+		var tokens := _stored("p-2", 3600.0)
+		if saved_under.is_empty():
+			tokens.erase(FlockTokenStore.KEY_API_KEY_HASH)
+		else:
+			tokens[FlockTokenStore.KEY_API_KEY_HASH] = saved_under.sha256_text().substr(0, 16)
+		kit_other["store"].write_tokens(tokens)
+		var auth_other := FlockAuthProvider.new(kit_other["http"], kit_other["session"], kit_other["events"])
+		var restored: FlockResult = await t.await_request(auth_other.try_restore_session())
+		var label: String = saved_under if not saved_under.is_empty() else "no key saved"
+		t.check(restored.ok and restored.value == false, "%s: nothing restored" % label)
+		t.check(not kit_other["session"].is_signed_in(), "%s: nobody signed in" % label)
+		t.check(not kit_other["http"].has_bearer(), "%s: no token on the transport" % label)
+		t.equal(kit_other["http"].calls.size(), 0, "%s: nothing sent" % label)
+		t.equal(str(kit_other["store"].read_tokens().get(FlockTokenStore.KEY_PLAYER_ID, "")), "p-2",
+			"%s: the session itself deletes nothing" % label)
+
+	t.test("the counter-case: the same key at another address is restored")
+	# A backend moved to a new address with the same key keeps its players; and the
+	# tester's offline steps re-initialize with a dead address and expect the sign-in.
+	var kit_same := _kit(t)
+	kit_same["http"].configure("https://moved.example.test", " key-123 ")
+	kit_same["store"].write_tokens(_stored("p-3", 3600.0))
+	t.check(kit_same["session"].restore_from_store(), "another address, spaces around the same key")
+	t.equal(kit_same["session"].player_id(), "p-3")
+
+	t.test("the session itself refuses another key's sign-in, whoever asks it to restore")
+	var kit_direct := _kit(t)
+	var foreign := _stored("p-5", 3600.0)
+	foreign[FlockTokenStore.KEY_API_KEY_HASH] = "key-456".sha256_text().substr(0, 16)
+	kit_direct["store"].write_tokens(foreign)
+	t.check(not kit_direct["session"].restore_from_store(), "restore_from_store refuses it")
+	t.check(not kit_direct["session"].is_signed_in())
+
+	t.test("a renewal does not take a pair saved under another key")
+	# Another copy of the game on another key saved a newer pair for this player id:
+	# it is not this session's sign-in to carry on with.
+	var kit_renew := _kit(t)
+	kit_renew["session"].adopt(_login_payload("p-6", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	var elsewhere := _stored("p-6", 3600.0)
+	elsewhere[FlockTokenStore.KEY_REFRESH_TOKEN] = "r-saved-under-another-key"
+	elsewhere[FlockTokenStore.KEY_API_KEY_HASH] = "key-456".sha256_text().substr(0, 16)
+	kit_renew["store"].write_tokens(elsewhere)
+	t.check(not kit_renew["session"]._take_a_newer_saved_sign_in("r-p-6"), "another key's pair is not taken")
+	elsewhere[FlockTokenStore.KEY_API_KEY_HASH] = _saved_key_hash
+	kit_renew["store"].write_tokens(elsewhere)
+	t.check(kit_renew["session"]._take_a_newer_saved_sign_in("r-p-6"), "the counter-case: this key's pair is taken")
+
+	t.test("a sign-in is saved with its key's hash, never the key")
+	var kit_saved := _kit(t)
+	kit_saved["session"].adopt(_login_payload("p-4", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	t.equal(str(kit_saved["store"].read_tokens().get(FlockTokenStore.KEY_API_KEY_HASH, "")), _saved_key_hash)
+	t.check(not JSON.stringify(kit_saved["store"].read_tokens()).contains("key-123"), "the key itself is never saved")
 
 
 # ── Refresh ──────────────────────────────────────────────────────────────────
@@ -966,6 +1028,7 @@ func _stored(player_id: String, expires_in: float) -> Dictionary:
 		FlockTokenStore.KEY_ACCESS_TOKEN: _token(Time.get_unix_time_from_system() + expires_in),
 		FlockTokenStore.KEY_REFRESH_TOKEN: "r-" + player_id,
 		FlockTokenStore.KEY_AUTH_METHOD: FlockAuthInfo.METHOD_DEVICE,
+		FlockTokenStore.KEY_API_KEY_HASH: _saved_key_hash,
 	}
 
 
@@ -1154,6 +1217,7 @@ func _renewal_across_clients(t) -> void:
 		FlockTokenStore.KEY_ACCESS_TOKEN: _token(Time.get_unix_time_from_system() + 3600.0),
 		FlockTokenStore.KEY_REFRESH_TOKEN: "r-from-the-other-leg",
 		FlockTokenStore.KEY_AUTH_METHOD: FlockAuthInfo.METHOD_EMAIL,
+		FlockTokenStore.KEY_API_KEY_HASH: _saved_key_hash,
 	})
 	kit3["http"].max_attempts = 1
 	kit3["http"].routes = {REFRESH: [{"status": 401, "text": JSON.stringify({"detail":

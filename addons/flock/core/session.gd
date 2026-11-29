@@ -263,6 +263,23 @@ func restore_from_store() -> bool:
 	if access.is_empty():
 		return false
 
+	# Only under the API key it was made with: another key may be another game's, whose
+	# player every call would then go out as. (A game can hold several keys, so rotating
+	# keys signs its players in once more.) The default store is encrypted with the key
+	# and already cannot read another key's file; this holds for every store a game can
+	# hand in. The address is not part of it: a backend moved to a new address keeps its
+	# players.
+	var saved_key_hash := str(stored.get(FlockTokenStore.KEY_API_KEY_HASH, ""))
+	if saved_key_hash.is_empty():
+		push_warning("[Flock] The saved sign-in carries no API key hash, so it was not restored: it was "
+			+ "saved before 0.23.1, or the game's FlockTokenStore did not keep every member it was given. "
+			+ "Fix: save the dictionary write_tokens() receives whole, then sign the player in again.")
+		return false
+	if saved_key_hash != _api_key_hash():
+		push_warning("[Flock] The saved sign-in was made with another FlockConfig.api_key, so it was not "
+			+ "restored. Fix: sign the player in again under this key.")
+		return false
+
 	var restored_player := str(stored.get(FlockTokenStore.KEY_PLAYER_ID, ""))
 	var restored_refresh := str(stored.get(FlockTokenStore.KEY_REFRESH_TOKEN, ""))
 
@@ -410,6 +427,8 @@ func _take_a_newer_saved_sign_in(sent_refresh_token: String) -> bool:
 	if saved_refresh.is_empty() or saved_refresh == sent_refresh_token:
 		return false
 	if str(saved.get(FlockTokenStore.KEY_PLAYER_ID, "")) != _player_id:
+		return false
+	if str(saved.get(FlockTokenStore.KEY_API_KEY_HASH, "")) != _api_key_hash():
 		return false
 	var access := str(saved.get(FlockTokenStore.KEY_ACCESS_TOKEN, ""))
 	if access.is_empty():
@@ -612,6 +631,7 @@ func _save_renewed_pair_where_the_sent_one_is_saved(
 		FlockTokenStore.KEY_REFRESH_TOKEN: str(
 			renewed.get(FlockTokenStore.KEY_REFRESH_TOKEN, sent_refresh_token)),
 		FlockTokenStore.KEY_AUTH_METHOD: str(saved.get(FlockTokenStore.KEY_AUTH_METHOD, "")),
+		FlockTokenStore.KEY_API_KEY_HASH: str(saved.get(FlockTokenStore.KEY_API_KEY_HASH, "")),
 	})
 
 
@@ -634,4 +654,10 @@ func _persist() -> void:
 		FlockTokenStore.KEY_ACCESS_TOKEN: _access_token,
 		FlockTokenStore.KEY_REFRESH_TOKEN: _refresh_token,
 		FlockTokenStore.KEY_AUTH_METHOD: _auth_method,
+		FlockTokenStore.KEY_API_KEY_HASH: _api_key_hash(),
 	})
+
+
+## The API key this session's sign-ins are made with, as the hash saved beside them.
+func _api_key_hash() -> String:
+	return _http.api_key.strip_edges().sha256_text().substr(0, 16)

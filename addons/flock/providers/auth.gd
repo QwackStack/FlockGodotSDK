@@ -473,6 +473,11 @@ func verify_email(code: String) -> FlockRequest:
 ## is reported as restored. This is the one place the SDK reads the token's `exp`
 ## claim: everywhere else an expired token is discovered by the server saying so.
 ##
+## [b]Only under the same [member FlockConfig.api_key].[/b] A sign-in saved under
+## another key, or by an SDK before 0.23.1, completes with `false` and a warning, as
+## another key may be another game's; rotating a game's key signs its players in once
+## more. A new [member FlockConfig.api_url] with the same key restores it.
+##
 ## Completes with a [bool]: true when a stored session was restored.
 func try_restore_session() -> FlockRequest:
 	# Said plainly rather than answered "nothing was saved": there may well be a

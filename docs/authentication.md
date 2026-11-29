@@ -145,6 +145,11 @@ if (restored.Value) StartGame(); else ShowLogin();
 which is the normal state of a first launch rather than an error. An expired access token is renewed
 before the session is reported as restored.
 
+A saved sign-in belongs to the `api_key` it was made with. After the key changes, it is not restored
+(`value` is `false`, with a warning) and the player signs in again, so rotating a game's key signs its
+players in once more. A new `api_url` with the same key restores it. A `FlockTokenStore` of your own must
+save the dictionary it is given whole.
+
 Expired tokens are otherwise invisible: any call the server rejects triggers a single refresh and is
 retried once, so you never have to think about token lifetime. `Flock.events.auth_expired` fires when
 a session cannot be recovered and the player must sign in again.

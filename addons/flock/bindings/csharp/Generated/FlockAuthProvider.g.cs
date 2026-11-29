@@ -274,6 +274,7 @@ namespace Flock
         /// <remarks>
         /// <para>Completes with <c>true</c> when a usable session was restored and <c>false</c> when there was none — <b>both are successes</b>. "No stored session" is the normal state of a first launch, not a failure, so a game branches on the value rather than on <c>ok</c>.</para>
         /// <para>A stored access token that has already expired is refreshed before the session is reported as restored. This is the one place the SDK reads the token's <c>exp</c> claim: everywhere else an expired token is discovered by the server saying so.</para>
+        /// <para><b>Only under the same <c>FlockConfig.api_key</c>.</b> A sign-in saved under another key, or by an SDK before 0.23.1, completes with <c>false</c> and a warning, as another key may be another game's; rotating a game's key signs its players in once more. A new <c>FlockConfig.api_url</c> with the same key restores it.</para>
         /// <para>Completes with a [bool]: true when a stored session was restored.</para>
         /// </remarks>
         public async Task<FlockResult<bool>> TryRestoreSessionAsync(CancellationToken cancellationToken = default)

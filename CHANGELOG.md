@@ -40,6 +40,22 @@ An answer served offline no longer lasts for the rest of the launch.
 - Two `Flock.game` reads of the same thing started on the same frame share one request, as the other providers'
   reads already did.
 
+## [0.23.1] - 2026-11-29
+
+A saved sign-in belongs to the API key it was made with.
+
+### Fixed
+
+- **A saved sign-in is restored only under the API key it was made with, whatever store holds it.** The default
+  encrypted file already could not be read under another key; a game's own `FlockTokenStore` could hand another
+  game's player back, and every call then went out as a player that game does not have (analytics events were
+  refused and dropped). The saved sign-in now carries a hash of the key (`FlockTokenStore.KEY_API_KEY_HASH`; never the
+  key itself), and `Flock.auth.try_restore_session()` completes with `false` and a warning under any other key, so
+  rotating a game's key signs its players in once more (as the default store already did). A new `api_url` with the
+  same key restores it. A sign-in saved by an earlier version carries no key hash and is not restored: players sign in
+  once after updating. A custom `FlockTokenStore` must save the dictionary it is given whole; one that drops the hash
+  is told so in the warning.
+
 ## [0.23.0] - 2026-11-29
 
 Every error code the server can send to this SDK's calls now comes with its own fix.
