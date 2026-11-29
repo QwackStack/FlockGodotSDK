@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-11-29
+
+A purchase whose item cannot be read is no longer sent.
+
+### Changed
+
+- **`Flock.shop.purchase()` stops when its item read fails** (owner decision, 2026-11-29). A purchase reads the item
+  first, for the price and currency its analytics records carry. When that read failed, the purchase was sent anyway.
+  Now nothing is sent, no `Started` or `Failed` record is written, and the read's failure is the answer. So an id no
+  item has completes with `shop_item.shop_item_not_found` (it was `shop.item_not_found`, from the purchase), and a
+  server that cannot be reached, with no copy of the item kept, completes with that network failure without a
+  purchase request whose outcome is unknown. An item set to Inactive in the dashboard still reads by id, so buying
+  it still answers `shop.item_not_for_sale`; an item read earlier and deleted since still answers
+  `shop.item_not_found` from the purchase.
+
+### Fixed
+
+- **A purchase cancelled while its item was being read is no longer sent.** The game was told the purchase was
+  cancelled, yet it went out once the read answered, and could charge the player.
+- **A purchase for the signed-in player is no longer sent when that player signs out or changes while its item is
+  read** (owner decision, 2026-11-29). It went out naming the player who left, and the server bought for them. It now
+  completes with `flock.cancelled`. A purchase that names its `player_id` is sent as named.
+- **The analytics docs say that a purchase's automatic records wait for consent.** They said every transaction record
+  was exempt; only a `Flock.analytics.record_transaction()` call made by the game is.
+
 ## [0.24.0] - 2026-11-29
 
 An answer served offline no longer lasts for the rest of the launch.

@@ -34,6 +34,15 @@ and `get_items_by_shop()` list (`get_item()` still reads it), and buying it is r
 offer what it lists. While a player is signed in, `purchase()` buys for that
 player only: a `player_id` naming anyone else is refused with `shop.player_mismatch`.
 
+`purchase()` reads the item before buying it (the same read as `get_item()`, so an item already read
+answers from memory). When that read fails, the purchase stops there: nothing is sent or bought, and
+the read's failure is the answer. An id no item has answers `shop_item.shop_item_not_found` (an item
+read earlier and deleted since still answers from memory, and the purchase then answers
+`shop.item_not_found`), and a server that cannot be reached, with no copy of the item kept, answers
+its network failure. A purchase cancelled while its item is read is never sent, and neither is one for
+the signed-in player when that player signs out or changes during the read: it answers
+`flock.cancelled`. A purchase that names its `player_id` is sent as named.
+
 Offer an inventory row to consume while its `status` is `FlockPlayerInventory.STATUS_UNUSED`. A row
 taken back by a refund reads `revoked`; if it was never consumed it has no consumption time, so
 `is_used()` is false for it, and consuming it is still refused with `player_inventory.already_used`.
