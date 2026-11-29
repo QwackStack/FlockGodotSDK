@@ -118,16 +118,16 @@ namespace Flock
         /// <remarks>
         /// <para>For a settings screen offering "clear downloaded content", and for deciding whether a prefetch is worth starting.</para>
         /// </remarks>
-        public int CachedBytes =>
-            _provider.Call("cached_bytes").AsInt32();
+        public long CachedBytes =>
+            _provider.Call("cached_bytes").AsInt64();
 
         /// <summary>How many assets are cached on disk right now.</summary>
-        public int CachedCount =>
-            _provider.Call("cached_count").AsInt32();
+        public long CachedCount =>
+            _provider.Call("cached_count").AsInt64();
 
         /// <summary>The on-disk budget in bytes, as configured. <c>0</c> means unlimited.</summary>
-        public int CacheBudgetBytes =>
-            _provider.Call("cache_budget_bytes").AsInt32();
+        public long CacheBudgetBytes =>
+            _provider.Call("cache_budget_bytes").AsInt64();
 
         /// <summary>Where cached bytes are written.</summary>
         public string CacheDirectory =>

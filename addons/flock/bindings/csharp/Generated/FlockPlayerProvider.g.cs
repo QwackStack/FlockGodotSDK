@@ -24,7 +24,7 @@ namespace Flock
         /// <remarks>
         /// <para><b>Deliberately larger than the server's own default of 10.</b> A game that reads one page and stops would silently see a fraction of what exists — no error, just a short list — and 10 is small enough that it would happen on almost every real account. Both reference implementations pick the same number for the same reason.</para>
         /// </remarks>
-        public const int DEFAULT_PAGE_SIZE = 100;
+        public const long DEFAULT_PAGE_SIZE = 100;
 
         /// <summary>Every player template this game's key can see.</summary>
         /// <remarks>
@@ -100,7 +100,7 @@ namespace Flock
         /// <para><b>An empty <paramref name="playerId"/> means every player</b> — an admin-shaped query rather than "mine". <c>get_my_data</c> is the one that answers for the signed-in player, and it is named separately so the two cannot be confused at a call site.</para>
         /// <para>Completes with a <see cref="FlockPlayerDataPage"/>; check <c>FlockPlayerDataPage.has_more</c> before assuming the list is whole. Not cached — a page of an admin query is a snapshot of a moving set.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockPlayerDataPage>> GetAllDataAsync(string playerId = "", int page = 1, int limit = 100, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPlayerDataPage>> GetAllDataAsync(string playerId = "", long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_all_data", playerId, page, limit).AsGodotObject();
             return new FlockResult<FlockPlayerDataPage>(
@@ -109,7 +109,7 @@ namespace Flock
         }
 
         /// <summary>A page of the signed-in player's rows.</summary>
-        public async Task<FlockResult<FlockPlayerDataPage>> GetMyDataAsync(int page = 1, int limit = 100, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPlayerDataPage>> GetMyDataAsync(long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_my_data", page, limit).AsGodotObject();
             return new FlockResult<FlockPlayerDataPage>(

@@ -66,15 +66,15 @@ namespace Flock
             _handle == null ? default : _handle.Call("has_last_seen").AsBool();
 
         /// <summary>The platform the running build files a token under, or empty on a build with no push service — desktop, and the editor.</summary>
-        public string PlatformOfThisDevice =>
-            _handle.Call("platform_of_this_device").AsString();
+        public static string PlatformOfThisDevice =>
+            ResourceLoader.Load<Script>("res://addons/flock/models/device_token.gd").Call("platform_of_this_device").AsString();
 
         /// <summary>Whether <paramref name="token"/> has the shape of an APNs device token: hex digits only, in whole bytes.</summary>
         /// <remarks>
         /// <para><b>Deliberately not a length check.</b> Apple documents the token as variable length. What this refuses is the mistake that matters — an FCM registration token filed under iOS, which the server accepts and which then fails on every send without ever being retired.</para>
         /// </remarks>
-        public bool IsApnsToken(string token) =>
-            _handle.Call("is_apns_token", token).AsBool();
+        public static bool IsApnsToken(string token) =>
+            ResourceLoader.Load<Script>("res://addons/flock/models/device_token.gd").Call("is_apns_token", token).AsBool();
 
     }
 }

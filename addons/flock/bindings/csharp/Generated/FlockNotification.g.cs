@@ -104,12 +104,12 @@ namespace Flock
         /// <remarks>
         /// <para>A JSON integer arrives as a float here and is accepted when it is integral. A genuine fraction is <i>not</i> truncated — <c>2.5</c> is not a count of anything — and answers the fallback instead. A string holding a whole number is accepted.</para>
         /// </remarks>
-        public int GetDataInt(string key, int fallback = 0) =>
-            _handle == null ? default : _handle.Call("get_data_int", key, fallback).AsInt32();
+        public long GetDataInt(string key, long fallback = 0) =>
+            _handle == null ? default : _handle.Call("get_data_int", key, fallback).AsInt64();
 
         /// <summary>A <c>data</c> entry as a [float], or <paramref name="fallback"/> when it is absent or not numeric.</summary>
-        public float GetDataFloat(string key, float fallback = 0.0f) =>
-            _handle == null ? default : _handle.Call("get_data_float", key, fallback).AsSingle();
+        public double GetDataFloat(string key, double fallback = 0.0) =>
+            _handle == null ? default : _handle.Call("get_data_float", key, fallback).AsDouble();
 
         /// <summary>A <c>data</c> entry as a [bool], or <paramref name="fallback"/> when it is absent or not a boolean.</summary>
         public bool GetDataBool(string key, bool fallback = false) =>

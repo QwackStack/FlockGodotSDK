@@ -23,10 +23,10 @@ namespace Flock
         public string Window { get; }
 
         /// <summary>Position on the board, 1-based. <b>Meaningless unless <c>is_ranked</c></b>.</summary>
-        public int Rank { get; }
+        public long Rank { get; }
 
         /// <summary>The player's score for this window. <b>Meaningless unless <c>is_ranked</c></b>. Render it with <c>FlockLeaderboard.format_score</c>, which answers empty for a player who has none.</summary>
-        public float Score { get; }
+        public double Score { get; }
 
         internal FlockPlayerRank(GodotObject handle)
         {
@@ -37,8 +37,8 @@ namespace Flock
             }
             PlayerId = handle.Get("player_id").AsString();
             Window = handle.Get("window").AsString();
-            Rank = handle.Get("rank").AsInt32();
-            Score = handle.Get("score").AsSingle();
+            Rank = handle.Get("rank").AsInt64();
+            Score = handle.Get("score").AsDouble();
         }
 
         /// <summary>Whether the player has an entry on this board for this window.</summary>

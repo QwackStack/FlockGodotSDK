@@ -17,7 +17,7 @@ namespace Flock
         private readonly GodotObject _handle;
 
         /// <summary>How many notifications the player has not read — across the whole inbox, not within <c>items</c>. <c>FlockNotificationProvider.get_summary</c> refuses an answer that carries none, so a summary it completes with always holds a real one.</summary>
-        public int UnreadCount { get; }
+        public long UnreadCount { get; }
 
         /// <summary>The newest notifications, read or not, up to the limit that was asked for. <c>Array</c> of <see cref="FlockNotification"/>.</summary>
         public FlockNotification[] Items { get; }
@@ -29,7 +29,7 @@ namespace Flock
             {
                 return;
             }
-            UnreadCount = handle.Get("unread_count").AsInt32();
+            UnreadCount = handle.Get("unread_count").AsInt64();
             Items = FlockConvert.Array(handle.Get("items"), o => new FlockNotification(o));
         }
     }

@@ -32,7 +32,7 @@ namespace Flock
         public string Code { get; }
 
         /// <summary>How much of it. Never negative on the wire; a grant, not a charge.</summary>
-        public int Amount { get; }
+        public long Amount { get; }
 
         internal FlockShopItemReward(GodotObject handle)
         {
@@ -43,7 +43,7 @@ namespace Flock
             }
             Type = handle.Get("type").AsString();
             Code = handle.Get("code").AsString();
-            Amount = handle.Get("amount").AsInt32();
+            Amount = handle.Get("amount").AsInt64();
         }
     }
 }

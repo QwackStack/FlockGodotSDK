@@ -113,9 +113,9 @@ namespace Flock
         }
 
         /// <summary>Seconds before a single HTTP attempt is abandoned. Applies per attempt, not to the whole retry sequence.</summary>
-        public float RequestTimeoutSeconds
+        public double RequestTimeoutSeconds
         {
-            get => Resource.Get("request_timeout_seconds").AsSingle();
+            get => Resource.Get("request_timeout_seconds").AsDouble();
             set => Resource.Set("request_timeout_seconds", Variant.From(value));
         }
 
@@ -123,16 +123,16 @@ namespace Flock
         /// <remarks>
         /// <para>Note this counts total attempts rather than retries-after-the-first: <c>4</c> here means one initial call plus up to three retries. Set to <c>1</c> to disable retrying entirely.</para>
         /// </remarks>
-        public int MaxAttempts
+        public long MaxAttempts
         {
-            get => Resource.Get("max_attempts").AsInt32();
+            get => Resource.Get("max_attempts").AsInt64();
             set => Resource.Set("max_attempts", Variant.From(value));
         }
 
         /// <summary>Delay before the first retry. Each subsequent attempt multiplies it by <c>retry_backoff_multiplier</c>.</summary>
-        public float RetryBaseDelaySeconds
+        public double RetryBaseDelaySeconds
         {
-            get => Resource.Get("retry_base_delay_seconds").AsSingle();
+            get => Resource.Get("retry_base_delay_seconds").AsDouble();
             set => Resource.Set("retry_base_delay_seconds", Variant.From(value));
         }
 
@@ -147,16 +147,16 @@ namespace Flock
         }
 
         /// <summary>Upper bound on a retry delay, however far backoff has grown. Also bounds the jittered value, so a delay can never exceed this.</summary>
-        public float RetryMaxDelaySeconds
+        public double RetryMaxDelaySeconds
         {
-            get => Resource.Get("retry_max_delay_seconds").AsSingle();
+            get => Resource.Get("retry_max_delay_seconds").AsDouble();
             set => Resource.Set("retry_max_delay_seconds", Variant.From(value));
         }
 
         /// <summary>Growth factor applied to the delay on each successive retry. <c>2.0</c> doubles it each time; <c>1.0</c> makes every retry wait the same.</summary>
-        public float RetryBackoffMultiplier
+        public double RetryBackoffMultiplier
         {
-            get => Resource.Get("retry_backoff_multiplier").AsSingle();
+            get => Resource.Get("retry_backoff_multiplier").AsDouble();
             set => Resource.Set("retry_backoff_multiplier", Variant.From(value));
         }
 
@@ -164,9 +164,9 @@ namespace Flock
         /// <remarks>
         /// <para>Distinct from <c>asset_max_concurrent_downloads</c>, which governs asset transfers only — a large download should not be able to starve API calls.</para>
         /// </remarks>
-        public int MaxConcurrentRequests
+        public long MaxConcurrentRequests
         {
-            get => Resource.Get("max_concurrent_requests").AsInt32();
+            get => Resource.Get("max_concurrent_requests").AsInt64();
             set => Resource.Set("max_concurrent_requests", Variant.From(value));
         }
 
@@ -191,9 +191,9 @@ namespace Flock
         /// <remarks>
         /// <para><b>This window is what lets the SDK recover.</b> While it is open, cached reads are served without a call — which means no call can prove the server is back. The window lapsing is what allows exactly one request through to re-probe. Setting it to <c>0</c> disables the shortcut entirely: every read then attempts the network first and falls back to cache on failure, which is more correct and much slower on a device with no connectivity.</para>
         /// </remarks>
-        public float OfflineLatchSeconds
+        public double OfflineLatchSeconds
         {
-            get => Resource.Get("offline_latch_seconds").AsSingle();
+            get => Resource.Get("offline_latch_seconds").AsDouble();
             set => Resource.Set("offline_latch_seconds", Variant.From(value));
         }
 
@@ -219,9 +219,9 @@ namespace Flock
         }
 
         /// <summary>Maximum on-disk size of the asset cache, in MB. <c>0</c> means unlimited; otherwise least-recently-used entries are evicted at the cap.</summary>
-        public int AssetCacheMaxSizeMb
+        public long AssetCacheMaxSizeMb
         {
-            get => Resource.Get("asset_cache_max_size_mb").AsInt32();
+            get => Resource.Get("asset_cache_max_size_mb").AsInt64();
             set => Resource.Set("asset_cache_max_size_mb", Variant.From(value));
         }
 
@@ -229,9 +229,9 @@ namespace Flock
         /// <remarks>
         /// <para><c>0</c> — the default — means no timeout, so a large asset on a slow connection is not aborted mid-transfer. This is intentionally different from <c>request_timeout_seconds</c>: an API call that hangs for 30s is broken, a 200 MB download that takes longer is not.</para>
         /// </remarks>
-        public int AssetDownloadTimeoutSeconds
+        public long AssetDownloadTimeoutSeconds
         {
-            get => Resource.Get("asset_download_timeout_seconds").AsInt32();
+            get => Resource.Get("asset_download_timeout_seconds").AsInt64();
             set => Resource.Set("asset_download_timeout_seconds", Variant.From(value));
         }
 
@@ -240,16 +240,16 @@ namespace Flock
         /// <para><c>0</c> means try once and report. Note this counts differently from <c>max_attempts</c>, which is a total — the names are the guide, and the SDK adds one when it configures the downloader.</para>
         /// <para>Independent of the API retry policy, because the failure modes differ: only transient failures retry, while a permanent 4xx such as an expired presigned URL fails immediately so the record can be refetched — see <c>FlockError.ASSET_URL_EXPIRED</c>, which the asset provider handles by re-reading the record for a freshly signed URL and retrying once.</para>
         /// </remarks>
-        public int AssetDownloadRetryCount
+        public long AssetDownloadRetryCount
         {
-            get => Resource.Get("asset_download_retry_count").AsInt32();
+            get => Resource.Get("asset_download_retry_count").AsInt64();
             set => Resource.Set("asset_download_retry_count", Variant.From(value));
         }
 
         /// <summary>Asset downloads allowed in flight at once; the rest queue.</summary>
-        public int AssetMaxConcurrentDownloads
+        public long AssetMaxConcurrentDownloads
         {
-            get => Resource.Get("asset_max_concurrent_downloads").AsInt32();
+            get => Resource.Get("asset_max_concurrent_downloads").AsInt64();
             set => Resource.Set("asset_max_concurrent_downloads", Variant.From(value));
         }
 
@@ -278,23 +278,23 @@ namespace Flock
         }
 
         /// <summary>How long the game may be backgrounded before returning starts a new session rather than resuming the old one.</summary>
-        public float AnalyticsSessionTimeoutSeconds
+        public double AnalyticsSessionTimeoutSeconds
         {
-            get => Resource.Get("analytics_session_timeout_seconds").AsSingle();
+            get => Resource.Get("analytics_session_timeout_seconds").AsDouble();
             set => Resource.Set("analytics_session_timeout_seconds", Variant.From(value));
         }
 
         /// <summary>Interval between session heartbeats. <c>0</c> disables heartbeats.</summary>
-        public float AnalyticsHeartbeatIntervalSeconds
+        public double AnalyticsHeartbeatIntervalSeconds
         {
-            get => Resource.Get("analytics_heartbeat_interval_seconds").AsSingle();
+            get => Resource.Get("analytics_heartbeat_interval_seconds").AsDouble();
             set => Resource.Set("analytics_heartbeat_interval_seconds", Variant.From(value));
         }
 
         /// <summary>Sessions shorter than this are flagged as bounces.</summary>
-        public float AnalyticsBounceThresholdSeconds
+        public double AnalyticsBounceThresholdSeconds
         {
-            get => Resource.Get("analytics_bounce_threshold_seconds").AsSingle();
+            get => Resource.Get("analytics_bounce_threshold_seconds").AsDouble();
             set => Resource.Set("analytics_bounce_threshold_seconds", Variant.From(value));
         }
 
@@ -313,9 +313,9 @@ namespace Flock
         }
 
         /// <summary>How often FPS is sampled while tracking is on.</summary>
-        public float AnalyticsFpsSampleIntervalSeconds
+        public double AnalyticsFpsSampleIntervalSeconds
         {
-            get => Resource.Get("analytics_fps_sample_interval_seconds").AsSingle();
+            get => Resource.Get("analytics_fps_sample_interval_seconds").AsDouble();
             set => Resource.Set("analytics_fps_sample_interval_seconds", Variant.From(value));
         }
 
@@ -337,23 +337,23 @@ namespace Flock
         }
 
         /// <summary>Cap on spooled events. Oldest are dropped once the cap is reached, so a long offline stretch cannot grow the spool without bound.</summary>
-        public int AnalyticsMaxCachedEvents
+        public long AnalyticsMaxCachedEvents
         {
-            get => Resource.Get("analytics_max_cached_events").AsInt32();
+            get => Resource.Get("analytics_max_cached_events").AsInt64();
             set => Resource.Set("analytics_max_cached_events", Variant.From(value));
         }
 
         /// <summary>How many spooled events are sent per batch when draining the spool.</summary>
-        public int AnalyticsCacheFlushBatchSize
+        public long AnalyticsCacheFlushBatchSize
         {
-            get => Resource.Get("analytics_cache_flush_batch_size").AsInt32();
+            get => Resource.Get("analytics_cache_flush_batch_size").AsInt64();
             set => Resource.Set("analytics_cache_flush_batch_size", Variant.From(value));
         }
 
         /// <summary>Interval for the periodic event-buffer flush. <c>0</c> disables interval flushing, leaving the buffer to drain on session pause and session end only.</summary>
-        public float AnalyticsEventBufferFlushIntervalSeconds
+        public double AnalyticsEventBufferFlushIntervalSeconds
         {
-            get => Resource.Get("analytics_event_buffer_flush_interval_seconds").AsSingle();
+            get => Resource.Get("analytics_event_buffer_flush_interval_seconds").AsDouble();
             set => Resource.Set("analytics_event_buffer_flush_interval_seconds", Variant.From(value));
         }
 

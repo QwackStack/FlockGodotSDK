@@ -29,7 +29,7 @@ namespace Flock
         /// <remarks>
         /// <para><b>A backstop, not a policy</b> — see <c>FlockPendingCommand.attempts</c> for why it exists and why only an answered exchange counts. High enough that a multi-day outage keeps a player's writes; low enough that one the classifier misread eventually stops holding up everything behind it.</para>
         /// </remarks>
-        public const int MAX_REPLAY_ATTEMPTS = 50;
+        public const long MAX_REPLAY_ATTEMPTS = 50;
 
         /// <summary>Replaces the values in one player-data row.</summary>
         /// <remarks>
@@ -64,7 +64,7 @@ namespace Flock
         /// <para><paramref name="currencyTemplateId"/> skips resolving the template by tag when the id is already known. Generated code passes the id baked at sync time; an empty value resolves it at runtime.</para>
         /// <para>Completes with a <see cref="FlockCommandResult"/> carrying the wallet afterwards.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockCommandResult>> AddGameFundsAsync(string currency, int amount, string currencyTemplateId = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockCommandResult>> AddGameFundsAsync(string currency, long amount, string currencyTemplateId = "", CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("add_game_funds", currency, amount, currencyTemplateId).AsGodotObject();
             return new FlockResult<FlockCommandResult>(
@@ -92,17 +92,17 @@ namespace Flock
         /// <para>Called for you when the transport stops believing it is offline and when a player signs in, so a game rarely needs this. Single-flight: a second call while one is running completes immediately with zero.</para>
         /// <para>Completes with an [int] — how many queued commands were delivered.</para>
         /// </remarks>
-        public async Task<FlockResult<int>> FlushPendingWritesAsync(CancellationToken cancellationToken = default)
+        public async Task<FlockResult<long>> FlushPendingWritesAsync(CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("flush_pending_writes").AsGodotObject();
-            return new FlockResult<int>(
+            return new FlockResult<long>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => v.AsInt32());
+                v => v.AsInt64());
         }
 
         /// <summary>How many commands are waiting for the signed-in player. Reads the queue off disk the first time it is asked.</summary>
-        public int PendingWriteCount =>
-            _provider.Call("pending_write_count").AsInt32();
+        public long PendingWriteCount =>
+            _provider.Call("pending_write_count").AsInt64();
 
         /// <summary>Discards the signed-in player's queued commands without sending them.</summary>
         /// <remarks>

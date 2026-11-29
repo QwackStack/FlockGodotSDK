@@ -69,11 +69,11 @@ namespace Flock
             _handle == null ? default : _handle.Call("is_empty").AsBool();
 
         /// <summary><b>Every JSON number reaches GDScript as a float</b> — <c>1</c> parses to <c>1.0</c> — so an <c>integer</c> field never arrives as an int and this is where that is absorbed. Reading one through <c>get_value</c> would hand a call site a float where its schema promised an int.</summary>
-        public int GetInt(string path, int fallback = 0) =>
-            _handle == null ? default : _handle.Call("get_int", path, fallback).AsInt32();
+        public long GetInt(string path, long fallback = 0) =>
+            _handle == null ? default : _handle.Call("get_int", path, fallback).AsInt64();
 
-        public float GetFloat(string path, float fallback = 0.0f) =>
-            _handle == null ? default : _handle.Call("get_float", path, fallback).AsSingle();
+        public double GetFloat(string path, double fallback = 0.0) =>
+            _handle == null ? default : _handle.Call("get_float", path, fallback).AsDouble();
 
         /// <summary>Returns the fallback for a number or a bool rather than stringifying it — a value of the wrong type is an authoring mistake, and hiding it behind a coercion makes it harder to find, not easier.</summary>
         public string GetString(string path, string fallback = "") =>
@@ -92,12 +92,12 @@ namespace Flock
         /// <remarks>
         /// <para><c>"integer?"</c> and <c>"int"</c> both answer <c>FIELD_TYPE_INTEGER</c>. An unknown type is returned as itself.</para>
         /// </remarks>
-        public string BaseType(string declared) =>
-            _handle.Call("base_type", declared).AsString();
+        public static string BaseType(string declared) =>
+            ResourceLoader.Load<Script>("res://addons/flock/models/structured_data.gd").Call("base_type", declared).AsString();
 
         /// <summary>True when <paramref name="declared"/> carries the nullable marker.</summary>
-        public bool IsNullable(string declared) =>
-            _handle.Call("is_nullable", declared).AsBool();
+        public static bool IsNullable(string declared) =>
+            ResourceLoader.Load<Script>("res://addons/flock/models/structured_data.gd").Call("is_nullable", declared).AsBool();
 
     }
 }

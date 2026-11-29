@@ -24,13 +24,13 @@ namespace Flock
         /// <remarks>
         /// <para><b>Deliberately larger than the server's own default of 10.</b> A game that reads one page and stops would silently see a fraction of what exists — no error, just a short list. The reference implementations pick the same number for the same reason.</para>
         /// </remarks>
-        public const int DEFAULT_PAGE_SIZE = 100;
+        public const long DEFAULT_PAGE_SIZE = 100;
 
         /// <summary>A page of this game's shops.</summary>
         /// <remarks>
         /// <para>Each shop arrives with its items nested inside it, so this one call is normally the whole catalogue. Completes with a <see cref="FlockShopPage"/>; check <c>FlockShopPage.has_more</c> before assuming the list is whole.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockShopPage>> GetAllAsync(int page = 1, int limit = 100, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockShopPage>> GetAllAsync(long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_all", page, limit).AsGodotObject();
             return new FlockResult<FlockShopPage>(
@@ -116,7 +116,7 @@ namespace Flock
         /// <para><b>Never cached, in memory or on disk.</b> Inventory changes on every purchase and every consume, and serving a stale copy would tell a game the player owns something they have already spent. Same rule as the ban lookup.</para>
         /// <para>The rows here carry no rewards — that member is only sent by the purchase and consume routes. See <see cref="FlockPlayerInventory"/>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockPlayerInventoryPage>> GetPlayerInventoryAsync(string playerId = "", int page = 1, int limit = 100, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPlayerInventoryPage>> GetPlayerInventoryAsync(string playerId = "", long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_player_inventory", playerId, page, limit).AsGodotObject();
             return new FlockResult<FlockPlayerInventoryPage>(
@@ -125,7 +125,7 @@ namespace Flock
         }
 
         /// <summary>A page of what the signed-in player owns.</summary>
-        public async Task<FlockResult<FlockPlayerInventoryPage>> GetMyInventoryAsync(int page = 1, int limit = 100, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPlayerInventoryPage>> GetMyInventoryAsync(long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_my_inventory", page, limit).AsGodotObject();
             return new FlockResult<FlockPlayerInventoryPage>(

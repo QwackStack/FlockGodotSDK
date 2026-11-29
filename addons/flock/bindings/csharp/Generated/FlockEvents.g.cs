@@ -83,7 +83,7 @@ namespace Flock
         public event Action<bool> ConsentChanged;
 
         /// <summary>The player's unread count changed, as reported by the server. Edge-triggered per player, so an unchanged count after a refresh is silent while a different player's first count is always reported.</summary>
-        public event Action<int> UnreadCountChanged;
+        public event Action<long> UnreadCountChanged;
 
         /// <summary>A notification the SDK has not surfaced before came back from a fetch.</summary>
         /// <remarks>
@@ -109,7 +109,7 @@ namespace Flock
             hub.Connect("session_paused", Callable.From(() => SessionPaused?.Invoke()));
             hub.Connect("session_resumed", Callable.From(() => SessionResumed?.Invoke()));
             hub.Connect("consent_changed", Callable.From((Variant granted) => ConsentChanged?.Invoke(granted.AsBool())));
-            hub.Connect("unread_count_changed", Callable.From((Variant count) => UnreadCountChanged?.Invoke(count.AsInt32())));
+            hub.Connect("unread_count_changed", Callable.From((Variant count) => UnreadCountChanged?.Invoke(count.AsInt64())));
             hub.Connect("notification_received", Callable.From((Variant notification) => NotificationReceived?.Invoke(FlockConvert.Model(notification, o => new FlockNotification(o)))));
         }
 

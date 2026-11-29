@@ -331,12 +331,12 @@ namespace Flock
         /// <remarks>
         /// <para><b>Empty is a real answer on some platforms.</b> Godot documents <c>OS.get_unique_id()</c> as unsupported on web and iOS, where it returns "". Device sign-in fails loudly there rather than sending a blank id, because a blank id would either collide every player onto one account or be rejected with an error that says nothing about the real cause.</para>
         /// </remarks>
-        public string ThisDeviceId =>
-            _provider.Call("this_device_id").AsString();
+        public static string ThisDeviceId =>
+            ResourceLoader.Load<Script>("res://addons/flock/providers/auth.gd").Call("this_device_id").AsString();
 
         /// <summary>What the SDK reports as <c>device_type</c> — the OS name, e.g. <c>"Windows"</c>.</summary>
-        public string DeviceType =>
-            _provider.Call("device_type").AsString();
+        public static string DeviceType =>
+            ResourceLoader.Load<Script>("res://addons/flock/providers/auth.gd").Call("device_type").AsString();
 
     }
 }

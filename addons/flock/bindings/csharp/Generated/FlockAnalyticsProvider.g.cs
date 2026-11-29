@@ -61,13 +61,13 @@ namespace Flock
         /// <remarks>
         /// <para>A backstop rather than a policy, exactly as on the write queue: the classifier decides what to drop, and this only bounds how long something it cannot classify may hold up everything behind it.</para>
         /// </remarks>
-        public const int MAX_SEND_ATTEMPTS = 50;
+        public const long MAX_SEND_ATTEMPTS = 50;
         /// <summary>The longest event name the server can store. A longer one makes it fail the whole batch the event is sent in, so <c>track_event</c> refuses it.</summary>
-        public const int MAX_EVENT_NAME_LENGTH = 200;
+        public const long MAX_EVENT_NAME_LENGTH = 200;
         /// <summary>The longest event category the server can store; see <c>MAX_EVENT_NAME_LENGTH</c>.</summary>
-        public const int MAX_EVENT_CATEGORY_LENGTH = 100;
+        public const long MAX_EVENT_CATEGORY_LENGTH = 100;
         /// <summary>The longest the periodic flush waits, however long the server has been failing.</summary>
-        public const float MAX_FLUSH_WAIT_SECONDS = 900.0f;
+        public const double MAX_FLUSH_WAIT_SECONDS = 900.0;
 
         /// <summary>Whether anything is being collected right now.</summary>
         /// <remarks>
@@ -164,7 +164,7 @@ namespace Flock
         /// <para>Completes with a <see cref="FlockAnalyticsAck"/> carrying the server-issued <c>FlockAnalyticsAck.transaction_id</c>.</para>
         /// <para><b>Sent rather than spooled.</b> Transactions are rare, and the id only exists on the response — spooling would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(float amount, string currencyCode = "USD", string shopItemId = "", int quantity = 1, string transactionType = "purchase", string status = "completed", string paymentProvider = "", string externalTransactionId = "", string currencyId = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(double amount, string currencyCode = "USD", string shopItemId = "", long quantity = 1, string transactionType = "purchase", string status = "completed", string paymentProvider = "", string externalTransactionId = "", string currencyId = "", CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("record_transaction", amount, currencyCode, shopItemId, quantity, transactionType, status, paymentProvider, externalTransactionId, currencyId).AsGodotObject();
             return new FlockResult<FlockAnalyticsAck>(
@@ -173,12 +173,12 @@ namespace Flock
         }
 
         /// <summary>How many entries are spooled, of every kind.</summary>
-        public int SpooledCount =>
-            _provider.Call("spooled_count").AsInt32();
+        public long SpooledCount =>
+            _provider.Call("spooled_count").AsInt64();
 
         /// <summary>How many entries the spool has dropped to stay under its cap this run.</summary>
-        public int DroppedCount =>
-            _provider.Call("dropped_count").AsInt32();
+        public long DroppedCount =>
+            _provider.Call("dropped_count").AsInt64();
 
         /// <summary>Sends everything spooled.</summary>
         /// <remarks>

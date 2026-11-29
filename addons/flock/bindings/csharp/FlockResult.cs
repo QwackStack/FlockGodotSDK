@@ -16,7 +16,7 @@ namespace Flock
         public string Message { get; }
 
         /// <summary>HTTP status, or 0 when the request never reached the server.</summary>
-        public int Status { get; }
+        public long Status { get; }
 
         /// <summary>What to do about it, or empty when the code has no hint.</summary>
         public string Hint { get; }
@@ -41,7 +41,7 @@ namespace Flock
 
             Code = error.Get("code").AsString();
             Message = error.Get("message").AsString();
-            Status = error.Get("status").AsInt32();
+            Status = error.Get("status").AsInt64();
             Hint = error.Call("hint").AsString();
         }
 

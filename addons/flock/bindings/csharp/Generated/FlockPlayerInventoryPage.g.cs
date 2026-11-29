@@ -20,13 +20,13 @@ namespace Flock
         public FlockPlayerInventory[] Items { get; }
 
         /// <summary>Which page this is, 1-based, as the server numbered it.</summary>
-        public int Page { get; }
+        public long Page { get; }
 
         /// <summary>How many rows a full page holds — the value the server applied, which may be smaller than the one requested.</summary>
-        public int Limit { get; }
+        public long Limit { get; }
 
         /// <summary>How many rows the player owns across every page, not just this one.</summary>
-        public int Total { get; }
+        public long Total { get; }
 
         internal FlockPlayerInventoryPage(GodotObject handle)
         {
@@ -36,9 +36,9 @@ namespace Flock
                 return;
             }
             Items = FlockConvert.Array(handle.Get("items"), o => new FlockPlayerInventory(o));
-            Page = handle.Get("page").AsInt32();
-            Limit = handle.Get("limit").AsInt32();
-            Total = handle.Get("total").AsInt32();
+            Page = handle.Get("page").AsInt64();
+            Limit = handle.Get("limit").AsInt64();
+            Total = handle.Get("total").AsInt64();
         }
 
         /// <summary>True when rows exist beyond this page.</summary>
@@ -49,7 +49,7 @@ namespace Flock
             _handle == null ? default : _handle.Call("has_more").AsBool();
 
         /// <summary>How many rows have been seen by the end of this page.</summary>
-        public int Seen =>
-            _handle == null ? default : _handle.Call("seen").AsInt32();
+        public long Seen =>
+            _handle == null ? default : _handle.Call("seen").AsInt64();
     }
 }

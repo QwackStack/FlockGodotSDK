@@ -21,9 +21,9 @@ namespace Flock
         internal FlockLeaderboardProvider(GodotObject provider) => _provider = provider;
 
         /// <summary>What the server itself defaults <c>limit</c> to on the standings route. Sent explicitly rather than left off, because the response carries no page size to echo back and <c>FlockStandings.has_more</c> is computed against the one the SDK asked for.</summary>
-        public const int DEFAULT_PAGE_SIZE = 50;
+        public const long DEFAULT_PAGE_SIZE = 50;
         /// <summary>What the server defaults <c>n</c> to on the around-me route.</summary>
-        public const int DEFAULT_NEIGHBOURS = 5;
+        public const long DEFAULT_NEIGHBOURS = 5;
 
         /// <summary>A board's configuration, by the name the dashboard gives it.</summary>
         /// <remarks>
@@ -44,7 +44,7 @@ namespace Flock
         /// <para><b>Needs no signed-in player.</b> Standings are public.</para>
         /// <para><b>Neither the window nor the country is validated by the server.</b> A window key or a country the board has nothing under answers 200 with an empty board rather than an error, so an empty result means "nothing matched" and <c>FlockStandings.window</c> echoes back what was actually read.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockStandings>> GetStandingsAsync(string name, int page = 1, int limit = 50, string window = FlockLeaderboardWindow.LIVE, string country = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockStandings>> GetStandingsAsync(string name, long page = 1, long limit = 50, string window = FlockLeaderboardWindow.LIVE, string country = "", CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_standings", name, page, limit, window, country).AsGodotObject();
             return new FlockResult<FlockStandings>(
@@ -70,7 +70,7 @@ namespace Flock
         /// <para><b>An unranked player gets an empty slice, not their neighbours.</b> There is no position to centre on, so <c>FlockStandings.items</c> comes back empty while <c>FlockStandings.total</c> still reports the board's size — a real state every new player is in, and worth asking <c>get_my_rank</c> about before showing this.</para>
         /// <para>The result is not paged: <c>FlockStandings.has_more</c> is false on it, and <c>FlockStandings.is_paged</c> says so.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockStandings>> GetAroundMeAsync(string name, int neighbours = 5, string window = FlockLeaderboardWindow.LIVE, string country = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockStandings>> GetAroundMeAsync(string name, long neighbours = 5, string window = FlockLeaderboardWindow.LIVE, string country = "", CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_around_me", name, neighbours, window, country).AsGodotObject();
             return new FlockResult<FlockStandings>(
