@@ -30,10 +30,10 @@ extends FlockProviderBase
 ## both answers unreachable rather than merely explained.
 ##
 ## [b]Answers are cached twice, and the layers promise different things.[/b] An
-## in-memory copy makes a repeat read free within a launch. The snapshot
-## underneath is [i]not[/i] a freshness cache: [method FlockCache.read_through]
-## serves it only while the transport believes it is offline, so a running game
-## still picks up a dashboard edit.
+## in-memory copy makes a repeat read free within a launch. The snapshot underneath is
+## [i]not[/i] a freshness cache: [method FlockCache.read_through] serves it only while
+## the server cannot be reached, and an answer it served is kept in memory only until
+## the server can be reached again, so the first read after that asks the server.
 
 ## First segment of every scope this provider writes. The game version leads, as
 ## the snapshot store requires, so a build shipping a new version can drop the
@@ -283,20 +283,8 @@ func resolve_config_data(config_id: String) -> FlockRequest:
 ## after editing a config in the dashboard, to pick the change up without a
 ## restart.
 func clear_cache() -> void:
-	_configs_by_tag.clear()
-	_configs_by_version_tag.clear()
-	_configs_by_id.clear()
-	_configs_by_name.clear()
-	_patches_by_config.clear()
-	_patches_by_id.clear()
+	_clear_cached_content(_scope())
 	_features_by_player.clear()
-	_all_patches = []
-	_all_patches_fetched = false
-	# A read started before the clear is no longer the answer anyone asked for,
-	# so the next caller starts a fresh one rather than joining it.
-	_in_flight.clear()
-	if _cache != null and _cache.is_enabled():
-		_cache.store().delete_scope(_scope())
 
 
 # ── Internals ────────────────────────────────────────────────────────────────
@@ -326,23 +314,21 @@ func _to_patches(rows: Array) -> Array:
 	return patches
 
 
-## One cached read: cache policy, payload check, then [param build] turns the
-## payload into models and records it in memory.
-##
-## [param expected] is the Variant type the decoded payload must have —
-## [constant TYPE_DICTIONARY] for a single row, [constant TYPE_ARRAY] for a list.
-## These routes are enveloped, so the decoder has already unwrapped `result`;
-## anything of another type means the SDK misread the response rather than the
-## server answering oddly.
-##
-## [param build] runs for a cached answer as well as a fresh one, so the
-## in-memory copy is populated whichever layer served the call.
 func _read(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	var joined := _joining(key)
-	if joined != null:
-		return joined
-	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish_read(reading, expected, build))
+	return _cached_read(_scope(), key, expected, fetch, build)
+
+
+## What [method _read] remembers. Player features are not among them: they never
+## touch the snapshot, so an offline answer cannot reach them.
+func _forget_in_memory() -> void:
+	_configs_by_tag.clear()
+	_configs_by_version_tag.clear()
+	_configs_by_id.clear()
+	_configs_by_name.clear()
+	_patches_by_config.clear()
+	_patches_by_id.clear()
+	_all_patches = []
+	_all_patches_fetched = false
 
 
 ## The same, with no snapshot layer — for answers that must not outlive a launch.

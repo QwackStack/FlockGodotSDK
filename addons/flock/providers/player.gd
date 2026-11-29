@@ -60,6 +60,10 @@ var _all_templates_fetched: bool = false
 var _template_data: Dictionary = {}
 var _data_by_id: Dictionary = {}
 
+## The ids in [member _data_by_id] a write put there (see [method _apply_server_player_data]),
+## which a reconnect must not drop: a queued write's change would vanish before it is sent.
+var _rows_from_writes: Dictionary = {}
+
 ## Player id -> { template id -> [FlockPlayerData] }.
 ##
 ## [b]All-or-nothing per player.[/b] It is filled by walking that player's rows
@@ -331,16 +335,10 @@ func get_ban(player_id: String = "") -> FlockRequest:
 
 ## Forgets everything this provider has cached, in memory and on disk.
 func clear_cache() -> void:
-	_templates_by_id.clear()
-	_template_id_by_name.clear()
-	_template_data.clear()
+	_clear_cached_content(_scope())
 	_data_by_id.clear()
+	_rows_from_writes.clear()
 	_rows_by_player.clear()
-	_all_templates = []
-	_all_templates_fetched = false
-	_in_flight.clear()
-	if _cache != null and _cache.is_enabled():
-		_cache.store().delete_scope(_scope())
 
 
 ## Forgets the per-player rows only, keeping the templates.
@@ -350,6 +348,7 @@ func clear_cache() -> void:
 func clear_player_data_cache() -> void:
 	_rows_by_player.clear()
 	_data_by_id.clear()
+	_rows_from_writes.clear()
 	_forget_in_flight(_KEY_MY_ROWS)
 
 
@@ -372,6 +371,7 @@ func _apply_server_player_data(row: FlockPlayerData) -> void:
 	if row == null or row.id.is_empty():
 		return
 	_data_by_id[row.id] = row
+	_rows_from_writes[row.id] = true
 
 	# Only when that player's rows have already been walked. The map is
 	# all-or-nothing — a hit means every row is present — so seeding it with a
@@ -381,7 +381,10 @@ func _apply_server_player_data(row: FlockPlayerData) -> void:
 		(_rows_by_player[row.player_id] as Dictionary)[row.player_template_id] = row
 
 	if _cache != null and _cache.is_enabled():
-		_cache.put(_scope(), _KEY_DATA + row.id, row.data.to_dictionary())
+		# The whole row, in the shape a read stores: a later offline read decodes it.
+		_cache.put(_scope(), _KEY_DATA + row.id, {"id": row.id, "player_template_id": row.player_template_id,
+			"game_id": row.game_id, "player_id": row.player_id, "data": row.data.to_dictionary(),
+			"created_at": row.created_at, "updated_at": row.updated_at})
 
 
 ## The cached copy of one row, or null when there is none.
@@ -404,6 +407,7 @@ func _evict_player_cache_by_row(player_data_id: String) -> void:
 	if player_data_id.is_empty():
 		return
 	_data_by_id.erase(player_data_id)
+	_rows_from_writes.erase(player_data_id)
 	_forget_in_flight(_KEY_DATA + player_data_id)
 
 	# The walked map cannot lose one row and stay all-or-nothing, so the player
@@ -481,14 +485,22 @@ func _to_rows(rows: Array) -> Array:
 	return data
 
 
-## One cached read: cache policy, payload check, then [param build] turns the
-## payload into models and records it in memory.
 func _read(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	var joined := _joining(key)
-	if joined != null:
-		return joined
-	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish_read(reading, expected, build))
+	return _cached_read(_scope(), key, expected, fetch, build)
+
+
+## What [method _read] remembers. Two things stay: the rows walked for each player,
+## which never touch the snapshot, and a row a write put in memory — the server's answer
+## to it, or the change a write queued offline shows until it is sent.
+func _forget_in_memory() -> void:
+	_templates_by_id.clear()
+	_template_id_by_name.clear()
+	_template_data.clear()
+	for row_id in _data_by_id.keys():
+		if not _rows_from_writes.has(row_id):
+			_data_by_id.erase(row_id)
+	_all_templates = []
+	_all_templates_fetched = false
 
 
 ## The same, with no snapshot layer. Pass an empty [param key] to skip

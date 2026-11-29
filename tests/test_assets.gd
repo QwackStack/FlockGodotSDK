@@ -242,7 +242,7 @@ func _model(t) -> void:
 	t.test("normalized_extension lowercases and drops a leading dot")
 	t.equal(FlockAsset.from_dict({"extension_type": ".JPG"}).normalized_extension(), "jpg")
 
-	t.test("list_from is the only place that decides what is not a list")
+	t.test("list_from turns anything that is not a list into an empty one")
 	t.equal(FlockAsset.list_from(null).size(), 0)
 	t.equal(FlockAsset.list_from({}).size(), 0)
 	t.equal(FlockAsset.list_from("nope").size(), 0)
@@ -314,10 +314,9 @@ func _route_shadowing(t) -> void:
 	var result: FlockResult = await t.await_request(provider.get_by_id(ASSET_ID))
 	t.equal(http.calls[-1], ALL, "the shadowed table really does match the listing")
 	# The listing's payload is an Array where the by-id read expects a Dictionary,
-	# so the shadowing surfaces as a null model rather than as a wrong one. That
-	# is the symptom to recognise; the SDK's own table is ordered correctly.
-	t.check(result.ok, "the transport still answered")
-	t.check(result.value == null, "an Array cannot build one asset")
+	# so the shadowing fails the read rather than answering a wrong or empty model.
+	# That is the symptom to recognise; the SDK's own table is ordered correctly.
+	t.equal(result.error_code(), FlockError.INVALID_RESPONSE, "an Array cannot build one asset")
 
 
 # ── Decoding through the transport ───────────────────────────────────────────

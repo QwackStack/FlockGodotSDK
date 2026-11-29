@@ -24,6 +24,7 @@ const SUITES: Array = [
 	preload("res://tests/test_events.gd"),
 	preload("res://tests/test_snapshot_store.gd"),
 	preload("res://tests/test_cache.gd"),
+	preload("res://tests/test_offline_answers.gd"),
 	preload("res://tests/test_auth.gd"),
 	preload("res://tests/test_token_storage.gd"),
 	preload("res://tests/test_oauth.gd"),

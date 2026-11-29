@@ -21,7 +21,8 @@ extends FlockProviderBase
 ##
 ## [b]Bytes are cached; they are the one thing here that is.[/b] Asset metadata
 ## caches like any other authored content — in memory for the launch, and
-## snapshotted so a listing survives being offline. The binary cache is its own
+## snapshotted so a listing survives being offline (an answer the snapshot served
+## stays in memory only until the server can be reached again). The binary cache is its own
 ## store ([FlockAssetCache]): budgeted, LRU-evicted, and keyed by asset id plus
 ## `updated_at`, so replacing a file in the dashboard makes the old bytes
 ## unreachable instead of stale.
@@ -101,7 +102,7 @@ func _init(
 ##
 ## The route is not paginated: the server answers the whole library in one list.
 func get_all() -> FlockRequest:
-	return _read(_KEY_ALL,
+	return _read(_KEY_ALL, TYPE_ARRAY,
 		func() -> FlockRequest:
 			return _send("get_assets", null, {}, {}, false),
 		func(value: Variant) -> Variant:
@@ -114,7 +115,8 @@ func get_all() -> FlockRequest:
 ## One asset's record, by id.
 ##
 ## [b]Needs no signed-in player.[/b] An id this game does not have answers
-## `asset.asset_not_found`.
+## `asset.asset_not_found`; an answer that is not an asset record fails
+## `flock.invalid_response`.
 func get_by_id(asset_id: String) -> FlockRequest:
 	if asset_id.is_empty():
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "An asset id is required.")
@@ -122,12 +124,10 @@ func get_by_id(asset_id: String) -> FlockRequest:
 	if _assets_by_id.has(asset_id):
 		return FlockRequest.succeeded(_assets_by_id[asset_id])
 
-	return _read(_KEY_ASSET + asset_id,
+	return _read(_KEY_ASSET + asset_id, TYPE_DICTIONARY,
 		func() -> FlockRequest:
 			return _send("get_asset", null, {"asset_id": asset_id}, {}, false),
 		func(value: Variant) -> Variant:
-			if value is not Dictionary:
-				return null
 			var asset := FlockAsset.from_dict(value)
 			_assets_by_id[asset.id] = asset
 			return asset)
@@ -244,10 +244,7 @@ func get_audio_stream(asset_id: String) -> FlockRequest:
 ## megabytes that would have to come down the wire again. A game refreshing its
 ## library usually wants the first without paying for the second.
 func clear_cache(keep_bytes: bool = false) -> void:
-	_assets_by_id.clear()
-	_in_flight.clear()
-	if _cache != null and _cache.is_enabled():
-		_cache.store().delete_scope(_scope())
+	_clear_cached_content(_scope())
 	if not keep_bytes and _assets != null:
 		_assets.clear()
 
@@ -516,19 +513,12 @@ func _scope() -> String:
 	return "%s/%s" % [version if not version.is_empty() else "_", _SCOPE_LEAF]
 
 
-## Reads through both cache layers, memoizing on the way back.
-func _read(key: String, fetch: Callable, build: Callable) -> FlockRequest:
-	var joined := _joining(key)
-	if joined != null:
-		return joined
-	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish(reading, build))
+func _read(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
+	return _cached_read(_scope(), key, expected, fetch, build)
 
 
-func _finish(request: FlockRequest, build: Callable) -> FlockRequest:
-	return _map(request, func(value: Variant) -> FlockResult:
-		var built: Variant = build.call(value)
-		return FlockResult.success(built))
+func _forget_in_memory() -> void:
+	_assets_by_id.clear()
 
 
 ## Chains a handle onto a transform, keeping the deferred-completion contract.

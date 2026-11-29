@@ -65,8 +65,10 @@ var _boards_by_name: Dictionary = {}
 ## [b]Open to signed-out players[/b] — the route carries no bearer, so a menu can
 ## describe a board before anyone has signed in.
 ##
-## Cached in memory for the launch and snapshotted for offline reads, because a
-## board's shape is authored content rather than live state.
+## Kept in memory for the launch once the server has answered, and snapshotted for
+## offline reads, because a board's shape is authored content rather than live state.
+## An answer the snapshot served is kept only until the server can be reached again:
+## the first read after that asks the server.
 func get_by_name(name: String) -> FlockRequest:
 	if name.is_empty():
 		return FlockRequest.failed(
@@ -198,10 +200,7 @@ func get_around_me(
 ## layer, so this cannot drop one player's data on behalf of another — call it
 ## after editing a board in the dashboard, not on sign-out.
 func clear_cache() -> void:
-	_boards_by_name.clear()
-	_in_flight.clear()
-	if _cache != null and _cache.is_enabled():
-		_cache.store().delete_scope(_scope())
+	_clear_cached_content(_scope())
 
 
 # ── Internals ────────────────────────────────────────────────────────────────
@@ -223,13 +222,12 @@ static func _add_filters(query: Dictionary, window: String, country: String) -> 
 		query["country"] = country
 
 
-## A cached read: in-memory, then the snapshot policy, coalesced while in flight.
 func _read(key: String, fetch: Callable, build: Callable) -> FlockRequest:
-	var joined := _joining(key)
-	if joined != null:
-		return joined
-	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish_read(reading, TYPE_DICTIONARY, build))
+	return _cached_read(_scope(), key, TYPE_DICTIONARY, fetch, build)
+
+
+func _forget_in_memory() -> void:
+	_boards_by_name.clear()
 
 
 ## A read that touches neither cache layer, but still coalesces.
