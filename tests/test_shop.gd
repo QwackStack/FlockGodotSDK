@@ -52,6 +52,7 @@ class RecordingFake extends AuthSuite.RouteFake:
 		super(state)
 const ITEMS_BY_SHOP := "/v1/shop_item/shop/"
 const ITEM_ONE := "/v1/shop_item/si-1"
+const ITEM_PACK := "/v1/shop_item/si-2"
 const SHOP_ONE := "/v1/shop/shop-1"
 const INVENTORY := "/v1/player_inventory/player/"
 const CONSUME := "/consume"
@@ -509,7 +510,7 @@ func _purchase(t) -> void:
 	# a row — or as a malformed response — is the failure this whole type exists
 	# to prevent.
 	var kit2 := _kit(t, false, false, true)
-	kit2["http"].routes = {TRANSACTION: [{"text": _PURCHASE_PACK}]}
+	kit2["http"].routes = {ITEM_PACK: [{"text": _ITEM_PACK}], TRANSACTION: [{"text": _PURCHASE_PACK}]}
 	var p2 := FlockShopProvider.new(kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
 	var packed: FlockResult = await t.await_request(p2.purchase("si-2"))
 	t.check(packed.ok, packed.error.message if not packed.ok else "")
@@ -529,7 +530,7 @@ func _purchase(t) -> void:
 
 	t.test("a purchase that moved no currency reports no wallet")
 	var kit3 := _kit(t, false, false, true)
-	kit3["http"].routes = {TRANSACTION: [{"text":
+	kit3["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}], TRANSACTION: [{"text":
 		'{"purchase_id":"pur-3","item_type":"standard","inventory":' + _INV_ROW +
 		',"granted":[],"wallet":null}'}]}
 	var p3 := FlockShopProvider.new(kit3["http"], kit3["session"], kit3["events"], kit3["cache"])
@@ -542,33 +543,95 @@ func _purchase(t) -> void:
 	t.test("the server's refusal is reported with its own code")
 	# Measured live: buying without funds answers 422 `shop.insufficient_funds`.
 	var kit4 := _kit(t, false, false, true)
-	kit4["http"].routes = {TRANSACTION: [{"status": 422, "text":
+	kit4["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}], TRANSACTION: [{"status": 422, "text":
 		'{"detail":{"code":"shop.insufficient_funds","message":"Insufficient funds: have 0 Gold, need 20"}}'}]}
 	var p4 := FlockShopProvider.new(kit4["http"], kit4["session"], kit4["events"], kit4["cache"])
 	var broke: FlockResult = await t.await_request(p4.purchase("si-1"))
 	t.check(not broke.ok)
 	t.equal(broke.error_code(), "shop.insufficient_funds")
 
-	t.test("a purchase given the item's name says which id it takes")
-	# The answer the local backend sent on 2026-10-15 for a purchase naming the
-	# item rather than its id: the reported "HTTP request failed (HTTP 404)" case.
+	t.test("a purchase given the item's name stops at the item read and says which id it takes")
+	# The answer the local backend sends for an item read naming the item rather
+	# than its id. The purchase is never sent: the read already proved it would fail.
 	var kit_wrong := _kit(t, false, false, true)
-	kit_wrong["http"].routes = {TRANSACTION: [{"status": 404, "text":
-		'{"detail":{"code":"shop.item_not_found","message":"Shop item not found"}}'}]}
+	kit_wrong["http"].routes = {"/v1/shop_item/GoldItem": [{"status": 404, "text":
+		"{\"detail\":{\"code\":\"shop_item.shop_item_not_found\",\"message\":\"Shop item with ID 'GoldItem' not found\"}}"}],
+		TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
 	var p_wrong := FlockShopProvider.new(kit_wrong["http"], kit_wrong["session"], kit_wrong["events"], kit_wrong["cache"])
 	var wrong: FlockResult = await t.await_request(p_wrong.purchase("GoldItem"))
 	t.check(not wrong.ok)
-	t.equal(wrong.error_code(), "shop.item_not_found")
-	t.equal(wrong.error.message, "Shop item not found", "what is wrong is the server's own reason")
+	t.equal(wrong.error_code(), "shop_item.shop_item_not_found", "the item read's own code is the answer")
+	t.equal(wrong.error.message, "Shop item with ID 'GoldItem' not found", "what is wrong is the server's own reason")
 	t.check(wrong.error.hint().contains("FlockShopItem.id"), "the fix names the id a purchase takes")
-	t.equal(wrong.error.describe(), "Shop item not found\nFix: " + wrong.error.hint())
+	t.equal(wrong.error.describe(), "Shop item with ID 'GoldItem' not found\nFix: " + wrong.error.hint())
+	t.equal(kit_wrong["http"].count(TRANSACTION), 0, "no purchase goes out after a failed item read")
+
+	t.test("an item read that cannot reach the server sends no purchase")
+	var kit_down := _kit(t, false, false, true)
+	kit_down["http"].routes = {ITEM_ONE: [{"status": 503, "text": "{}"}], TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
+	var p_down := FlockShopProvider.new(kit_down["http"], kit_down["session"], kit_down["events"], kit_down["cache"])
+	var down: FlockResult = await t.await_request(p_down.purchase("si-1"))
+	t.check(not down.ok, "nothing was bought")
+	t.check(kit_down["http"].count(ITEM_ONE) > 1, "the read, unlike the purchase, used its retries")
+	t.equal(kit_down["http"].count(TRANSACTION), 0, "and the purchase was never sent")
+
+	t.test("an item read that cannot connect, with no copy kept, sends no purchase")
+	var kit_cut := _kit(t, true, false, true)
+	kit_cut["http"].routes = {"/v1/shop_item/si-never-kept": [
+		{"result_code": HTTPRequest.RESULT_CANT_CONNECT, "status": 0}],
+		TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
+	var p_cut := FlockShopProvider.new(kit_cut["http"], kit_cut["session"], kit_cut["events"], kit_cut["cache"])
+	var cut: FlockResult = await t.await_request(p_cut.purchase("si-never-kept"))
+	t.check(not cut.ok, "nothing was bought")
+	t.equal(kit_cut["http"].count(TRANSACTION), 0, "and the purchase was never sent")
+
+	t.test("a purchase cancelled while its item is read is never sent")
+	var kit_stop := _kit(t, false, false, true)
+	kit_stop["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN, "held": true}], TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
+	var p_stop := FlockShopProvider.new(kit_stop["http"], kit_stop["session"], kit_stop["events"], kit_stop["cache"])
+	var stopping := p_stop.purchase("si-1")
+	await t.settle()
+	stopping.cancel()
+	kit_stop["http"].release()
+	await t.settle()
+	await t.settle()
+	t.equal(stopping.result.error_code(), FlockError.CANCELLED, "the game was told it was cancelled")
+	t.equal(kit_stop["http"].count(ITEM_ONE), 1, "the read did answer")
+	t.equal(kit_stop["http"].count(TRANSACTION), 0, "and no purchase followed it")
+
+	t.test("a purchase whose player signs out or changes while its item is read is never sent")
+	for switch_player in [false, true]:
+		var kit_gone := _kit(t, false, false, true)
+		kit_gone["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN, "held": true}], TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
+		var p_gone := FlockShopProvider.new(kit_gone["http"], kit_gone["session"], kit_gone["events"], kit_gone["cache"])
+		var leaving := p_gone.purchase("si-1")
+		await t.settle()
+		kit_gone["session"].clear()
+		if switch_player:
+			kit_gone["session"].adopt({"player_id": "p-2", "access_token": "a-2", "refresh_token": "r-2"}, "email")
+		kit_gone["http"].release()
+		var gone: FlockResult = await t.await_request(leaving)
+		t.equal(gone.error_code(), FlockError.CANCELLED, "switched=%s: answered as cancelled" % [switch_player])
+		t.equal(kit_gone["http"].count(TRANSACTION), 0, "switched=%s: and nothing was bought" % [switch_player])
+
+	t.test("a purchase naming its player is sent whoever signs in meanwhile")
+	# The counter-case: the guard is for the signed-in buyer only.
+	var kit_named := _kit(t, false, false, true)
+	kit_named["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN, "held": true}], TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
+	var p_named := FlockShopProvider.new(kit_named["http"], kit_named["session"], kit_named["events"], kit_named["cache"])
+	var named := p_named.purchase("si-1", "p-1")
+	await t.settle()
+	kit_named["session"].adopt({"player_id": "p-2", "access_token": "a-2", "refresh_token": "r-2"}, "email")
+	kit_named["http"].release()
+	await t.await_request(named)
+	t.equal(kit_named["http"].count(TRANSACTION), 1, "the named player's purchase went out")
 
 	t.test("a purchase that meets a transient failure is sent exactly once")
 	# The money rule, proven behaviourally rather than by reading the flag: the
 	# transport must honour retryable=false even for a failure it would normally
 	# retry.
 	var kit5 := _kit(t, false, false, true)
-	kit5["http"].routes = {TRANSACTION: [{"status": 500, "text": "{}"}]}
+	kit5["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}], TRANSACTION: [{"status": 500, "text": "{}"}]}
 	var p5 := FlockShopProvider.new(kit5["http"], kit5["session"], kit5["events"], kit5["cache"])
 	await t.await_request(p5.purchase("si-1"))
 	t.equal(kit5["http"].count(TRANSACTION), 1, "a purchase must never be re-sent")
@@ -768,6 +831,20 @@ func _snapshot_cache(t) -> void:
 	t.check(cached.ok, "the snapshot should have answered")
 	t.equal(cached.value.items[0].name, "TestShop")
 	t.equal(offline_kit["http"].calls.size(), 0, "and it should not have called")
+
+	t.test("an item served from the snapshot while offline is still bought, once")
+	var warm_item := _kit(t, true, false, true)
+	warm_item["http"].routes = _route_table()
+	var warming := FlockShopProvider.new(
+		warm_item["http"], warm_item["session"], warm_item["events"], warm_item["cache"])
+	t.check((await t.await_request(warming.get_item("si-1"))).ok)
+	var dark := _kit(t, true, true, true)
+	dark["http"].routes = {TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
+	var dark_shop := FlockShopProvider.new(dark["http"], dark["session"], dark["events"], dark["cache"])
+	var bought_offline: FlockResult = await t.await_request(dark_shop.purchase("si-1"))
+	t.check(bought_offline.ok, "the purchase went out (%s)" % [bought_offline.error_code()])
+	t.equal(dark["http"].count(ITEM_ONE), 0, "the item came from the snapshot")
+	t.equal(dark["http"].count(TRANSACTION), 1, "and the purchase was sent exactly once")
 
 	t.test("the snapshot is scoped to the game version")
 	var scoped := ProjectSettings.globalize_path(ROOT).path_join("gv-1").path_join("shop")
@@ -1273,17 +1350,18 @@ func _purchase_analytics(t) -> void:
 	t.equal(_statuses_sent(withdrawn["http"]).size(), 0,
 		"and a withdrawal really does stop the reporting, rather than only the buying")
 
-	t.test("P5 — an item that could not be read still reports the purchase")
-	# Losing the price is better than losing the record that a purchase happened.
+	t.test("G13 — an item that could not be read ends the purchase, unreported")
+	# Nothing was sent, so there is no purchase to record: no Started, no Failed.
 	var blind := _analytics_kit(t, {
 		ITEM_ONE: [{"status": 404, "text": '{"detail":{"code":"shop_item.shop_item_not_found","message":"no"}}'}],
 		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
 		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
 	})
 	var bought_blind = await t.await_request(blind["shop"].purchase("si-1"))
-	t.check(bought_blind.ok, "the purchase still went through (%s)" % [bought_blind.error_code()])
+	t.equal(bought_blind.error_code(), "shop_item.shop_item_not_found", "the read's failure is the answer")
 	await t.settle()
-	t.equal(_statuses_sent(blind["http"]).size(), 2, "and both stages were still reported")
+	t.equal(blind["http"].count(TRANSACTION), 0, "the purchase was never sent")
+	t.equal(_statuses_sent(blind["http"]).size(), 0, "and no stage was reported")
 
 	await t.settle()
 

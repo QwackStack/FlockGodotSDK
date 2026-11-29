@@ -198,6 +198,16 @@ func get_item(shop_item_id: String) -> FlockRequest:
 ## [method FlockPurchaseResult.has_inventory_row] and
 ## [method FlockPurchaseResult.has_wallet].
 ##
+## [b]The item is read first, and a failed read ends the purchase.[/b] It is the
+## same read as [method get_item], so an item already read answers without asking
+## the server. When the read fails, nothing is sent, nothing is recorded in
+## analytics, and the read's failure is the answer: an id no item has completes
+## with [code]shop_item.shop_item_not_found[/code], and a server that cannot be
+## reached, with no copy of the item kept, completes with that network failure.
+## A purchase cancelled while its item is read is never sent, and neither is one
+## for the signed-in player when that player signs out or changes during the read:
+## it completes with [code]flock.cancelled[/code].
+##
 ## [b]Never retried and never queued offline.[/b] A purchase is not idempotent:
 ## a re-send after a failure the SDK could not classify may charge the player
 ## twice, so an ambiguous failure is surfaced rather than repeated. This is the
@@ -220,13 +230,25 @@ func purchase(shop_item_id: String, player_id: String = "") -> FlockRequest:
 		if not _session.is_signed_in():
 			return _require_sign_in("Buying without naming a player")
 		buyer = _session.player_id()
+	var sign_in := _session._sign_in_number()
 
 	# The item is read first for its price and currency, which are what the
-	# transaction records carry. P5 dropped this call while there was no analytics
-	# provider to spend it on, and noted it would come back with one.
+	# transaction records carry. A read that fails ends the purchase there: nothing
+	# is sent or recorded, and the read's own failure is the answer.
 	var out := FlockRequest.new()
 	_when_done(get_item(shop_item_id), func(found: FlockResult) -> void:
-		var item: FlockShopItem = found.value if found.ok else null
+		# Cancelled while the item was read: the game was told nothing was bought.
+		if out.is_done():
+			return
+		# Bought for the signed-in player, never for one who signed out or changed meanwhile.
+		if player_id.is_empty() and _session._sign_in_number() != sign_in:
+			out.complete(FlockResult.fail(FlockError.CANCELLED,
+				"The player signed out or changed while the item was read, so nothing was bought."))
+			return
+		if not found.ok:
+			out.complete(found)
+			return
+		var item: FlockShopItem = found.value
 		_report_purchase(item, shop_item_id, FlockAnalyticsProvider.STATUS_STARTED)
 
 		# Both members are required by the API; the server identifies the buyer
@@ -288,8 +310,6 @@ func consume(inventory_id: String) -> FlockRequest:
 ## buyer sees. Each one is guarded on its own for exactly this reason, which is
 ## the shape P5 said to use.
 ##
-## A purchase whose item could not be read still reports: losing the price is
-## better than losing the record that a purchase happened.
 ## [b]The null check is a NOISE gate, not a correctness one, and a break proves
 ## it by coming back green.[/b] Removing it changes no result — calling a method
 ## on null in this engine logs an error and answers null, and `not null` is true,
@@ -300,10 +320,8 @@ func consume(inventory_id: String) -> FlockRequest:
 func _report_purchase(item: FlockShopItem, shop_item_id: String, status: String) -> void:
 	if _analytics == null or not _analytics.is_collecting():
 		return
-	var price := item.price if item != null else 0.0
-	var currency := item.currency if item != null else ""
 	_analytics.record_transaction(
-		price, currency, shop_item_id, 1,
+		item.price, item.currency, shop_item_id, 1,
 		FlockAnalyticsProvider.TRANSACTION_PURCHASE, status)
 
 

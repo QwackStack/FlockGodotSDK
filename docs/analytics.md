@@ -158,7 +158,10 @@ different basis. Gated, a player who opted out of analytics would silently stop 
 a refund or a chargeback is resolved from. `FlockConfig.analytics_enabled` still switches them off.
 
 Purchases made through `Flock.shop` report themselves here automatically — you do not need to call
-this for them.
+this for them. Unlike a call you make yourself, those automatic records wait for consent: while
+`Flock.analytics.is_collecting()` is false (consent not granted, or `analytics_enabled` off) a purchase
+records nothing. A purchase that stopped because its item could not be read was never sent, and
+records nothing either.
 
 ## Consent
 
