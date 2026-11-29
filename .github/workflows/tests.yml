@@ -2,9 +2,9 @@ name: Tests
 
 # Runs the headless harness on every pull request and on main.
 #
-# The matrix is the mechanism that would earn a supported-version claim: a range
-# may only be published once every version in it has actually run green here.
-# It currently holds one entry because one version has been verified.
+# The matrix is what the README's supported range rests on: the latest patch of each
+# Godot minor version in the range, each as the standard build and the .NET build.
+# A version is added to the README only once it runs green here, and nothing wider.
 
 on:
   pull_request:
@@ -13,27 +13,57 @@ on:
 
 jobs:
   test:
+    name: Godot ${{ matrix.godot }} (${{ matrix.build }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        godot: ["4.7.1"]
+        godot: ["4.4.1", "4.5.2", "4.6.3", "4.7.2"]
+        build: [standard, dotnet]
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Godot ${{ matrix.godot }}
+      - name: Install Godot ${{ matrix.godot }} (${{ matrix.build }})
         run: |
           VERSION="${{ matrix.godot }}"
-          URL="https://github.com/godotengine/godot/releases/download/${VERSION}-stable/Godot_v${VERSION}-stable_linux.x86_64.zip"
-          curl -fsSL -o godot.zip "$URL"
-          unzip -q godot.zip
-          mv "Godot_v${VERSION}-stable_linux.x86_64" godot
-          chmod +x godot
+          BASE="https://github.com/godotengine/godot/releases/download/${VERSION}-stable"
+          if [ "${{ matrix.build }}" = standard ]; then
+            curl -fsSL -o godot.zip "$BASE/Godot_v${VERSION}-stable_linux.x86_64.zip"
+            unzip -q godot.zip
+            ln -s "Godot_v${VERSION}-stable_linux.x86_64" godot
+          else
+            # The .NET build needs its GodotSharp folder beside the binary, so the folder stays whole.
+            curl -fsSL -o godot.zip "$BASE/Godot_v${VERSION}-stable_mono_linux_x86_64.zip"
+            unzip -q godot.zip
+            ln -s "Godot_v${VERSION}-stable_mono_linux_x86_64/Godot_v${VERSION}-stable_mono_linux.x86_64" godot
+          fi
+          chmod +x "$(readlink -f godot)"
+          ./godot --version
+
+      - name: Build the C# facade against Godot ${{ matrix.godot }}
+        if: matrix.build == 'dotnet'
+        # The project file is written here, not committed: its SDK version has to be the matrix
+        # version, and the test host is not a C# project anywhere else. Its name is the
+        # [dotnet] assembly name in project.godot, so the editor finds it on import.
+        run: |
+          cat > "Flock Godot SDK (dev).csproj" <<EOF
+          <Project Sdk="Godot.NET.Sdk/${{ matrix.godot }}">
+            <PropertyGroup>
+              <TargetFramework>net8.0</TargetFramework>
+              <EnableDynamicLoading>true</EnableDynamicLoading>
+            </PropertyGroup>
+          </Project>
+          EOF
+          dotnet build "Flock Godot SDK (dev).csproj" -nologo
 
       - name: Import project
-        # First run generates the .godot cache and surfaces script parse errors.
-        run: ./godot --headless --editor --quit --path . 2>&1 | tee import.log
+        # Generates the .godot cache and surfaces script parse errors. `--import` waits for the
+        # import to finish; `--editor --quit` could quit before the resource ID cache was written, and the
+        # autoload then failed to resolve (measured on 4.4.1, two runs in four).
+        shell: bash
+        run: ./godot --headless --import --path . 2>&1 | tee import.log
 
       - name: Fail on import errors
         run: |
@@ -44,7 +74,42 @@ jobs:
           fi
 
       - name: Run tests
-        run: ./godot --headless --path . --script res://tests/run_tests.gd
+        # The suite fails only on a failed assertion, so a script error that ends a test early
+        # (a call an older engine lacks) is caught here instead. A clean run prints none.
+        shell: bash
+        run: |
+          ./godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test.log
+          if grep -q "SCRIPT ERROR" test.log; then
+            echo "::error::Script errors while the tests ran"
+            grep -A1 "SCRIPT ERROR" test.log
+            exit 1
+          fi
+
+  supported-versions:
+    # The README's range is a claim about the matrix above; this keeps the two from drifting apart.
+    name: The README states the Godot versions CI runs
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The range runs from the first tested version to the last, and names each one
+        run: |
+          python3 - <<'EOF'
+          import re, sys
+          workflow = open(".github/workflows/tests.yml").read()
+          versions = sorted(re.findall(r'"([\d.]+)"', re.search(r'godot: \[(.*?)\]', workflow).group(1)),
+                            key=lambda v: [int(n) for n in v.split(".")])
+          if re.search(r'build: \[(.*?)\]', workflow).group(1).replace(" ", "") != "standard,dotnet":
+              sys.exit("The README promises the standard and the .NET build, so the matrix must run both")
+          readme = open("README.md", encoding="utf-8").read()
+          requirements = readme.split("## Requirements", 1)[1].split("\n## ", 1)[0]
+          wanted = [f"**{versions[0]} to {versions[-1]}**"] + versions
+          missing = [w for w in wanted if w not in requirements]
+          if missing:
+              sys.exit(f"README.md's Requirements do not match the tested versions {versions}: missing {missing}")
+          print(f"README.md states {versions[0]} to {versions[-1]}, each tested version named")
+          EOF
 
   facade:
     # The C# bindings are generated from the GDScript surface and COMMITTED, because the generator is

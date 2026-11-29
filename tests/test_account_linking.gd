@@ -242,9 +242,16 @@ func _bodies(t) -> void:
 	t.equal(device_body.size(), 2)
 
 	t.test("link_device defaults to this device's own id")
-	await t.await_request(auth.link_device())
-	t.equal(JSON.parse_string(http.bodies[LINK_DEVICE])["device_id"],
-		FlockAuthProvider.this_device_id())
+	var calls_before_default: int = http.calls.size()
+	var linked: FlockResult = await t.await_request(auth.link_device())
+	# A machine can report no id (web, iOS, a Linux container with no machine id): then
+	# nothing is sent and the call says why, instead of linking a blank id.
+	if FlockAuthProvider.this_device_id().is_empty():
+		t.equal(linked.error.code if linked.error else "", FlockError.INVALID_ARGUMENT)
+		t.equal(http.calls.size(), calls_before_default)
+	else:
+		t.equal(JSON.parse_string(http.bodies[LINK_DEVICE])["device_id"],
+			FlockAuthProvider.this_device_id())
 
 	await t.await_request(auth.link_email("ada@example.test", "pw-1"))
 	var email_body: Dictionary = JSON.parse_string(http.bodies[LINK_EMAIL])
