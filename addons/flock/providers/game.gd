@@ -20,12 +20,13 @@ extends FlockProviderBase
 ## [b]Answers are cached twice, and the two layers do different jobs.[/b] An
 ## in-memory field serves repeat calls within the run without touching disk or
 ## network. The snapshot store underneath it is [i]not[/i] a freshness cache —
-## [method FlockCache.read_through] serves a snapshot only while the transport
-## believes it is offline, and otherwise calls and writes through. So a running
-## game stays current with a dashboard edit, and a game that cannot reach the
-## server still knows which version it is.
+## [method FlockCache.read_through] serves a snapshot only while the server cannot be
+## reached, and otherwise calls and writes through. So a game that cannot reach the
+## server still knows which version it is, and an answer the snapshot served is kept in
+## memory only until the server can be reached again: the first read after that asks
+## the server.
 ##
-## The practical shape: the first read of a launch costs a request, every later
+## The practical shape: the first live read of a launch costs a request, every later
 ## one in that launch is free, and an unreachable server costs neither.
 
 ## First segment of every scope this provider writes, and the one documented
@@ -109,11 +110,7 @@ func get_game_version_by_name(name: String) -> FlockRequest:
 ## it costs one request. Call it after editing a version in the dashboard, when
 ## a running build should pick the change up without a restart.
 func clear_cache() -> void:
-	_game = null
-	_version = null
-	_versions_by_name.clear()
-	if _cache != null and _cache.is_enabled():
-		_cache.store().delete_scope(_scope())
+	_clear_cached_content(_scope())
 
 
 # ── Internals ────────────────────────────────────────────────────────────────
@@ -124,31 +121,11 @@ func _scope() -> String:
 	return "%s/%s" % [version if not version.is_empty() else "_", _SCOPE_LEAF]
 
 
-## One read: cache policy, envelope check, then [param build] turns the payload
-## into a model and records it in memory.
-##
-## [param build] runs for a cached answer as well as a fresh one, so the
-## in-memory copy is populated whichever layer served the call.
 func _read(key: String, fetch: Callable, build: Callable) -> FlockRequest:
-	var out := FlockRequest.new()
-	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
+	return _cached_read(_scope(), key, TYPE_DICTIONARY, fetch, build)
 
-	var on_done := func(result: FlockResult) -> void:
-		if not result.ok:
-			out.complete(result)
-			return
-		if typeof(result.value) != TYPE_DICTIONARY:
-			# The routes are enveloped and the decoder has already unwrapped
-			# `result`; anything else means the SDK misread the response rather
-			# than the server answering oddly.
-			out.complete(FlockResult.fail(
-				FlockError.INVALID_RESPONSE,
-				"The server's answer did not carry the expected object."))
-			return
-		out.complete(FlockResult.success(build.call(result.value)))
 
-	if reading.is_done() and reading.result != null:
-		on_done.call(reading.result)
-		return out
-	reading.completed.connect(on_done, CONNECT_ONE_SHOT)
-	return out
+func _forget_in_memory() -> void:
+	_game = null
+	_version = null
+	_versions_by_name.clear()

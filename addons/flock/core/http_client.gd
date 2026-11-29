@@ -477,7 +477,9 @@ func _arm_lapse_check(delay_seconds: float = -1.0) -> void:
 	if not is_inside_tree():
 		return
 	var wait := delay_seconds if delay_seconds >= 0.0 else offline_latch_seconds
-	get_tree().create_timer(wait).timeout.connect(_on_lapse_check, CONNECT_ONE_SHOT)
+	# Real time, like is_likely_offline(): a game paused with Engine.time_scale = 0 still
+	# hears the server is back.
+	get_tree().create_timer(wait, true, false, true).timeout.connect(_on_lapse_check, CONNECT_ONE_SHOT)
 
 
 func _on_lapse_check() -> void:

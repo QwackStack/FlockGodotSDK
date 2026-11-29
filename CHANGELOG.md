@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-29
+
+An answer served offline no longer lasts for the rest of the launch.
+
+### Fixed
+
+- **Game content read while the server could not be reached is read again once it can be.** The game and its
+  versions, remote config and patches, player templates and their rows, the shop catalogue, a leaderboard's settings
+  and asset records are kept in memory for the launch. An answer the offline snapshot served was kept the same way,
+  so after one offline read a game showed that copy until it restarted. It is now kept only until the server can be
+  reached again (a request completes, or the offline window runs out); the next read then asks the server. While
+  offline it still answers, so a record read from a list offline (an asset's bytes by its id, say) keeps working.
+- **A read that lands after `clear_cache()` is not kept** on the game, remote config, player, leaderboard and asset
+  providers: its caller gets the answer, but neither memory nor the snapshot keeps it, so the next read asks the
+  server. The shop already did this.
+- **A player-data row a write changed is snapshotted whole.** The snapshot kept only the row's values, so an offline
+  read of that row afterwards answered a row with no id, template or player. A change a write queued offline also
+  stays what the row shows when the server comes back, until the write is sent.
+- **An answer of the wrong shape is not left in the offline snapshot.** The read already failed with
+  `flock.invalid_response`, but the answer stayed on disk, so every offline read of it failed the same way until
+  `clear_cache()`.
+- **The offline window runs out in real time while the game is paused** (`Engine.time_scale = 0`), so
+  `Flock.events.offline_changed(false)` and everything waiting on it (replaying queued writes, sending spooled events)
+  no longer wait for the game to resume.
+
+### Changed
+
+- `Flock.assets.get_all()` and `get_by_id()` fail with `flock.invalid_response` when the server's answer is not a
+  list or an object (owner decision, 2026-11-29). Before, `get_by_id()` answered success with a null value and `get_all()`
+  an empty list.
+- Two `Flock.game` reads of the same thing started on the same frame share one request, as the other providers'
+  reads already did.
+
 ## [0.23.1] - 2026-11-29
 
 A saved sign-in belongs to the API key it was made with.

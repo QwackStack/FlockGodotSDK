@@ -48,7 +48,7 @@ namespace Flock
 
         /// <summary>One asset's record, by id.</summary>
         /// <remarks>
-        /// <para><b>Needs no signed-in player.</b> An id this game does not have answers <c>asset.asset_not_found</c>.</para>
+        /// <para><b>Needs no signed-in player.</b> An id this game does not have answers <c>asset.asset_not_found</c>; an answer that is not an asset record fails <c>flock.invalid_response</c>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockAsset>> GetByIdAsync(string assetId, CancellationToken cancellationToken = default)
         {

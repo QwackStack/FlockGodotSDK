@@ -355,13 +355,8 @@ func get_templates() -> FlockRequest:
 	if joined != null:
 		return joined
 	var answered := {"live": false}
-	var fetch := func() -> FlockRequest:
-		return _tracked(_send("get_notification_templates", null, {}, {}, false), answered)
-	var reading: FlockRequest
-	if _cache != null:
-		reading = _cache.read_through(_template_scope(), _KEY_TEMPLATES, fetch)
-	else:
-		reading = fetch.call()
+	var reading := _read_through(_template_scope(), _KEY_TEMPLATES,
+		func() -> FlockRequest: return _send("get_notification_templates", null, {}, {}, false), answered)
 	return _share(_KEY_TEMPLATES, _finish_read(reading, TYPE_ARRAY, func(rows: Array) -> Variant:
 		var templates := FlockNotificationTemplate.list_from(rows)
 		if answered["live"]:
@@ -395,13 +390,9 @@ func get_template_by_name(template_name: String, locale: String = "") -> FlockRe
 	if not locale.is_empty():
 		query["locale"] = locale
 	var answered := {"live": false}
-	var fetch := func() -> FlockRequest:
-		return _tracked(_send("get_notification_template_by_name", null, {}, query, false), answered)
-	var reading: FlockRequest
-	if _cache != null:
-		reading = _cache.read_through(_template_scope(), key, fetch)
-	else:
-		reading = fetch.call()
+	var reading := _read_through(_template_scope(), key,
+		func() -> FlockRequest: return _send("get_notification_template_by_name", null, {}, query, false),
+		answered)
 	return _share(key, _finish_read(reading, TYPE_DICTIONARY, func(row: Dictionary) -> Variant:
 		var template := FlockNotificationTemplate.from_dict(row)
 		if template.id.is_empty():
@@ -840,11 +831,7 @@ func _read(player: String, key: String, fetch: Callable, build: Callable) -> Flo
 	if joined != null:
 		return joined
 	var answered := {"live": false}
-	var tracked := func() -> FlockRequest:
-		var request: FlockRequest = fetch.call()
-		_when_done(request, func(result: FlockResult) -> void: answered["live"] = result.ok)
-		return request
-	var reading := _cache.read_through(_cache_scope(player), key, tracked) if _cache != null else tracked.call()
+	var reading := _read_through(_cache_scope(player), key, fetch, answered)
 	return _share(flight, _finish_read(reading, TYPE_DICTIONARY, func(data: Dictionary) -> Variant:
 		var overtaken: bool = int(_writes.get(player, 0)) != generation
 		var built: Variant = build.call(data, answered["live"] and not overtaken)
@@ -1153,13 +1140,6 @@ func _remember_token(token: String, player: String, platform: String) -> void:
 		remembered.erase(oldest)
 		owned.erase(oldest)
 	_save_tokens()
-
-
-## Wraps [param request] so [param answered] records whether the server itself
-## answered — false when the offline cache did, since then no request was made.
-func _tracked(request: FlockRequest, answered: Dictionary) -> FlockRequest:
-	_when_done(request, func(result: FlockResult) -> void: answered["live"] = result.ok)
-	return request
 
 
 func _forget_token(token: String) -> void:

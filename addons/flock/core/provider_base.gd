@@ -26,6 +26,8 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents, ca
 	_session = session
 	_events = events
 	_cache = cache
+	if _http != null:
+		_http.offline_changed.connect(_on_transport_offline_changed)
 
 
 ## Sends a request, refreshing and retrying once if the server rejects the token.
@@ -225,6 +227,95 @@ func _flight_key(key: String) -> String:
 
 static func _flight_key_for(player: String, key: String) -> String:
 	return "%s|%s" % [player, key]
+
+
+## Bumped by a provider's `clear_cache()`, so a read that was out across a clear is
+## not kept: see [method _cached_read].
+var _clears: int = 0
+
+## True while memory holds an answer the snapshot served. See [method _cached_read].
+var _holds_offline_answer: bool = false
+
+
+## [param fetch] through the offline cache, recording in [param answered]`["live"]`
+## whether the server answered [i]now[/i] — false when the snapshot stood in, either
+## because the transport believed it was offline or because the call never arrived.
+##
+## The fetch is wrapped because only the fetch knows it was made. The flag is set
+## before the cache settles: this callback connects to the fetch first.
+func _read_through(scope: String, key: String, fetch: Callable, answered: Dictionary) -> FlockRequest:
+	var tracked := func() -> FlockRequest:
+		var request: FlockRequest = fetch.call()
+		_when_done(request, func(result: FlockResult) -> void: answered["live"] = result.ok)
+		return request
+	return _cache.read_through(scope, key, tracked) if _cache != null else tracked.call()
+
+
+## A game-wide read: the offline cache, coalesced while in flight, then [param build]
+## turns the payload into models and remembers them in memory.
+##
+## [b]An answer the snapshot served is kept only while offline.[/b] It stays in memory
+## so that, offline, a lookup can still use a list read earlier (an asset's bytes by
+## its id, a shop item from its shop). The moment the transport reports the server
+## reachable again, [method _forget_in_memory] drops it, so the first call after
+## reconnecting asks the server instead of answering the offline copy for the rest of
+## the launch. When a clear happened while the read was out, its caller still gets
+## the answer, but neither memory nor the snapshot keeps it.
+func _cached_read(scope: String, key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
+	var joined := _joining(key)
+	if joined != null:
+		return joined
+	var clears_at_start := _clears
+	var answered := {"live": false}
+	var reading := _read_through(scope, key, fetch, answered)
+	var out := _finish_read(reading, expected, func(payload: Variant) -> Variant:
+		var built: Variant = build.call(payload)
+		if _clears != clears_at_start:
+			_forget_in_memory()
+			if _cache != null and _cache.is_enabled():
+				_cache.store().delete(scope, key)
+		elif not answered["live"]:
+			# A reply completes a frame later, so the transport may already have said
+			# the server is back: then nothing will announce it again, and this is dropped now.
+			if _http != null and _http.is_likely_offline():
+				_holds_offline_answer = true
+			else:
+				_forget_in_memory()
+		return built)
+	# The server answered and the read refused it (the wrong shape): the cache already
+	# wrote it to disk, where every offline read would serve it and fail the same way.
+	_when_done(out, func(result: FlockResult) -> void:
+		if not result.ok and answered["live"] and _cache != null and _cache.is_enabled():
+			_cache.store().delete(scope, key))
+	return _share(key, out)
+
+
+## Drops what [method _cached_read]'s builds remember in memory. Every provider that
+## calls [method _cached_read] overrides it.
+func _forget_in_memory() -> void:
+	pass
+
+
+## What every `clear_cache()` of a provider reading through [method _cached_read] does
+## first: a read still out is not kept, memory and the reads in flight are dropped, and
+## so is [param scope] on disk.
+func _clear_cached_content(scope: String) -> void:
+	_clears += 1
+	_holds_offline_answer = false
+	_forget_in_memory()
+	_in_flight.clear()
+	if _cache != null and _cache.is_enabled():
+		_cache.store().delete_scope(scope)
+
+
+## The transport reports this before it completes the request that proved the server
+## reachable, so an answer that request brings is remembered after the drop, not lost.
+## It also reports the offline window running out with no request at all.
+func _on_transport_offline_changed(is_offline: bool) -> void:
+	if is_offline or not _holds_offline_answer:
+		return
+	_holds_offline_answer = false
+	_forget_in_memory()
 
 
 ## Completes with [param build] applied to [param reading]'s value — or with the

@@ -48,10 +48,6 @@ const _CODE_ITEM_NOT_FOR_SALE := "shop.item_not_for_sale"
 ## Refusals that say the wallet holds less than the SDK's copy of it may show.
 const _CODES_WALLET_OUT_OF_DATE := ["shop.insufficient_funds", "shop.currency_not_held"]
 
-## Moves on every [method clear_cache], so a catalogue read that was already out
-## when the catalogue was dropped can tell its answer is older than the drop.
-var _catalogue_clears := 0
-
 var _shops_by_id: Dictionary = {}
 var _shop_id_by_name: Dictionary = {}
 var _items_by_id: Dictionary = {}
@@ -356,14 +352,10 @@ func get_my_inventory(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockReq
 ## There is no player-side counterpart because nothing player-side is ever
 ## cached — sign-out needs no call here.
 func clear_cache() -> void:
-	_catalogue_clears += 1
-	_forget_catalogue_in_memory()
-	_in_flight.clear()
-	if _cache != null and _cache.is_enabled():
-		_cache.store().delete_scope(_scope())
+	_clear_cached_content(_scope())
 
 
-func _forget_catalogue_in_memory() -> void:
+func _forget_in_memory() -> void:
 	_shops_by_id.clear()
 	_shop_id_by_name.clear()
 	_items_by_id.clear()
@@ -401,23 +393,8 @@ func _resolve_items(ids: Array) -> Array:
 	return items
 
 
-## One cached read: cache policy, payload check, then [param build] turns the
-## payload into models and records it in memory.
 func _read(key: String, expected: int, fetch: Callable, build: Callable) -> FlockRequest:
-	var joined := _joining(key)
-	if joined != null:
-		return joined
-	var clears_at_start := _catalogue_clears
-	var reading := _cache.read_through(_scope(), key, fetch) if _cache != null else fetch.call()
-	return _share(key, _finish_read(reading, expected, func(payload: Variant) -> Variant:
-		var built: Variant = build.call(payload)
-		if _catalogue_clears != clears_at_start:
-			# The catalogue was dropped while this read was out, so its answer may still
-			# offer what was switched off: its caller gets it, the cache does not keep it.
-			_forget_catalogue_in_memory()
-			if _cache != null and _cache.is_enabled():
-				_cache.store().delete(_scope(), key)
-		return built))
+	return _cached_read(_scope(), key, expected, fetch, build)
 
 
 ## Hands a wallet the server just sent to the player surface.

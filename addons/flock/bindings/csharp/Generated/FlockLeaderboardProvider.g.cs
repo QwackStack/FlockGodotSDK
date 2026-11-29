@@ -28,7 +28,7 @@ namespace Flock
         /// <summary>A board's configuration, by the name the dashboard gives it.</summary>
         /// <remarks>
         /// <para><b>Open to signed-out players</b> — the route carries no bearer, so a menu can describe a board before anyone has signed in.</para>
-        /// <para>Cached in memory for the launch and snapshotted for offline reads, because a board's shape is authored content rather than live state.</para>
+        /// <para>Kept in memory for the launch once the server has answered, and snapshotted for offline reads, because a board's shape is authored content rather than live state. An answer the snapshot served is kept only until the server can be reached again: the first read after that asks the server.</para>
         /// </remarks>
         public async Task<FlockResult<FlockLeaderboard>> GetByNameAsync(string name, CancellationToken cancellationToken = default)
         {
