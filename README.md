@@ -33,11 +33,10 @@ foreach (var entry in board.Value.Items)
 ## Requirements
 
 
-Godot **4.7.1** is what the SDK is developed and tested against. For C#, use the **.NET build** of
-that version.
-
-**No supported version range is claimed yet.** A range means every version in it has been built and
-tested, so it will be stated once CI has actually run that matrix — not before.
+Godot **4.4.1 to 4.7.2**, the standard build or the **.NET build** (for C#). Every pull request runs the
+unit suite, the import check and, on the .NET build, a build of the C# bindings on 4.4.1, 4.5.2, 4.6.3
+and 4.7.2. Godot 4.3 and older are not supported: the SDK loads MP3 and WAV assets with
+`load_from_buffer`, which Godot added in 4.4.
 
 ## Installation
 

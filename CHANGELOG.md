@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-11-29
+
+The supported Godot versions are stated, and every pull request tests them.
+
+### Added
+
+- **Supported Godot versions: 4.4.1 to 4.7.2**, the standard and the .NET build. Every pull request runs the unit
+  suite and the import check on 4.4.1, 4.5.2, 4.6.3 and 4.7.2 in both builds, and on the .NET build also builds the
+  C# bindings against that version's `Godot.NET.Sdk`. Godot 4.3 and older are not supported: MP3 and WAV assets are
+  loaded with `load_from_buffer`, which Godot added in 4.4.
+
 ## [0.24.1] - 2026-11-29
 
 A purchase whose item cannot be read is no longer sent.
