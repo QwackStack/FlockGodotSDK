@@ -29,6 +29,7 @@ Only (1) is authoritative. The rest are conveniences that keep the annotation bu
 
 import argparse
 import difflib
+import functools
 import io
 import os
 import re
@@ -80,8 +81,10 @@ EDGES = {}
 # GDScript type -> (C# type, how to read it out of a Variant).
 SCALARS = {
     "String": ("string", "AsString()"),
-    "int": ("int", "AsInt32()"),
-    "float": ("float", "AsSingle()"),
+    # 64-bit, because that is what a GDScript int and float hold: a C# int cut a file size past 2 GB,
+    # and a C# float rounded every value past seven digits.
+    "int": ("long", "AsInt64()"),
+    "float": ("double", "AsDouble()"),
     "bool": ("bool", "AsBool()"),
     "Dictionary": ("Godot.Collections.Dictionary", "AsGodotDictionary()"),
     "Array": ("Godot.Collections.Array", "AsGodotArray()"),
@@ -105,11 +108,10 @@ SCALARS = {
 
 # Models whose C# counterpart is hand-written, so this must not emit one over the top.
 #
-# The generator wraps a model around a GodotObject handle and reaches statics through it, which is
-# right for every model that ARRIVES IN A RESPONSE — the handle is the thing the server sent. A class
-# that is only a namespace for static helpers never has an instance, so nothing can hand C# a handle
-# and every method on the wrapper would be unreachable. `--strict` cannot see this: it proves each
-# type is expressible, not that the surface can be called.
+# The generator wraps a model around a GodotObject handle, which is right for every model that ARRIVES
+# IN A RESPONSE — the handle is the thing the server sent. A class that is only a namespace for static
+# helpers never has an instance, so its wrapper would be a type nobody can obtain (--strict refuses it
+# as unreachable), even though its statics alone would be emitted as C# statics on the script.
 #
 # Hand-written is also the better C# here: a static class with static methods, no interop at all.
 HAND_WRITTEN_MODELS = {"leaderboard_window.gd"}
@@ -170,7 +172,8 @@ namespace Flock
 # ── reading the GDScript ─────────────────────────────────────────────────────
 
 def read(path):
-    return io.open(path, encoding="utf-8").read()
+    with io.open(path, encoding="utf-8") as f:
+        return f.read()
 
 
 def doc_above(src, idx):
@@ -297,9 +300,6 @@ def literal(cs_type_name, value):
     if cs_type_name == "Variant":
         # Variant is a struct, so `null` is not a value it can take.
         return "default"
-    if cs_type_name == "float" and re.fullmatch(r"-?\d+(\.\d+)?", value):
-        # An unsuffixed decimal literal is a double in C#, and there is no implicit narrowing.
-        return value + "f"
     return value
 
 
@@ -307,6 +307,31 @@ def literal(cs_type_name, value):
 UNRESOLVED_DEFAULTS = []
 
 _GLOBAL_CONSTS = None
+
+
+@functools.cache
+def csharp_constants():
+    """`ClassName.CONST` for every constant on a class C# names."""
+    found = set()
+    for filename in os.listdir(os.path.join(ADDON, "models")):
+        if filename.endswith(".gd"):
+            src = read(os.path.join(ADDON, "models", filename))
+            owner = re.search(r"^class_name\s+(\w+)", src, re.M)
+            if owner:
+                found.update(f"{owner.group(1)}.{c}" for c in re.findall(r"^const\s+([A-Z][A-Z0-9_]*)\b", src, re.M))
+    return found
+
+
+@functools.cache
+def classes_named_in_cs():
+    """Classes C# has a name for: every model that gets a wrapper, plus the hand-written ones."""
+    named = set()
+    for filename in os.listdir(os.path.join(ADDON, "models")):
+        if filename.endswith(".gd"):
+            found = re.search(r"^class_name\s+(\w+)", read(os.path.join(ADDON, "models", filename)), re.M)
+            if found:
+                named.add(found.group(1))
+    return named
 
 
 def global_constants():
@@ -326,16 +351,8 @@ def global_constants():
     if _GLOBAL_CONSTS is not None:
         return _GLOBAL_CONSTS
 
-    # Classes C# already has a name for: every model that gets a wrapper, plus
-    # the hand-written ones. A constant on one of those must NOT be inlined --
-    # see the note below.
-    named_in_cs = set()
-    for filename in os.listdir(os.path.join(ADDON, "models")):
-        if not filename.endswith(".gd"):
-            continue
-        found = re.search(r"^class_name\s+(\w+)", read(os.path.join(ADDON, "models", filename)), re.M)
-        if found:
-            named_in_cs.add(found.group(1))
+    # A constant on a class C# already has a name for must NOT be inlined -- see the note below.
+    named_in_cs = classes_named_in_cs()
 
     _GLOBAL_CONSTS = {}
     for folder, _, files in os.walk(ADDON):
@@ -384,10 +401,14 @@ def params_of(raw, consts):
         entry = f"{cs} {name}"
         arg = name
         if default is not None:
-            if re.match(r"^[A-Za-z_]\w*(\.\w+)+$", str(default)):
-                # Still a dotted symbol after both lookups: emitting it names a
-                # type C# does not have. Recorded rather than emitted, so
-                # --strict can refuse instead of the compiler finding it later.
+            dotted = re.match(r"^([A-Za-z_]\w*)(\.\w+)+$", str(default))
+            not_a_number = cs in (SCALARS["int"][0], SCALARS["float"][0]) and not dotted and \
+                not re.fullmatch(r"-?\d+(\.\d+)?([eE][-+]?\d+)?", str(default))
+            if (dotted and str(default) not in csharp_constants()) or not_a_number:
+                # A dotted symbol that is not a constant on a class C# names, or a number C#
+                # cannot read (`5.`, `INF`): emitting it does not compile. Recorded so --strict
+                # refuses instead of the compiler finding it later. A constant C# does name
+                # (FlockLeaderboardWindow.LIVE) stays dotted on purpose.
                 UNRESOLVED_DEFAULTS.append((pname, str(default)))
             if default in CONTAINER_DEFAULTS:
                 cs_default, empty = CONTAINER_DEFAULTS[default]
@@ -517,7 +538,7 @@ def emit_provider(member, class_name, filename, blurb, report):
             # new return type removed the method from C# while every gate stayed
             # green. Ledger it, so it fails --strict instead of vanishing.
             DROPPED.append((f"providers/{filename}", f"{name}()", ret))
-    statics = emit_statics(src, "_provider")
+    statics = emit_statics(src, f"res://addons/flock/providers/{filename}")
     if statics:
         out.append("\n")
         out.append(statics)
@@ -532,8 +553,8 @@ def emit_model(path):
         return None, None
     name = name_match.group(1)
 
-    # A model wrapper reaches everything — properties AND statics — through the GodotObject a
-    # response carried, so a class nothing hands to C# is a public type nobody can obtain. It still
+    # A model wrapper reaches its properties and methods through the GodotObject a response carried
+    # (statics go through the script), so a class nothing hands to C# is a public type nobody can obtain. It still
     # GENERATES and still COMPILES, which is why the other gates cannot see it.
     #
     # This used to be a HEURISTIC — "has a wire constructor or an instance method" — and it passed a
@@ -643,7 +664,7 @@ def emit_model(path):
             out.append(f"        public {cs} {pascal(mname)} =>\n")
         out.append(f"            {body};\n")
 
-    model_statics = emit_statics(src, "_handle")
+    model_statics = emit_statics(src, "res://addons/flock/models/" + os.path.basename(path))
     if model_statics:
         out.append("\n")
         out.append(model_statics)
@@ -729,9 +750,9 @@ def const_literal(gd_type, value):
     if value.startswith('"') and value.endswith('"'):
         return "string", value
     if re.fullmatch(r"-?\d+", value):
-        return "int", value
+        return SCALARS["float" if gd_type == "float" else "int"][0], value
     if re.fullmatch(r"-?\d+\.\d+", value):
-        return "float", value + "f"
+        return SCALARS["float"][0], value
     if value in ("true", "false"):
         return "bool", value
     # A list of string literals — the shape of IMAGE_EXTENSIONS / AUDIO_EXTENSIONS, which exist
@@ -774,24 +795,27 @@ def emit_constants(src, indent="        ", where="?"):
 
 
 
-STATIC_FUNC = re.compile(r"^static func ([a-z_][a-z0-9_]*)\((.*?)\)\s*->\s*(\w+):", re.M)
+STATIC_FUNC = re.compile(r"^static func ([a-z_][a-z0-9_]*)\(([^)]*)\)\s*->\s*(\w+):", re.M)
 
 # The facade builds models itself, so these are plumbing rather than surface. Excluded by NAME rather
 # than by a heuristic, so a new constructor cannot quietly appear on the public C# surface.
-CONSTRUCTOR_STATICS = {"from_dict", "from_wire", "list_from", "list_from_wire", "make", "queued", "none"}
+CONSTRUCTOR_STATICS = {"from_dict", "from_wire", "list_from", "list_from_wire", "make", "queued", "none", "plain"}
 
 
-def emit_statics(src, receiver, indent="        "):
-    """GDScript's public static helpers.
+def emit_statics(src, script_path, indent="        "):
+    """GDScript's public static helpers, as C# statics.
 
-    Emitted as ordinary instance methods calling through the handle the wrapper already holds, because
-    GDScript resolves a static through an instance and that needs no new mechanism. They stay methods
-    for the same reason everything else here does: one shape across both languages.
+    Called on the script itself, so C# needs no instance: as instance members they made a caller hold a
+    device token to ask which platform this device is.
     """
     out = []
     for m in STATIC_FUNC.finditer(src):
         name, raw, ret = m.group(1), m.group(2), m.group(3)
-        if name.startswith("_") or name in CONSTRUCTOR_STATICS or ret not in SCALARS:
+        if name.startswith("_") or name in CONSTRUCTOR_STATICS:
+            continue
+        if ret not in SCALARS:
+            # Skipping it with no trace would drop a public helper from C# while every gate stays green.
+            DROPPED.append((script_path.rsplit("/", 1)[-1], f"static func {name}", ret))
             continue
         cs, reader = SCALARS[ret]
         suffix = "." + reader if reader else ""
@@ -801,10 +825,11 @@ def emit_statics(src, receiver, indent="        "):
         if doc:
             out.append(doc_block(doc, indent))
         if sig:
-            out.append('%spublic %s %s(%s) =>\n' % (indent, cs, pascal(name), sig))
+            out.append('%spublic static %s %s(%s) =>\n' % (indent, cs, pascal(name), sig))
         else:
-            out.append('%spublic %s %s =>\n' % (indent, cs, pascal(name)))
-        out.append('%s    %s.Call("%s"%s)%s;\n\n' % (indent, receiver, name, call_args, suffix))
+            out.append('%spublic static %s %s =>\n' % (indent, cs, pascal(name)))
+        out.append('%s    ResourceLoader.Load<Script>("%s").Call("%s"%s)%s;\n\n'
+                   % (indent, script_path, name, call_args, suffix))
     return "".join(out)
 
 
@@ -924,6 +949,7 @@ def emit_events():
         out.append(f"        public event {handler} {pascal(name)};\n\n")
 
     out.append("        internal FlockEvents(GodotObject hub)\n        {\n            _hub = hub;\n")
+    readers = {c: r for c, r in SCALARS.values() if r}
     for name, payloads, _ in signals:
         prop = pascal(name)
         if not payloads:
@@ -935,10 +961,8 @@ def emit_events():
             v = camel(pname)
             if cs == "Variant":
                 conv.append(v)
-            elif cs in ("string", "int", "float", "bool"):
-                reader = {"string": "AsString()", "int": "AsInt32()",
-                          "float": "AsSingle()", "bool": "AsBool()"}[cs]
-                conv.append(f"{v}.{reader}")
+            elif cs in readers:
+                conv.append(f"{v}.{readers[cs]}")
             else:
                 conv.append(f"FlockConvert.Model({v}, o => new {cs}(o))")
         out.append(f'            hub.Connect("{name}", Callable.From(({args}) => '
@@ -995,8 +1019,19 @@ def reachable_models():
     return seen
 
 
+NARROW_NUMBER = re.compile(r"\b(int|float|Int32|Single)\b|AsInt32|AsSingle|AsFloat32")
+
+
+def narrow_numbers(files):
+    """Generated code lines, comments and string literals aside, that still carry a 32-bit int or float."""
+    return [(name, line.strip()) for name, text in sorted(files.items()) for line in text.split("\n")
+            if not line.lstrip().startswith("//")
+            and NARROW_NUMBER.search(re.sub(r'"[^"]*"', '""', line))]
+
+
 def build():
     DROPPED.clear()
+    UNRESOLVED_DEFAULTS.clear()
     UNREACHABLE.clear()
     UNTYPED_MODEL_LISTS.clear()
     ROOTS.clear()
@@ -1081,11 +1116,22 @@ def main():
             return 1
 
         if UNRESOLVED_DEFAULTS:
-            ok = False
-            print("\nThese parameter defaults are still a dotted symbol, which is not valid C#:")
+            print("These parameter defaults name a class C# does not have, which does not compile:")
             for pname, value in UNRESOLVED_DEFAULTS:
                 print(f"    {pname:<24} = {value}")
             print("\nTeach generate_facade.py that constant, or use a literal default.")
+            return 1
+
+        # The hand-written bindings hand C# numbers too (FlockError.Status); a loop counter is not one.
+        hand_written = {name: re.sub(r"for \(int ", "for (var ", read(os.path.join(OUT_DIR, "..", name)))
+                        for name in os.listdir(os.path.join(OUT_DIR, "..")) if name.endswith(".cs")}
+        narrow = narrow_numbers({**files, **hand_written})
+        if narrow:
+            print("These C# binding lines hand a game a 32-bit number, which cuts a GDScript int or float:")
+            for name, line in narrow:
+                print(f"    {name:<36} {line}")
+            print("\nRead the type through SCALARS, which maps int to long and float to double.")
+            return 1
 
         if DROPPED:
             print("These public members have a type the generator cannot express, so C# never sees them:")

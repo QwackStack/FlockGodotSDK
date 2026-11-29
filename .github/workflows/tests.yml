@@ -67,5 +67,8 @@ jobs:
         # drift check pass while C# had quietly lost a model.
         run: python Tooling/generate_facade.py --strict
 
+      - name: The generator's gates refuse what they exist to refuse
+        run: python -m unittest Tooling/test_generate_facade.py
+
       - name: The committed bindings match what the source generates
         run: python Tooling/generate_facade.py --check

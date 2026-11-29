@@ -26,7 +26,7 @@ namespace Flock
         /// <remarks>
         /// <para><b>-1 rather than 0, because those are different answers.</b> A batch drain that legitimately sent nothing reports 0, and a route that does not report a count at all reports -1; collapsing them would make "the server accepted none" indistinguishable from "the server does not tell us". Use <c>has_count</c> rather than testing for a sentinel at a call site.</para>
         /// </remarks>
-        public int Count { get; }
+        public long Count { get; }
 
         /// <summary>The server-issued id of a recorded transaction, or empty when this was not a transaction call.</summary>
         public string TransactionId { get; }
@@ -39,7 +39,7 @@ namespace Flock
                 return;
             }
             Ok = handle.Get("ok").AsBool();
-            Count = handle.Get("count").AsInt32();
+            Count = handle.Get("count").AsInt64();
             TransactionId = handle.Get("transaction_id").AsString();
         }
 

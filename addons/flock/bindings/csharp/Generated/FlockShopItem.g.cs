@@ -35,7 +35,7 @@ namespace Flock
         public string PatchId { get; }
 
         /// <summary>What it costs, in whole units of <c>currency</c>.</summary>
-        public int Price { get; }
+        public long Price { get; }
 
         /// <summary>Which currency pays for it, as the game version's currency configuration names it. Not the same namespace a reward's <c>FlockShopItemReward.code</c> is drawn from — an item is normally bought with a game currency and may grant a real one.</summary>
         public string Currency { get; }
@@ -68,7 +68,7 @@ namespace Flock
             Status = handle.Get("status").AsString();
             ShopId = handle.Get("shop_id").AsString();
             PatchId = handle.Get("patch_id").AsString();
-            Price = handle.Get("price").AsInt32();
+            Price = handle.Get("price").AsInt64();
             Currency = handle.Get("currency").AsString();
             Type = handle.Get("type").AsString();
             Rewards = FlockConvert.Array(handle.Get("rewards"), o => new FlockShopItemReward(o));

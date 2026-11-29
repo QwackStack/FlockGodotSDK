@@ -50,9 +50,17 @@ var result = await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken);
 | zero-argument predicate | property, no parens | `is_ranked()` → `IsRanked` |
 | non-async method | PascalCase, stays a method | `clear_cache()` → `ClearCache()` |
 | constant | **kept verbatim** | `REASON_GAIN_LIMIT` → `REASON_GAIN_LIMIT` |
+| `static func` | `static`, called on the class | `FlockDeviceToken.platform_of_this_device()` → `FlockDeviceToken.PlatformOfThisDevice` |
+| `int` | `long` | `size_bytes` → `long SizeBytes` |
+| `float` | `double` | `score` → `double Score` |
 
 Constants keep their GDScript spelling on purpose: they exist to be compared against strings the
 server sends, so the identifier you read in the docs is the identifier you type.
+
+Numbers keep their GDScript width. A GDScript `int` is 64-bit and a `float` is a double, so C# gets
+`long` and `double`: a file size past 2 GB or a large score reads back whole. Passing an `int` or a
+`float` argument still works. Reading a value into an `int` needs a cast, and a result or event
+handler takes the wide type: `FlockResult<long>`, `UnreadCountChanged += (long count) => ...`.
 
 **Every async method takes a `CancellationToken`.** A cancelled call comes back as a *result*
 carrying `flock.cancelled`, never as an exception. A call the server has already answered cannot be

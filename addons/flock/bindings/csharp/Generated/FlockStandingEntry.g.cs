@@ -17,7 +17,7 @@ namespace Flock
         private readonly GodotObject _handle;
 
         /// <summary>Position on the board for the window that was read. 1-based.</summary>
-        public int Rank { get; }
+        public long Rank { get; }
 
         /// <summary>Who holds this entry. Compare against <c>FlockSession.player_id</c> to find the signed-in player in a page of standings.</summary>
         public string PlayerId { get; }
@@ -29,7 +29,7 @@ namespace Flock
         public string PlayerName { get; }
 
         /// <summary>The score, as the board measures it. Pass it through <c>FlockLeaderboard.format_score</c> to render — every JSON number arrives here as a [float], including on an <c>integer</c> board.</summary>
-        public float Score { get; }
+        public double Score { get; }
 
         /// <summary>The player's country, or empty when the server has none for them. Nullable on the wire; see <c>has_country</c>.</summary>
         public string Country { get; }
@@ -44,10 +44,10 @@ namespace Flock
             {
                 return;
             }
-            Rank = handle.Get("rank").AsInt32();
+            Rank = handle.Get("rank").AsInt64();
             PlayerId = handle.Get("player_id").AsString();
             PlayerName = handle.Get("player_name").AsString();
-            Score = handle.Get("score").AsSingle();
+            Score = handle.Get("score").AsDouble();
             Country = handle.Get("country").AsString();
             AchievedAt = handle.Get("achieved_at").AsString();
         }

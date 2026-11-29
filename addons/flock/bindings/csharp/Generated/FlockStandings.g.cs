@@ -26,16 +26,16 @@ namespace Flock
         public string Window { get; }
 
         /// <summary>How many entries the board holds for this window, across every page — not the size of <c>items</c>.</summary>
-        public int Total { get; }
+        public long Total { get; }
 
         /// <summary>Which page this is, 1-based, as the SDK asked for it. Zero on an around-me read, which is not paged.</summary>
         /// <remarks>
         /// <para><b>Recorded rather than echoed.</b> The response carries only <c>window</c>, <c>total</c> and <c>items</c>, so unlike every other paged surface on this SDK there is no server-sent page or limit to trust — the provider stamps what it requested.</para>
         /// </remarks>
-        public int Page { get; }
+        public long Page { get; }
 
         /// <summary>How many rows a full page holds, as the SDK asked for it. Zero on an around-me read.</summary>
-        public int Limit { get; }
+        public long Limit { get; }
 
         internal FlockStandings(GodotObject handle)
         {
@@ -46,9 +46,9 @@ namespace Flock
             }
             Items = FlockConvert.Array(handle.Get("items"), o => new FlockStandingEntry(o));
             Window = handle.Get("window").AsString();
-            Total = handle.Get("total").AsInt32();
-            Page = handle.Get("page").AsInt32();
-            Limit = handle.Get("limit").AsInt32();
+            Total = handle.Get("total").AsInt64();
+            Page = handle.Get("page").AsInt64();
+            Limit = handle.Get("limit").AsInt64();
         }
 
         /// <summary>Whether this slice was read a page at a time.</summary>
@@ -66,8 +66,8 @@ namespace Flock
             _handle == null ? default : _handle.Call("has_more").AsBool();
 
         /// <summary>How many entries have been seen by the end of this page. Zero on an unpaged read.</summary>
-        public int Seen =>
-            _handle == null ? default : _handle.Call("seen").AsInt32();
+        public long Seen =>
+            _handle == null ? default : _handle.Call("seen").AsInt64();
 
         /// <summary>Whether any entry on this slice belongs to <paramref name="playerId"/>.</summary>
         public bool ContainsPlayer(string playerId) =>

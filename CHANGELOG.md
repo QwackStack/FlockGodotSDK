@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-11-29
+
+C# reads numbers at their full width, and GDScript statics are C# statics.
+
+### Changed
+
+- **Every C# number is 64-bit.** A GDScript `int` reaches C# as `long` and a `float` as `double`: model
+  properties, results (`FlockResult<long>` from `GetUnreadCountAsync`, `MarkAllReadAsync`,
+  `CancelAllScheduledAsync`, `FlushPendingWritesAsync`), the `UnreadCountChanged` event, constants, `FlockConfig`
+  settings, parameters, and `FlockError.Status`. Before, C# got 32-bit `int` and `float`, so
+  `FlockAsset.SizeBytes` wrapped past 2 GB and a `float` rounded past seven digits. Passing arguments is
+  unchanged. What stops compiling: reading one of these into an `int` or `float` (cast it, or use `long` or
+  `double`), a variable declared `FlockResult<int>`, and an `UnreadCountChanged` handler taking an `int`.
+- **GDScript `static func` helpers are C# `static` members**, called on the class with no instance:
+  `FlockAuthProvider.ThisDeviceId` and `DeviceType` (were `FlockClient.Auth.ThisDeviceId`),
+  `FlockDeviceToken.PlatformOfThisDevice` and `IsApnsToken`, `FlockStructuredData.BaseType` and `IsNullable`.
+  The instance spellings are gone, so `FlockClient.Auth.ThisDeviceId` no longer compiles. Before, a caller had
+  to hold a device token to ask which platform the device is.
+
+### Fixed
+
+- **The facade generator's `--strict` now fails on a parameter default that names a class C# does not have.**
+  It printed the problem and passed. A default on a class C# does name (`FlockLeaderboardWindow.LIVE`) stays
+  allowed. `--strict` also fails when a generated line still carries a 32-bit `int` or `float`, and
+  `Tooling/test_generate_facade.py` breaks each gate once in CI to prove it refuses.
+
 ## [0.21.0] - 2026-11-24
 
 The analytics queue keeps what the server would take.

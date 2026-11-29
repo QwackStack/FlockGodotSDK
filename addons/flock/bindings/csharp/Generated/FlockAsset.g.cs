@@ -32,7 +32,7 @@ namespace Flock
         /// <remarks>
         /// <para><b>Nullable on the wire, so this cannot be trusted as a budget.</b> Use <c>has_size</c> before treating it as a real figure — a <c>0</c> here means "not reported", not "an empty file". The cache measures what it actually wrote rather than believing this number.</para>
         /// </remarks>
-        public int SizeBytes { get; }
+        public long SizeBytes { get; }
 
         /// <summary>Presigned URL the bytes can be fetched from. Short-lived — see the note on this class.</summary>
         public string DownloadUrl { get; }
@@ -59,7 +59,7 @@ namespace Flock
             Id = handle.Get("id").AsString();
             Name = handle.Get("name").AsString();
             ExtensionType = handle.Get("extension_type").AsString();
-            SizeBytes = handle.Get("size_bytes").AsInt32();
+            SizeBytes = handle.Get("size_bytes").AsInt64();
             DownloadUrl = handle.Get("download_url").AsString();
             GameId = handle.Get("game_id").AsString();
             CreatedAt = handle.Get("created_at").AsString();

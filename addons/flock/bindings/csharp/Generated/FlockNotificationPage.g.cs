@@ -20,13 +20,13 @@ namespace Flock
         public FlockNotification[] Items { get; }
 
         /// <summary>How many notifications the inbox holds for the filter that was read — across every page, not the size of <c>items</c>.</summary>
-        public int Total { get; }
+        public long Total { get; }
 
         /// <summary>Which page this is, 1-based, as the server echoed it.</summary>
-        public int Page { get; }
+        public long Page { get; }
 
         /// <summary>How many notifications a full page holds, as the server echoed it.</summary>
-        public int Limit { get; }
+        public long Limit { get; }
 
         internal FlockNotificationPage(GodotObject handle)
         {
@@ -36,9 +36,9 @@ namespace Flock
                 return;
             }
             Items = FlockConvert.Array(handle.Get("items"), o => new FlockNotification(o));
-            Total = handle.Get("total").AsInt32();
-            Page = handle.Get("page").AsInt32();
-            Limit = handle.Get("limit").AsInt32();
+            Total = handle.Get("total").AsInt64();
+            Page = handle.Get("page").AsInt64();
+            Limit = handle.Get("limit").AsInt64();
         }
 
         /// <summary>True when notifications exist beyond this page.</summary>

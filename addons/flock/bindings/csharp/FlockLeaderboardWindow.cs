@@ -16,9 +16,9 @@ namespace Flock
     /// </para>
     /// <para>
     /// Hand-written rather than generated, and deliberately so. The generator wraps a model around
-    /// the GodotObject a response carried and reaches its statics through that handle, which is right
-    /// for every model that arrives on the wire. This one never does — it is a namespace, not a
-    /// value — so a generated wrapper would expose methods no caller could ever obtain a handle for.
+    /// the GodotObject a response carried, which is right for every model that arrives on the wire.
+    /// This one never does — it is a namespace, not a value — so a generated wrapper would be a type
+    /// no caller could ever obtain.
     /// It is also pure string logic, so hand-written costs no interop at all. Mirrors
     /// <c>addons/flock/models/leaderboard_window.gd</c>; keep the two in step.
     /// </para>

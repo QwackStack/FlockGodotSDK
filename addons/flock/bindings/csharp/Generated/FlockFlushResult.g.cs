@@ -17,10 +17,10 @@ namespace Flock
         private readonly GodotObject _handle;
 
         /// <summary>Queued entries the server took.</summary>
-        public int Sent { get; }
+        public long Sent { get; }
 
         /// <summary>Queued entries dropped: refused by the server for good, or given up on after <c>FlockAnalyticsProvider.MAX_SEND_ATTEMPTS</c> answered failures.</summary>
-        public int Refused { get; }
+        public long Refused { get; }
 
         /// <summary>Why the first dropped entry went, or empty when nothing was dropped.</summary>
         public string FirstRefusal { get; }
@@ -32,8 +32,8 @@ namespace Flock
             {
                 return;
             }
-            Sent = handle.Get("sent").AsInt32();
-            Refused = handle.Get("refused").AsInt32();
+            Sent = handle.Get("sent").AsInt64();
+            Refused = handle.Get("refused").AsInt64();
             FirstRefusal = handle.Get("first_refusal").AsString();
         }
 

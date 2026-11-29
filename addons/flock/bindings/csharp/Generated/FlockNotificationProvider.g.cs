@@ -21,20 +21,20 @@ namespace Flock
         internal FlockNotificationProvider(GodotObject provider) => _provider = provider;
 
         /// <summary>The page size <c>get_inbox</c> asks for when none is given. Sent explicitly, because the server's own default is 10.</summary>
-        public const int DEFAULT_PAGE_SIZE = 50;
+        public const long DEFAULT_PAGE_SIZE = 50;
         /// <summary>How many notifications <c>get_summary</c> previews when no limit is given.</summary>
-        public const int DEFAULT_SUMMARY_SIZE = 10;
+        public const long DEFAULT_SUMMARY_SIZE = 10;
         /// <summary>The most schedules one <c>get_scheduled</c> page may hold — the server's own ceiling, so a larger limit is refused locally rather than spending a request on a <c>request.validation_failed</c>.</summary>
-        public const int MAX_SCHEDULE_PAGE = 100;
+        public const long MAX_SCHEDULE_PAGE = 100;
         /// <summary>The most push tokens remembered for release at sign-out, <b>per player</b>. A token the platform has rotated away is dead anyway, so a player's own oldest goes first — never another player's, which nothing could unregister without that player's session.</summary>
-        public const int MAX_TOKENS_PER_PLAYER = 8;
+        public const long MAX_TOKENS_PER_PLAYER = 8;
 
         /// <summary>One page of the inbox, newest first.</summary>
         /// <remarks>
         /// <para><paramref name="unreadOnly"/> leaves out notifications already read. <paramref name="page"/> is 1-based and <paramref name="limit"/> at least 1 — both are checked locally, because the server answers <c>page=0</c> with a 500, and <c>limit=0</c> with an empty page that reads exactly like an empty inbox.</para>
         /// <para>Completes with a <see cref="FlockNotificationPage"/>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockNotificationPage>> GetInboxAsync(bool unreadOnly = false, int page = 1, int limit = 50, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockNotificationPage>> GetInboxAsync(bool unreadOnly = false, long page = 1, long limit = 50, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_inbox", unreadOnly, page, limit).AsGodotObject();
             return new FlockResult<FlockNotificationPage>(
@@ -46,12 +46,12 @@ namespace Flock
         /// <remarks>
         /// <para>Completes with an [int]. An answer carrying no count fails with <c>flock.invalid_response</c>.</para>
         /// </remarks>
-        public async Task<FlockResult<int>> GetUnreadCountAsync(CancellationToken cancellationToken = default)
+        public async Task<FlockResult<long>> GetUnreadCountAsync(CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_unread_count").AsGodotObject();
-            return new FlockResult<int>(
+            return new FlockResult<long>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => v.AsInt32());
+                v => v.AsInt64());
         }
 
         /// <summary>The unread count and the newest notifications in one call — the bell-icon payload, and the cheapest way to keep both current.</summary>
@@ -59,7 +59,7 @@ namespace Flock
         /// <para><paramref name="limit"/> caps the preview, not the count. Zero is allowed and answers the count with no rows; a negative limit is refused, because the server 500s on it.</para>
         /// <para>Completes with a <see cref="FlockNotificationSummary"/>. An answer carrying no unread count fails with <c>flock.invalid_response</c>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockNotificationSummary>> GetSummaryAsync(int limit = 10, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockNotificationSummary>> GetSummaryAsync(long limit = 10, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_summary", limit).AsGodotObject();
             return new FlockResult<FlockNotificationSummary>(
@@ -88,12 +88,12 @@ namespace Flock
         /// <para><b>The count is informational.</b> A retry after a reply that was lost in transit answers 0, because the first attempt had already marked everything — the inbox ends up in the same state either way.</para>
         /// <para>Completes with an [int] — how many notifications were marked. A success whose body carries no such number still clears the badge, because the server did mark everything, but completes with <c>flock.invalid_response</c>.</para>
         /// </remarks>
-        public async Task<FlockResult<int>> MarkAllReadAsync(CancellationToken cancellationToken = default)
+        public async Task<FlockResult<long>> MarkAllReadAsync(CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("mark_all_read").AsGodotObject();
-            return new FlockResult<int>(
+            return new FlockResult<long>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => v.AsInt32());
+                v => v.AsInt64());
         }
 
         /// <summary>Every active notification template this game can schedule.</summary>
@@ -129,7 +129,7 @@ namespace Flock
         /// <para>The same as <c>schedule_at</c>, measured from this device's clock at the moment of the call. Zero delivers on the server's next sweep; a negative delay is refused.</para>
         /// <para>Completes with a <see cref="FlockScheduledNotification"/> — the one the server created.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockScheduledNotification>> ScheduleInAsync(string templateName, float delaySeconds, Godot.Collections.Dictionary variables = null, Godot.Collections.Array channels = null, string locale = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockScheduledNotification>> ScheduleInAsync(string templateName, double delaySeconds, Godot.Collections.Dictionary variables = null, Godot.Collections.Array channels = null, string locale = "", CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("schedule_in", templateName, delaySeconds, variables ?? new Godot.Collections.Dictionary(), channels ?? new Godot.Collections.Array(), locale).AsGodotObject();
             return new FlockResult<FlockScheduledNotification>(
@@ -159,7 +159,7 @@ namespace Flock
         /// <para><b>Never cached</b>, because schedules change whenever one is made, cancelled or delivered — from any device. While the server is unreachable this fails.</para>
         /// <para>Completes with a <see cref="FlockScheduledNotificationPage"/>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockScheduledNotificationPage>> GetScheduledAsync(string status = "", int page = 1, int limit = 100, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockScheduledNotificationPage>> GetScheduledAsync(string status = "", long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_scheduled", status, page, limit).AsGodotObject();
             return new FlockResult<FlockScheduledNotificationPage>(
@@ -185,12 +185,12 @@ namespace Flock
         /// <para>Works from the server's own list, cancelling in order and reading again while the server reports more. A schedule that stopped being pending in the meantime is skipped rather than failing the batch. A failure the server did not decide — a timeout, a dropped connection, a 500 — stops the walk and completes with that failure; what was already cancelled stays cancelled. Signing out or switching player mid-walk stops it too, so nothing is cancelled as the wrong player.</para>
         /// <para>Completes with an [int].</para>
         /// </remarks>
-        public async Task<FlockResult<int>> CancelAllScheduledAsync(CancellationToken cancellationToken = default)
+        public async Task<FlockResult<long>> CancelAllScheduledAsync(CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("cancel_all_scheduled").AsGodotObject();
-            return new FlockResult<int>(
+            return new FlockResult<long>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => v.AsInt32());
+                v => v.AsInt64());
         }
 
         /// <summary>Registers a push token for the signed-in player, so notifications scheduled or sent on the push channel reach this device.</summary>
