@@ -735,9 +735,23 @@ func _classifier(t) -> void:
 		FlockError.make("player.forbidden", "no", 403)))
 
 	t.test("a permanent 4xx is a refusal")
-	for status in [400, 404, 409, 422]:
+	for status in [400, 409, 422]:
 		t.check(FlockCommandProvider._is_permanent_failure(FlockError.from_status(status)),
 			"HTTP %d will never succeed on a replay" % [status])
+	t.check(FlockCommandProvider._is_permanent_failure(
+		FlockError.make("player_data.not_found", "no such row", 404)),
+		"a 404 Flock answered with its own code is about the write")
+
+	t.test("a refusal of the game's setup is not a refusal of the write")
+	# A build shipped with another game's version, a wrong key, or an address no
+	# Flock route answers refuses every write alike; dropping the queue for it would
+	# lose a player's offline writes to a typo the next build fixes.
+	for setup in [
+		FlockError.make("game_version.game_version_not_found", "Game version not found", 404),
+		FlockError.make("game.invalid_api_key", "Invalid API key", 403),
+		FlockError.from_status(404),
+	]:
+		t.check(not FlockCommandProvider._is_permanent_failure(setup), "%s keeps the write" % setup.code)
 
 	t.test("the two retryable 4xx and every 5xx are not refusals")
 	for status in [408, 429, 500, 503]:

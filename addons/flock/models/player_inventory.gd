@@ -6,7 +6,7 @@ extends RefCounted
 ## [codeblock]
 ## var result: FlockResult = await Flock.shop.get_my_inventory().completed
 ## for row in result.value.items:
-##     if not row.is_used():
+##     if row.status == FlockPlayerInventory.STATUS_UNUSED:
 ##         print("can consume ", row.id)
 ## [/codeblock]
 ##
@@ -56,6 +56,11 @@ var rewards: Array[FlockShopItemReward] = []
 ## Reads [member used_at] rather than comparing [member status] against a
 ## constant: the status vocabulary is the server's to widen, while a consumed
 ## row is exactly one that has a consumption time.
+##
+## [b]Not the same as "can still be consumed".[/b] A row taken back by a refund
+## has the status [code]revoked[/code], and a consumption time only if it was
+## consumed first, so one never consumed is not used and still cannot be consumed. Offer a row to consume only while [member status]
+## is [constant STATUS_UNUSED].
 func is_used() -> bool:
 	return not used_at.is_empty()
 

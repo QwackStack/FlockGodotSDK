@@ -72,3 +72,21 @@ jobs:
 
       - name: The committed bindings match what the source generates
         run: python Tooling/generate_facade.py --check
+
+  error-codes:
+    # What it checks and why: the docstring of Tooling/check_error_codes.py.
+    name: Every error code a called route can send has a hint
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: The check refuses what it exists to refuse
+        run: python -m unittest Tooling/test_check_error_codes.py
+
+      - name: Every code a called route can send has a hint
+        run: python Tooling/check_error_codes.py

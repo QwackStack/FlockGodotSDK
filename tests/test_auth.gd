@@ -796,6 +796,23 @@ func _auth_provider(t) -> void:
 	t.equal(http3.count(LOGIN_DEVICE), 1)
 	t.equal(http3.count(LOGIN), 0)
 
+	t.test("a game with no signing key is told once, not after every attempt")
+	# 500 player.game_jwk_not_configured answers every sign-in the same until the
+	# key is issued on the server. The counter-case: any other 500 is retried.
+	for case in [["player.game_jwk_not_configured", 1], ["request.failed", 0]]:
+		var kit_key := _kit(t)
+		var http_key: RouteFake = kit_key["http"]
+		http_key.retry_base_delay_seconds = 0.01
+		var auth_key := FlockAuthProvider.new(http_key, kit_key["session"], kit_key["events"])
+		http_key.routes = {LOGIN_DEVICE: [{"status": 500,
+			"text": '{"detail":{"code":"%s","message":"x"}}' % case[0]}]}
+		var refused: FlockResult = await t.await_request(auth_key.login_with_device("dev-123"))
+		t.equal(refused.error_code(), case[0])
+		if case[1] == 1:
+			t.equal(http_key.count(LOGIN_DEVICE), 1, "sent once")
+		else:
+			t.check(http_key.count(LOGIN_DEVICE) > 1, "another 500 is retried")
+
 	t.test("the device body carries device_id and device_type")
 	var device_body: Dictionary = JSON.parse_string(http3.bodies[LOGIN_DEVICE])
 	t.equal(device_body["device_id"], "dev-123")

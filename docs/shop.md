@@ -27,3 +27,13 @@ A purchase can legitimately create no inventory row (a currency pack) and move n
 why `has_inventory_row()` and `has_wallet()` exist rather than leaving you to test for an empty id.
 The catalogue is cached; **nothing player-side is** — an inventory read while offline fails rather
 than answering a stale one.
+
+An item, or a shop, set to Inactive in the dashboard is left out of what `get_all()`, `get_by_name()`
+and `get_items_by_shop()` list (`get_item()` still reads it), and buying it is refused with
+`shop.item_not_for_sale`. That refusal also drops the cached catalogue, so read the shop again and
+offer what it lists. While a player is signed in, `purchase()` buys for that
+player only: a `player_id` naming anyone else is refused with `shop.player_mismatch`.
+
+Offer an inventory row to consume while its `status` is `FlockPlayerInventory.STATUS_UNUSED`. A row
+taken back by a refund reads `revoked`; if it was never consumed it has no consumption time, so
+`is_used()` is false for it, and consuming it is still refused with `player_inventory.already_used`.

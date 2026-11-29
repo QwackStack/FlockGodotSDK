@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-29
+
+Every error code the server can send to this SDK's calls now comes with its own fix.
+
+### Added
+
+- **Fixes for 35 more server codes**, read off where the server raises each one: `shop.item_not_for_sale` (the item
+  or its shop is set to Inactive in the dashboard), `shop.player_mismatch` (a `player_id` naming someone other than the
+  signed-in player), the purchase and consume refusals (`shop.malformed_reward`, `shop.pack_grants_nothing`,
+  `player_inventory.*`), every command refusal (`game_command.*`), sign-in, registration, linking and email codes
+  (`player.*`), and the analytics, game, version and log codes. Before, `FlockError.hint()` answered these with "this
+  version has no advice for the code".
+- `game_version.game_version_not_found` says the version may belong to another game than `FlockConfig.api_key`: the
+  server refuses such a pair on every call.
+- Fixes for the studio's plan limits, `API_CALLS_LIMIT_EXCEEDED` (any call) and `ANALYTICS_EVENTS_LIMIT_EXCEEDED`
+  (analytics events), and `shop.shop_not_found` / `shop_item.shop_not_found` now name a shop set to Inactive.
+
+### Changed
+
+- **A purchase refused with `shop.item_not_for_sale` drops the cached shops**, in memory and on disk, so the next read
+  lists what is sold now instead of the item that was switched off. A shop read already on its way when that happens
+  still answers its caller, but is not kept.
+- **A purchase refused with `shop.insufficient_funds` or `shop.currency_not_held` drops the cached player data**, so the
+  balance a game reads before offering the item comes from the server, not from before a spend on another device.
+- **A refusal of the game's setup keeps queued writes**: `game.*` and `game_version.*` codes (a wrong API key, a version
+  of another game) and a 404 no Flock route answered. `FlockError.is_permanently_refused()` now answers false for them,
+  so the offline write queue keeps the player's writes for a build with the setup fixed, as the analytics queue
+  already did. Before, the write queue dropped every queued write on the first such answer.
+- **A sign-in answered `player.game_jwk_not_configured` is sent once.** The server answers it with a 500 until the
+  game's signing key is issued, so the retries could never help.
+
+### Fixed
+
+- `FlockPlayerInventory`'s example offered a row taken back by a refund before it was consumed (status `revoked`, no
+  consumption time) as one to consume. It now checks `status == FlockPlayerInventory.STATUS_UNUSED`, and `is_used()` says it is not the same
+  as "can still be consumed".
+
 ## [0.22.0] - 2026-11-29
 
 C# reads numbers at their full width, and GDScript statics are C# statics.
