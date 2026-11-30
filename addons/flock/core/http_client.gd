@@ -270,7 +270,7 @@ func _handle_exchange(state: Dictionary, result_code: int, status: int, text: St
 		var timed_out := result_code == HTTPRequest.RESULT_TIMEOUT
 		var code := FlockError.TIMEOUT if timed_out else FlockError.NETWORK_UNREACHABLE
 		_finish_or_retry(state, FlockResult.failure(
-			FlockError.make(code, "Transport failure (%d)" % [result_code])))
+			FlockError.make(code, "No answer from the server: " + FlockError.describe_transport(result_code))))
 		return
 
 	# The exchange completed, so the server is reachable whatever it answered.
@@ -280,7 +280,12 @@ func _handle_exchange(state: Dictionary, result_code: int, status: int, text: St
 	var endpoint: Dictionary = state["endpoint"]
 	var parsed: Variant = null
 	if not text.is_empty():
-		parsed = JSON.parse_string(text)
+		# The instance parser, not JSON.parse_string: the static helper prints an
+		# engine error, and a proxy's or a CDN's HTML error page is not one.
+		var json := JSON.new()
+		if json.parse(text) == OK:
+			parsed = json.data
+		# A body that parses to null is refused like an unreadable one, as before.
 		if parsed == null and status < 400:
 			_finish_or_retry(state, FlockResult.fail(
 				FlockError.INVALID_RESPONSE, "Response was not valid JSON", status))

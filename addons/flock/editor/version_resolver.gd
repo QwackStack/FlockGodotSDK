@@ -141,7 +141,7 @@ static func read_id(body: String) -> String:
 ## anything this file could infer from a status alone.
 static func failure_for(result_code: int, status: int, body: String) -> String:
 	if result_code != HTTPRequest.RESULT_SUCCESS:
-		return "Could not reach %s (transport error %d)." % ["the server", result_code]
+		return "No answer from the server: %s." % [FlockError.describe_transport(result_code)]
 
 	# decode_error takes a PARSED body. Handing it the raw String is not an
 	# error — it falls through to a status-derived code and silently drops the

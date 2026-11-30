@@ -48,6 +48,14 @@ const ASSET_URL_EXPIRED := "flock.asset_url_expired"
 ## are corrupt. Nothing about re-sending would change it.
 const ASSET_DECODE_FAILED := "flock.asset_decode_failed"
 
+## An asset download could not be written to this device: the disk is full, or
+## the folder it is saved to cannot be written.
+##
+## Not [constant NETWORK_UNREACHABLE]: the storage answered, so the player is not
+## offline, and downloading again would only fail the same write (owner,
+## 2026-11-30). Not retried.
+const ASSET_NOT_SAVED := "flock.asset_not_saved"
+
 # ── Status-derived codes, for error responses carrying no coded body ─────────
 
 const UNAUTHORIZED := "flock.unauthorized"        # 401
@@ -118,6 +126,41 @@ static func describe_status(p_status: int) -> String:
 	if p_status >= 500:
 		return "The server failed while handling the request"
 	return "The server refused the request"
+
+
+## Why an exchange never got an answer, from the result Godot's HTTPRequest gave.
+## The number alone ("5") says nothing to the developer reading it.
+static func describe_transport(p_result: int) -> String:
+	match p_result:
+		HTTPRequest.RESULT_CHUNKED_BODY_SIZE_MISMATCH:
+			return "the answer was cut short"
+		HTTPRequest.RESULT_CANT_CONNECT:
+			return "the connection was refused or never opened"
+		HTTPRequest.RESULT_CANT_RESOLVE:
+			return "the host name did not resolve"
+		HTTPRequest.RESULT_CONNECTION_ERROR:
+			return "the connection broke"
+		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
+			return ("the TLS handshake failed: the address uses https on a port that does not speak TLS, "
+				+ "or the server's certificate is not trusted (expired, self-signed, issued for another "
+				+ "host, or the device clock is wrong)")
+		HTTPRequest.RESULT_NO_RESPONSE:
+			return "the server sent no response"
+		HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
+			return "the answer was larger than the download limit"
+		HTTPRequest.RESULT_BODY_DECOMPRESS_FAILED:
+			return "the answer could not be decompressed"
+		HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN:
+			return "the file to download into could not be opened"
+		HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR:
+			return "the downloaded file could not be written to disk"
+		HTTPRequest.RESULT_REQUEST_FAILED:
+			return "the request could not be sent"
+		HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED:
+			return "the server redirected too many times"
+		HTTPRequest.RESULT_TIMEOUT:
+			return "no answer in time"
+	return "the exchange failed (HTTPRequest result %d)" % [p_result]
 
 
 static func code_for_status(p_status: int) -> String:

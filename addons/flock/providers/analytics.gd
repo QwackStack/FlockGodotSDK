@@ -1045,10 +1045,11 @@ func _log(message: String, data: Dictionary) -> bool:
 ## is the game's call site rather than three levels of this file. A trace whose
 ## top is always the logger is a trace nobody can act on.
 ##
-## [b]Empty in a release export, and that is stated rather than worked around.[/b]
-## `get_stack()` needs the debugger, so a shipped build reports the message and
-## the error data with no frames. Pretending otherwise would be the same lie as
-## an unpopulated callstack.
+## [b]Empty in a release export unless the game turns on call-stack tracking.[/b]
+## A release build keeps no call stack, so it reports the message and the error
+## data with no frames. With `debug/settings/gdscript/always_track_call_stacks`
+## on (Godot 4.5+), `get_stack()` returns the frames there too (measured on 4.7.1,
+## 2026-11-30). docs/diagnostics.md tells the game.
 func _capture_stack() -> Array[String]:
 	var lines: Array[String] = []
 	for frame in get_stack():

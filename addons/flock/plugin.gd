@@ -49,6 +49,9 @@ const _DOCS_PATHS := [
 
 var _menu: PopupMenu = null
 const _PANEL_SCRIPT := preload("res://addons/flock/editor/setup_panel.gd")
+const _EXPORT_PLUGIN_SCRIPT := preload("res://addons/flock/editor/export_plugin.gd")
+
+var _export_plugin: EditorExportPlugin = null
 
 var _panel: Window = null
 
@@ -76,6 +79,10 @@ func _enter_tree() -> void:
 	_menu.id_pressed.connect(_on_menu_pressed)
 	add_tool_submenu_item(_MENU_ITEM, _menu)
 
+	# Export options the SDK cannot work without (Android's INTERNET permission).
+	_export_plugin = _EXPORT_PLUGIN_SCRIPT.new()
+	add_export_plugin(_export_plugin)
+
 
 	if ProjectSettings.has_setting(_SETTING):
 		return
@@ -85,6 +92,9 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	remove_tool_menu_item(_MENU_ITEM)
+	if _export_plugin != null:
+		remove_export_plugin(_export_plugin)
+		_export_plugin = null
 	if _menu != null:
 		_menu.queue_free()
 		_menu = null

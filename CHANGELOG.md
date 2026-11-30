@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-11-30
+
+The SDK is checked in exported games on Windows, Linux, Android and the Web, and an Android export can always
+reach the server.
+
+### Added
+
+- **An Android export gets the INTERNET permission without a setup step** (owner decision, 2026-11-30). Godot's
+  Android export leaves the permission off, and without it every call fails as if the player were offline. While
+  the addon is enabled, its export plugin turns the permission on for every Android export; the export dialog
+  shows it as set by a plugin.
+
+### Changed
+
+- **A request that got no answer says why.** The message named only Godot's result number ("Transport
+  failure (5)"); it now names the cause, for example "No answer from the server: the TLS handshake failed: the
+  address uses https on a port that does not speak TLS, or the server's certificate is not trusted (expired,
+  self-signed, issued for another host, or the device clock is wrong)". The code is unchanged
+  (`flock.network_unreachable`, or `flock.timeout`), so a game handles it as before. Asset downloads and the
+  setup window's version lookup word their failures the same way.
+
+### Fixed
+
+- **An error page that is not JSON no longer prints an engine error.** A proxy's, a CDN's or a wrong address's
+  HTML page printed `ERROR: Parse JSON failed` in the game's console beside the SDK's own failure. (A page that
+  is not UTF-8 still prints Godot's own "Unicode parsing error".)
+- **On the Web, starting the SDK no longer prints an engine error.** The session store asked Godot for the device
+  id, which the Web does not have, and Godot printed `ERROR: OS::get_unique_id() is not available on the Web
+  platform` each time. `FlockAuthProvider.this_device_id()` now answers "" there without asking.
+- **An asset download that cannot write its file fails with its own code, `flock.asset_not_saved`, and is not
+  downloaded again** (owner decision, 2026-11-30). A full disk or a folder that cannot be written read as
+  `flock.network_unreachable` ("could not reach the storage", with a fix about storage), so a game treated it as
+  the player being offline, and the download was repeated up to three more times only to fail the same write. It
+  now says "Could not save the downloaded asset", its fix names the disk and the folder, and it fails at once.
+
+### Documentation
+
+- **A logged exception has no stack trace in a release export** unless the game turns on Godot's Always Track
+  Call Stacks setting, which exists from Godot 4.5; on Godot 4.4 a release export never has one.
+  `docs/diagnostics.md` says so.
+
 ## [0.24.2] - 2026-11-29
 
 The supported Godot versions are stated, and every pull request tests them.

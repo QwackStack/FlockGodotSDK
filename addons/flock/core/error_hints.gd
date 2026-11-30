@@ -312,6 +312,10 @@ const HINTS := {
 		+ "already refetches the record and retries once — seeing this means the second link "
 		+ "expired too, which points at a clock skew or a very slow connection. If you drove the "
 		+ "transfer yourself from `FlockAsset.download_url`, re-read the asset for a fresh one.",
+	"flock.asset_not_saved":
+		"This device could not keep the downloaded file. Free some disk space, and check the folder "
+		+ "it is saved to can be written: `Flock.assets.cache_directory()`, set by "
+		+ "`FlockConfig.asset_cache_directory`.",
 	"flock.asset_decode_failed":
 		"The bytes are not the kind that was asked for. Check `FlockAsset.extension_type` before "
 		+ "calling `Flock.assets.get_texture()` or `get_audio_stream()` — images decode from jpg, "

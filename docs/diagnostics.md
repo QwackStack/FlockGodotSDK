@@ -84,6 +84,18 @@ The stack trace is captured for you. You can pass your own as the last argument,
 do — whoever caught the failure was there, and a trace captured inside the logger describes the
 logger's own call site instead.
 
+**A release export carries no trace by default.** Godot keeps no GDScript call stack in a release
+build, so the entry arrives with its message and data but no frames. Debug exports and the editor
+always have the trace.
+
+- **Godot 4.5 and later:** turn on `debug/settings/gdscript/always_track_call_stacks` (**Project
+  Settings › Debug › Settings › GDScript › Always Track Call Stacks**; if it is not listed, turn on
+  Advanced Settings). The editor asks to restart after the change. It costs a little on every script
+  call.
+- **Godot 4.4:** there is no such setting, so a release export never has a trace, and the game's own
+  `get_stack()` is empty there too. Describe where the failure happened in the message or the error
+  data instead.
+
 Trace capture is skipped when the spool is already full, because symbol resolution is the expensive
 part and an error storm must not pay for entries that will be evicted the moment they arrive.
 

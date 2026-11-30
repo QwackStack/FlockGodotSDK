@@ -65,6 +65,27 @@ func run(t) -> void:
 	await _concurrency(t)
 
 
+## The engine errors printed while [param body] runs, through a Logger (Godot
+## 4.5 and later). On an engine without one it answers ["no logger"].
+func _engine_errors_during(body: Callable) -> Array:
+	if not ClassDB.class_exists("Logger"):
+		await body.call()
+		return ["no logger"]
+	var source := GDScript.new()
+	source.source_code = "\n".join([
+		"extends Logger",
+		"var errors: Array = []",
+		"func _log_error(_function, _file, _line, code, rationale, _notify, _type, _backtraces):",
+		"\terrors.append(str(rationale) if str(rationale) != \"\" else str(code))",
+	])
+	source.reload()
+	var listener: Object = source.new()
+	OS.call("add_logger", listener)
+	await body.call()
+	OS.call("remove_logger", listener)
+	return listener.errors
+
+
 func _make(t, scripted: Array) -> FakeClient:
 	var client := FakeClient.new()
 	client.scripted = scripted
@@ -185,6 +206,60 @@ func _retry(t) -> void:
 	t.equal(rejected.attempts, 1)
 	t.equal(refused.error.code, "player.bad_request")
 	rejected.queue_free()
+
+	t.test("an HTML error page is the status's failure, with no engine error printed")
+	# A proxy, a CDN or a wrong api_url answers with a page, not JSON.
+	var html := _make(t, [{"status": 404, "text": "<!doctype html><title>404</title>"}])
+	var errors: Array = await _engine_errors_during(func() -> void:
+		var paged: FlockResult = await t.await_request(html.send("get_assets"))
+		t.check(not paged.ok)
+		t.equal(paged.error.code, FlockError.NOT_FOUND)
+		t.equal(paged.error.status, 404))
+	if errors.size() > 0 and errors[0] == "no logger":
+		t.check(true)  # Godot 4.4 has no Logger to listen with; the result checks above still ran
+	else:
+		t.equal(errors, [], "a page from a proxy must not print an engine error")
+	html.queue_free()
+
+	t.test("an HTML page with a success status is an invalid response")
+	var portal := _make(t, [{"status": 200, "text": "<html>sign in to the wifi</html>"}])
+	var captive: FlockResult = await t.await_request(portal.send("get_assets"))
+	t.check(not captive.ok)
+	t.equal(captive.error.code, FlockError.INVALID_RESPONSE)
+	t.equal(captive.error.message, "Response was not valid JSON")
+	portal.queue_free()
+
+	t.test("a success whose body is a bare null is refused on a route with no envelope too")
+	# A bare-shape route would otherwise decode null as an answer.
+	var bare := _make(t, [{"status": 200, "text": "null"}])
+	var nothing: FlockResult = await t.await_request(bare.send("create_log_event", {}))
+	t.equal(nothing.error.code if not nothing.ok else "ok", FlockError.INVALID_RESPONSE)
+	bare.queue_free()
+
+	t.test("an HTML page with a success status is refused on a route with no envelope too")
+	var bare_page := _make(t, [{"status": 200, "text": "<html>sign in to the wifi</html>"}])
+	var bare_captive: FlockResult = await t.await_request(bare_page.send("create_log_event", {}))
+	t.equal(bare_captive.error.code if not bare_captive.ok else "ok", FlockError.INVALID_RESPONSE)
+	bare_page.queue_free()
+
+	t.test("a failed TLS handshake says so, still as the offline case")
+	var untrusted := _make(t, [{"result_code": HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR, "status": 0}])
+	untrusted.max_attempts = 1
+	var refused_tls: FlockResult = await t.await_request(untrusted.send("get_assets"))
+	t.equal(refused_tls.error.code, FlockError.NETWORK_UNREACHABLE)
+	t.check(refused_tls.error.message.contains("TLS handshake failed")
+		and refused_tls.error.message.contains("certificate"), refused_tls.error.message)
+	untrusted.queue_free()
+
+	t.test("each transport result is named, never shown as a bare number")
+	var named := {}
+	# Every failure HTTPRequest has: CHUNKED_BODY_SIZE_MISMATCH (1) to TIMEOUT (13).
+	for result_code in range(HTTPRequest.RESULT_CHUNKED_BODY_SIZE_MISMATCH, HTTPRequest.RESULT_TIMEOUT + 1):
+		var text := FlockError.describe_transport(result_code)
+		t.check(not text.contains("result %d" % [result_code]), "result %d has no name" % [result_code])
+		named[text] = true
+	t.equal(named.size(), 13, "every result has its own wording")
+	t.check(FlockError.describe_transport(99).contains("99"), "an unknown result still shows its number")
 
 	t.test("retries stop at max_attempts")
 	var failing := _make(t, [{"status": 500, "text": ""}])

@@ -46,7 +46,7 @@ var _device_bound: bool
 func _init(path: String, key_seed: String) -> void:
 	_path = path
 
-	var device_id := OS.get_unique_id()
+	var device_id := FlockAuthProvider.this_device_id()
 	_device_bound = not device_id.is_empty()
 	# Hashed rather than concatenated raw so the key is fixed-length and the
 	# inputs are not recoverable from it.

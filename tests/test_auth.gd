@@ -992,6 +992,11 @@ func _auth_provider(t) -> void:
 			"this platform has a device id, so the empty path cannot be driven here")
 	t.check(FlockAuthProvider.device_type() == OS.get_name())
 
+	t.test("on the Web the device id is empty without asking the engine, which would print an error")
+	t.equal(FlockAuthProvider._device_id_on(true), "")
+	t.equal(FlockAuthProvider._device_id_on(false), OS.get_unique_id(), "elsewhere it is the engine's id")
+	t.equal(FlockAuthProvider.this_device_id(), FlockAuthProvider._device_id_on(OS.has_feature("web")))
+
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
