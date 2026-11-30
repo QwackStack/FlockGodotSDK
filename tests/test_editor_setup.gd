@@ -27,6 +27,7 @@ func run(t) -> void:
 	_resolver_game(t)
 	_resolver_name_check(t)
 	_config_form(t)
+	_export_options(t)
 	_purity(t)
 
 
@@ -316,6 +317,10 @@ func _resolver_failures(t) -> void:
 	# status-derived code and silently drops the message above.
 	t.check(not explained.begins_with("The server answered"), explained)
 
+	t.test("a lookup that never got an answer names why, not a number")
+	var untrusted := FlockVersionResolver.failure_for(HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR, 0, "")
+	t.check(untrusted.contains("TLS handshake failed"), untrusted)
+
 	t.test("a 404 says to check the name against the dashboard")
 	t.check(FlockVersionResolver.failure_for(
 		HTTPRequest.RESULT_SUCCESS, 404, "{}").to_lower().contains("dashboard"))
@@ -332,7 +337,7 @@ func _resolver_failures(t) -> void:
 	t.test("a transport failure is reported as unreachable, not as a status")
 	var unreachable := FlockVersionResolver.failure_for(
 		HTTPRequest.RESULT_CANT_CONNECT, 0, "")
-	t.check(unreachable.to_lower().contains("reach"), unreachable)
+	t.check(unreachable.begins_with("No answer from the server"), unreachable)
 
 	t.test("every failure path produces something to show")
 	for status in [400, 404, 401, 403, 422, 500, 503]:
@@ -652,6 +657,31 @@ func _config_form(t) -> void:
 
 
 # ── The separation itself ────────────────────────────────────────────────────
+
+func _export_options(t) -> void:
+	t.section("G12 — the export options the SDK sets")
+	var plugin: GDScript = load("res://addons/flock/editor/export_plugin.gd")
+
+	t.test("the export plugin is a tool script, or the editor never calls it")
+	t.check(plugin.is_tool())
+
+	t.test("an Android export gets the INTERNET permission")
+	# Godot's Android export leaves it off, and then every call fails as offline.
+	t.equal(plugin.options_for("Android"), {"permissions/internet": true})
+
+	t.test("no other platform has an option forced")
+	for os_name in ["Windows", "Linux", "macOS", "iOS", "Web"]:
+		t.equal(plugin.options_for(os_name), {}, os_name)
+
+	t.test("the editor plugin registers the export plugin")
+	var source: String = load("res://addons/flock/plugin.gd").source_code
+	t.check(source.contains("add_export_plugin(") and source.contains("remove_export_plugin("),
+		"plugin.gd must add the export plugin on enable and remove it on disable")
+
+	t.test("the export plugin has no class_name, so an exported game never tries to load it")
+	t.equal(plugin.get_global_name(), StringName(),
+		"a named script extending an editor class fails to load in an exported game")
+
 
 func _purity(t) -> void:
 	t.section("T1 — the policy stays testable")

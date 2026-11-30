@@ -38,6 +38,10 @@ unit suite, the import check and, on the .NET build, a build of the C# bindings 
 and 4.7.2. Godot 4.3 and older are not supported: the SDK loads MP3 and WAV assets with
 `load_from_buffer`, which Godot added in 4.4.
 
+Exported games are tested on Windows, Linux, Android and the Web, in release exports of the standard and
+.NET builds (the Web in the standard build only: Godot has no .NET Web export). macOS and iOS are not tested
+yet. An Android export needs no setup for the SDK: the addon turns on the INTERNET permission itself.
+
 ## Installation
 
 

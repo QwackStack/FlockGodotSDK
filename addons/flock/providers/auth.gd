@@ -116,8 +116,16 @@ func register_with_device(device_id: String = "", display_name: String = "") -> 
 ## Device sign-in fails loudly there rather than sending a blank id, because a
 ## blank id would either collide every player onto one account or be rejected
 ## with an error that says nothing about the real cause.
+##
+## [b]Not asked at all on the Web:[/b] there `OS.get_unique_id()` prints an engine
+## error on every call (measured, 4.7.1), so the answer is "" without asking.
 static func this_device_id() -> String:
-	return OS.get_unique_id()
+	return _device_id_on(OS.has_feature("web"))
+
+
+## The Web branch apart, because the unit suite never runs on the Web.
+static func _device_id_on(web: bool) -> String:
+	return "" if web else OS.get_unique_id()
 
 
 ## What the SDK reports as `device_type` — the OS name, e.g. `"Windows"`.

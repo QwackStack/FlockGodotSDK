@@ -152,14 +152,24 @@ func _handle(state: Dictionary, result_code: int, status: int) -> void:
 	if result_code != HTTPRequest.RESULT_SUCCESS:
 		_cleanup(part)
 		var timed_out := result_code == HTTPRequest.RESULT_TIMEOUT
+		var not_saved := result_code in [HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN,
+			HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR]
 		if timed_out:
 			_fail_or_retry(state, FlockError.make(
-				FlockError.TIMEOUT, "The asset download got no answer in time (%d)" % [result_code]))
+				FlockError.TIMEOUT, "The asset download got no answer in time"))
+		elif not_saved:
+			# The storage answered; this device could not keep the file. Not retried:
+			# each attempt would download the asset again only to fail the same write.
+			_complete(state, FlockResult.failure(FlockError.make(
+				FlockError.ASSET_NOT_SAVED,
+				"Could not save the downloaded asset: " + FlockError.describe_transport(result_code)
+			).with_fix("Free some disk space, and check the folder the asset is saved to (%s) can be written."
+				% [str(state["dest"]).get_base_dir()])))
 		else:
 			# Asset files come from storage, not the Flock server, so the fix names storage.
 			_fail_or_retry(state, FlockError.make(
 				FlockError.NETWORK_UNREACHABLE,
-				"Could not reach the storage that serves the asset (%d)" % [result_code]
+				"No answer from the storage that serves the asset: " + FlockError.describe_transport(result_code)
 			).with_fix(FlockErrorHints.for_storage_download(0)))
 		return
 

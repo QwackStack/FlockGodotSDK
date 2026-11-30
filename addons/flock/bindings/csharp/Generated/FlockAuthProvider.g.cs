@@ -331,6 +331,7 @@ namespace Flock
         /// <summary>This device's identifier, or an empty String where the platform has none.</summary>
         /// <remarks>
         /// <para><b>Empty is a real answer on some platforms.</b> Godot documents <c>OS.get_unique_id()</c> as unsupported on web and iOS, where it returns "". Device sign-in fails loudly there rather than sending a blank id, because a blank id would either collide every player onto one account or be rejected with an error that says nothing about the real cause.</para>
+        /// <para><b>Not asked at all on the Web:</b> there <c>OS.get_unique_id()</c> prints an engine error on every call (measured, 4.7.1), so the answer is "" without asking.</para>
         /// </remarks>
         public static string ThisDeviceId =>
             ResourceLoader.Load<Script>("res://addons/flock/providers/auth.gd").Call("this_device_id").AsString();

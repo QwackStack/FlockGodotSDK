@@ -609,6 +609,24 @@ func _download_file_trap(t) -> void:
 		HTTPRequest.RESULT_CANT_CONNECT, 0)
 	var unreachable: FlockResult = await t.await_request(dead)
 	t.equal(unreachable.error_code(), FlockError.NETWORK_UNREACHABLE)
+	t.check(unreachable.error.message.contains(FlockError.describe_transport(HTTPRequest.RESULT_CANT_CONNECT)),
+		"the message names why: " + unreachable.error.message)
+
+	t.test("a file that cannot be written says so, with a disk fix, and is not downloaded again")
+	var full := FlockRequest.new()
+	downloader._handle(
+		# Attempt 0: a retry would download again from an address that does not
+		# exist and answer with a different failure, so this also proves none is made.
+		{"url": "http://x/y", "dest": dir + "/w.bin", "part": dir + "/w.bin.part",
+			"attempt": 0, "out": full},
+		HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR, 0)
+	var not_saved: FlockResult = await t.await_request(full)
+	t.equal(not_saved.error_code(), FlockError.ASSET_NOT_SAVED)
+	t.check(not_saved.error.reached_server(), "the storage answered: the player is not offline")
+	t.check(not not_saved.error.is_transient(), "downloading again would fail the same write")
+	t.check(not_saved.error.message.begins_with("Could not save the downloaded asset"), not_saved.error.message)
+	t.check(not_saved.error.fix.contains("disk space") and not_saved.error.fix.contains(dir),
+		"the fix names the disk and the folder: " + not_saved.error.fix)
 
 	t.test("a timeout is reported as a timeout")
 	var slow := FlockRequest.new()
@@ -1025,15 +1043,16 @@ func _transient_cleanup(t) -> void:
 func _hints(t) -> void:
 	t.section("C1 — error hints")
 
-	t.test("both asset codes have a hint")
+	t.test("every asset code has a hint")
 	t.check(FlockErrorHints.has_hint(FlockError.ASSET_URL_EXPIRED))
+	t.check(FlockErrorHints.has_hint(FlockError.ASSET_NOT_SAVED))
 	t.check(FlockErrorHints.has_hint(FlockError.ASSET_DECODE_FAILED))
 	t.check(FlockErrorHints.has_hint("asset.asset_not_found"))
 
 	t.test("the hints name symbols that exist on THIS SDK's surface")
 	# A hint naming an API a developer will never find is worse than no hint.
 	for code in [FlockError.ASSET_URL_EXPIRED, FlockError.ASSET_DECODE_FAILED,
-			"asset.asset_not_found"]:
+			FlockError.ASSET_NOT_SAVED, "asset.asset_not_found"]:
 		var text := FlockErrorHints.for_code(code)
 		t.check(not text.is_empty(), code)
 		t.check(text.ends_with("."), code + " should end in a period")

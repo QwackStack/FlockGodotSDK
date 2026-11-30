@@ -44,6 +44,10 @@ because the server's `extension_type` is optional — so everything except `tga`
 Asking for the wrong kind fails with `flock.asset_decode_failed` rather than handing back a blank
 texture, and a corrupt file fails rather than decoding to an empty one.
 
+A download this device cannot write (the disk is full, or the folder in `Flock.assets.cache_directory()`
+cannot be written) fails with `flock.asset_not_saved`. The storage did answer, so this is not the offline
+case, and it is not retried.
+
 **Downloads stream to disk** and are cached with a size budget — `asset_cache_max_size_mb`, 100 MB by
 default, least-recently-used evicted at the cap. A file downloaded once **opens again offline**,
 because the cache is consulted before the network. One never downloaded on that device still fails,

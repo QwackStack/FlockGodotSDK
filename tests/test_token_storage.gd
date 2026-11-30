@@ -154,7 +154,7 @@ func _key_binding(t) -> void:
 
 	t.test("the key is bound to the device where one is available")
 	var store := FlockEncryptedTokenStore.new(_fresh_path(), KEY_SEED)
-	t.equal(store.is_device_bound(), not OS.get_unique_id().is_empty())
+	t.equal(store.is_device_bound(), not FlockAuthProvider.this_device_id().is_empty())
 
 	t.test("two games on one device cannot read each other's session")
 	# The API key is part of the derivation precisely for this.
