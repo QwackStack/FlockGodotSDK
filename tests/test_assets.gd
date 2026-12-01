@@ -150,6 +150,7 @@ func run(t) -> void:
 	await _decode_surface(t)
 	await _hints(t)
 	await _client_wiring(t)
+	await _error_page_text(t)
 
 
 # ── The endpoint table ───────────────────────────────────────────────────────
@@ -1347,3 +1348,22 @@ static func _wipe(root: String) -> void:
 	for name in DirAccess.get_directories_at(root):
 		_wipe(root + "/" + name)
 		DirAccess.remove_absolute(root + "/" + name)
+
+
+# ── A failed download's page ─────────────────────────────────────────────────
+
+func _error_page_text(t) -> void:
+	t.section("C1 — a failed download's page")
+	t.test("a storage error page that is not UTF-8 is read as text, its storage code kept")
+	DirAccess.make_dir_recursive_absolute(ROOT)
+	var path := ROOT + "/latin1_error_page.bin"
+	var page := "<Error><Code>AccessDenied</Code><Message>caf".to_utf8_buffer()
+	page.append(0xE9)
+	page.append_array("</Message></Error>".to_utf8_buffer())
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(page)
+	file.close()
+	var head := FlockAssetDownloader._read_head(path)
+	t.equal(head, "<Error><Code>AccessDenied</Code><Message>café</Message></Error>")
+	t.check(FlockAssetDownloader._detail_of(head).contains("AccessDenied"))
+	DirAccess.remove_absolute(path)

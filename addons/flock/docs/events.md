@@ -26,7 +26,7 @@ FlockClient.Events.OfflineChanged += offline => _banner.Visible = offline;
 |---|---|---|
 | `initialized` | — | `initialize()` succeeded, including a second call against another environment |
 | `initialization_failed` | `error: FlockError` | `initialize()` was refused; the same error the call returned |
-| `offline_changed` | `is_offline: bool` | a request never reached the server (`true`), or the next exchange completed (`false`); only on a change |
+| `offline_changed` | `is_offline: bool` | a request never reached the server (`true`); the next exchange completed, `offline_grace_seconds` passed, or `initialize()` moved to another `api_url` (`false`); only on a change |
 | `signed_in` | `info: FlockAuthInfo` | a player signed in by any way: sign-in, registration or a restored sign-in |
 | `sign_in_renewed` | — | the access token was renewed |
 | `sign_in_expired` | — | the server refused the refresh token, so the saved sign-in is gone and the player must sign in again |

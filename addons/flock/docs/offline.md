@@ -8,7 +8,8 @@ Read-only responses are snapshotted to disk. When the server cannot be reached, 
 made successfully before is served from that snapshot rather than failing, so a game that has been
 online once still starts offline. After a request gets no answer, the server is not asked again for
 `offline_grace_seconds` (30 by default): a read with a snapshot is answered from it, and any other
-read fails at once with `flock.network_unreachable`.
+read fails at once with `flock.network_unreachable`. Initializing again with a different `api_url` ends
+that wait: the new address has not failed yet.
 
 Four rules make that trustworthy rather than merely convenient:
 

@@ -75,7 +75,8 @@ signal initialization_failed(error: FlockError)
 ##
 ## [b]Not a platform connectivity query.[/b] Only a request that never arrived
 ## sets this, and any completed exchange clears it — a 500 means the server is
-## reachable. An OS-level "connected" answer says nothing about whether this API
+## reachable. It is cleared too when the window lapses, and when [method
+## FlockClient.initialize] moves to another [code]api_url[/code], which has not failed yet. An OS-level "connected" answer says nothing about whether this API
 ## in particular can be reached, which is why the transport latch is the source.
 signal offline_changed(is_offline: bool)
 

@@ -270,7 +270,7 @@ static func _read_head(path: String) -> String:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return ""
-	var head := file.get_buffer(mini(file.get_length(), 2048)).get_string_from_utf8()
+	var head := FlockHttpClient.body_as_text(file.get_buffer(mini(file.get_length(), 2048)))
 	file.close()
 	return head
 

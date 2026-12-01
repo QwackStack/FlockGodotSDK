@@ -39,7 +39,7 @@ namespace Flock
 
         /// <summary>The transport's view of reachability changed. Edge-triggered.</summary>
         /// <remarks>
-        /// <para><b>Not a platform connectivity query.</b> Only a request that never arrived sets this, and any completed exchange clears it — a 500 means the server is reachable. An OS-level "connected" answer says nothing about whether this API in particular can be reached, which is why the transport latch is the source.</para>
+        /// <para><b>Not a platform connectivity query.</b> Only a request that never arrived sets this, and any completed exchange clears it — a 500 means the server is reachable. It is cleared too when the window lapses, and when [method FlockClient.initialize] moves to another <c>api_url</c>, which has not failed yet. An OS-level "connected" answer says nothing about whether this API in particular can be reached, which is why the transport latch is the source.</para>
         /// </remarks>
         public event Action<bool> OfflineChanged;
 

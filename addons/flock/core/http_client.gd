@@ -84,10 +84,16 @@ func _init() -> void:
 
 
 func configure(p_api_url: String, p_api_key: String, p_game_version_id: String = "") -> void:
-	api_url = p_api_url.rstrip("/")
+	var address := p_api_url.rstrip("/")
+	var moved := address != api_url
+	api_url = address
 	api_key = p_api_key
 	game_version_id = p_game_version_id
 	_configuration += 1
+	# The latch says the old address could not be reached; it says nothing about a new one.
+	# Cleared last, so a listener of offline_changed already sees the new configuration.
+	if moved:
+		_clear_offline()
 
 
 func set_bearer(token: String) -> void:
@@ -253,7 +259,7 @@ func _dispatch(state: Dictionary) -> void:
 	http.request_completed.connect(
 		func(result_code: int, status: int, _headers: PackedStringArray, raw: PackedByteArray) -> void:
 			http.queue_free()
-			_handle_exchange(state, result_code, status, raw.get_string_from_utf8()),
+			_handle_exchange(state, result_code, status, _answer_as_text(status, raw)),
 		CONNECT_ONE_SHOT)
 
 	var started := http.request(
@@ -266,6 +272,68 @@ func _dispatch(state: Dictionary) -> void:
 		http.queue_free()
 		# The request never left the client, so nothing reached the server.
 		_handle_exchange(state, HTTPRequest.RESULT_CANT_CONNECT, 0, "")
+
+
+## A 2xx is the server's own UTF-8 JSON, decoded by the engine directly: checking
+## each byte in GDScript costs about 12 ms for a 227 KB page.
+## shortcut: a 2xx that is not UTF-8 (a captive portal's page) still prints the engine's
+## "Unicode parsing error"; upgrade when the engine can decode without printing.
+static func _answer_as_text(status: int, raw: PackedByteArray) -> String:
+	if status >= 200 and status < 300:
+		return raw.get_string_from_utf8()
+	return body_as_text(raw)
+
+
+## [param raw] as text, with no engine error printed for bytes that are not UTF-8.
+##
+## [method PackedByteArray.get_string_from_utf8] prints "Unicode parsing error" for
+## them, and a proxy's Latin-1 error page is not the game's mistake. Such a body
+## is not the server's JSON, so it is read one byte per character (Latin-1), which
+## prints nothing (measured on Godot 4.4.1 to 4.7.2).
+static func body_as_text(raw: PackedByteArray) -> String:
+	if is_utf8(raw):
+		return raw.get_string_from_utf8()
+	return raw.get_string_from_ascii()
+
+
+## Whether [param raw] is well-formed UTF-8 (RFC 3629): no overlong forms, no
+## surrogates, nothing above U+10FFFF, no sequence cut short.
+static func is_utf8(raw: PackedByteArray) -> bool:
+	var size := raw.size()
+	var i := 0
+	while i < size:
+		var lead := raw[i]
+		if lead < 0x80:
+			i += 1
+			continue
+		var following := 0
+		var second_low := 0x80
+		var second_high := 0xBF
+		if lead >= 0xC2 and lead <= 0xDF:
+			following = 1
+		elif lead >= 0xE0 and lead <= 0xEF:
+			following = 2
+			if lead == 0xE0:
+				second_low = 0xA0
+			elif lead == 0xED:
+				second_high = 0x9F
+		elif lead >= 0xF0 and lead <= 0xF4:
+			following = 3
+			if lead == 0xF0:
+				second_low = 0x90
+			elif lead == 0xF4:
+				second_high = 0x8F
+		else:
+			return false
+		if i + following >= size:
+			return false
+		if raw[i + 1] < second_low or raw[i + 1] > second_high:
+			return false
+		for k in range(2, following + 1):
+			if raw[i + k] < 0x80 or raw[i + k] > 0xBF:
+				return false
+		i += following + 1
+	return true
 
 
 ## Single point where an exchange outcome becomes a result, a retry, or a failure.

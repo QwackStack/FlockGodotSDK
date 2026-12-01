@@ -129,11 +129,12 @@ func _reachability_tracking(base_url: String) -> void:
 	_check(not lost.ok)
 	_check(client.is_likely_offline(), "a request that never arrived means offline")
 
-	_test("recovering clears the latch")
+	_test("moving to the real address clears the latch the dead one armed")
 	client.configure(base_url, "definitely-not-a-real-key")
+	_check(not client.is_likely_offline(), "the real address has not failed")
 	client.timeout_seconds = 15.0
 	await _await_request(client.send("get_assets"))
-	_check(not client.is_likely_offline())
+	_check(not client.is_likely_offline(), "an answer, even a refusal, keeps it online")
 
 	client.queue_free()
 

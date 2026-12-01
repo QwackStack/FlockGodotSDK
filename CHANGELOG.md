@@ -35,6 +35,15 @@ The first release. The public API is now stable: from here on, a change that bre
 - **Godot 4.4.1 to 4.7.2**, standard and .NET, with 4.4.1, 4.5.2, 4.6.3 and 4.7.2 tested on every change; exported
   games tested on Windows, Linux, Android and the Web (the Web in the standard build).
 
+### Fixed
+
+- **Initializing again at a new `api_url` is online at once.** A failure at the old address no longer keeps the
+  new one's reads refused as offline for `offline_grace_seconds`. `Flock.events.offline_changed` reports `false`
+  when that happens. Initializing again at the same address keeps the wait.
+- **An error page that is not UTF-8 no longer prints "Unicode parsing error"** in the game's console. A proxy's
+  Latin-1 page, an asset storage error page and the editor's answers (the version lookup, content code) are read
+  as Latin-1 when they are not UTF-8; the failure is the same as before.
+
 ### Removed (breaking)
 
 - `Flock.is_beta()` and `FlockVersion.IS_BETA_VERSION`. They only marked the releases before this one.
