@@ -20,9 +20,13 @@ namespace Flock
 
         internal FlockShopProvider(GodotObject provider) => _provider = provider;
 
+        /// <summary>Whether this facade speaks to <paramref name="provider"/>, not one an earlier initialize built.</summary>
+        internal bool Wraps(GodotObject provider) =>
+            GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
+
         /// <summary>What the listing reads ask for when the caller does not say.</summary>
         /// <remarks>
-        /// <para><b>Deliberately larger than the server's own default of 10.</b> A game that reads one page and stops would silently see a fraction of what exists — no error, just a short list. The reference implementations pick the same number for the same reason.</para>
+        /// <para><b>Deliberately larger than the server's own default of 10.</b> A game that reads one page and stops would silently see a fraction of what exists — no error, just a short list.</para>
         /// </remarks>
         public const long DEFAULT_PAGE_SIZE = 100;
 
@@ -62,11 +66,12 @@ namespace Flock
         /// <summary>Everything one shop sells.</summary>
         /// <remarks>
         /// <para>A shop read through <c>get_by_id</c> already carries its items, so this is for refreshing the list on its own or for a caller that holds only an id.</para>
+        /// <para><paramref name="patchId"/>, when given, lists only the items set to that game patch in the dashboard (an id from <c>Flock.game_config.get_patches()</c>); an empty one lists them all. An id no item is set to lists nothing.</para>
         /// <para>Completes with an <c>Array</c> of <see cref="FlockShopItem"/>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockShopItem[]>> GetItemsByShopAsync(string shopId, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockShopItem[]>> GetItemsByShopAsync(string shopId, string patchId = "", CancellationToken cancellationToken = default)
         {
-            GodotObject handle = _provider.Call("get_items_by_shop", shopId).AsGodotObject();
+            GodotObject handle = _provider.Call("get_items_by_shop", shopId, patchId).AsGodotObject();
             return new FlockResult<FlockShopItem[]>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Array(v, o => new FlockShopItem(o)));
@@ -81,17 +86,30 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockShopItem(o)));
         }
 
-        /// <summary>Buys a shop item.</summary>
+        /// <summary>Buys a shop item for the signed-in player. <c>purchase_for_player</c> names the buyer, which the server allows only while nobody else is signed in.</summary>
         /// <remarks>
-        /// <para><paramref name="playerId"/> defaults to the signed-in player.</para>
         /// <para>Completes with a <see cref="FlockPurchaseResult"/> carrying the row the purchase created, anything it granted outright, and the wallet afterwards. Which of those are present depends on what was bought — see <c>FlockPurchaseResult.has_inventory_row</c> and <c>FlockPurchaseResult.has_wallet</c>.</para>
         /// <para><b>The item is read first, and a failed read ends the purchase.</b> It is the same read as <c>get_item</c>, so an item already read answers without asking the server. When the read fails, nothing is sent, nothing is recorded in analytics, and the read's failure is the answer: an id no item has completes with <c>shop_item.shop_item_not_found</c>, and a server that cannot be reached, with no copy of the item kept, completes with that network failure. A purchase cancelled while its item is read is never sent, and neither is one for the signed-in player when that player signs out or changes during the read: it completes with <c>flock.cancelled</c>.</para>
-        /// <para><b>Never retried and never queued offline.</b> A purchase is not idempotent: a re-send after a failure the SDK could not classify may charge the player twice, so an ambiguous failure is surfaced rather than repeated. This is the money rule, and it is enforced by the endpoint table rather than here.</para>
+        /// <para><b>Its analytics records go to the buyer</b>, and to the buyer's analytics session when one is live as the purchase starts — whoever is signed in when it answers. A purchase whose outcome is unknown records no failure.</para>
+        /// <para><b>Never retried and never queued offline.</b> A purchase is not idempotent: a re-send after a failure the SDK could not classify may charge the player twice, so an ambiguous failure is surfaced rather than repeated. This is the money rule, and it is enforced by the endpoint table rather than here. A failure that may still have gone through (no answer, a server failure, an answer that could not be read) says so in its fix, and drops the player's cached rows so the wallet a game reads next comes from the server. The one refusal it is sent again after is <c>player.expired_token</c>, once the sign-in is renewed: the server checks the token before it does anything. A purchase the game cancels while its sign-in is renewed is not sent again.</para>
         /// <para><b>Not cached itself, and it invalidates nothing here but for one refusal.</b> The catalogue is unchanged by a purchase, and nothing on the player's side of this provider is cached. A refusal with <c>shop.item_not_for_sale</c> means the item or its shop was set to Inactive in the dashboard after the catalogue was read, so it calls <c>clear_cache</c>: the next read lists what is sold now. It does update one thing elsewhere: the wallet it reports is handed to the player surface, which does cache it — so a balance read after a purchase is the balance after the purchase.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockPurchaseResult>> PurchaseAsync(string shopItemId, string playerId = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPurchaseResult>> PurchaseAsync(string shopItemId, CancellationToken cancellationToken = default)
         {
-            GodotObject handle = _provider.Call("purchase", shopItemId, playerId).AsGodotObject();
+            GodotObject handle = _provider.Call("purchase", shopItemId).AsGodotObject();
+            return new FlockResult<FlockPurchaseResult>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockPurchaseResult(o)));
+        }
+
+        /// <summary>Buys a shop item for <paramref name="playerId"/>. Everything else is as <c>purchase</c> describes, and its analytics records go to that player even when nobody is signed in.</summary>
+        /// <remarks>
+        /// <para><b>The server buys for whoever is signed in when the purchase is sent.</b> Naming anyone else then is refused with <c>shop.player_mismatch</c> (403) and buys nothing. With nobody signed in it buys for <paramref name="playerId"/>, but only for a game the server still lets buy without a sign-in: from 2027-01-31 it refuses that for every game, and already does for a game set to require one, with <c>player.missing_token</c> (401).</para>
+        /// <para>Completes with a <see cref="FlockPurchaseResult"/>.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockPurchaseResult>> PurchaseForPlayerAsync(string shopItemId, string playerId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("purchase_for_player", shopItemId, playerId).AsGodotObject();
             return new FlockResult<FlockPurchaseResult>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockPurchaseResult(o)));
@@ -100,7 +118,7 @@ namespace Flock
         /// <summary>Consumes something the player owns, granting whatever it carries.</summary>
         /// <remarks>
         /// <para>Completes with a <see cref="FlockConsumeResult"/>. The row comes back updated rather than removed — consuming marks it used and stamps the time.</para>
-        /// <para><b>Never retried.</b> Consuming grants currency, so it carries the same double-spend risk as a purchase. A second consume of the same row answers <c>player_inventory.already_used</c> rather than repeating the grant.</para>
+        /// <para><b>Never retried.</b> Consuming grants currency, so it carries the same double-spend risk as a purchase, and the same exceptions: a failure that may still have gone through says so in its fix, and an expired token is renewed and the consume sent once more. A second consume of the same row answers <c>player_inventory.already_used</c> rather than repeating the grant.</para>
         /// <para><b>The route takes no request body.</b> The row is named in the path and there is nothing else to send.</para>
         /// </remarks>
         public async Task<FlockResult<FlockConsumeResult>> ConsumeAsync(string inventoryId, CancellationToken cancellationToken = default)
@@ -111,13 +129,13 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockConsumeResult(o)));
         }
 
-        /// <summary>A page of what a player owns.</summary>
+        /// <summary>A page of what a player owns. <c>get_my_inventory</c> is the signed-in player's.</summary>
         /// <remarks>
-        /// <para><paramref name="playerId"/> defaults to the signed-in player.</para>
+        /// <para>Completes with a <see cref="FlockPlayerInventoryPage"/>.</para>
         /// <para><b>Never cached, in memory or on disk.</b> Inventory changes on every purchase and every consume, and serving a stale copy would tell a game the player owns something they have already spent. Same rule as the ban lookup.</para>
         /// <para>The rows here carry no rewards — that member is only sent by the purchase and consume routes. See <see cref="FlockPlayerInventory"/>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockPlayerInventoryPage>> GetPlayerInventoryAsync(string playerId = "", long page = 1, long limit = 100, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPlayerInventoryPage>> GetPlayerInventoryAsync(string playerId, long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_player_inventory", playerId, page, limit).AsGodotObject();
             return new FlockResult<FlockPlayerInventoryPage>(
@@ -126,6 +144,9 @@ namespace Flock
         }
 
         /// <summary>A page of what the signed-in player owns.</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockPlayerInventoryPage"/>.</para>
+        /// </remarks>
         public async Task<FlockResult<FlockPlayerInventoryPage>> GetMyInventoryAsync(long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_my_inventory", page, limit).AsGodotObject();

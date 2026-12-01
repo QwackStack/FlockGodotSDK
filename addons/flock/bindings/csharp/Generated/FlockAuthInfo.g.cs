@@ -16,20 +16,20 @@ namespace Flock
     {
         private readonly GodotObject _handle;
 
-        /// <summary>How a session began. <c>SESSION_RESTORE</c> is not a credential — it means the tokens came off disk — which matters to a game gating a flow on the player having actually just proven who they are.</summary>
+        /// <summary>How a sign-in began. <c>SIGN_IN_RESTORE</c> is not a credential — it means the saved sign-in was restored — which matters to a game gating a flow on the player having actually just proven who they are.</summary>
         public const string METHOD_EMAIL = "email";
         public const string METHOD_DEVICE = "device_id";
         public const string METHOD_GOOGLE = "google";
         public const string METHOD_APPLE = "apple";
         public const string METHOD_STEAM = "steam";
-        public const string METHOD_SESSION_RESTORE = "session_restore";
+        public const string METHOD_SIGN_IN_RESTORE = "sign_in_restore";
 
         public string PlayerId { get; }
 
         /// <summary>One of the <c>METHOD_*</c> constants. A plain String rather than an enum: the values are the API's own <c>LoginType</c> vocabulary, and an enum here would have to be widened by hand every time the server learns a new provider.</summary>
         public string Method { get; }
 
-        /// <summary>True when this session began by restoring stored tokens rather than by the player presenting a credential.</summary>
+        /// <summary>True when this sign-in began by restoring the saved one rather than by the player presenting a credential.</summary>
         public bool Restored { get; }
 
         internal FlockAuthInfo(GodotObject handle)

@@ -53,6 +53,12 @@ func requires_explicit_consent() -> bool:
 	return _require_explicit
 
 
+## Whether the player has granted or withdrawn, as opposed to never answered.
+func has_decision() -> bool:
+	_load()
+	return _decision != null
+
+
 ## Whether collection is permitted right now.
 func is_granted() -> bool:
 	_load()
@@ -81,6 +87,15 @@ func withdraw() -> bool:
 	return _record(false)
 
 
+## Reads the saved decision again: another copy of the game running beside this one
+## may have recorded one since. Keeps the decision in force when none can be read.
+func read_again() -> void:
+	var saved: Variant = _read_saved()
+	if saved != null:
+		_decision = saved
+		_loaded = true
+
+
 # ── Internals ────────────────────────────────────────────────────────────────
 
 ## Named `_record` rather than `_set`, which is not a style choice: `_set` is an
@@ -103,18 +118,21 @@ func _load() -> void:
 	if _loaded:
 		return
 	_loaded = true
-	_decision = null
+	_decision = _read_saved()
+
+
+## The saved decision, or null when none is saved or it cannot be read.
+func _read_saved() -> Variant:
 	if _cache == null or not _cache.is_enabled():
-		return
+		return null
 	var hit := _cache.store().read(_scope(), _CONSENT_KEY)
 	if not hit.found or typeof(hit.data) != TYPE_DICTIONARY:
-		return
+		return null
 	# Explicit null check rather than get(key, false): a key present holding null
 	# hands the null straight back, and bool(null) is false only by accident. A
 	# stored null therefore stays "never decided" rather than becoming a refusal.
 	var raw: Variant = (hit.data as Dictionary).get("granted")
-	if raw != null:
-		_decision = bool(raw)
+	return null if raw == null else bool(raw)
 
 
 func _scope() -> String:

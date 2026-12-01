@@ -100,18 +100,18 @@ namespace Flock
         public string GetDataString(string key, string fallback = "") =>
             _handle == null ? default : _handle.Call("get_data_string", key, fallback).AsString();
 
-        /// <summary>A <c>data</c> entry as an [int], or <paramref name="fallback"/> when it is absent or not a whole number.</summary>
+        /// <summary>A <c>data</c> entry as an <c>long</c>, or <paramref name="fallback"/> when it is absent or not a whole number.</summary>
         /// <remarks>
         /// <para>A JSON integer arrives as a float here and is accepted when it is integral. A genuine fraction is <i>not</i> truncated — <c>2.5</c> is not a count of anything — and answers the fallback instead. A string holding a whole number is accepted.</para>
         /// </remarks>
         public long GetDataInt(string key, long fallback = 0) =>
             _handle == null ? default : _handle.Call("get_data_int", key, fallback).AsInt64();
 
-        /// <summary>A <c>data</c> entry as a [float], or <paramref name="fallback"/> when it is absent or not numeric.</summary>
+        /// <summary>A <c>data</c> entry as a <c>double</c>, or <paramref name="fallback"/> when it is absent or not numeric.</summary>
         public double GetDataFloat(string key, double fallback = 0.0) =>
             _handle == null ? default : _handle.Call("get_data_float", key, fallback).AsDouble();
 
-        /// <summary>A <c>data</c> entry as a [bool], or <paramref name="fallback"/> when it is absent or not a boolean.</summary>
+        /// <summary>A <c>data</c> entry as a <c>bool</c>, or <paramref name="fallback"/> when it is absent or not a boolean.</summary>
         public bool GetDataBool(string key, bool fallback = false) =>
             _handle == null ? default : _handle.Call("get_data_bool", key, fallback).AsBool();
     }

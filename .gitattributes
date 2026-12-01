@@ -31,3 +31,10 @@
 *.dll       binary
 *.dylib     binary
 *.wasm      binary
+
+# What a game downloads: only the addon. The Asset Library serves `git archive` of a commit, and the
+# release workflow packages the same archive, so everything else in the repository (tests, tooling,
+# CI, the test host project) stays out of the download. Checked by the download job in tests.yml.
+/**              export-ignore
+/addons          !export-ignore
+/addons/**       !export-ignore

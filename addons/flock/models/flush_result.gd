@@ -1,7 +1,9 @@
 class_name FlockFlushResult
 extends RefCounted
 
-## What a [method FlockAnalyticsProvider.flush] did with the queued entries.
+## What a flush did with what was queued: [method FlockAnalyticsProvider.flush]
+## with the waiting events, [method FlockPlayerProvider.flush_pending_writes] with
+## the queued writes.
 ##
 ## [codeblock]
 ## var result: FlockResult = await Flock.analytics.flush().completed
@@ -18,7 +20,7 @@ extends RefCounted
 var sent: int = 0
 
 ## Queued entries dropped: refused by the server for good, or given up on after
-## [constant FlockAnalyticsProvider.MAX_SEND_ATTEMPTS] answered failures.
+## failing too many times.
 var refused: int = 0
 
 ## Why the first dropped entry went, or empty when nothing was dropped.

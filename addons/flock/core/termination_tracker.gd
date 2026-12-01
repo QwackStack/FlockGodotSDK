@@ -20,9 +20,9 @@ extends RefCounted
 ##
 ## [b]Reported exactly once, and the marker is cleared as part of reporting.[/b]
 ## This is the rule worth stating loudest, because the test for it is the one
-## that goes wrong: on another engine "reported once only" was checked by
+## that goes wrong: "reported once only" is easily checked by
 ## building a second fixture over a [i]fresh temporary directory[/i], so it
-## passed whether or not the marker was ever cleared — it was asserting that a
+## passes whether or not the marker was ever cleared — it was asserting that a
 ## brand-new store is empty. A genuine check has to reuse the same files, which
 ## is why [method take_unreported] both answers and erases in one call rather
 ## than leaving a caller to remember the second half.
@@ -66,6 +66,15 @@ const _CLEAN_KEY := "_flock_clean"
 ## are called `background_kill` and `abnormal`; without the distinction every
 ## backgrounded session on iOS reads as a failure.
 const _STATE_KEY := "_flock_state"
+
+## When the session ended, as its end request says; absent while it is live, so a
+## crashed session has none.
+const _ENDED_AT_KEY := "_flock_ended_at"
+
+## The SDK version that ran the session, written by the launch that ran it: read at
+## report time it would name the version the player updated to, not the one that
+## crashed.
+const _SDK_VERSION_KEY := "_flock_sdk_version"
 
 ## The session was killed while backgrounded — routine, not a fault.
 const CLASS_BACKGROUND_KILL := "background_kill"
@@ -145,14 +154,16 @@ func arm(session_summary: Dictionary) -> bool:
 	var stamped := session_summary.duplicate()
 	stamped[_RUN_KEY] = _run_id
 	stamped[_STATE_KEY] = _backgrounded
+	stamped[_SDK_VERSION_KEY] = FlockVersion.SDK_VERSION
 	_last_written = stamped
 	return _cache.store().write(_scope, _MARKER_KEY, stamped)
 
 
 ## Refreshes the armed marker with the session's current state.
 ##
-## Called on the heartbeat, so a crash loses at most one interval of play rather
-## than the whole session. Does nothing when nothing is armed — refreshing a
+## Called on the heartbeat, on going to the background and once when the session
+## stops being a bounce, so a crash loses at most one interval of play rather than
+## the whole session. Does nothing when nothing is armed — refreshing a
 ## marker that was never armed would manufacture a crash report for a session
 ## that is ending cleanly.
 func refresh(session_summary: Dictionary) -> bool:
@@ -161,13 +172,16 @@ func refresh(session_summary: Dictionary) -> bool:
 	var stamped := session_summary.duplicate()
 	stamped[_RUN_KEY] = _run_id
 	stamped[_STATE_KEY] = _backgrounded
+	stamped[_SDK_VERSION_KEY] = FlockVersion.SDK_VERSION
 	_last_written = stamped
 	return _cache.store().write(_scope, _MARKER_KEY, stamped)
 
 
 ## Records a session that ended properly but could not be sent before the process
-## went away. Left on disk for the next launch, rather than cleared.
-func mark_ended(session_summary: Dictionary) -> bool:
+## went away. Left on disk for the next launch, rather than cleared, with
+## [param ended_at], so the next launch reports when it ended rather than when it
+## got to report it.
+func mark_ended(session_summary: Dictionary, ended_at: String = "") -> bool:
 	if not is_enabled():
 		return false
 	_armed = false
@@ -175,6 +189,9 @@ func mark_ended(session_summary: Dictionary) -> bool:
 	stamped[_RUN_KEY] = _run_id
 	stamped[_CLEAN_KEY] = true
 	stamped[_STATE_KEY] = _backgrounded
+	stamped[_SDK_VERSION_KEY] = FlockVersion.SDK_VERSION
+	if not ended_at.is_empty():
+		stamped[_ENDED_AT_KEY] = ended_at
 	_last_written = stamped
 	return _cache.store().write(_scope, _MARKER_KEY, stamped)
 
@@ -182,6 +199,19 @@ func mark_ended(session_summary: Dictionary) -> bool:
 ## Whether [param marker] describes a session that ended cleanly.
 static func ended_cleanly(marker: Dictionary) -> bool:
 	return bool(marker.get(_CLEAN_KEY, false))
+
+
+## When the session in [param marker] ended, or "" for one that never did.
+static func ended_at_of(marker: Dictionary) -> String:
+	var value: Variant = marker.get(_ENDED_AT_KEY)
+	return "" if value == null else str(value)
+
+
+## The SDK version that ran the session in [param marker], or "" for a marker
+## written before it was recorded.
+static func sdk_version_of(marker: Dictionary) -> String:
+	var value: Variant = marker.get(_SDK_VERSION_KEY)
+	return "" if value == null else str(value)
 
 
 ## How the session in [param marker] ended.
@@ -218,6 +248,18 @@ func disarm() -> void:
 		_cache.store().delete(_scope, _MARKER_KEY)
 
 
+## Whether the marker is [param session_id]'s.
+func holds(session_id: String) -> bool:
+	return not session_id.is_empty() and str(_last_written.get("session_id", "")) == session_id
+
+
+## Disarms only while the marker is still [param session_id]'s: the answer to
+## one session's end can land after the next session has armed its own.
+func disarm_for_session(session_id: String) -> void:
+	if holds(session_id):
+		disarm()
+
+
 ## The next session an ended launch left behind, or an empty dictionary when there
 ## are no more.
 ##
@@ -240,11 +282,6 @@ func take_unreported() -> Dictionary:
 		marker[_CLEAN_KEY] = true
 	marker.erase(_RUN_KEY)
 	return marker
-
-
-## The bookkeeping keys, so a caller can strip them without knowing their names.
-static func bookkeeping_keys() -> Array[String]:
-	return [_RUN_KEY, _CLEAN_KEY, _STATE_KEY]
 
 
 ## Whether a marker is armed for a live session right now.

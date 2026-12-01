@@ -28,7 +28,7 @@ namespace Flock
         /// </remarks>
         public string PlayerName { get; }
 
-        /// <summary>The score, as the board measures it. Pass it through <c>FlockLeaderboard.format_score</c> to render — every JSON number arrives here as a [float], including on an <c>integer</c> board.</summary>
+        /// <summary>The score, as the board measures it. Pass it through <c>FlockLeaderboard.format_score</c> to render — every JSON number arrives here as a <c>double</c>, including on an <c>integer</c> board.</summary>
         public double Score { get; }
 
         /// <summary>The player's country, or empty when the server has none for them. Nullable on the wire; see <c>has_country</c>.</summary>

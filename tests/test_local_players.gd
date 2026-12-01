@@ -16,8 +16,8 @@ func run(t) -> void:
 	var client: Node = load("res://addons/flock/core/flock_client.gd").new()
 	t.check(client.add_local_player() == null)
 
-	client.initialize(_config())
-	var main_http: FlockHttpClient = client.http()
+	client.initialize(_config(t))
+	var main_http: FlockHttpClient = client._http
 
 	t.test("each local player gets a connection of their own, set up like the main one")
 	var first: FlockLocalPlayer = client.add_local_player()
@@ -28,7 +28,7 @@ func run(t) -> void:
 	t.equal(first._http.api_key, main_http.api_key)
 	t.equal(first._http.game_version_id, main_http.game_version_id)
 	t.equal(first._http.max_attempts, main_http.max_attempts)
-	t.equal(first._http.offline_latch_seconds, main_http.offline_latch_seconds)
+	t.equal(first._http.offline_grace_seconds, main_http.offline_grace_seconds)
 
 	t.test("a local player's reads ask their own connection whether the server is reachable")
 	main_http._arm_offline()
@@ -40,15 +40,15 @@ func run(t) -> void:
 	t.test("a local player's sign-in changes no one else's, and is not raised on Flock.events")
 	var main_sign_ins := [0]
 	var local_sign_ins := [0]
-	client.events.authenticated.connect(func(_info) -> void: main_sign_ins[0] += 1)
-	first.events.authenticated.connect(func(_info) -> void: local_sign_ins[0] += 1)
+	client.events.signed_in.connect(func(_info) -> void: main_sign_ins[0] += 1)
+	first.events.signed_in.connect(func(_info) -> void: local_sign_ins[0] += 1)
 	first._session.adopt({"player_id": "player-one", "access_token": "token-one", "refresh_token": "refresh-one"})
 	first.auth._announce("device")
 	await t.settle()
 	t.equal(first.player_id(), "player-one")
 	t.check(first.is_signed_in())
 	t.check(not second.is_signed_in(), "the other local player must stay signed out")
-	t.check(not client.session().is_signed_in(), "the main player must stay signed out")
+	t.check(not client._session.is_signed_in(), "the main player must stay signed out")
 	t.check(first._http.has_bearer() and not second._http.has_bearer() and not main_http.has_bearer(),
 		"the token must ride only on the signed-in player's own connection")
 	t.equal(local_sign_ins[0], 1)
@@ -58,7 +58,7 @@ func run(t) -> void:
 	var removed: FlockResult = await t.await_request(client.remove_local_player(second))
 	t.check(removed.ok)
 	t.equal(client._local_players.size(), 1)
-	var after: FlockResult = await t.await_request(second.auth.login_with_device("device-two"))
+	var after: FlockResult = await t.await_request(second.auth.sign_in_with_device("device-two"))
 	t.equal(after.error_code(), FlockError.NOT_SIGNED_IN)
 	t.check(after.error.message.contains("remove_local_player"))
 	t.check(after.error.hint().contains("add_local_player"))
@@ -94,24 +94,24 @@ func run(t) -> void:
 	t.check(not is_instance_valid(spare_connection), "nothing holds the player any more, so it must go")
 
 	t.test("a local player signing in as the main player is refused, and the main sign-in keeps the new tokens")
-	client.session().adopt({"player_id": "shared-player", "access_token": "main-old", "refresh_token": "main-old-refresh"})
+	client._session.adopt({"player_id": "shared-player", "access_token": "main-old", "refresh_token": "main-old-refresh"})
 	var twin: FlockLocalPlayer = client.add_local_player()
 	var twin_answer := FlockRequest.new()
 	var twin_signing_in: FlockRequest = twin.auth._authenticate(twin_answer, "device")
-	twin_answer.complete(FlockResult.success(
+	twin_answer._complete(FlockResult.success(
 		{"player_id": "shared-player", "access_token": "newest", "refresh_token": "newest-refresh"}))
 	var refused: FlockResult = await t.await_request(twin_signing_in)
 	t.equal(refused.error_code(), FlockError.PLAYER_ALREADY_SIGNED_IN)
 	t.check(not refused.error.hint().is_empty())
 	t.check(not twin.auth.is_signed_in(), "the refused local player must stay signed out")
-	t.equal(client.session()._refresh_token, "newest-refresh",
+	t.equal(client._session._refresh_token, "newest-refresh",
 		"the server now holds only the newest refresh token, so the main sign-in must carry it")
-	t.equal(client.session().player_id(), "shared-player")
+	t.equal(client._session.player_id(), "shared-player")
 
 	t.test("two local players as the same player: the second is refused, the first keeps the new tokens")
 	var other_answer := FlockRequest.new()
 	var other_signing_in: FlockRequest = twin.auth._authenticate(other_answer, "device")
-	other_answer.complete(FlockResult.success(
+	other_answer._complete(FlockResult.success(
 		{"player_id": "player-one", "access_token": "one-newest", "refresh_token": "one-newest-refresh"}))
 	var second_as_one: FlockResult = await t.await_request(other_signing_in)
 	t.equal(second_as_one.error_code(), FlockError.PLAYER_ALREADY_SIGNED_IN)
@@ -120,24 +120,24 @@ func run(t) -> void:
 	t.test("a local player signing in as a player no one here is signed in as is let in")
 	var own_answer := FlockRequest.new()
 	var own_signing_in: FlockRequest = twin.auth._authenticate(own_answer, "device")
-	own_answer.complete(FlockResult.success(
+	own_answer._complete(FlockResult.success(
 		{"player_id": "player-three", "access_token": "three", "refresh_token": "three-refresh"}))
 	var let_in: FlockResult = await t.await_request(own_signing_in)
 	t.check(let_in.ok and twin.auth.player_id() == "player-three")
 	# Signed out in memory first: this client is not in the tree, so a sign-out
 	# that tried to tell the server could not send.
-	client.session().forget_tokens_in_memory()
+	client._session.forget_tokens_in_memory()
 	twin._session.forget_tokens_in_memory()
 	await t.await_request(client.remove_local_player(twin))
 
 	t.test("a removed player's late sign-in as a player held here still hands the new tokens over")
-	var main_session: FlockSession = client.session()
+	var main_session: FlockSession = client._session
 	main_session.adopt({"player_id": "held-player", "access_token": "held-old", "refresh_token": "held-old-refresh"})
 	var leaving: FlockLocalPlayer = client.add_local_player()
 	var leaving_answer := FlockRequest.new()
 	var leaving_signing_in: FlockRequest = leaving.auth._authenticate(leaving_answer, "device")
 	await t.await_request(client.remove_local_player(leaving))
-	leaving_answer.complete(FlockResult.success(
+	leaving_answer._complete(FlockResult.success(
 		{"player_id": "held-player", "access_token": "held-newest", "refresh_token": "held-newest-refresh"}))
 	var leaving_result: FlockResult = await t.await_request(leaving_signing_in)
 	t.equal(leaving_result.error_code(), FlockError.NOT_SIGNED_IN, "the removed player stays removed")
@@ -176,18 +176,18 @@ func run(t) -> void:
 	bystander._session.adopt({"player_id": "someone-else", "access_token": "other", "refresh_token": "other-refresh"})
 	var main_answer := FlockRequest.new()
 	var main_signing_in: FlockRequest = client.auth._authenticate(main_answer, "device")
-	main_answer.complete(FlockResult.success(
+	main_answer._complete(FlockResult.success(
 		{"player_id": "taken-player", "access_token": "main", "refresh_token": "main-refresh"}))
 	var main_result: FlockResult = await t.await_request(main_signing_in)
 	t.check(main_result.ok, "the main sign-in goes through")
-	t.equal(client.session().player_id(), "taken-player")
+	t.equal(client._session.player_id(), "taken-player")
 	t.check(not holding.is_signed_in() and not client._local_players.has(holding))
 	var after_main: FlockResult = await t.await_request(holding.leaderboard.get_standings("Board"))
 	t.check(after_main.error.message.contains("main player signed in"), "the cause names the main sign-in")
 	t.check(after_main.error.hint().contains("Flock.auth"), "the fix names the main player")
 	t.check(bystander.is_signed_in() and client._local_players.has(bystander),
 		"a local player signed in as someone else is left alone")
-	client.session().forget_tokens_in_memory()
+	client._session.forget_tokens_in_memory()
 	bystander._session.forget_tokens_in_memory()
 	await t.await_request(client.remove_local_player(bystander))
 
@@ -195,14 +195,14 @@ func run(t) -> void:
 	var fresh: FlockLocalPlayer = client.add_local_player()
 	var unsigned: FlockResult = await t.await_request(fresh.player.get_my_data_by_template("template-1"))
 	t.equal(unsigned.error_code(), FlockError.NOT_SIGNED_IN)
-	t.check(unsigned.error.hint().contains("login_with_device"), "the fix must name the local player's own sign-in")
-	t.check(not unsigned.error.hint().contains("try_restore_session"), "a local player has nothing saved to restore")
+	t.check(unsigned.error.hint().contains("sign_in_with_device"), "the fix must name the local player's own sign-in")
+	t.check(not unsigned.error.hint().contains("restore_sign_in"), "a local player has nothing saved to restore")
 
 	t.test("a sign-in answered after removal does not sign the player back in")
 	var answer_on_its_way := FlockRequest.new()
 	var signing_in: FlockRequest = fresh.auth._authenticate(answer_on_its_way, "device")
 	await t.await_request(client.remove_local_player(fresh))
-	answer_on_its_way.complete(FlockResult.success(
+	answer_on_its_way._complete(FlockResult.success(
 		{"player_id": "late-player", "access_token": "late-token", "refresh_token": "late-refresh"}))
 	var late: FlockResult = await t.await_request(signing_in)
 	t.equal(late.error_code(), FlockError.NOT_SIGNED_IN)
@@ -213,13 +213,13 @@ func run(t) -> void:
 	var still_leaving: FlockLocalPlayer = client.add_local_player()
 	client._local_players.erase(still_leaving)
 	client._local_players_being_removed.append(still_leaving)
-	client.initialize(_config())
+	client.initialize(_config(t))
 	var still_leaving_result: FlockResult = await t.await_request(still_leaving.leaderboard.get_standings("Board"))
 	t.check(still_leaving_result.error.message.contains("initialized again"))
 	t.equal(client._local_players_being_removed.size(), 0)
 
 	t.test("initializing again ends every local player")
-	client.initialize(_config())
+	client.initialize(_config(t))
 	t.equal(client._local_players.size(), 0)
 	t.check(not first.is_signed_in(), "a sign-in made under the old config must end")
 	t.equal(first.player_id(), "")
@@ -227,18 +227,18 @@ func run(t) -> void:
 	var stale: FlockResult = await t.await_request(first.leaderboard.get_by_name("Board"))
 	t.equal(stale.error_code(), FlockError.NOT_SIGNED_IN)
 	t.check(stale.error.message.contains("initialized again"), "the cause must be the new initialize, not a removal")
-	var restored: FlockResult = await t.await_request(first.auth.try_restore_session())
+	var restored: FlockResult = await t.await_request(first.auth.restore_sign_in())
 	t.check(restored.ok and restored.value == false, "an ended local player has no sign-in to restore")
 
 	client.free()
 
 
-func _config() -> FlockConfig:
-	var config := FlockConfig.new()
+func _config(t) -> FlockConfig:
+	var config: FlockConfig = t.client_config()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
-	config.persist_session = false
+	config.persist_sign_in = false
 	# This client is never in the tree, so nothing may send: a main sign-in would
 	# otherwise start an analytics session over a connection that cannot.
 	config.analytics_enabled = false

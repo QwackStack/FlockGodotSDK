@@ -19,6 +19,11 @@ Project > Tools > Flock >
     Setup guide
 ```
 
+## On a new project
+
+Press **Create config** on the Setup tab first: it makes `res://flock_config.tres`, and until it
+exists there is nothing to save into (Resolve version and Test connection stay off).
+
 ## The three tabs
 
 | Tab | What it holds |
@@ -32,13 +37,10 @@ the resource declares them. A setting added to the SDK appears here without anyo
 remember to add it, and cannot silently go missing. Every field is the same value the inspector
 edits — this is a second way in, not a second copy.
 
-**Edits save as you make them.** A panel that discards what you typed when you switch tabs is worse
-than one that writes eagerly, and the resource is small enough that the cost does not matter.
-
 ## Edits save as you make them
 
 There is no Save button anywhere in this window. Every field commits when you leave it or press
-Enter, straight into `flock_config.tres`.
+Enter, straight into `flock_config.tres`, so switching tabs never discards what you typed.
 
 **The credentials on Setup are the same settings as the Connection group on Configuration**, not a
 copy of them — they are shortcuts to the rows you would otherwise scroll to. Type an API key on
@@ -79,8 +81,8 @@ on a request. The key is what identifies the game to the server.
 
 ## Resolving the game version
 
-`FlockConfig.game_version_id` is required — the SDK refuses to start without it — and it is a ULID
-nobody can type from memory. Rather than reading it off the dashboard and pasting it in:
+`FlockConfig.game_version_id` is required — the SDK refuses to start without it — and it is a long
+generated id nobody can type from memory. Rather than reading it off the dashboard and pasting it in:
 
 1. Type the version **name** as it appears in the dashboard (`1.0.0`).
 2. Press **Resolve version**.
@@ -118,10 +120,9 @@ and re-enable Flock in **Project Settings > Plugins** to fix it.
 
 ## The play guard
 
-Pressing Play with an incomplete setup used to start a game whose SDK refused to initialize — and
-several routes answer a misleading *not found* rather than saying the version is missing, so the
-debugging went to the wrong question entirely. The editor now says so first, with the panel one
-click away.
+With an incomplete setup, pressing Play stops the run and the editor says what is missing, with an
+**Open Flock Setup** button. A game started anyway would have an SDK that refuses to initialize, and
+several routes answer a misleading *not found* rather than saying the version is missing.
 
 It **blocks** only where the SDK provably cannot start:
 

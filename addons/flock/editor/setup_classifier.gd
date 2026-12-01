@@ -75,9 +75,9 @@ static func reason(facts: FlockSetupFacts, guard_enabled: bool = true) -> String
 			if not facts.version_resolved:
 				return ("Flock has no game version. The SDK will not start without one, and "
 					+ "several routes answer a misleading \"not found\" rather than saying it "
-					+ "is missing. Open Project > Tools > Flock Setup to resolve it.")
+					+ "is missing. Open Project > Tools > Flock > Open Flock setup to resolve it.")
 			return "Flock cannot start: " + facts.config_error
 		WARN:
 			return ("No flock_config.tres was found, so Flock will start uninitialized. "
-				+ "Open Project > Tools > Flock Setup to create one.")
+				+ "Open Project > Tools > Flock > Open Flock setup to create one.")
 	return ""

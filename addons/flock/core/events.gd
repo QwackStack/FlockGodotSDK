@@ -14,7 +14,7 @@ extends RefCounted
 ## [/codeblock]
 ##
 ## [b]Nothing here is ever emitted synchronously.[/b] Every raise goes through
-## [method raise], which defers to a later frame. This is not a stylistic
+## [method _raise], which defers to a later frame. This is not a stylistic
 ## preference — it is the difference between an event a game can receive and one
 ## it cannot. An autoload's `_ready()` runs [i]before[/i] every other node's, so
 ## a signal emitted inline during auto-initialization is missed by every script
@@ -30,7 +30,7 @@ extends RefCounted
 ## `.connect()` on those same signals keeps ordinary, non-replaying behaviour, so
 ## replay never happens behind a caller's back.
 ##
-## Replay stops there on purpose. Signals like [signal token_refreshed] or
+## Replay stops there on purpose. Signals like [signal sign_in_renewed] or
 ## [signal notification_received] are edges; handing one to a late subscriber
 ## would report history as though it were happening now.
 ##
@@ -42,12 +42,8 @@ extends RefCounted
 ## handler cannot outlive the node that registered it and no `clear_all()` is
 ## needed. Both verified on 4.7.1.
 ##
-## [b]Signals are declared ahead of their features.[/b] The whole surface is
-## visible from the start, the same way [FlockConfig] declares every field before
-## its consumer exists, so nothing has to be discovered mid-project. The cost is
-## that connecting to a signal whose feature is unbuilt does nothing at all —
-## which is why [method check_inert_subscribers] warns about exactly that, rather
-## than leaving it silent. See [constant PENDING_EMITTERS].
+## [b]Every payload is typed[/b], so a handler can declare its parameter's type
+## and C# receives the same model.
 ##
 ## [b]A [RefCounted], not a [Node].[/b] The hub needs no frame processing and no
 ## tree notifications, and being reference-owned by the client means it cannot
@@ -79,39 +75,40 @@ signal initialization_failed(error: FlockError)
 ##
 ## [b]Not a platform connectivity query.[/b] Only a request that never arrived
 ## sets this, and any completed exchange clears it — a 500 means the server is
-## reachable. An OS-level "connected" answer says nothing about whether this API
+## reachable. It is cleared too when the window lapses, and when [method
+## FlockClient.initialize] moves to another [code]api_url[/code], which has not failed yet. An OS-level "connected" answer says nothing about whether this API
 ## in particular can be reached, which is why the transport latch is the source.
 signal offline_changed(is_offline: bool)
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
 # All wired by FlockAuthProvider.
 
-## A player signed in, by any route — login, register, or a restored session.
-##
-## Carries a [FlockAuthInfo]. The parameter stays untyped because that is what
-## let the model arrive without changing a signature every subscriber follows —
-## the reason it was declared this way in the first place.
-signal authenticated(info)
+## A player signed in, by any route — a sign-in, a registration, or a restored
+## sign-in. Carries who signed in, and how.
+signal signed_in(info: FlockAuthInfo)
 
-## The access token was renewed successfully.
-signal token_refreshed
+## The sign-in was renewed: the player's access token was replaced with a new one.
+signal sign_in_renewed
 
-## Token refresh failed and the stored session is gone. The player must sign in
-## again; nothing else will recover it.
-signal auth_expired
+## The server refused to renew the sign-in, and the saved sign-in is gone. The
+## player must sign in again; nothing else will recover it.
+signal sign_in_expired
 
-## Sign-out completed on this device. Local only — nothing is revoked server-side.
-signal logged_out
+## Sign-out completed on this device: the player's sign-in is cleared here and its
+## token revoked on the server when the server could be reached.
+signal signed_out
 
-## A persisted-session restore finished. [param was_restored] is false when there
-## was no session to restore, which is a normal outcome rather than a failure.
-signal session_restored(was_restored: bool)
+## Restoring the saved sign-in finished. [param was_restored] is false when there
+## was no sign-in to restore, which is a normal outcome rather than a failure.
+signal sign_in_restored(was_restored: bool)
 
-## A credential was attached to the signed-in player.
-signal account_linked(provider)
+## A credential was attached to the signed-in player. [param provider] is the
+## login type, such as [constant FlockAuthInfo.METHOD_GOOGLE].
+signal account_linked(provider: String)
 
-## A credential was removed from the signed-in player.
-signal account_unlinked(provider)
+## A credential was removed from the signed-in player. [param provider] is the
+## login type, such as [constant FlockAuthInfo.METHOD_GOOGLE].
+signal account_unlinked(provider: String)
 
 # ── Analytics session ────────────────────────────────────────────────────────
 # All wired by FlockAnalyticsProvider. Distinct from auth: this is the gameplay
@@ -120,9 +117,12 @@ signal account_unlinked(provider)
 ## A gameplay session began. Carries the local session id.
 signal session_started(session_id: String)
 
-## A gameplay session ended, by any path. The payload carries the final metrics
-## and the reason it ended.
-signal session_ended(info)
+## A gameplay session ended: by the game, a sign-out, a timeout, a quit or a
+## re-initialize. Carries what it accumulated, as
+## [method FlockAnalyticsProvider.session_summary] answered it last. A session
+## erased by [method FlockAnalyticsProvider.clear_local_data] or dropped by a
+## consent withdrawal ends without it.
+signal session_ended(summary: FlockSessionSummary)
 
 ## The active session was paused — the application was backgrounded.
 signal session_paused
@@ -146,28 +146,11 @@ signal unread_count_changed(count: int)
 
 ## A notification the SDK has not surfaced before came back from a fetch.
 ##
-## Carries a [FlockNotification]. Raised once per notification, oldest first. A
-## player's first read that can see the newest rows is silent, so an inbox that
-## already holds mail does not arrive as a burst.
-signal notification_received(notification)
+## Raised once per notification, oldest first. A player's first read that can see
+## the newest rows is silent, so an inbox that already holds mail does not arrive
+## as a burst.
+signal notification_received(notification: FlockNotification)
 
-
-## Signals that are declared but have nothing raising them yet, mapped to the
-## feature that will.
-##
-## Kept as data rather than as prose so [method check_inert_subscribers] can turn
-## the one weakness of declaring ahead — a connection that silently never fires —
-## into a warning that names both the signal and what it is waiting on.
-##
-## [b]Delete an entry in the same change that adds its emitter.[/b] A stale entry
-## warns about a signal that works, which is worse than not warning at all.
-##
-## [b]Empty since 0.16.0: every declared signal has an emitter.[/b] The five
-## analytics entries sat here for three releases after that provider shipped,
-## telling any game that connected to them that working signals were inert — the
-## same stale-entry failure this rule was written after. The map and the scan
-## behind it stay for the next signal declared ahead of its feature.
-const PENDING_EMITTERS: Dictionary = {}
 
 ## Mirrors [member FlockConfig.verbose_logging]. When on, every raise reports its
 ## signal and subscriber count, so wiring can be checked from the console without
@@ -176,7 +159,6 @@ var verbose_logging: bool = false
 
 var _initialized: bool = false
 var _initialization_error: FlockError = null
-var _warned_inert: Dictionary = {}
 
 
 # ── Raising ──────────────────────────────────────────────────────────────────
@@ -186,9 +168,9 @@ var _warned_inert: Dictionary = {}
 ##
 ## Takes the [Signal] itself rather than its name, so a typo is a parse error at
 ## the call site instead of an emission nobody receives.
-func raise(sig: Signal, args: Array = []) -> void:
+func _raise(sig: Signal, args: Array = []) -> void:
 	if sig.get_object() != self:
-		push_error(("Flock: FlockEvents.raise() was given `%s`, which belongs to another object. " % [sig.get_name()])
+		push_error(("Flock: FlockEvents._raise() was given `%s`, which belongs to another object. " % [sig.get_name()])
 			+ "It would have emitted where no hub subscriber is listening.")
 		return
 	_raise_deferred.call_deferred(sig, args)
@@ -236,36 +218,6 @@ func when_initialization_failed(callable: Callable) -> void:
 		callable.call_deferred(_initialization_error)
 		return
 	initialization_failed.connect(callable, CONNECT_ONE_SHOT)
-
-
-# ── Inert-signal diagnostics ─────────────────────────────────────────────────
-
-## Warns about subscribers connected to signals nothing raises yet.
-##
-## The autoload schedules this once at startup, deferred so it lands after the
-## frame in which scenes do their connecting rather than before it. Call it again
-## from a scene that wires handlers up later — each signal warns at most once, so
-## re-running is safe and quiet.
-func check_inert_subscribers() -> void:
-	_check_inert(PENDING_EMITTERS)
-
-
-## The scan itself, over [param pending] rather than the constant.
-##
-## Separate so the warning path stays testable while [constant PENDING_EMITTERS]
-## is empty: a constant cannot be swapped out from a test, and a diagnostic whose
-## only proof is "it warned once, releases ago" is one nobody can trust to still
-## work when the next signal is declared ahead of its feature.
-func _check_inert(pending: Dictionary) -> void:
-	for signal_name in pending:
-		if _warned_inert.has(signal_name):
-			continue
-		if not has_signal(signal_name) or get_signal_connection_list(signal_name).is_empty():
-			continue
-		_warned_inert[signal_name] = true
-		push_warning(("Flock: `%s` has a subscriber, but nothing emits it in SDK %s — %s is not implemented yet. "
-			% [signal_name, FlockVersion.SDK_VERSION, pending[signal_name]])
-			+ "The signal is declared ahead of its feature; the handler will not run until that lands.")
 
 
 # ── Internals ────────────────────────────────────────────────────────────────

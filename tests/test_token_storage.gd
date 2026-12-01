@@ -177,50 +177,50 @@ func _config_and_client(t) -> void:
 	t.section("FlockClient -> token storage")
 
 	t.test("persistence is on by default")
-	# Off by default would make try_restore_session() pointless out of the box.
-	t.check(FlockConfig.new().persist_session)
+	# Off by default would make restore_sign_in() pointless out of the box.
+	t.check(FlockConfig.new().persist_sign_in)
 
 	t.test("the session file defaults outside the caches")
 	# A session is state, not cache: clearing cached responses must not sign a
 	# player out.
 	var config := FlockConfig.new()
-	var session_path := config.resolved_session_file_path()
+	var session_path := config.resolved_sign_in_file_path()
 	t.check(not session_path.is_empty())
 	t.check(not session_path.begins_with(config.resolved_offline_cache_directory()))
 	t.check(not session_path.begins_with(config.resolved_asset_cache_directory()))
 
 	t.test("an explicit path overrides the default")
-	config.session_file_path = "user://custom/where.dat"
-	t.equal(config.resolved_session_file_path(), "user://custom/where.dat")
+	config.sign_in_file_path = "user://custom/where.dat"
+	t.equal(config.resolved_sign_in_file_path(), "user://custom/where.dat")
 
 	t.test("initialize() builds a persistent store by default")
 	var client: Node = load("res://addons/flock/core/flock_client.gd").new()
-	var live := FlockConfig.new()
+	var live: FlockConfig = t.client_config()
 	live.api_url = "https://api.example.test"
 	live.api_key = "key-123"
 	live.game_version_id = "gv-1"
-	live.session_file_path = _fresh_path()
+	live.sign_in_file_path = _fresh_path()
 	client.initialize(live)
-	t.check(client.session().store().is_persistent())
+	t.check(client._session.store().is_persistent())
 
-	t.test("persist_session = false falls back to the in-memory store")
-	live.persist_session = false
+	t.test("persist_sign_in = false falls back to the in-memory store")
+	live.persist_sign_in = false
 	client.initialize(live)
-	t.check(not client.session().store().is_persistent())
+	t.check(not client._session.store().is_persistent())
 
 	t.test("re-initializing rebuilds the store from the new config")
 	# The encrypted store derives its key from the API key, so a store kept from
 	# a previous call would read and write the previous environment's session.
-	live.persist_session = true
+	live.persist_sign_in = true
 	client.initialize(live)
-	t.check(client.session().store().is_persistent())
+	t.check(client._session.store().is_persistent())
 
 	t.test("an injected store survives re-initialization")
 	# The SDK has no business replacing something the game chose.
 	var injected := FlockTokenStore.new()
 	client.set_token_store(injected)
 	client.initialize(live)
-	t.check(client.session().store() == injected)
+	t.check(client._session.store() == injected)
 
 	client.free()
 

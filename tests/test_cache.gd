@@ -117,7 +117,7 @@ func _online(t) -> void:
 	# resolve their handle before the caller ever sees it.
 	var immediate: FlockResult = await t.await_request(
 		cache.read_through("s", "immediate",
-			func() -> FlockRequest: return FlockRequest.succeeded({"v": 9})))
+			func() -> FlockRequest: return FlockRequest._succeeded({"v": 9})))
 	t.check(immediate.ok)
 	t.equal(immediate.value["v"], 9)
 
@@ -222,7 +222,7 @@ func _client_wiring(t) -> void:
 	var client: Node = load("res://addons/flock/core/flock_client.gd").new()
 
 	t.test("there is no cache before initialize()")
-	t.check(client.cache() == null)
+	t.check(client._cache == null)
 
 	t.test("initialize() builds an enabled cache when config asks for one")
 	var config := FlockConfig.new()
@@ -230,9 +230,9 @@ func _client_wiring(t) -> void:
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
 	config.offline_cache_directory = ROOT.path_join("wired")
-	config.enable_offline_cache = true
+	config.offline_cache_enabled = true
 	client.initialize(config)
-	var cache: FlockCache = client.cache()
+	var cache: FlockCache = client._cache
 	t.check(cache != null)
 	t.check(cache.is_enabled())
 
@@ -240,16 +240,16 @@ func _client_wiring(t) -> void:
 	t.equal(cache.store().root(), ROOT.path_join("wired"))
 
 	t.test("the latch window reaches the transport")
-	config.offline_latch_seconds = 7.0
+	config.offline_grace_seconds = 7.0
 	client.initialize(config)
-	t.equal(client.http().offline_latch_seconds, 7.0)
+	t.equal(client._http.offline_grace_seconds, 7.0)
 
 	t.test("disabling the cache yields a pass-through, not a null")
 	# Providers never branch on whether caching is on, so this must still be a
 	# usable object rather than something every call site has to null-check.
-	config.enable_offline_cache = false
+	config.offline_cache_enabled = false
 	client.initialize(config)
-	var off: FlockCache = client.cache()
+	var off: FlockCache = client._cache
 	t.check(off != null, "a disabled cache must still be an object")
 	t.check(not off.is_enabled())
 	t.check(not off.put("s", "k", {"a": 1}))
@@ -257,10 +257,10 @@ func _client_wiring(t) -> void:
 	t.test("re-initializing rebuilds the cache rather than reusing it")
 	# The directory and the enabled flag both come from config, so an
 	# environment switch must not keep serving the previous one's snapshots.
-	config.enable_offline_cache = true
+	config.offline_cache_enabled = true
 	config.offline_cache_directory = ROOT.path_join("second")
 	client.initialize(config)
-	t.equal(client.cache().store().root(), ROOT.path_join("second"))
+	t.equal(client._cache.store().root(), ROOT.path_join("second"))
 
 	t.test("initializing with a game version prunes the other versions")
 	var pruning: Node = load("res://addons/flock/core/flock_client.gd").new()
@@ -295,7 +295,7 @@ func _cache(state: Dictionary) -> FlockCache:
 func _fetch_ok(counter: Dictionary, value: Variant) -> Callable:
 	return func() -> FlockRequest:
 		counter["n"] += 1
-		return FlockRequest.succeeded(value)
+		return FlockRequest._succeeded(value)
 
 
 ## A fetch whose handle is still pending when read_through inspects it — the
@@ -307,13 +307,13 @@ func _async_fetch(t, value: Variant) -> Callable:
 	return func() -> FlockRequest:
 		var request := FlockRequest.new()
 		t.create_timer(0.02).timeout.connect(
-			func() -> void: request.complete(FlockResult.success(value)), CONNECT_ONE_SHOT)
+			func() -> void: request._complete(FlockResult.success(value)), CONNECT_ONE_SHOT)
 		return request
 
 
 func _fetch_fail(code: String, status: int) -> Callable:
 	return func() -> FlockRequest:
-		return FlockRequest.failed(code, "fetch failed", status)
+		return FlockRequest._failed(code, "fetch failed", status)
 
 
 func _delete_tree(path: String) -> void:

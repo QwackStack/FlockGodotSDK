@@ -28,7 +28,7 @@ namespace Flock
         /// <summary>How many entries the board holds for this window, across every page — not the size of <c>items</c>.</summary>
         public long Total { get; }
 
-        /// <summary>Which page this is, 1-based, as the SDK asked for it. Zero on an around-me read, which is not paged.</summary>
+        /// <summary>Which page this is, 1-based, as the SDK asked for it. 1 on an around-me read, which is one slice rather than a page.</summary>
         /// <remarks>
         /// <para><b>Recorded rather than echoed.</b> The response carries only <c>window</c>, <c>total</c> and <c>items</c>, so unlike every other paged surface on this SDK there is no server-sent page or limit to trust — the provider stamps what it requested.</para>
         /// </remarks>

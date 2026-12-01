@@ -5,7 +5,7 @@ extends FlockTokenStore
 ## who signed in last launch is still signed in this one.
 ##
 ## This is the store the SDK uses by default. [FlockTokenStore] — the in-memory
-## base — is what you get with [member FlockConfig.persist_session] turned off.
+## base — is what you get with [member FlockConfig.persist_sign_in] turned off.
 ##
 ## [b]What this actually protects against, stated plainly.[/b] The file is real
 ## ciphertext: opening it in an editor shows nothing useful, and copying it to

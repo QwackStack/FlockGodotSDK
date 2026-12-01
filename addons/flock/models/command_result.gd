@@ -5,7 +5,7 @@ extends RefCounted
 ## server wants to say about applying it.
 ##
 ## [codeblock]
-## var result: FlockResult = await Flock.commands.add_game_funds("Gold", 100).completed
+## var result: FlockResult = await Flock.player.add_game_funds("Gold", 100).completed
 ## if result.ok:
 ##     var gold := result.value.row.data.get_int("game_currencies.Gold")
 ## [/codeblock]

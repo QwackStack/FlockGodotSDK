@@ -11,7 +11,7 @@ extends RefCounted
 ## [/codeblock]
 ##
 ## [b]Usually read through the config rather than directly.[/b]
-## [method FlockConfigProvider.resolve_config_data] already answers with the
+## [method FlockGameConfigProvider.resolve_config_data] already answers with the
 ## patched values where a patch applies, which is what a game actually wants;
 ## these reads are for showing which patch is in force, or debugging why a value
 ## is not what the base config says.

@@ -35,8 +35,8 @@ var raw = await FlockClient.Assets.GetBytesAsync(assetId);   // byte[]
 Neither read needs a signed-in player, so a title screen can fetch its own artwork before anyone
 signs in.
 
-**Formats.** Images decode from `jpg`, `png`, `webp`, `bmp`, `tga`, `svg`, `ktx` and `dds`; audio
-from `mp3`, `ogg` and `wav`. The format is worked out from the file's own leading bytes first,
+**Formats.** Images decode from `jpg`, `jpeg`, `png`, `webp`, `bmp`, `tga`, `svg`, `ktx` and `dds`;
+audio from `mp3`, `ogg`, `oga` and `wav`. The format is worked out from the file's own leading bytes first,
 because the server's `extension_type` is optional — so everything except `tga`, `dds`, `ktx` and
 `svg` decodes with no help. Those four need the server to have reported an extension.
 `FlockAssetProvider.IMAGE_EXTENSIONS` and `AUDIO_EXTENSIONS` are readable if you want to check first.

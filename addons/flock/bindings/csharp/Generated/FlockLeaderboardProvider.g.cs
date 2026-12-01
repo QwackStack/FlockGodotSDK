@@ -20,6 +20,10 @@ namespace Flock
 
         internal FlockLeaderboardProvider(GodotObject provider) => _provider = provider;
 
+        /// <summary>Whether this facade speaks to <paramref name="provider"/>, not one an earlier initialize built.</summary>
+        internal bool Wraps(GodotObject provider) =>
+            GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
+
         /// <summary>What the server itself defaults <c>limit</c> to on the standings route. Sent explicitly rather than left off, because the response carries no page size to echo back and <c>FlockStandings.has_more</c> is computed against the one the SDK asked for.</summary>
         public const long DEFAULT_PAGE_SIZE = 50;
         /// <summary>What the server defaults <c>n</c> to on the around-me route.</summary>

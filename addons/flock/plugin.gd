@@ -40,13 +40,8 @@ const _MENU_TEST := 2
 const _MENU_DOCS := 3
 const _MENU_GENERATE := 4
 
-## Where the guide lives. Two paths because the layout differs by install: a
-## release archive stages the docs INSIDE the addon, while a checkout or a
-## submodule keeps them at the repository root.
-const _DOCS_PATHS := [
-	"res://addons/flock/docs/setup.md",
-	"res://docs/setup.md",
-]
+## Where the guide lives: inside the addon, in a checkout and an install alike.
+const _DOCS_PATH := "res://addons/flock/docs/setup.md"
 
 var _menu: PopupMenu = null
 const _PANEL_SCRIPT := preload("res://addons/flock/editor/setup_panel.gd")
@@ -137,18 +132,12 @@ func _on_menu_pressed(id: int) -> void:
 
 
 ## Reveals the setup guide in the FileSystem dock.
-##
-## Two paths because the layout differs by install: a release archive stages the
-## docs INSIDE the addon, while a checkout or a submodule keeps them at the
-## repository root. Looking in only one is how this warned that a guide which was
-## present could not be found.
 func _open_docs() -> void:
-	for path: String in _DOCS_PATHS:
-		if FileAccess.file_exists(path):
-			EditorInterface.get_file_system_dock().navigate_to_path(path)
-			return
-	push_warning("[Flock] The setup guide is not installed. Looked in: %s"
-		% [", ".join(_DOCS_PATHS)])
+	if FileAccess.file_exists(_DOCS_PATH):
+		EditorInterface.get_file_system_dock().navigate_to_path(_DOCS_PATH)
+		return
+	push_warning("[Flock] The setup guide is missing from %s. Install the whole addons/flock folder from the release again."
+		% _DOCS_PATH)
 
 
 ## Opens the setup window, building it on first use.

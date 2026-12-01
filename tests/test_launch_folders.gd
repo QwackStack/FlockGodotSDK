@@ -402,6 +402,22 @@ func _earlier_build(t) -> void:
 	first["launches"].release()
 	second["launches"].release()
 
+	t.test("an ended launch's events reach the next launch with whole numbers whole")
+	# The ended launch's file holding 1310.0, as plain JSON reads a whole number back.
+	cache = _cache("hand_over")
+	var ended_launch := _launch(cache)
+	cache.store().write(ended_launch["spool"].scope(), FlockAnalyticsState.SPOOLED_EVENTS_KEY,
+		[{"kind": "event", "body": {"event_name": "plain", "player_id": "p-1", "session_number": 1310.0,
+			"ratio": 2.5}, "attempts": 0.0}])
+	ended_launch["launches"].release()
+	var next_launch := _launch(cache)
+	var handed: Array = next_launch["spool"].take(FlockSpooledEvent.KIND_EVENT, 10)
+	t.equal(handed.size(), 1, "the ended launch's event is handed over")
+	if not handed.is_empty():
+		t.equal(typeof(handed[0].body["session_number"]), TYPE_INT, "as a whole number")
+		t.equal(handed[0].body["ratio"], 2.5, "the counter-case: 2.5 stays 2.5")
+	next_launch["launches"].release()
+
 	t.test("two launches starting together take an earlier build's files once")
 	cache = _cache("earlier_together")
 	store = cache.store()
@@ -617,8 +633,8 @@ func _client(t) -> void:
 	config.api_key = "key-123"
 	config.game_version_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	config.offline_cache_directory = dir
-	config.enable_asset_cache = false
-	config.persist_session = false
+	config.asset_cache_enabled = false
+	config.persist_sign_in = false
 	config.analytics_heartbeat_interval_seconds = 0.0
 	config.analytics_event_buffer_flush_interval_seconds = 0.0
 	var store := FlockSnapshotStore.new(dir)
@@ -656,7 +672,7 @@ func _client(t) -> void:
 	t.equal(folders.size(), 1, "one folder")
 	t.check(folders.size() == 1 and FlockLaunchFolder.claim_ended(folders[0]) == null,
 		"held for as long as the game runs")
-	t.check(client.analytics.track_event("in_the_first_launch"), "recorded")
+	t.check(client.analytics.record_event("in_the_first_launch"), "recorded")
 
 	t.test("initialize() again lets go of that folder and takes it over")
 	var first_spool: FlockEventSpool = client._analytics_spool
@@ -665,7 +681,7 @@ func _client(t) -> void:
 	var after := FlockLaunchFolder.list(launches_dir)
 	t.equal(after.size(), 1, "still one folder: the first was taken over and deleted")
 	t.check(after.size() == 1 and after[0] != folders[0], "and it is a new one")
-	t.equal(client.analytics.spooled_count(), 1, "the first launch's event came with it")
+	t.equal(client.analytics.waiting_event_count(), 1, "the first launch's event came with it")
 	first_spool.add(_event("a late write from the provider initialize() replaced"))
 	t.check(not DirAccess.dir_exists_absolute(store.directory_of(first_scope)),
 		"the replaced launch's spool writes nothing more into the folder taken over")

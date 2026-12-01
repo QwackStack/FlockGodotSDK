@@ -32,6 +32,8 @@ const TEMPLATES := "/v1/player_template"
 const DATA_ONE := "/v1/player_data/pd-1"
 const DATA_LIST := "/v1/player_data"
 const BAN := "/v1/player-ban"
+const REFRESH := "/v1/player/token/refresh"
+const LOGIN := "/v1/player/login"
 
 
 static func _routes() -> Array:
@@ -58,6 +60,7 @@ func run(t) -> void:
 	_cleanup()
 	_endpoint_table(t)
 	_models(t)
+	_whole_numbers(t)
 	await _guards(t)
 	await _routing(t)
 	await _decoding(t)
@@ -66,6 +69,7 @@ func run(t) -> void:
 	await _memory_cache(t)
 	await _in_flight(t)
 	await _snapshot_cache(t)
+	await _template_rows_per_player(t)
 	await _clear_cache(t)
 	await _client_wiring(t)
 	_cleanup()
@@ -114,14 +118,39 @@ func _endpoint_table(t) -> void:
 	var provider := FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 	for name in [
 		"get_templates", "get_template", "get_template_by_name", "get_template_by_tag",
-		"get_template_player_data", "get_data_by_id", "get_all_data", "get_my_data",
-		"get_my_data_by_template", "get_my_data_by_tag", "get_ban",
+		"get_template_player_data", "get_data_by_id", "get_player_data", "get_my_data",
+		"get_my_data_by_template", "get_my_data_by_tag", "get_my_ban", "get_player_ban",
+		"update_player_data", "update_player_data_field", "add_game_funds", "unlock_achievement",
+		"flush_pending_writes", "pending_write_count", "clear_pending_writes",
 		"clear_cache", "clear_player_data_cache",
 	]:
 		t.check(provider.has_method(name), "missing " + name)
 
 
 # ── Models ───────────────────────────────────────────────────────────────────
+
+## Godot reads every JSON number as a float, and what a player saves is sent back
+## with its whole numbers made whole again — but only those a float holds exactly.
+func _whole_numbers(t) -> void:
+	t.section("P3 — whole numbers sent back whole")
+
+	t.test("a whole number a float holds exactly is sent as a whole number")
+	var whole: Variant = FlockProviderBase._normalize({"score": 1310.0})["score"]
+	t.equal(typeof(whole), TYPE_INT)
+	t.equal(whole, 1310)
+
+	t.test("a 64-bit id read back as a float, past 2^53, is sent whole")
+	var id_read_back: Variant = FlockProviderBase._normalize({"id": 76561198012345680.0})["id"]
+	t.equal(typeof(id_read_back), TYPE_INT)
+	t.check(not JSON.stringify(id_read_back).contains("."), "sent as %s" % [JSON.stringify(id_read_back)])
+
+	t.test("the largest 64-bit number read back as a float stays positive")
+	# A float holds 9223372036854775807 as 2^63, one past the largest integer, and
+	# int() of that wraps to -9223372036854775808.
+	var largest: Variant = FlockProviderBase._normalize([9223372036854775807.0])[0]
+	t.equal(typeof(largest), TYPE_FLOAT)
+	t.check(largest > 0.0, "sent as %s" % [largest])
+
 
 func _models(t) -> void:
 	t.section("P3 — models")
@@ -184,7 +213,8 @@ func _models(t) -> void:
 	t.test("an empty ban record reports not-banned")
 	var none := FlockPlayerBan.none()
 	t.check(not none.is_banned())
-	t.equal(none.features(), [])
+	t.equal(none.features(), PackedStringArray())
+	t.equal(typeof(none.features()), TYPE_PACKED_STRING_ARRAY)
 	t.check(not none.is_banned_from("chat"))
 	t.equal(none.ban_for("chat"), null)
 
@@ -194,6 +224,7 @@ func _models(t) -> void:
 	t.check(banned.is_banned_from("chat"))
 	t.check(not banned.is_banned_from("Chat"), "feature keys must not be case-transformed")
 	t.equal(banned.ban_for("chat").reason, "spam")
+	t.equal(banned.features(), PackedStringArray(["chat"]))
 	t.equal(banned.ban_for("chat").ban_duration, "7d")
 
 	t.test("being banned from one feature is not being banned from all")
@@ -223,8 +254,9 @@ func _guards(t) -> void:
 		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)
 	t.equal(http.calls.size(), 0, "a guard must not spend a request")
 
-	t.test("a nonsense page or limit is refused rather than sent")
-	for call in [provider.get_all_data("", 0, 10), provider.get_all_data("", 1, 0)]:
+	t.test("a nonsense page or limit, or no player, is refused rather than sent")
+	for call in [provider.get_player_data("p-1", 0, 10), provider.get_player_data("p-1", 1, 0),
+			provider.get_player_data(""), provider.get_player_ban("")]:
 		var refused: FlockResult = await t.await_request(call)
 		t.check(not refused.ok)
 		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)
@@ -235,7 +267,7 @@ func _guards(t) -> void:
 	t.check(not (kit["session"] as FlockSession).is_signed_in(), "precondition: signed out")
 	for call in [
 		provider.get_my_data(), provider.get_my_data_by_template("tpl-1"),
-		provider.get_my_data_by_tag("currency"), provider.get_ban(),
+		provider.get_my_data_by_tag("currency"), provider.get_my_ban(),
 	]:
 		var refused: FlockResult = await t.await_request(call)
 		t.check(not refused.ok)
@@ -249,8 +281,8 @@ func _guards(t) -> void:
 	var listed: FlockResult = await t.await_request(provider.get_templates())
 	t.check(listed.ok, "a signed-out template read should still succeed")
 
-	t.test("get_ban names a player explicitly without needing a session")
-	var explicit: FlockResult = await t.await_request(provider.get_ban("p-1"))
+	t.test("get_player_ban names a player explicitly without needing a session")
+	var explicit: FlockResult = await t.await_request(provider.get_player_ban("p-1"))
 	t.check(explicit.ok, _describe(explicit))
 
 	# ── the version is a client-wide requirement, not a per-route guard ──
@@ -332,24 +364,18 @@ func _routing(t) -> void:
 	t.check(row.ok, _describe(row))
 	t.equal((row.value as FlockPlayerData).id, "pd-1")
 
-	t.test("the listing carries page and limit as query parameters")
-	var page: FlockResult = await t.await_request(provider.get_all_data("", 2, 25))
+	t.test("the listing carries page, limit and the player as query parameters")
+	var page: FlockResult = await t.await_request(provider.get_player_data("p-1", 2, 25))
 	t.check(page.ok, _describe(page))
 	t.check(http.last_url.contains("page=2"), "got: " + http.last_url)
 	t.check(http.last_url.contains("limit=25"), "got: " + http.last_url)
-
-	t.test("an empty player id means every player — no filter is sent")
-	t.check(not http.last_url.contains("player_id="), "got: " + http.last_url)
-
-	t.test("a named player is sent as a filter")
-	await t.await_request(provider.get_all_data("p-1", 1, 10))
 	t.check(http.last_url.contains("player_id=p-1"), "got: " + http.last_url)
 
 	t.test("the ban carries the player as a QUERY parameter, not a path segment")
 	# Measured live: the route takes player_id in the query and answers 422
 	# naming it when the parameter is missing. Nothing in the endpoint table
 	# records that, which is exactly why it is pinned here.
-	await t.await_request(provider.get_ban("p-1"))
+	await t.await_request(provider.get_player_ban("p-1"))
 	t.check(http.last_url.contains("player_id=p-1"), "got: " + http.last_url)
 	t.check(not http.last_url.contains("/player-ban/p-1"),
 		"the player must not be a path segment: " + http.last_url)
@@ -390,7 +416,7 @@ func _decoding(t) -> void:
 	t.test("a paginated body decodes without an envelope around it")
 	# The pagination wrapper is at the ROOT of the response, unlike every
 	# enveloped route on this surface.
-	var page: FlockPlayerDataPage = (await t.await_request(provider.get_all_data())).value
+	var page: FlockPlayerDataPage = (await t.await_request(provider.get_player_data("p-1"))).value
 	t.check(page is FlockPlayerDataPage)
 	t.equal(page.total, 64)
 	t.equal(page.items.size(), 1)
@@ -473,7 +499,7 @@ func _ban(t) -> void:
 	# Copied off the wire: the server answers a clean 200 carrying
 	# {"result": null} for a player with no ban. Reporting that as an error
 	# would flag every well-behaved player.
-	var clear: FlockResult = await t.await_request(provider.get_ban("p-1"))
+	var clear: FlockResult = await t.await_request(provider.get_player_ban("p-1"))
 	t.check(clear.ok, "an unbanned player must not read as an error: " + _describe(clear))
 	t.check(clear.value is FlockPlayerBan)
 	t.check(not (clear.value as FlockPlayerBan).is_banned())
@@ -483,21 +509,21 @@ func _ban(t) -> void:
 	var http2 = kit2["http"]
 	var provider2 := FlockPlayerProvider.new(kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
 	http2.routes = {BAN: [{"text": _enveloped_raw(_BAN_RECORD)}]}
-	var banned: FlockResult = await t.await_request(provider2.get_ban("p-1"))
+	var banned: FlockResult = await t.await_request(provider2.get_player_ban("p-1"))
 	t.check(banned.ok, _describe(banned))
 	t.check((banned.value as FlockPlayerBan).is_banned())
 	t.check((banned.value as FlockPlayerBan).is_banned_from("chat"))
 
-	t.test("the ban defaults to the signed-in player")
-	await t.await_request(provider.get_ban())
+	t.test("get_my_ban asks about the signed-in player")
+	await t.await_request(provider.get_my_ban())
 	t.check(http.last_url.contains("player_id=p-1"), "got: " + http.last_url)
 
 	t.test("the ban is NEVER cached — every call reaches the server")
 	# Security state the server can change at any moment. A stale "not banned"
 	# is the one answer this surface must never give.
 	var before: int = http.count(BAN)
-	await t.await_request(provider.get_ban("p-1"))
-	await t.await_request(provider.get_ban("p-1"))
+	await t.await_request(provider.get_player_ban("p-1"))
+	await t.await_request(provider.get_player_ban("p-1"))
 	t.equal(http.count(BAN), before + 2, "a repeat ban check must not be served from memory")
 
 	t.test("and it never reaches disk either")
@@ -538,9 +564,9 @@ func _memory_cache(t) -> void:
 	t.equal(http2.count(TEMPLATE_BY_NAME), 0, "a name already in the list should not be refetched")
 
 	t.test("a listing page is never cached — it is a moving set")
-	await t.await_request(provider.get_all_data("", 1, 10))
-	await t.await_request(provider.get_all_data("", 1, 10))
-	t.equal(http.count(DATA_LIST), 2, "an admin listing must not be memoized")
+	await t.await_request(provider.get_player_data("p-1", 1, 10))
+	await t.await_request(provider.get_player_data("p-1", 1, 10))
+	t.equal(http.count(DATA_LIST), 2, "a listing must not be memoized")
 
 
 func _in_flight(t) -> void:
@@ -554,7 +580,7 @@ func _in_flight(t) -> void:
 	t.test("two concurrent template reads send one request")
 	var first := provider.get_template("tpl-1")
 	var second := provider.get_template("tpl-1")
-	t.check(first == second, "the second caller should have joined the first's handle")
+	t.check(first != second, "each caller has a handle of its own")
 	var a: FlockResult = await t.await_request(first)
 	var b: FlockResult = await t.await_request(second)
 	t.check(a.ok, _describe(a))
@@ -611,6 +637,115 @@ func _snapshot_cache(t) -> void:
 	var served: FlockResult = await t.await_request(served_by.get_templates())
 	t.check(served.ok, _describe(served))
 	t.equal(offline_http.calls.size(), 0, "offline must not call")
+
+
+# ── A template's rows, per player ────────────────────────────────────────────
+
+func _template_rows_per_player(t) -> void:
+	t.section("P3 — a template's rows belong to the player who read them")
+
+	# The server answers the bearer's rows only, so each player's answer differs.
+	_cleanup()
+	var kit := _kit(t, true, false, true)
+	var http = kit["http"]
+	var provider := FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	http.routes = _route_table()
+	http.routes[TEMPLATE_DATA] = [
+		{"text": _enveloped_raw("[" + _row("pd-1", "tpl-1") + "]")},
+		{"text": _enveloped_raw("[" + _row("pd-9", "tpl-1") + "]")},
+	]
+
+	t.test("the next player to sign in is sent for their own rows, not handed the last one's")
+	var first: FlockResult = await t.await_request(provider.get_template_player_data("tpl-1"))
+	t.equal(((first.value as Array)[0] as FlockPlayerData).id, "pd-1")
+	kit["session"].adopt({"player_id": "p-2", "access_token": "a2", "refresh_token": "r2"}, "email")
+	var second: FlockResult = await t.await_request(provider.get_template_player_data("tpl-1"))
+	t.equal(http.count(TEMPLATE_DATA), 2, "the second player was answered from the first one's memory")
+	t.equal(((second.value as Array)[0] as FlockPlayerData).id, "pd-9")
+
+	t.test("the same player reading again is still answered from memory")
+	await t.await_request(provider.get_template_player_data("tpl-1"))
+	t.equal(http.count(TEMPLATE_DATA), 2)
+
+	t.test("offline, a player is served their own snapshot and never another's")
+	var offline := _kit(t, true, true, true)
+	var offline_provider := FlockPlayerProvider.new(
+		offline["http"], offline["session"], offline["events"], offline["cache"])
+	offline["http"].routes = _route_table()
+	var own: FlockResult = await t.await_request(offline_provider.get_template_player_data("tpl-1"))
+	t.check(own.ok, _describe(own))
+	t.equal(((own.value as Array)[0] as FlockPlayerData).id, "pd-1")
+	offline["session"].adopt({"player_id": "p-3", "access_token": "a3", "refresh_token": "r3"}, "email")
+	var stranger: FlockResult = await t.await_request(offline_provider.get_template_player_data("tpl-1"))
+	t.check(not stranger.ok, "a player who never read it was served someone else's rows")
+	t.equal(offline["http"].calls.size(), 0, "offline must not call")
+
+	t.test("an expired token is renewed and the read sent once more")
+	var expiring := _kit(t, false, false, true)
+	var expiring_provider := FlockPlayerProvider.new(
+		expiring["http"], expiring["session"], expiring["events"], expiring["cache"])
+	expiring["http"].routes = _route_table()
+	expiring["http"].routes[TEMPLATE_DATA] = [
+		{"status": 401, "text": '{"detail":{"code":"player.expired_token","message":"Token expired"}}'},
+		{"text": _enveloped_raw("[" + _row("pd-1", "tpl-1") + "]")},
+	]
+	expiring["http"].routes[REFRESH] = [{"text": '{"player_id":"p-1","access_token":"access-2","refresh_token":"refresh-2"}'}]
+	var renewed: FlockResult = await t.await_request(expiring_provider.get_template_player_data("tpl-1"))
+	t.check(renewed.ok, _describe(renewed))
+	t.equal(expiring["http"].count(TEMPLATE_DATA), 2)
+	t.equal(expiring["http"].count(REFRESH), 1)
+
+	# The renewal and another player's sign-in can answer on one frame. Sent again
+	# then, the read carries the next player's token and their rows are kept as the
+	# first player's.
+	for signs_in in [true, false]:
+		t.test("a read whose renewal answers %s is %s" % [
+			["alone", "beside another player's sign-in"][int(signs_in)],
+			["sent again", "not sent again, and keeps no rows"][int(signs_in)]])
+		var beside := _kit(t, false, false, true)
+		var beside_http = beside["http"]
+		var beside_provider := FlockPlayerProvider.new(
+			beside_http, beside["session"], beside["events"], beside["cache"])
+		var auth := FlockAuthProvider.new(beside_http, beside["session"], beside["events"])
+		beside_http.max_attempts = 1
+		beside_http.routes = _route_table()
+		beside_http.routes[TEMPLATE_DATA] = [
+			{"status": 401, "text": '{"detail":{"code":"player.expired_token","message":"Token expired"}}'},
+			{"text": _enveloped_raw("[" + _row("pd-9", "tpl-1").replace('"p-1"', '"p-2"') + "]")
+				if signs_in else _enveloped_raw("[" + _row("pd-1", "tpl-1") + "]")},
+		]
+		beside_http.routes[REFRESH] = [{"held": true,
+			"text": '{"player_id":"p-1","access_token":"access-2","refresh_token":"refresh-2"}'}]
+		beside_http.routes[LOGIN] = [{"held": true,
+			"text": '{"player_id":"p-2","access_token":"access-p2","refresh_token":"refresh-p2"}'}]
+		var reading := beside_provider.get_template_player_data("tpl-1")
+		for _frame in 20:
+			if beside_http.count(REFRESH) > 0:
+				break
+			await t.settle()
+		if signs_in:
+			auth.sign_in_with_email("p2@example.test", "secret")
+			for _frame in 20:
+				if beside_http.count(LOGIN) > 0:
+					break
+				await t.settle()
+			t.equal(beside_http.held.size(), 2, "the precondition: the renewal and the sign-in answer together")
+		beside_http.release()
+		var answered: FlockResult = await t.await_request(reading)
+		for _frame in 3:
+			await t.settle()
+		t.check(not beside_http.bearers_of(TEMPLATE_DATA).has("access-p2"), "the next player's token was never sent")
+		if signs_in:
+			t.equal(beside_http.count(TEMPLATE_DATA), 1)
+			t.check(not answered.ok, "the read answers the refusal it met")
+			for key in beside_provider._template_data:
+				for row in beside_provider._template_data[key]:
+					t.check(str(key).ends_with("_" + row.player_id),
+						"%s holds a row of %s" % [key, row.player_id])
+		else:
+			t.equal(beside_http.count(TEMPLATE_DATA), 2, "the counter-case: sent again with the renewed token")
+			t.check(answered.ok, _describe(answered))
+		beside_http.queue_free()
 
 
 # ── clear_cache ──────────────────────────────────────────────────────────────
@@ -672,7 +807,7 @@ func _client_wiring(t) -> void:
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
-	config.enable_offline_cache = false
+	config.offline_cache_enabled = false
 
 	t.test("initialize builds the provider")
 	var result: FlockResult = client.initialize(config)

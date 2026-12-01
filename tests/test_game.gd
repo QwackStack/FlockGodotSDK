@@ -364,7 +364,7 @@ func _client_wiring(t) -> void:
 	t.test("game is null before initialize")
 	t.check(client.game == null, "a provider without a transport has nothing to do")
 
-	var config := FlockConfig.new()
+	var config: FlockConfig = t.client_config()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"

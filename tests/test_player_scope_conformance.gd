@@ -122,7 +122,7 @@ func _specs() -> Array:
 		},
 		{
 			"name": "config.get_player_features", "file": "config.gd", "clears_on_session_end": false,
-			"make": func(http, session, events, cache) -> Object: return FlockConfigProvider.new(http, session, events, cache),
+			"make": func(http, session, events, cache) -> Object: return FlockGameConfigProvider.new(http, session, events, cache),
 			"routes": func(player: String) -> Dictionary: return {"/v1/game_config/player/": [{"text": _enveloped(_features(player))}]},
 			"read": func(p, kit) -> FlockRequest: return p.get_player_features(kit["session"].player_id()),
 			"owner": func(v) -> String: return (v as FlockGameConfig).id.trim_prefix("feat-"),
@@ -132,7 +132,7 @@ func _specs() -> Array:
 			# The 30 s pause after an unanswered player read is the config suite's to test; here
 			# it would keep B's online read on the game's answer right after the unreachable one.
 			"make": func(http, session, events, cache) -> Object:
-				var provider := FlockConfigProvider.new(http, session, events, cache)
+				var provider := FlockGameConfigProvider.new(http, session, events, cache)
 				provider._player_read_pause_seconds = 0.0
 				return provider,
 			"routes": func(player: String) -> Dictionary: return {
@@ -168,18 +168,18 @@ func _specs() -> Array:
 			"owner": func(v) -> String: return "" if v == null else (v as FlockPlayerData).player_id,
 		},
 		{
-			"name": "player.get_ban", "file": "player.gd", "clears_on_session_end": false,
+			"name": "player.get_my_ban", "file": "player.gd", "clears_on_session_end": false,
 			"make": func(http, session, events, cache) -> Object: return FlockPlayerProvider.new(http, session, events, cache),
 			"routes": func(player: String) -> Dictionary: return {"/v1/player-ban": [{"text": _enveloped(_ban(player))}]},
-			"read": func(p, _kit) -> FlockRequest: return p.get_ban(),
+			"read": func(p, _kit) -> FlockRequest: return p.get_my_ban(),
 			"owner": func(v) -> String: return (v as FlockPlayerBan).player_id,
 		},
 		{
-			"name": "shop.get_player_inventory", "file": "shop.gd", "clears_on_session_end": false,
-			"make": func(http, session, events, cache) -> Object: return FlockShopProvider.new(http, session, events, cache),
-			"routes": func(player: String) -> Dictionary: return {"/v1/player_inventory/player/": [{"text": _inventory_page(player)}]},
-			"read": func(p, _kit) -> FlockRequest: return p.get_player_inventory(),
-			"owner": func(v) -> String: return "" if (v as FlockPlayerInventoryPage).items.is_empty() else (v as FlockPlayerInventoryPage).items[0].player_id,
+			"name": "player.get_template_player_data", "file": "player.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockPlayerProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/player_template/tpl-1/player-data": [{"text": _enveloped('[{"id":"pd-%s","player_template_id":"tpl-1","game_id":"game-1","player_id":"%s","data":[],"created_at":"","updated_at":""}]' % [player, player])}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_template_player_data("tpl-1"),
+			"owner": func(v) -> String: return "" if (v as Array).is_empty() else ((v as Array)[0] as FlockPlayerData).player_id,
 		},
 	]
 
@@ -234,9 +234,13 @@ func _coverage(t) -> void:
 	# The control for the check below: a scan that found no methods would pass it.
 	# `notifications.schedule_in` reads the player only by calling schedule_at, so it is
 	# the control that the scan follows calls rather than scanning bodies alone.
-	for known in ["notifications.get_scheduled", "leaderboard.get_my_rank", "player.get_ban", "shop.purchase",
+	for known in ["notifications.get_scheduled", "leaderboard.get_my_rank", "player.get_my_ban", "shop.purchase",
 			"notifications.schedule_in"]:
 		t.check(found.has(known), "the method scan missed " + known)
+	t.test("a call named only inside a message is not a call")
+	# get_player_data's refusal tells the game to call get_my_data(), which reads
+	# the signed-in player; get_player_data itself does not.
+	t.check(not found.has("player.get_player_data"), "the scan read a message as code")
 
 	t.test("every player-scoped METHOD, not only every file, has a spec or a stated exemption")
 	var specified := {}
@@ -535,14 +539,14 @@ func _sign_in(kit: Dictionary, player: String) -> void:
 	kit["session"].adopt({
 		"player_id": player, "access_token": "access-" + player, "refresh_token": "refresh-" + player,
 	}, "email")
-	kit["events"].raise(kit["events"].authenticated, [FlockAuthInfo.make(player, "email")])
+	kit["events"]._raise(kit["events"].signed_in, [FlockAuthInfo.make(player, "email")])
 
 
 ## Ends the session the way the SDK really does: cleared first, then the signal.
 func _end(kit: Dictionary, how: String) -> void:
 	kit["session"].clear()
 	var events: FlockEvents = kit["events"]
-	events.raise(events.logged_out if how == "sign-out" else events.auth_expired)
+	events._raise(events.signed_out if how == "sign-out" else events.sign_in_expired)
 
 
 func _online(kit: Dictionary, spec: Dictionary, player: String) -> void:
@@ -706,10 +710,13 @@ func _schedule_page(player: String) -> String:
 		+ '"total":1,"page":1,"limit":100}') % [player, player]
 
 
+## [param source] with its comments and the text inside its string literals left
+## out: a message naming a call ("call get_my_data()") is not a call.
 func _code_only(source: String) -> String:
+	var strings := RegEx.create_from_string("\"(?:[^\"\\\\]|\\\\.)*\"")
 	var kept := PackedStringArray()
 	for line in source.split(char(10)):
-		kept.append("" if str(line).strip_edges().begins_with("#") else line)
+		kept.append("" if str(line).strip_edges().begins_with("#") else strings.sub(line, "\"\"", true))
 	return char(10).join(kept)
 
 

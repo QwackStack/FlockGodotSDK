@@ -21,7 +21,7 @@ class FakeClient extends FlockHttpClient:
 		attempts += 1
 		seen_urls.append(str(state["url"]))
 		seen_body = str(state["body"])
-		seen_headers = _build_headers(seen_body != "")
+		seen_headers = _headers_for(state)
 
 		var index: int = mini(attempts - 1, scripted.size() - 1)
 		var canned: Dictionary = scripted[index] if not scripted.is_empty() else {}
@@ -63,9 +63,10 @@ func run(t) -> void:
 	await _retry(t)
 	await _offline_latch(t)
 	await _concurrency(t)
+	await _paused_game(t)
 
 
-## The engine errors printed while [param body] runs, through a Logger (Godot
+## The engine errors and error messages printed while [param body] runs, through a Logger (Godot
 ## 4.5 and later). On an engine without one it answers ["no logger"].
 func _engine_errors_during(body: Callable) -> Array:
 	if not ClassDB.class_exists("Logger"):
@@ -77,6 +78,10 @@ func _engine_errors_during(body: Callable) -> Array:
 		"var errors: Array = []",
 		"func _log_error(_function, _file, _line, code, rationale, _notify, _type, _backtraces):",
 		"\terrors.append(str(rationale) if str(rationale) != \"\" else str(code))",
+		# A Unicode parsing error reaches a logger as an error message, not as an error.
+		"func _log_message(message, error):",
+		"\tif error:",
+		"\t\terrors.append(str(message))",
 	])
 	source.reload()
 	var listener: Object = source.new()
@@ -207,6 +212,28 @@ func _retry(t) -> void:
 	t.equal(refused.error.code, "player.bad_request")
 	rejected.queue_free()
 
+	t.test("a registration that times out is sent once, though the next answer would succeed")
+	var registered := '{"player_id":"p-1","access_token":"a","refresh_token":"r"}'
+	var registering := _make(t, [
+		{"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0},
+		{"status": 200, "text": registered},
+	])
+	var lost: FlockResult = await t.await_request(registering.send("register_player_with_device_id", {"device_id": "d-1"}))
+	t.equal(lost.error.code if not lost.ok else "ok", FlockError.TIMEOUT)
+	t.equal(registering.attempts, 1, "a second send would come back as already registered")
+	registering.queue_free()
+
+	# The counter-case: the same answers on a route a re-send cannot change.
+	t.test("a sign-in that times out is sent again and succeeds")
+	var signing_in := _make(t, [
+		{"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0},
+		{"status": 200, "text": registered},
+	])
+	var signed_in: FlockResult = await t.await_request(signing_in.send("login_player_with_device_id", {"device_id": "d-1"}))
+	t.check(signed_in.ok, "" if signed_in.ok else str(signed_in.error))
+	t.equal(signing_in.attempts, 2)
+	signing_in.queue_free()
+
 	t.test("an HTML error page is the status's failure, with no engine error printed")
 	# A proxy, a CDN or a wrong api_url answers with a page, not JSON.
 	var html := _make(t, [{"status": 404, "text": "<!doctype html><title>404</title>"}])
@@ -220,6 +247,39 @@ func _retry(t) -> void:
 	else:
 		t.equal(errors, [], "a page from a proxy must not print an engine error")
 	html.queue_free()
+
+	t.test("an error page that is not UTF-8 reads as text, with no engine error printed")
+	# A proxy's Latin-1 page: "café" with é as the single byte 0xE9.
+	var latin1 := PackedByteArray([0x3C, 0x70, 0x3E, 0x63, 0x61, 0x66, 0xE9, 0x3C, 0x2F, 0x70, 0x3E])
+	var answer := {"text": ""}
+	var decode_errors: Array = await _engine_errors_during(func() -> void:
+		answer["text"] = FlockHttpClient._answer_as_text(502, latin1))
+	t.equal(answer["text"], "<p>café</p>", "read as Latin-1")
+	if decode_errors.size() > 0 and decode_errors[0] == "no logger":
+		t.check(true)  # Godot 4.4 has no Logger to listen with; the text check above still ran
+	else:
+		t.equal(decode_errors, [], "a Latin-1 page from a proxy must not print an engine error")
+
+	t.test("the counter-case: the engine's own decode prints an error for that page")
+	var engine_errors: Array = await _engine_errors_during(func() -> void:
+		latin1.get_string_from_utf8())
+	if engine_errors.size() > 0 and engine_errors[0] == "no logger":
+		t.check(true)
+	else:
+		t.check(engine_errors.size() > 0, "the listener would not have caught the error it guards against")
+
+	t.test("well-formed UTF-8 is decoded as it is")
+	var arabic := "لاعب 🎮 café".to_utf8_buffer()
+	t.check(FlockHttpClient.is_utf8(arabic))
+	t.equal(FlockHttpClient.body_as_text(arabic), "لاعب 🎮 café")
+	t.check(FlockHttpClient.is_utf8(PackedByteArray()), "an empty body is valid")
+
+	t.test("malformed UTF-8 is refused: overlong, surrogate, past U+10FFFF, cut short, stray")
+	for bad in [[0xC0, 0x80], [0xE0, 0x80, 0x80], [0xED, 0xA0, 0x80], [0xF4, 0x90, 0x80, 0x80],
+			[0xF5, 0x80, 0x80, 0x80], [0x61, 0xE2, 0x82], [0x80], [0xC3, 0x28]]:
+		t.check(not FlockHttpClient.is_utf8(PackedByteArray(bad)), "%s passed as UTF-8" % [str(bad)])
+	t.check(FlockHttpClient.is_utf8(PackedByteArray([0xF4, 0x8F, 0xBF, 0xBF])), "U+10FFFF is the last valid one")
+	t.check(FlockHttpClient.is_utf8(PackedByteArray([0xED, 0x9F, 0xBF])), "U+D7FF, just below the surrogates")
 
 	t.test("an HTML page with a success status is an invalid response")
 	var portal := _make(t, [{"status": 200, "text": "<html>sign in to the wifi</html>"}])
@@ -293,6 +353,85 @@ func _retry(t) -> void:
 	t.equal(flaky.attempts, 2)
 	flaky.queue_free()
 
+	t.test("a retry waits real time, so it still goes out while Engine.time_scale is 0")
+	var frozen := _make(t, [
+		{"status": 503, "text": ""},
+		{"status": 200, "text": '{"error":{},"result":1}'},
+	])
+	frozen.retry_use_jitter = false
+	frozen.retry_base_delay_seconds = 0.05
+	var time_scale := Engine.time_scale
+	Engine.time_scale = 0.0
+	# Polled on real time: the harness's own timeout timer runs on game time and would freeze too.
+	var during_pause := frozen.send("get_assets")
+	var deadline := Time.get_ticks_msec() + 2000
+	while not during_pause.is_done() and Time.get_ticks_msec() < deadline:
+		await t.process_frame
+	Engine.time_scale = time_scale
+	t.check(during_pause.is_done(), "the retry never went out while the game's clock was stopped")
+	t.equal(frozen.attempts, 2)
+	if not during_pause.is_done():
+		during_pause.cancel()
+	frozen.queue_free()
+
+	t.test("a request cancelled while it waits to retry is not sent again")
+	var dropped := _make(t, [
+		{"status": 503, "text": ""},
+		{"status": 200, "text": '{"error":{},"result":1}'},
+	])
+	dropped.retry_use_jitter = false
+	dropped.retry_base_delay_seconds = 0.05
+	var given_up := dropped.send("get_assets")
+	given_up.cancel()
+	await t.wait(0.3)
+	t.equal(dropped.attempts, 1, "the retry went out for a request its caller had cancelled")
+	t.equal(dropped.in_flight_count(), 0, "the cancelled request still holds a slot")
+	var cancelled: FlockResult = await t.await_request(given_up)
+	t.equal(cancelled.error.code if not cancelled.ok else "ok", FlockError.CANCELLED)
+	dropped.queue_free()
+
+	# A provider sends with a handle of its own; the game cancels the one it holds.
+	for game_cancels in [true, false]:
+		t.test("a request whose game handle is %s while it waits to retry is %s" % [
+			["not cancelled", "cancelled"][int(game_cancels)], ["sent again", "not sent again"][int(game_cancels)]])
+		var retrying := _make(t, [
+			{"status": 503, "text": ""},
+			{"status": 200, "text": '{"error":{},"result":1}'},
+		])
+		retrying.retry_use_jitter = false
+		retrying.retry_base_delay_seconds = 0.05
+		var game_handle := FlockRequest.new()
+		var retried := retrying.send("get_assets", null, {}, {}, 0, game_handle)
+		if game_cancels:
+			game_handle.cancel()
+		var retry_answer: FlockResult = await t.await_request(retried)
+		t.equal(retrying.attempts, 1 if game_cancels else 2)
+		t.equal(retry_answer.error_code() if not retry_answer.ok else "ok",
+			FlockError.CANCELLED if game_cancels else "ok")
+		retrying.queue_free()
+
+	t.test("a retry goes out with the sign-in it was first sent with")
+	# sign_out() revokes the token it sends; if another player signed in during the wait,
+	# a retry carrying the new token would revoke theirs.
+	var switching := _make(t, [
+		{"status": 503, "text": ""},
+		{"status": 200, "text": '{"error":{},"result":1}'},
+	])
+	switching.retry_use_jitter = false
+	switching.retry_base_delay_seconds = 0.05
+	switching.set_bearer("token-of-player-a")
+	var first_player := switching.send("get_assets")
+	switching.set_bearer("token-of-player-b")
+	await t.await_request(first_player)
+	t.equal(switching.attempts, 2)
+	t.equal(switching.header_value("Authorization: "), "Bearer token-of-player-a",
+		"the retry went out as the player who signed in since")
+
+	t.test("the counter-case: a new request goes out with the sign-in in force now")
+	await t.await_request(switching.send("get_assets"))
+	t.equal(switching.header_value("Authorization: "), "Bearer token-of-player-b")
+	switching.queue_free()
+
 
 # ── Offline latch ────────────────────────────────────────────────────────────
 
@@ -361,7 +500,7 @@ func _offline_latch(t) -> void:
 	# ever would and the SDK would stay offline forever after one blip.
 	var lapsing := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
 	lapsing.max_attempts = 1
-	lapsing.offline_latch_seconds = 0.2
+	lapsing.offline_grace_seconds = 0.2
 	var recovered: Array = []
 	lapsing.offline_changed.connect(func(v: bool) -> void: recovered.append(v))
 	await t.await_request(lapsing.send("get_assets"))
@@ -383,7 +522,7 @@ func _offline_latch(t) -> void:
 	# attempting calls it already knows will fail.
 	var extending := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
 	extending.max_attempts = 1
-	extending.offline_latch_seconds = 0.3
+	extending.offline_grace_seconds = 0.3
 	await t.await_request(extending.send("get_assets"))
 	await t.wait(0.2)
 	extending.scripted = [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}]
@@ -430,6 +569,28 @@ func _offline_latch(t) -> void:
 	t.check(clearing.is_likely_offline(), "an old address answering cleared the new configuration's latch")
 	held.queue_free()
 	clearing.queue_free()
+
+	t.test("configuring a new address clears the latch the old one armed, and says so")
+	# Measured in exported-game runs: after a step pointed at a dead address, the game
+	# re-initialized at the real backend and its reads were refused as offline until
+	# the window lapsed.
+	var moving := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
+	moving.max_attempts = 1
+	await t.await_request(moving.send("get_assets"))
+	t.check(moving.is_likely_offline())
+	var moved: Array = []
+	moving.offline_changed.connect(func(v: bool) -> void: moved.append(v))
+	moving.configure("https://other.example.test", "key-123")
+	t.check(not moving.is_likely_offline(), "the old address's failure still takes the new one offline")
+	t.equal(moved, [false])
+
+	t.test("the counter-case: configuring the same address again keeps the latch")
+	moving.scripted = [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}]
+	moving.attempts = 0
+	await t.await_request(moving.send("get_assets"))
+	moving.configure("https://other.example.test/", "key-456")
+	t.check(moving.is_likely_offline(), "the same server is no more reachable for a new key")
+	moving.queue_free()
 
 	t.test("a retry scheduled before a re-configure is not sent to the old address")
 	var retrying := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
@@ -505,6 +666,140 @@ func _concurrency(t) -> void:
 
 	live.cancel()
 	cancelling.queue_free()
+
+	t.test("a request still waiting for a slot when Flock is configured again is failed, not sent")
+	# It was built for the old address, and would go out there with the new API key.
+	var waiting := StalledClient.new()
+	waiting.configure("https://api.example.test", "key-123")
+	waiting.max_concurrent_requests = 1
+	t.root.add_child(waiting)
+	var sent_first := waiting.send("get_assets")      # takes the only slot
+	var made_before := waiting.send("get_assets")     # waits, under the old settings
+	waiting.configure("https://other.example.test", "key-456")
+	var made_after := waiting.send("get_assets")      # waits, under the new settings
+	waiting.release_one(FlockResult.success(null))
+	var not_sent: FlockResult = await t.await_request(made_before)
+	t.equal(not_sent.error.code if not not_sent.ok else "ok", FlockError.CANCELLED)
+	t.check(not not_sent.ok and not_sent.error.message.contains("initialized again")
+		and not not_sent.error.fix.is_empty(), "the failure must say why and how to fix it")
+	t.equal(waiting.dispatch_count, 2, "only the first request and the current one may be sent")
+
+	t.test("the counter-case: a request waiting under the current settings is still sent")
+	t.equal(waiting.held.size(), 1)
+	t.check(not waiting.held.is_empty() and str(waiting.held[0]["url"]).begins_with("https://other.example.test"),
+		"the request made after configure() should have taken the free slot")
+	await t.await_request(sent_first)
+	made_after.cancel()
+	waiting.queue_free()
+
+	# A provider sends with a handle of its own; the game cancels the one it holds.
+	for game_cancels in [true, false]:
+		t.test("a request whose game handle is %s while it waits for a slot is %s" % [
+			["not cancelled", "cancelled"][int(game_cancels)], ["sent", "not sent"][int(game_cancels)]])
+		var slot := StalledClient.new()
+		slot.configure("https://api.example.test", "key-123")
+		slot.max_concurrent_requests = 1
+		t.root.add_child(slot)
+		var in_the_slot := slot.send("get_assets")
+		var game_handle := FlockRequest.new()
+		var queued_behind := slot.send("get_assets", null, {}, {}, 0, game_handle)
+		if game_cancels:
+			game_handle.cancel()
+		slot.release_one(FlockResult.success(null))
+		await t.settle()
+		t.equal(slot.dispatch_count, 1 if game_cancels else 2)
+		t.equal(queued_behind.result.error_code() if queued_behind.is_done() else "waiting",
+			FlockError.CANCELLED if game_cancels else "waiting")
+		t.check(in_the_slot.is_done(), "the request in the slot should have ended")
+		queued_behind.cancel()
+		slot.queue_free()
+
+
+# ── A paused game ────────────────────────────────────────────────────────────
+
+func _paused_game(t) -> void:
+	t.section("FlockHttpClient (a paused game)")
+
+	t.test("the transport and the asset downloader keep running while the scene tree is paused")
+	var transport := FlockHttpClient.new()
+	t.equal(transport.process_mode, Node.PROCESS_MODE_ALWAYS)
+	transport.free()
+	var downloader := FlockAssetDownloader.new()
+	t.equal(downloader.process_mode, Node.PROCESS_MODE_ALWAYS)
+	downloader.free()
+
+	t.test("a request sent while the tree is paused still ends")
+	# A real exchange with a port nothing listens on: refused, or timed out, either way an answer.
+	var real := FlockHttpClient.new()
+	real.configure("http://127.0.0.1:9", "key-123")
+	real.timeout_seconds = 0.5
+	real.max_attempts = 1
+	t.root.add_child(real)
+	t.paused = true
+	var while_paused: FlockResult = await t.await_request(real.send("get_assets"))
+	t.paused = false
+	t.check(not while_paused.ok and while_paused.error.code in [FlockError.TIMEOUT, FlockError.NETWORK_UNREACHABLE],
+		"got %s" % [while_paused.error.code if not while_paused.ok else "ok"])
+	real.queue_free()
+
+	t.test("a real Latin-1 error page over a socket prints no engine error")
+	# Through the real _dispatch, which every fake client replaces.
+	var page := PackedByteArray([0x3C, 0x70, 0x3E, 0x63, 0x61, 0x66, 0xE9, 0x3C, 0x2F, 0x70, 0x3E])
+	var host := OneAnswerHost.new()
+	var port := host.start(("HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html; charset=iso-8859-1\r\n"
+		+ "Content-Length: %d\r\nConnection: close\r\n\r\n" % [page.size()]).to_utf8_buffer() + page)
+	var proxied := FlockHttpClient.new()
+	proxied.configure("http://127.0.0.1:%d" % [port], "key-123")
+	proxied.timeout_seconds = 5.0
+	proxied.max_attempts = 1
+	t.root.add_child(proxied)
+	var outcome := {}
+	var socket_errors: Array = await _engine_errors_during(func() -> void:
+		outcome["result"] = await t.await_request(proxied.send("get_assets")))
+	host.finish()
+	var through_proxy: FlockResult = outcome["result"]
+	t.check(not through_proxy.ok and through_proxy.error.status == 502,
+		"expected the 502, got %s" % [through_proxy.error if not through_proxy.ok else "ok"])
+	if socket_errors.size() > 0 and socket_errors[0] == "no logger":
+		t.check(true)  # Godot 4.4 has no Logger to listen with; the status check above still ran
+	else:
+		t.equal(socket_errors, [], "the real transport printed an engine error for a Latin-1 page")
+	proxied.queue_free()
+
+
+## A host on a thread of its own that sends one prepared answer to the first request.
+class OneAnswerHost extends RefCounted:
+	var _server := TCPServer.new()
+	var _thread := Thread.new()
+	var _answer := PackedByteArray()
+
+	## Starts serving and answers the port.
+	func start(answer: PackedByteArray) -> int:
+		_answer = answer
+		_server.listen(0, "127.0.0.1")
+		_thread.start(_serve)
+		return _server.get_local_port()
+
+	func finish() -> void:
+		_thread.wait_to_finish()
+		_server.stop()
+
+	func _serve() -> void:
+		var deadline := Time.get_ticks_msec() + 5000
+		while not _server.is_connection_available() and Time.get_ticks_msec() < deadline:
+			OS.delay_msec(10)
+		if not _server.is_connection_available():
+			return
+		var peer := _server.take_connection()
+		while Time.get_ticks_msec() < deadline:
+			peer.poll()
+			if peer.get_available_bytes() > 0:
+				peer.get_data(peer.get_available_bytes())
+				peer.put_data(_answer)
+				break
+			OS.delay_msec(10)
+		OS.delay_msec(200)
+		peer.disconnect_from_host()
 
 
 ## Holds every dispatch open so queueing can be observed.

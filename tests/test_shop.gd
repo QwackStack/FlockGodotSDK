@@ -95,8 +95,12 @@ func run(t) -> void:
 	await _shadowing(t)
 	await _decoding(t)
 	await _purchase(t)
+	await _purchase_waiting_for_a_connection(t)
 	await _consume(t)
+	await _expired_token(t)
+	await _outcome_unknown(t)
 	await _inventory(t)
+	await _items_for_a_patch(t)
 	await _memory_cache(t)
 	await _in_flight(t)
 	await _snapshot_cache(t)
@@ -295,13 +299,16 @@ func _guards(t) -> void:
 	var bad_limit: FlockResult = await t.await_request(provider.get_all(1, 0))
 	t.equal(bad_limit.error_code(), FlockError.INVALID_ARGUMENT)
 
-	t.test("buying without a signed-in player and without naming one is refused")
+	t.test("buying for the signed-in player with nobody signed in is refused")
 	var no_buyer: FlockResult = await t.await_request(provider.purchase("si-1"))
 	t.equal(no_buyer.error_code(), FlockError.NOT_SIGNED_IN)
 
-	t.test("reading an inventory without a player is refused the same way")
-	var no_owner: FlockResult = await t.await_request(provider.get_player_inventory())
-	t.equal(no_owner.error_code(), FlockError.NOT_SIGNED_IN)
+	t.test("naming no player where one is required is refused as an argument")
+	for call in [provider.purchase_for_player("si-1", ""), provider.get_player_inventory("")]:
+		var no_one: FlockResult = await t.await_request(call)
+		t.equal(no_one.error_code(), FlockError.INVALID_ARGUMENT)
+
+	t.test("reading your own inventory signed out is refused the way buying is")
 	var no_mine: FlockResult = await t.await_request(provider.get_my_inventory())
 	t.equal(no_mine.error_code(), FlockError.NOT_SIGNED_IN)
 	t.equal(kit["http"].calls.size(), 0, "still no request")
@@ -384,9 +391,9 @@ func _routing(t) -> void:
 	t.check(body.contains('"player_id"'), "the body must name the buyer")
 	t.check(body.contains('"p-1"'), "the buyer defaults to the signed-in player")
 
-	t.test("a named buyer overrides the signed-in one")
+	t.test("purchase_for_player buys for the player it names")
 	var p8 := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
-	await t.await_request(p8.purchase("si-1", "other-player"))
+	await t.await_request(p8.purchase_for_player("si-1", "other-player"))
 	t.check(str(kit["http"].bodies[TRANSACTION]).contains("other-player"))
 
 	t.test("consuming names the row in the path and sends no body")
@@ -619,7 +626,7 @@ func _purchase(t) -> void:
 	var kit_named := _kit(t, false, false, true)
 	kit_named["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN, "held": true}], TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
 	var p_named := FlockShopProvider.new(kit_named["http"], kit_named["session"], kit_named["events"], kit_named["cache"])
-	var named := p_named.purchase("si-1", "p-1")
+	var named := p_named.purchase_for_player("si-1", "p-1")
 	await t.settle()
 	kit_named["session"].adopt({"player_id": "p-2", "access_token": "a-2", "refresh_token": "r-2"}, "email")
 	kit_named["http"].release()
@@ -642,6 +649,32 @@ func _purchase(t) -> void:
 	var p6 := FlockShopProvider.new(kit6["http"], kit6["session"], kit6["events"], kit6["cache"])
 	await t.await_request(p6.get_all())
 	t.check(kit6["http"].count(SHOPS) > 1, "a read is retryable and should have retried")
+
+
+## The transport holds a call beyond its connection limit until a slot frees; the game
+## holds its own handle for the purchase, not the transport's.
+func _purchase_waiting_for_a_connection(t) -> void:
+	for cancelled in [true, false]:
+		t.test("a purchase %s while it waits for a free connection is %s" % [
+			["not cancelled", "cancelled"][int(cancelled)], ["sent", "not sent"][int(cancelled)]])
+		var kit := _kit(t, false, false, true)
+		kit["http"].routes = _route_table()
+		var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+		# The item is read now, so the purchase needs no read of its own.
+		await t.await_request(provider.get_item("si-1"))
+		kit["http"].max_concurrent_requests = 1
+		kit["http"].routes[SHOPS] = [{"held": true, "text": _SHOPS_PAGE}]
+		var occupying: FlockRequest = kit["http"].send("get_shops")
+		var buying := provider.purchase("si-1")
+		t.equal(kit["http"].queued_count(), 1, "the precondition: the purchase waits for the only connection")
+		if cancelled:
+			buying.cancel()
+		kit["http"].release()
+		await t.await_request(occupying)
+		for _frame in 5:
+			await t.settle()
+		t.equal(kit["http"].count(TRANSACTION), 0 if cancelled else 1,
+			"a purchase the game was told was cancelled is never sent")
 
 
 # ── Consume ──────────────────────────────────────────────────────────────────
@@ -697,6 +730,210 @@ func _consume(t) -> void:
 	t.equal(kit4["http"].count(CONSUME), 1, "consuming grants currency and must not be re-sent")
 
 
+# ── An expired token ─────────────────────────────────────────────────────────
+
+const REFRESH := "/v1/player/token/refresh"
+const _EXPIRED := '{"detail":{"code":"player.expired_token","message":"Expired token."}}'
+const _INVALID_TOKEN := '{"detail":{"code":"player.invalid_token","message":"Invalid token."}}'
+const _REFRESH_REJECTED := '{"detail":{"code":"player.invalid_refresh_token","message":"Invalid refresh token"}}'
+const _RENEWED := '{"player_id":"p-1","access_token":"access-token-2","refresh_token":"refresh-token-2"}'
+
+
+func _expired_token(t) -> void:
+	t.section("P5 — a purchase or consume refused for an expired token")
+
+	# The server checks the token before the route does anything, so this refusal is
+	# the one a purchase is known not to have been applied under.
+	t.test("a purchase refused for an expired token is renewed and sent once more")
+	var kit := _kit(t, false, false, true)
+	kit["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}],
+		TRANSACTION: [{"status": 401, "text": _EXPIRED}, {"text": _PURCHASE_PLAIN}],
+		REFRESH: [{"text": _RENEWED}]}
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	var bought: FlockResult = await t.await_request(provider.purchase("si-1"))
+	t.check(bought.ok, "" if bought.ok else str(bought.error))
+	t.equal(kit["http"].count(TRANSACTION), 2, "one refused purchase, one after the renewal")
+	t.equal(kit["http"].count(REFRESH), 1)
+
+	t.test("a purchase whose renewal is refused answers the token's refusal, sent once")
+	var refused := _kit(t, false, false, true)
+	refused["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}],
+		TRANSACTION: [{"status": 401, "text": _EXPIRED}, {"text": _PURCHASE_PLAIN}],
+		REFRESH: [{"status": 401, "text": _REFRESH_REJECTED}]}
+	var refused_shop := FlockShopProvider.new(refused["http"], refused["session"], refused["events"], refused["cache"])
+	var answer: FlockResult = await t.await_request(refused_shop.purchase("si-1"))
+	t.equal(answer.error_code(), "player.expired_token")
+	t.equal(refused["http"].count(TRANSACTION), 1)
+	t.equal(refused["http"].count(REFRESH), 1)
+
+	for cancelled in [true, false]:
+		t.test("a purchase %s while its renewal is held is %s" % [
+			["not cancelled", "cancelled"][int(cancelled)],
+			["sent again once", "not sent again"][int(cancelled)]])
+		var held := _kit(t, false, false, true)
+		held["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}],
+			TRANSACTION: [{"status": 401, "text": _EXPIRED}, {"text": _PURCHASE_PLAIN}],
+			REFRESH: [{"held": true, "text": _RENEWED}]}
+		var held_shop := FlockShopProvider.new(held["http"], held["session"], held["events"], held["cache"])
+		var buying := held_shop.purchase("si-1")
+		for _frame in 10:
+			if held["http"].count(REFRESH) > 0:
+				break
+			await t.settle()
+		t.equal(held["http"].count(REFRESH), 1, "the precondition: the renewal is on its way")
+		if cancelled:
+			buying.cancel()
+		held["http"].release()
+		var held_answer: FlockResult = await t.await_request(buying)
+		await t.settle()
+		await t.settle()
+		t.equal(held["http"].count(TRANSACTION), 1 if cancelled else 2,
+			"the player is never charged for a purchase the game was told was cancelled")
+		t.equal(held_answer.error_code() if cancelled else str(held_answer.ok),
+			FlockError.CANCELLED if cancelled else "true")
+
+	for cancelled in [true, false]:
+		t.test("a purchase %s while its renewal is held records %s" % [
+			["not cancelled", "cancelled"][int(cancelled)], ["Purchased", "no failure"][int(cancelled)]])
+		var recorded_kit := _analytics_kit(t, {
+			ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+			TRANSACTION: [{"status": 401, "text": _EXPIRED}, {"status": 200, "text": BOUGHT_FIXTURE}],
+			REFRESH: [{"held": true, "text": _RENEWED}],
+			TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+		})
+		var renewing: FlockRequest = recorded_kit["shop"].purchase("si-1")
+		for _frame in 10:
+			if recorded_kit["http"].count(REFRESH) > 0:
+				break
+			await t.settle()
+		t.equal(recorded_kit["http"].count(REFRESH), 1, "the precondition: the renewal is on its way")
+		if cancelled:
+			renewing.cancel()
+		recorded_kit["http"].release()
+		await t.await_request(renewing)
+		await t.settle()
+		await t.settle()
+		var statuses := _statuses_sent(recorded_kit["http"])
+		if cancelled:
+			t.equal(statuses.count(FlockAnalyticsProvider.STATUS_FAILED), 0,
+				"a purchase the game cancelled is not recorded as failed: %s" % [statuses])
+		else:
+			t.equal(statuses.count(FlockAnalyticsProvider.STATUS_PURCHASED), 1,
+				"the counter-case: sent again and bought, it is recorded: %s" % [statuses])
+
+	t.test("a purchase that fails any other way is sent once and never renewed for")
+	var other_failures := [
+		["a server failure", {"status": 500, "text": "{}"}],
+		["a timeout", {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}],
+		["an unreadable token", {"status": 401, "text": _INVALID_TOKEN}],
+	]
+	for failure in other_failures:
+		var once := _kit(t, false, false, true)
+		once["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}],
+			TRANSACTION: [failure[1], {"text": _PURCHASE_PLAIN}], REFRESH: [{"text": _RENEWED}]}
+		var once_shop := FlockShopProvider.new(once["http"], once["session"], once["events"], once["cache"])
+		var failed: FlockResult = await t.await_request(once_shop.purchase("si-1"))
+		t.check(not failed.ok, "%s: answered as it came" % [failure[0]])
+		t.equal(once["http"].count(TRANSACTION), 1, "%s: a purchase that may have landed is not sent again" % [failure[0]])
+		t.equal(once["http"].count(REFRESH), 0, "%s: no renewal" % [failure[0]])
+
+	t.test("a consume refused for an expired token is renewed and sent once more")
+	var eat := _kit(t, false, false, true)
+	eat["http"].routes = {CONSUME: [{"status": 401, "text": _EXPIRED}, {"text": _CONSUME}],
+		REFRESH: [{"text": _RENEWED}]}
+	var eat_shop := FlockShopProvider.new(eat["http"], eat["session"], eat["events"], eat["cache"])
+	var eaten: FlockResult = await t.await_request(eat_shop.consume("inv-1"))
+	t.check(eaten.ok, "" if eaten.ok else str(eaten.error))
+	t.equal(eat["http"].count(CONSUME), 2)
+	t.equal(eat["http"].count(REFRESH), 1)
+
+	t.test("a consume whose renewal is refused, or that fails otherwise, is sent once")
+	for case in [[{"status": 401, "text": _EXPIRED}, {"status": 401, "text": _REFRESH_REJECTED}],
+			[{"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}, {"text": _RENEWED}]]:
+		var stale := _kit(t, false, false, true)
+		stale["http"].routes = {CONSUME: [case[0], {"text": _CONSUME}], REFRESH: [case[1]]}
+		var stale_shop := FlockShopProvider.new(stale["http"], stale["session"], stale["events"], stale["cache"])
+		var stale_answer: FlockResult = await t.await_request(stale_shop.consume("inv-1"))
+		t.check(not stale_answer.ok)
+		t.equal(stale["http"].count(CONSUME), 1)
+
+
+# ── A failure that may have gone through ─────────────────────────────────────
+
+func _outcome_unknown(t) -> void:
+	t.section("P5 — a purchase or consume whose outcome is unknown says so")
+
+	for failure in [["a timeout", {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}, FlockError.TIMEOUT],
+			["a lost connection", {"result_code": HTTPRequest.RESULT_CONNECTION_ERROR, "status": 0},
+				FlockError.NETWORK_UNREACHABLE],
+			["a server failure", {"status": 503, "text": "{}"}, FlockError.SERVER_ERROR],
+			["an unreadable answer", {"status": 200, "text": "<html>sign in</html>"}, FlockError.INVALID_RESPONSE]]:
+		t.test("a purchase meeting %s says the outcome is unknown and drops the cached wallet" % [failure[0]])
+		var kit := _kit(t, true, false, true)
+		kit["http"].routes = _route_table()
+		kit["http"].routes[WALLET_ROW] = [{"text": _ENVELOPED_WALLET}]
+		kit["http"].routes[TRANSACTION] = [failure[1], {"text": _PURCHASE_PLAIN}]
+		var player := FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+		var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"], player)
+		await t.await_request(player.get_data_by_id("pd-w"))
+		var lost: FlockResult = await t.await_request(provider.purchase("si-1"))
+		t.equal(lost.error_code(), failure[2])
+		t.equal(lost.error.hint(), FlockShopProvider._FIX_PURCHASE_OUTCOME_UNKNOWN)
+		t.check(lost.error.hint().contains("`Flock.shop.get_my_inventory()`")
+			and lost.error.hint().contains("`Flock.player.get_my_data_by_tag(\"currency\")`"),
+			"the fix names the reads a game makes")
+		t.equal(kit["http"].count(TRANSACTION), 1, "and it was not sent again")
+		var reads: int = kit["http"].count(WALLET_ROW)
+		await t.await_request(player.get_data_by_id("pd-w"))
+		t.equal(kit["http"].count(WALLET_ROW) - reads, 1, "the wallet read next comes from the server")
+		_cleanup()
+
+	t.test("a purchase the server refused keeps its own fix and the cached wallet")
+	var refused := _kit(t, true, false, true)
+	refused["http"].routes = _route_table()
+	refused["http"].routes[WALLET_ROW] = [{"text": _ENVELOPED_WALLET}]
+	refused["http"].routes[TRANSACTION] = [{"status": 404, "text":
+		'{"detail":{"code":"shop.item_not_found","message":"Shop item not found"}}'}]
+	var refused_player := FlockPlayerProvider.new(refused["http"], refused["session"], refused["events"], refused["cache"])
+	var refused_shop := FlockShopProvider.new(
+		refused["http"], refused["session"], refused["events"], refused["cache"], refused_player)
+	await t.await_request(refused_player.get_data_by_id("pd-w"))
+	var no: FlockResult = await t.await_request(refused_shop.purchase("si-1"))
+	t.equal(no.error.hint(), FlockErrorHints.for_code("shop.item_not_found"))
+	var kept_reads: int = refused["http"].count(WALLET_ROW)
+	await t.await_request(refused_player.get_data_by_id("pd-w"))
+	t.equal(refused["http"].count(WALLET_ROW), kept_reads, "nothing moved, so the wallet stays cached")
+	_cleanup()
+
+	t.test("a purchase that stopped at its item read keeps the read's own fix")
+	var unread := _kit(t, false, false, true)
+	unread["http"].routes = {ITEM_ONE: [{"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}],
+		TRANSACTION: [{"text": _PURCHASE_PLAIN}]}
+	var unread_shop := FlockShopProvider.new(unread["http"], unread["session"], unread["events"], unread["cache"])
+	var not_sent: FlockResult = await t.await_request(unread_shop.purchase("si-1"))
+	t.equal(not_sent.error_code(), FlockError.TIMEOUT)
+	t.equal(not_sent.error.hint(), FlockErrorHints.for_code(FlockError.TIMEOUT), "nothing was sent, so nothing is unknown")
+	t.equal(unread["http"].count(TRANSACTION), 0)
+
+	t.test("a consume that times out says the outcome is unknown")
+	var eat := _kit(t, false, false, true)
+	eat["http"].routes = {CONSUME: [{"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}]}
+	var eat_shop := FlockShopProvider.new(eat["http"], eat["session"], eat["events"], eat["cache"])
+	var unknown: FlockResult = await t.await_request(eat_shop.consume("inv-1"))
+	t.equal(unknown.error_code(), FlockError.TIMEOUT)
+	t.equal(unknown.error.hint(), FlockShopProvider._FIX_CONSUME_OUTCOME_UNKNOWN)
+	t.check(unknown.error.describe().ends_with("Fix: " + FlockShopProvider._FIX_CONSUME_OUTCOME_UNKNOWN))
+	t.equal(eat["http"].count(CONSUME), 1)
+
+	t.test("a consume the server refused keeps its own fix")
+	var used := _kit(t, false, false, true)
+	used["http"].routes = {CONSUME: [{"status": 409, "text":
+		'{"detail":{"code":"player_inventory.already_used","message":"Already used"}}'}]}
+	var used_shop := FlockShopProvider.new(used["http"], used["session"], used["events"], used["cache"])
+	var again: FlockResult = await t.await_request(used_shop.consume("inv-1"))
+	t.equal(again.error.hint(), FlockErrorHints.for_code("player_inventory.already_used"))
+
+
 # ── Inventory ────────────────────────────────────────────────────────────────
 
 func _inventory(t) -> void:
@@ -731,6 +968,75 @@ func _inventory(t) -> void:
 	t.check(kit["http"].last_url.contains("/v1/player_inventory/player/other-player"))
 	t.check(kit["http"].last_url.contains("page=2"))
 	t.check(kit["http"].last_url.contains("limit=5"))
+
+
+# ── Items for a patch ────────────────────────────────────────────────────────
+
+func _items_for_a_patch(t) -> void:
+	t.section("P5 — a shop's items for one game patch")
+
+	var patch_answer := _enveloped_raw("[" + _ITEM_PLAIN + "]")
+	var kit := _kit(t, false, false, true)
+	kit["http"].routes = {ITEMS_BY_SHOP: [{"text": patch_answer}], SHOP_ONE: [{"text": _SHOP}]}
+	var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+	t.test("a patch id is sent as the route's query member")
+	var patched: FlockResult = await t.await_request(provider.get_items_by_shop("shop-1", "patch-9"))
+	t.check(patched.ok, "" if patched.ok else str(patched.error))
+	t.equal(patched.value.size(), 1)
+	t.check(kit["http"].last_url.ends_with("/v1/shop_item/shop/shop-1?patch_id=patch-9"), kit["http"].last_url)
+
+	t.test("with no patch id, no query member is sent")
+	await t.await_request(provider.get_items_by_shop("shop-1"))
+	t.check(kit["http"].last_url.ends_with("/v1/shop_item/shop/shop-1"), kit["http"].last_url)
+	t.check(not kit["http"].last_url.contains("patch_id"))
+
+	t.test("each patch's list is remembered apart from the others and from the whole list")
+	var sends: int = kit["http"].count(ITEMS_BY_SHOP)
+	await t.await_request(provider.get_items_by_shop("shop-1", "patch-9"))
+	await t.await_request(provider.get_items_by_shop("shop-1"))
+	t.equal(kit["http"].count(ITEMS_BY_SHOP), sends, "both already answered, from memory")
+	await t.await_request(provider.get_items_by_shop("shop-1", "patch-10"))
+	t.equal(kit["http"].count(ITEMS_BY_SHOP), sends + 1, "another patch is another answer")
+
+	t.test("the whole list a shop read leaves in memory does not answer a patch's")
+	var warm := _kit(t, false, false, true)
+	warm["http"].routes = {ITEMS_BY_SHOP: [{"text": patch_answer}], SHOP_ONE: [{"text": _SHOP}]}
+	var warm_shop := FlockShopProvider.new(warm["http"], warm["session"], warm["events"], warm["cache"])
+	await t.await_request(warm_shop.get_by_id("shop-1"))
+	await t.await_request(warm_shop.get_items_by_shop("shop-1"))
+	t.equal(warm["http"].count(ITEMS_BY_SHOP), 0, "precondition: the shop read carried its items")
+	await t.await_request(warm_shop.get_items_by_shop("shop-1", "patch-9"))
+	t.equal(warm["http"].count(ITEMS_BY_SHOP), 1)
+
+	t.test("two reads on one frame share an exchange only when they name the same patch")
+	var both := _kit(t, false, false, true)
+	both["http"].routes = {ITEMS_BY_SHOP: [{"text": patch_answer}]}
+	var both_shop := FlockShopProvider.new(both["http"], both["session"], both["events"], both["cache"])
+	var first := both_shop.get_items_by_shop("shop-1", "patch-9")
+	var same := both_shop.get_items_by_shop("shop-1", "patch-9")
+	var other := both_shop.get_items_by_shop("shop-1", "patch-10")
+	await t.await_request(first)
+	await t.await_request(same)
+	await t.await_request(other)
+	t.equal(both["http"].count(ITEMS_BY_SHOP), 2)
+
+	t.test("offline, the snapshot answers each patch with its own list")
+	var online := _kit(t, true, false, true)
+	online["http"].routes = {"patch_id=patch-9": [{"text": patch_answer}],
+		ITEMS_BY_SHOP: [{"text": _enveloped_raw("[" + _ITEM_PLAIN + "," + _ITEM_PACK + "]")}]}
+	var online_shop := FlockShopProvider.new(online["http"], online["session"], online["events"], online["cache"])
+	await t.await_request(online_shop.get_items_by_shop("shop-1", "patch-9"))
+	await t.await_request(online_shop.get_items_by_shop("shop-1"))
+	var dark := _kit(t, true, true, true)
+	dark["http"].routes = {}
+	var dark_shop := FlockShopProvider.new(dark["http"], dark["session"], dark["events"], dark["cache"])
+	var dark_patch: FlockResult = await t.await_request(dark_shop.get_items_by_shop("shop-1", "patch-9"))
+	var dark_whole: FlockResult = await t.await_request(dark_shop.get_items_by_shop("shop-1"))
+	t.equal(dark_patch.value.size() if dark_patch.ok else -1, 1)
+	t.equal(dark_whole.value.size() if dark_whole.ok else -1, 2)
+	t.equal(dark["http"].calls.size(), 0)
+	_cleanup()
 
 
 # ── Caching ──────────────────────────────────────────────────────────────────
@@ -1077,18 +1383,18 @@ func _client_wiring(t) -> void:
 	t.test("shop is null before initialize")
 	t.equal(client.shop, null)
 
-	var config := FlockConfig.new()
+	var config: FlockConfig = t.client_config()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
-	config.persist_session = false
+	config.persist_sign_in = false
 	t.check(client.initialize(config).ok)
 
 	t.test("initialize builds the shop provider")
 	t.check(client.shop is FlockShopProvider)
 
 	t.test("it shares the client's transport, session and cache")
-	t.check(client.shop._http == client.http())
+	t.check(client.shop._http == client._http)
 	t.check(client.shop._session != null)
 	t.check(client.shop._cache != null)
 
@@ -1308,6 +1614,50 @@ func _purchase_analytics(t) -> void:
 		t.equal(fail_reported[1], FlockAnalyticsProvider.STATUS_FAILED,
 			"a purchase that did not happen must not be reported as Purchased")
 
+	t.test("a purchase whose outcome is unknown records Started and no failure")
+	# It may have gone through: recording it as failed would tell the dashboard
+	# about a purchase that did not happen when it may well have.
+	for failure in [{"status": 503, "text": "{}"}, {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}]:
+		var unknown := _analytics_kit(t, {
+			ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+			TRANSACTION: [failure],
+			TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+		})
+		var maybe = await t.await_request(unknown["shop"].purchase("si-1"))
+		t.check(not maybe.ok, "the purchase's answer is the failure (%s)" % [maybe.error_code()])
+		await t.settle()
+		t.equal(_statuses_sent(unknown["http"]), [FlockAnalyticsProvider.STATUS_STARTED] as Array[String],
+			"Started, and nothing after it")
+
+	t.test("a purchase the game cancelled before it was sent records no failure")
+	# One connection: the first purchase holds it, so the second waits and is cancelled
+	# there. It was never sent, so it did not fail; the first, which went through, is
+	# recorded as purchased.
+	var dropped_kit := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE, "held": true}],
+		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+	})
+	dropped_kit["http"].max_concurrent_requests = 1
+	var first_purchase: FlockRequest = dropped_kit["shop"].purchase("si-1")
+	await t.settle()
+	await t.settle()
+	var waiting_purchase: FlockRequest = dropped_kit["shop"].purchase("si-1")
+	await t.settle()
+	await t.settle()
+	waiting_purchase.cancel()
+	dropped_kit["http"].release()
+	var first_answer: FlockResult = await t.await_request(first_purchase)
+	var waiting_answer: FlockResult = await t.await_request(waiting_purchase)
+	await t.settle()
+	await t.settle()
+	t.check(first_answer.ok, "the purchase that held the connection went through (%s)" % [first_answer.error_code()])
+	t.equal(waiting_answer.error_code(), FlockError.CANCELLED)
+	var recorded := _statuses_sent(dropped_kit["http"])
+	t.equal(recorded.count(FlockAnalyticsProvider.STATUS_FAILED), 0,
+		"a purchase never sent is not recorded as failed: %s" % [recorded])
+	t.equal(recorded.count(FlockAnalyticsProvider.STATUS_PURCHASED), 1, "and the one that went through is: %s" % [recorded])
+
 	t.test("P5 — analytics can NEVER make a purchase fail")
 	# The whole reason the canonical SDK wraps each of its three calls
 	# individually. A buyer must not lose a purchase because telemetry was
@@ -1349,6 +1699,62 @@ func _purchase_analytics(t) -> void:
 	await t.settle()
 	t.equal(_statuses_sent(withdrawn["http"]).size(), 0,
 		"and a withdrawal really does stop the reporting, rather than only the buying")
+
+	t.test("a purchase's records go to the buyer's session as it started, whoever is signed in when it answers")
+	var moved := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE, "held": true}],
+		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+	})
+	moved["analytics"]._session_state = FlockAnalyticsSession.begin(1, "2026-12-01T00:00:00Z")
+	moved["analytics"]._session_state.player_id = "p-1"
+	moved["analytics"]._session_state.session_id = "s-of-p-1"
+	var buying_then: FlockRequest = moved["shop"].purchase("si-1")
+	for _frame in 10:
+		if moved["http"].count(TRANSACTION) > 0:
+			break
+		await t.settle()
+	moved["session"].adopt({"player_id": "p-2", "access_token": "a2", "refresh_token": "r2"}, "email")
+	moved["analytics"]._session_state.player_id = "p-2"
+	moved["analytics"]._session_state.session_id = "s-of-p-2"
+	moved["http"].release()
+	await t.await_request(buying_then)
+	await t.settle()
+	var records := _transaction_bodies(moved["http"])
+	t.equal(records.size(), 2, "Started and Purchased")
+	for record in records:
+		t.equal(record.get("player_id"), "p-1", "the buyer, not the player signed in since")
+		t.equal(record.get("session_id"), "s-of-p-1", "the buyer's session, taken when the purchase began")
+
+	t.test("a purchase for another player records under that player, with no session of theirs")
+	var other := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+	})
+	other["analytics"]._session_state = FlockAnalyticsSession.begin(1, "2026-12-01T00:00:00Z")
+	other["analytics"]._session_state.player_id = "p-1"
+	other["analytics"]._session_state.session_id = "s-of-p-1"
+	await t.await_request(other["shop"].purchase_for_player("si-1", "p-9"))
+	await t.settle()
+	for record in _transaction_bodies(other["http"]):
+		t.equal(record.get("player_id"), "p-9")
+		t.check(not record.has("session_id"), "the signed-in player's session is not the buyer's")
+
+	t.test("and even when nobody is signed in")
+	var nobody := _analytics_kit(t, {
+		ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+		TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+		TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+	})
+	nobody["session"].clear()
+	var bought_for: FlockResult = await t.await_request(nobody["shop"].purchase_for_player("si-1", "p-9"))
+	t.check(bought_for.ok, bought_for.error_code())
+	await t.settle()
+	var nobody_records := _transaction_bodies(nobody["http"])
+	t.equal(nobody_records.size(), 2, "Started and Purchased, with nobody signed in")
+	for record in nobody_records:
+		t.equal(record.get("player_id"), "p-9")
 
 	t.test("G13 — an item that could not be read ends the purchase, unreported")
 	# Nothing was sent, so there is no purchase to record: no Started, no Failed.
@@ -1409,7 +1815,7 @@ func _analytics_kit(t, routes: Dictionary, with_analytics: bool = true) -> Dicti
 			null)
 
 	return {
-		"http": http, "analytics": analytics,
+		"http": http, "analytics": analytics, "session": session,
 		"shop": FlockShopProvider.new(http, session, events, cache, null, analytics),
 	}
 
@@ -1423,6 +1829,15 @@ func _statuses_sent(http) -> Array[String]:
 			if str(body).contains('"status":"%s"' % [status]):
 				out.append(status)
 				break
+	return out
+
+
+## Every transaction record the fake was sent, in send order, parsed.
+func _transaction_bodies(http) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for body in http.sent:
+		if str(body).contains('"transaction_type"'):
+			out.append(JSON.parse_string(str(body)))
 	return out
 
 

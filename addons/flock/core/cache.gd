@@ -4,8 +4,9 @@ extends RefCounted
 ## Decides when a stored snapshot may stand in for a network call.
 ##
 ## [codeblock]
+## # Inside a provider, which holds the cache as _cache:
 ## func get_profile() -> FlockRequest:
-##     return Flock.cache().read_through("gv-9/player", "profile",
+##     return _cache.read_through("gv-9/player", "profile",
 ##         func() -> FlockRequest: return _http.send("get_player"))
 ## [/codeblock]
 ##
@@ -80,11 +81,11 @@ func read_through(scope: String, key: String, fetch: Callable) -> FlockRequest:
 		var cached := _store.read(scope, key)
 		if cached.found:
 			_log("offline, serving %s/%s from cache" % [scope, key])
-			return FlockRequest.succeeded(cached.data)
+			return FlockRequest._succeeded(cached.data)
 		# Nothing to serve. Failing here rather than calling saves the caller a
 		# full request timeout for an attempt already known to be doomed; the
 		# window lapsing is what allows the next one through.
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.NETWORK_UNREACHABLE,
 			"No connection, and nothing cached for this request yet.")
 
@@ -114,7 +115,7 @@ func peek(scope: String, key: String) -> FlockSnapshotResult:
 func _await_fetch(request: FlockRequest, scope: String, key: String, fetch: Callable) -> void:
 	var inner: FlockRequest = fetch.call()
 	if inner == null:
-		request.complete(FlockResult.fail(
+		request._complete(FlockResult.fail(
 			FlockError.INVALID_ARGUMENT, "Cache fetch callable returned no request"))
 		return
 
@@ -132,7 +133,7 @@ func _await_fetch(request: FlockRequest, scope: String, key: String, fetch: Call
 func _settle(request: FlockRequest, scope: String, key: String, result: FlockResult) -> void:
 	if result.ok:
 		_store.write(scope, key, result.value)
-		request.complete(result)
+		request._complete(result)
 		return
 
 	# Only a failure that never reached the server may fall back. A status the
@@ -142,10 +143,10 @@ func _settle(request: FlockRequest, scope: String, key: String, result: FlockRes
 		var cached := _store.read(scope, key)
 		if cached.found:
 			_log("unreachable, falling back to cached %s/%s" % [scope, key])
-			request.complete(FlockResult.success(cached.data))
+			request._complete(FlockResult.success(cached.data))
 			return
 
-	request.complete(result)
+	request._complete(result)
 
 
 func _log(message: String) -> void:

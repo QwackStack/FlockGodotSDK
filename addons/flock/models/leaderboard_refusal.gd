@@ -4,7 +4,7 @@ extends RefCounted
 ## One leaderboard that turned away an update a player-data write would have fed.
 ##
 ## [codeblock]
-## var result: FlockResult = await Flock.commands.update_player_data_field(row_id, "Score", 900).completed
+## var result: FlockResult = await Flock.player.update_player_data_field(row_id, "Score", 900).completed
 ## if result.ok and result.value.has_refusals():
 ##     for refusal in result.value.refusals:
 ##         push_warning("%s did not take it: %s" % [refusal.leaderboard_name, refusal.reason])
@@ -44,9 +44,9 @@ var reason: String = ""
 ## per refusal rather than per reason.
 var retryable: bool = false
 
-## How long to wait before trying again, or -1 when the server did not say.
-## Declared nullable, and absent even on a refusal that is retryable.
-var retry_after_seconds: int = -1
+## An [int], or null when the server did not say: how many seconds to wait before
+## trying again. The server may leave it out even on a refusal that is retryable.
+var retry_after_seconds: Variant = null
 
 
 static func from_dict(dict: Dictionary) -> FlockLeaderboardRefusal:
@@ -59,7 +59,7 @@ static func from_dict(dict: Dictionary) -> FlockLeaderboardRefusal:
 	# Nullable and present-as-null on every refusal measured so far, so `has()`
 	# is not enough on its own — the stored null has to be checked for.
 	var wait: Variant = dict.get("retry_after_seconds")
-	out.retry_after_seconds = int(wait) if wait != null else -1
+	out.retry_after_seconds = int(wait) if wait != null else null
 	return out
 
 
@@ -76,7 +76,7 @@ static func list_from(raw: Variant) -> Array[FlockLeaderboardRefusal]:
 
 ## Whether the server said how long to wait.
 func has_retry_delay() -> bool:
-	return retry_after_seconds >= 0
+	return retry_after_seconds != null
 
 
 func _to_string() -> String:

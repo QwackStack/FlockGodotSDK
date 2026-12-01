@@ -42,12 +42,35 @@ HTTP_METHODS = ("get", "post", "put", "patch", "delete")
 
 # Routes that must never be retried automatically, even on a transient failure.
 #
-# These mutate money. The server may already have applied the change when the
-# response was lost, so a re-send can charge a player twice or grant funds twice.
-# A caller who wants to try again must decide that deliberately.
+# The server may already have done what was asked when the response was lost, so a
+# re-send does it again or reports the first send as a failure. A caller who wants
+# to try again must decide that deliberately. The same set as the `"retryable": false`
+# rows of endpoints.gd, whose comments say why for each.
 NON_RETRYABLE = {
+    # Money: a re-send can charge a player, grant funds or consume twice.
     ("POST", "/v1/shop/transaction"),
     ("POST", "/v1/game_command/add_game_funds"),
+    ("POST", "/v1/player_inventory/{inventory_id}/consume"),
+    ("POST", "/v1/analytics/transactions"),
+    # Accounts: a re-send of a call that worked answers already registered or linked.
+    ("POST", "/v1/player/register"),
+    ("POST", "/v1/player/register/apple"),
+    ("POST", "/v1/player/register/device"),
+    ("POST", "/v1/player/register/google"),
+    ("POST", "/v1/player/register/steam"),
+    ("POST", "/v1/player/link/device"),
+    ("POST", "/v1/player/link/email"),
+    ("POST", "/v1/player/link/oauth/{provider}"),
+    ("POST", "/v1/player/unlink/{provider}"),
+    # Email codes: asking replaces the code before it, using one spends it.
+    ("POST", "/v1/player/password/forgot"),
+    ("POST", "/v1/player/password/reset"),
+    ("POST", "/v1/player/email/send-verification"),
+    ("POST", "/v1/player/email/verify"),
+    # The server rotates both tokens as it answers.
+    ("POST", "/v1/player/token/refresh"),
+    # Every send creates a reminder.
+    ("POST", "/v1/notification/schedule"),
 }
 
 

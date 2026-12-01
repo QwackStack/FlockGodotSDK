@@ -16,54 +16,139 @@ namespace Flock
     {
         private static FlockAuthProvider _auth;
         private static FlockGameProvider _game;
-        private static FlockConfigProvider _gameConfig;
+        private static FlockGameConfigProvider _gameConfig;
         private static FlockPlayerProvider _player;
         private static FlockShopProvider _shop;
-        private static FlockCommandProvider _commands;
         private static FlockLeaderboardProvider _leaderboard;
         private static FlockAssetProvider _assets;
         private static FlockAnalyticsProvider _analytics;
         private static FlockNotificationProvider _notifications;
 
         /// <summary>Signing a player in and out, and their credentials.</summary>
-        public static FlockAuthProvider Auth =>
-            _auth ??= new FlockAuthProvider(Provider("auth"));
+        public static FlockAuthProvider Auth
+        {
+            get
+            {
+                GodotObject current = Provider("auth");
+                if (_auth == null || !_auth.Wraps(current))
+                {
+                    _auth = new FlockAuthProvider(current);
+                }
+                return _auth;
+            }
+        }
 
         /// <summary>The game this API key belongs to, and its versions.</summary>
-        public static FlockGameProvider Game =>
-            _game ??= new FlockGameProvider(Provider("game"));
+        public static FlockGameProvider Game
+        {
+            get
+            {
+                GodotObject current = Provider("game");
+                if (_game == null || !_game.Wraps(current))
+                {
+                    _game = new FlockGameProvider(current);
+                }
+                return _game;
+            }
+        }
 
         /// <summary>Remote config, patches and per-player features.</summary>
-        public static FlockConfigProvider GameConfig =>
-            _gameConfig ??= new FlockConfigProvider(Provider("game_config"));
+        public static FlockGameConfigProvider GameConfig
+        {
+            get
+            {
+                GodotObject current = Provider("game_config");
+                if (_gameConfig == null || !_gameConfig.Wraps(current))
+                {
+                    _gameConfig = new FlockGameConfigProvider(current);
+                }
+                return _gameConfig;
+            }
+        }
 
-        /// <summary>Player data, the templates behind it, and bans.</summary>
-        public static FlockPlayerProvider Player =>
-            _player ??= new FlockPlayerProvider(Provider("player"));
+        /// <summary>Player data, writing it, the offline write queue behind it, and bans.</summary>
+        public static FlockPlayerProvider Player
+        {
+            get
+            {
+                GodotObject current = Provider("player");
+                if (_player == null || !_player.Wraps(current))
+                {
+                    _player = new FlockPlayerProvider(current);
+                }
+                return _player;
+            }
+        }
 
         /// <summary>Shops, what they sell, buying it and what a player owns.</summary>
-        public static FlockShopProvider Shop =>
-            _shop ??= new FlockShopProvider(Provider("shop"));
-
-        /// <summary>Writing player data, with the offline queue behind it.</summary>
-        public static FlockCommandProvider Commands =>
-            _commands ??= new FlockCommandProvider(Provider("commands"));
+        public static FlockShopProvider Shop
+        {
+            get
+            {
+                GodotObject current = Provider("shop");
+                if (_shop == null || !_shop.Wraps(current))
+                {
+                    _shop = new FlockShopProvider(current);
+                }
+                return _shop;
+            }
+        }
 
         /// <summary>Boards, standings and where the player stands.</summary>
-        public static FlockLeaderboardProvider Leaderboard =>
-            _leaderboard ??= new FlockLeaderboardProvider(Provider("leaderboard"));
+        public static FlockLeaderboardProvider Leaderboard
+        {
+            get
+            {
+                GodotObject current = Provider("leaderboard");
+                if (_leaderboard == null || !_leaderboard.Wraps(current))
+                {
+                    _leaderboard = new FlockLeaderboardProvider(current);
+                }
+                return _leaderboard;
+            }
+        }
 
         /// <summary>The game's asset library, its bytes, and the cache behind them.</summary>
-        public static FlockAssetProvider Assets =>
-            _assets ??= new FlockAssetProvider(Provider("assets"));
+        public static FlockAssetProvider Assets
+        {
+            get
+            {
+                GodotObject current = Provider("assets");
+                if (_assets == null || !_assets.Wraps(current))
+                {
+                    _assets = new FlockAssetProvider(current);
+                }
+                return _assets;
+            }
+        }
 
         /// <summary>Sessions, events, transactions and crash reports.</summary>
-        public static FlockAnalyticsProvider Analytics =>
-            _analytics ??= new FlockAnalyticsProvider(Provider("analytics"));
+        public static FlockAnalyticsProvider Analytics
+        {
+            get
+            {
+                GodotObject current = Provider("analytics");
+                if (_analytics == null || !_analytics.Wraps(current))
+                {
+                    _analytics = new FlockAnalyticsProvider(current);
+                }
+                return _analytics;
+            }
+        }
 
         /// <summary>The signed-in player's notification inbox.</summary>
-        public static FlockNotificationProvider Notifications =>
-            _notifications ??= new FlockNotificationProvider(Provider("notifications"));
+        public static FlockNotificationProvider Notifications
+        {
+            get
+            {
+                GodotObject current = Provider("notifications");
+                if (_notifications == null || !_notifications.Wraps(current))
+                {
+                    _notifications = new FlockNotificationProvider(current);
+                }
+                return _notifications;
+            }
+        }
 
         private static FlockEvents _events;
 
@@ -86,8 +171,9 @@ namespace Flock
             if (config == null)
             {
                 return FlockResult.Failed(
-                    "flock.not_initialized",
-                    $"No config resource. Author {ConfigPath}, or build one with FlockConfig.Create().");
+                    FlockError.NOT_INITIALIZED,
+                    "No config was given, so Flock was not initialized.",
+                    $"Author {ConfigPath} in Project > Tools > Flock, or build a config with FlockConfig.Create().");
             }
             return new FlockResult(Client().Call("initialize", config.Resource).AsGodotObject());
         }
@@ -100,7 +186,6 @@ namespace Flock
             _gameConfig = null;
             _player = null;
             _shop = null;
-            _commands = null;
             _leaderboard = null;
             _assets = null;
             _analytics = null;

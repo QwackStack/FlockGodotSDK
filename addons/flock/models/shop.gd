@@ -27,7 +27,7 @@ var game_id: String = ""
 
 ## Which game version this shop belongs to. Shop names are unique per version
 ## rather than per game, which is why looking one up by name needs the version
-## header — see [method FlockShopProvider.get_shop_by_name].
+## header — see [method FlockShopProvider.get_by_name].
 var game_version_id: String = ""
 
 ## Storefront settings. Never null; an empty [FlockShopData] when the server

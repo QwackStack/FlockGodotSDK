@@ -17,8 +17,8 @@ namespace Flock
     /// <see cref="FlockClient.Events"/>.</para>
     /// <code>
     /// FlockLocalPlayer sara = FlockClient.AddLocalPlayer();
-    /// await sara.Auth.LoginWithDeviceAsync("typed-name:sara");
-    /// await sara.Commands.UpdatePlayerDataFieldAsync(rowId, "Score", 1200);
+    /// await sara.Auth.SignInWithDeviceAsync("typed-name:sara");
+    /// await sara.Player.UpdatePlayerDataFieldAsync(rowId, "Score", 1200);
     /// await FlockClient.RemoveLocalPlayerAsync(sara);
     /// </code>
     /// </remarks>
@@ -31,7 +31,6 @@ namespace Flock
             Handle = handle;
             Auth = new FlockAuthProvider(handle.Get("auth").AsGodotObject());
             Player = new FlockPlayerProvider(handle.Get("player").AsGodotObject());
-            Commands = new FlockCommandProvider(handle.Get("commands").AsGodotObject());
             Leaderboard = new FlockLeaderboardProvider(handle.Get("leaderboard").AsGodotObject());
             Events = new FlockEvents(handle.Get("events").AsGodotObject());
         }
@@ -39,11 +38,8 @@ namespace Flock
         /// <summary>Signing in, registering, linking and signing out, for this player only.</summary>
         public FlockAuthProvider Auth { get; }
 
-        /// <summary>This player's saved data.</summary>
+        /// <summary>This player's saved data: reading it and writing it.</summary>
         public FlockPlayerProvider Player { get; }
-
-        /// <summary>Writing to this player's saved data.</summary>
-        public FlockCommandProvider Commands { get; }
 
         /// <summary>Where this player stands on a board.</summary>
         public FlockLeaderboardProvider Leaderboard { get; }

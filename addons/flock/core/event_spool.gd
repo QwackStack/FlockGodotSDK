@@ -227,7 +227,7 @@ func remove(entries: Array[FlockSpooledEvent]) -> bool:
 ## Counts one answered failure against every entry in [param batch].
 ##
 ## Only answered exchanges reach here — see [member FlockSpooledEvent.attempts].
-func charge_attempt(batch: Array[FlockSpooledEvent]) -> void:
+func count_failed_send(batch: Array[FlockSpooledEvent]) -> void:
 	for entry in batch:
 		entry.attempts += 1
 	_persist()
@@ -285,9 +285,9 @@ func _load() -> void:
 	if not is_enabled() or _scope.is_empty():
 		return
 	var hit := _cache.store().read(_scope, _SPOOL_KEY)
-	if not hit.found or typeof(hit.data) != TYPE_ARRAY:
+	if not hit.found:
 		return
-	for item in (hit.data as Array):
+	for item in rows_from_saved(hit.data):
 		if typeof(item) != TYPE_DICTIONARY:
 			continue
 		var entry := FlockSpooledEvent.from_dict(item)
@@ -302,6 +302,15 @@ func _persist() -> bool:
 	for entry in _entries:
 		rows.append(entry.to_dict())
 	return _cache.store().write(_scope, _SPOOL_KEY, rows)
+
+
+## The rows a spool file holds: the plain array it is written as. Anything else is
+## no rows.
+##
+## Plain JSON has one kind of number, so a whole number comes back as a decimal:
+## [method FlockSpooledEvent.from_dict] turns it back into an integer.
+static func rows_from_saved(data: Variant) -> Array:
+	return data if typeof(data) == TYPE_ARRAY else []
 
 
 func _log(message: String) -> void:

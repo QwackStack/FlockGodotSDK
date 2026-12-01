@@ -8,7 +8,7 @@ extends RefCounted
 ## not be able to alter something already spooled.
 ##
 ## Internal to the analytics surface. A game reads
-## [method FlockAnalyticsProvider.spooled_count] rather than these.
+## [method FlockAnalyticsProvider.waiting_event_count] rather than these.
 
 ## An analytics event, drained to `/v1/analytics/events`.
 const KIND_EVENT := "event"
@@ -47,6 +47,10 @@ static func make(p_kind: String, p_body: Dictionary) -> FlockSpooledEvent:
 ##
 ## A corrupt file costs the entries it damaged rather than the whole spool —
 ## telemetry is the last thing that should take a game's other state with it.
+##
+## Whole decimals in the body become integers again: the file is plain JSON, which
+## reads `1310` back as `1310.0`, and an entry has to say the same on any launch.
+## A body is built that way when it is recorded, so nothing it held is lost.
 static func from_dict(dict: Dictionary) -> FlockSpooledEvent:
 	var kind := str(dict.get("kind", ""))
 	if kind != KIND_EVENT and kind != KIND_LOG:
@@ -57,7 +61,7 @@ static func from_dict(dict: Dictionary) -> FlockSpooledEvent:
 
 	var out := FlockSpooledEvent.new()
 	out.kind = kind
-	out.body = (body as Dictionary).duplicate(true)
+	out.body = FlockProviderBase._normalize(body)
 	out.attempts = int(dict.get("attempts", 0))
 	return out
 

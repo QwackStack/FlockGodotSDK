@@ -5,7 +5,7 @@ templates a game schedules from, reminders the server delivers later, and push t
 
 ← [Back to the README](../README.md)
 
-Every call needs a signed-in player — an inbox belongs to one.
+Every inbox call needs a signed-in player — an inbox belongs to one. Reading templates does not.
 
 ```gdscript
 var page: FlockResult = await Flock.notifications.get_inbox().completed        # newest first, 50 a page
@@ -46,7 +46,7 @@ page after the first, or `get_summary(0)` does not.
 
 What has been announced is remembered **per player**, and — with the offline cache on, which is the
 default — it survives a restart, a sign-out, a `clear_cache()` and a build shipping a new game
-version. With `enable_offline_cache = false` there is nowhere to keep it: the events still fire while
+version. With `offline_cache_enabled = false` there is nowhere to keep it: the events still fire while
 the game runs, but the first read after a restart is silent again, so anything that arrived while
 the game was closed is not announced. Two notifications created in the same instant are both
 announced, and so is a burst larger than one read: `get_summary(5)` announces the five it shows, and
@@ -87,7 +87,7 @@ show a stale read flag until the next read reaches the server. A count or summar
 its way when you marked read is still returned to its caller, but not raised or cached: it predates
 the write.
 
-Signing out — or a session the server has expired — drops the departing player's cached inbox,
+Signing out — or a sign-in the server has expired — drops the departing player's cached inbox,
 including a read that lands after it. `clear_cache()` drops the signed-in player's cache without
 signing out, and never touches anyone else's.
 
@@ -137,12 +137,12 @@ if (made.Ok)
   `notification_template.not_found` and schedules nothing.
 - `variables` fill the template's placeholders; a whole number is sent as an integer even when it came
   back from JSON as a float. Anything JSON cannot carry — an object, a vector, a number that is not
-  finite — is refused locally. `channels` picks from `CHANNEL_IN_APP`, `CHANNEL_EMAIL` and
+  finite — is refused locally. `channels`, a `PackedStringArray`, picks from `CHANNEL_IN_APP`, `CHANNEL_EMAIL` and
   `CHANNEL_PUSH` on `FlockScheduledNotification`; leave it empty to use the template's own.
 - A time in the past is accepted and delivers on the server's next sweep. A player holds at most 100
   pending schedules by default, and the next one fails with `flock.rate_limited`.
 - `get_scheduled(status, page, limit)` lists `pending` ones when `status` is empty, or `delivered` or
-  `canceled` — spelled exactly. `limit` runs from 1 to 100.
+  `canceled` — spelled exactly. Pages count from 1, and `limit` runs from 1 to 100.
 - Cancelling a schedule that is no longer pending — already cancelled, delivered, never issued, or
   another player's — fails with `request.conflict`, and so does a cancel retried after its reply was
   lost. `cancel_all_scheduled()` skips those rather than failing, and stops if the player changes
@@ -170,10 +170,12 @@ var retired: FlockResult = await Flock.notifications.unregister_device_token(tok
 - Registering is safe to repeat. A token another player registered on this device moves to whoever
   registered it last. Register again whenever the platform issues a new token.
 - **Signing out unregisters every token registered through the SDK for that player**, before the
-  session is revoked, so the next player on a shared device is not sent the last one's pushes. The SDK
+  sign-in is revoked, so the next player on a shared device is not sent the last one's pushes. The SDK
   remembers those tokens in the offline cache's state, which survives a restart; with
-  `enable_offline_cache = false` it lasts until the game closes. A session that expires, rather than
-  being signed out, cannot unregister anything. Registering while that player's sign-out is under way
+  `offline_cache_enabled = false` it lasts until the game closes. A sign-in that expires, rather than
+  being signed out, cannot unregister anything. Neither can a sign-in that is replaced: when another
+  player signs in without the first signing out, the first player's tokens stay registered until the
+  game registers a token again. Registering while that player's sign-out is under way
   is refused with `flock.not_signed_in`, and tokens are remembered per backend and API key, so
   switching environment never sends one environment's tokens to another.
 - A push reaches a device only once the game's push credentials — FCM for Android and web, APNs for

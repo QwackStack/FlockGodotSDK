@@ -73,6 +73,8 @@ func _run() -> void:
 	_run_scaffolding_tests()
 	_run_integration_tests()
 
+	FlockLaunchFolder.delete_tree(ProjectSettings.globalize_path(CLIENT_FILES_ROOT))
+	var game_files_before := _files_under(GAME_FILES_ROOT)
 	var only := _suite_filter()
 	if not only.is_empty():
 		print("(only suites matching %s)\n" % [only])
@@ -81,6 +83,15 @@ func _run() -> void:
 			continue
 		var suite = suite_script.new()
 		await suite.run(self)
+
+	section("Saved files")
+	test("no test's client wrote to the folder a game's own client uses (%s)" % [GAME_FILES_ROOT])
+	var written: Array = []
+	var game_files_after := _files_under(GAME_FILES_ROOT)
+	for path in game_files_after:
+		if game_files_before.get(path, -1) != game_files_after[path]:
+			written.append(path)
+	check(written.is_empty(), "written: %s — build the test's config with t.client_config()" % [written])
 
 	print("\n%d passed, %d failed" % [_passed, _failed])
 	quit(1 if _failed > 0 else 0)
@@ -104,6 +115,43 @@ static func _matches(path: String, filters: PackedStringArray) -> bool:
 		if path.contains(filter):
 			return true
 	return false
+
+
+# ── Saved files ──────────────────────────────────────────────────────────────
+
+## The folder a game's own client saves into when its config names no other.
+const GAME_FILES_ROOT := "user://flock"
+
+## Where the clients tests start keep their saved files, emptied at the start of a run.
+const CLIENT_FILES_ROOT := "user://flock_test/clients"
+
+var _client_folders_made: int = 0
+
+
+## A config whose sign-in, caches, consent, spool and launch folders live in a folder
+## of this config's own (Godot-26). A test that starts a client builds its config here:
+## on the default folder it would take over the launches another run left, and a
+## sign-in or consent answer left there would change what it measures.
+func client_config() -> FlockConfig:
+	_client_folders_made += 1
+	var folder := CLIENT_FILES_ROOT.path_join(str(_client_folders_made))
+	var config := FlockConfig.new()
+	config.offline_cache_directory = folder.path_join("snapshots")
+	config.asset_cache_directory = folder.path_join("assets")
+	config.sign_in_file_path = folder.path_join("session.dat")
+	return config
+
+
+## Every file under [param root] with the time it was last changed.
+static func _files_under(root: String) -> Dictionary:
+	var found := {}
+	if not DirAccess.dir_exists_absolute(root):
+		return found
+	for name in DirAccess.get_files_at(root):
+		found[root.path_join(name)] = FileAccess.get_modified_time(root.path_join(name))
+	for name in DirAccess.get_directories_at(root):
+		found.merge(_files_under(root.path_join(name)))
+	return found
 
 
 # ── Assertions ───────────────────────────────────────────────────────────────
@@ -204,11 +252,8 @@ func _run_integration_tests() -> void:
 	test("the autoload reports the SDK version")
 	check(flock.sdk_version() == FlockVersion.SDK_VERSION)
 
-	test("the autoload reports beta status")
-	check(flock.is_beta() == FlockVersion.IS_BETA_VERSION)
-
 	test("the autoload starts uninitialized — offline-safe, no committed config")
 	# Runs before any suite touches Flock.initialize(), so this proves _ready()
 	# ran and correctly found no res://flock_config.tres in this dev project.
 	check(not flock.is_initialized())
-	check(flock.http() == null, "no transport should exist before initialize")
+	check(flock._http == null, "no transport should exist before initialize")

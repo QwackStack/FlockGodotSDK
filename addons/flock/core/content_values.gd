@@ -21,12 +21,12 @@ extends RefCounted
 const AUTOLOAD_NAME := "Flock"
 
 
-## Reads a config as [method FlockConfigProvider.resolve_config_data] does (the signed-in
+## Reads a config as [method FlockGameConfigProvider.resolve_config_data] does (the signed-in
 ## player's values, else its patch when there is one) and completes with what
 ## [param build] makes of its values.
 ##
 ## [param provider] defaults to the autoload's; a test hands one in.
-static func read_config(config_id: String, build: Callable, provider: FlockConfigProvider = null) -> FlockRequest:
+static func read_config(config_id: String, build: Callable, provider: FlockGameConfigProvider = null) -> FlockRequest:
 	if provider == null:
 		provider = _provider("game_config")
 	if provider == null:
@@ -51,15 +51,15 @@ static func read_my_row(template_id: String, build: Callable, provider: FlockPla
 
 ## Writes a whole row back. Every declared field goes out, because the server
 ## refuses a write that leaves one out.
-static func save_row(player_data_id: String, fields: Dictionary, commands: FlockCommandProvider = null) -> FlockRequest:
-	if commands == null:
-		commands = _provider("commands")
-	if commands == null:
+static func save_row(player_data_id: String, fields: Dictionary, provider: FlockPlayerProvider = null) -> FlockRequest:
+	if provider == null:
+		provider = _provider("player")
+	if provider == null:
 		return _not_initialized()
 	if player_data_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT,
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT,
 			"This has no player data row to save to. Read it with fetch_mine() first, then change and save it.")
-	return commands.update_player_data(player_data_id, fields)
+	return provider.update_player_data(player_data_id, fields)
 
 
 ## The autoload's provider [param name], or null before it is initialized.
@@ -74,7 +74,7 @@ static func _provider(name: String) -> Object:
 static func _then(request: FlockRequest, transform: Callable) -> FlockRequest:
 	var out := FlockRequest.new()
 	request.completed.connect(func(result: FlockResult) -> void:
-		out.complete(result if not result.ok or result.value == null
+		out._complete(result if not result.ok or result.value == null
 			else FlockResult.success(transform.call(result.value))),
 		CONNECT_ONE_SHOT)
 	return out
@@ -82,7 +82,7 @@ static func _then(request: FlockRequest, transform: Callable) -> FlockRequest:
 
 ## Before [method FlockClient.initialize] the providers do not exist yet.
 static func _not_initialized() -> FlockRequest:
-	return FlockRequest.failed(FlockError.NOT_INITIALIZED,
+	return FlockRequest._failed(FlockError.NOT_INITIALIZED,
 		"Flock is not initialized yet. Call Flock.initialize() (or let a flock_config.tres do it) first.")
 
 

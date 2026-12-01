@@ -6,7 +6,12 @@ What a FlockError carries, and how to get a next step out of it.
 
 `FlockError` carries what is wrong in `message` (the server's own reason when it gave one, otherwise
 what the status means, such as `The server found nothing at this address`), and a `hint()` saying how
-to fix it. `describe()` gives you both:
+to fix it. `server_message` (`ServerMessage` in C#) holds the server's own reason alone, and is empty
+when the failure carries no Flock error code or the server gave no reason. `reached_server()`, `is_transient()` and
+`is_permanently_refused()` (`ReachedServer`, `IsTransient`, `IsPermanentlyRefused`) say whether the server answered, whether
+the same call may work later, and whether it was refused for good. The SDK's own codes are constants on `FlockError` in both
+languages (`FlockError.TIMEOUT`), and C#'s `FlockResult<T>.ValueOr(fallback)` gives the value or a fallback. `describe()`
+gives you the message and the hint:
 
 ```gdscript
 if not result.ok:
@@ -17,7 +22,7 @@ if not result.ok:
 
 ```csharp
 if (!result.Ok)
-    GD.PushWarning(result.Error.Describe());
+    GD.PushWarning(result.Error.ToString());   // the code, the message, then "Fix: ..."
 ```
 
 Hints are for you, not for players: they name config fields and dashboard settings. `hint()` is never

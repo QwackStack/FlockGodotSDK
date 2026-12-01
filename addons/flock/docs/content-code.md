@@ -24,7 +24,9 @@ files it wrote and removed. In a C# project, build the project afterwards.
 
 A config named `GameplayTest` becomes `GameplayTestConfig`; a template named `PlayerLevel` becomes
 `PlayerLevelTemplate`. Members are `snake_case` in GDScript and `PascalCase` in C#, and each one's doc comment
-names the field as the dashboard spells it.
+names the field as the dashboard spells it. The ids are `UPPER_CASE` constants in GDScript and `PascalCase` in
+C#: `FlockShopItemId.GOLD_ITEM` is `FlockShopItemId.GoldItem`, and a name starting with a digit gets a leading
+underscore in both (`_100_GEMS`, `_100Gems`).
 
 ## Using the classes
 
@@ -40,8 +42,8 @@ if row.ok and row.value != null:
     var saved: FlockResult = await level.save().completed
 
 await Flock.shop.purchase(FlockShopItemId.GOLD_ITEM).completed
-await Flock.commands.add_game_funds(FlockCurrencyId.GOLD, 50).completed
-await Flock.commands.unlock_achievement(FlockAchievementId.YOU_ROCK).completed
+await Flock.player.add_game_funds(FlockCurrencyId.GOLD, 50).completed
+await Flock.player.unlock_achievement(FlockAchievementId.YOU_ROCK).completed
 ```
 
 ```csharp

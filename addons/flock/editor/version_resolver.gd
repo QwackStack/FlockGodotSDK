@@ -118,7 +118,7 @@ static func request_once(parent: Node, url: String, headers: PackedStringArray,
 	return {
 		"result": answer[0],
 		"status": answer[1],
-		"body": (answer[3] as PackedByteArray).get_string_from_utf8(),
+		"body": FlockHttpClient.body_as_text(answer[3] as PackedByteArray),
 	}
 
 

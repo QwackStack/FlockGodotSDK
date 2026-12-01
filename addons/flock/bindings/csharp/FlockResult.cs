@@ -9,6 +9,29 @@ namespace Flock
     /// </remarks>
     public sealed class FlockError
     {
+        // The SDK's own codes, the same names as on FlockError in GDScript. Kept equal to
+        // core/errors.gd by Tooling/test_generate_facade.py.
+        public const string NETWORK_UNREACHABLE = "flock.network_unreachable";
+        public const string TIMEOUT = "flock.timeout";
+        public const string INVALID_RESPONSE = "flock.invalid_response";
+        public const string NOT_INITIALIZED = "flock.not_initialized";
+        public const string NOT_SIGNED_IN = "flock.not_signed_in";
+        public const string PLAYER_ALREADY_SIGNED_IN = "flock.player_already_signed_in";
+        public const string INVALID_ARGUMENT = "flock.invalid_argument";
+        public const string CANCELLED = "flock.cancelled";
+        public const string UNKNOWN = "flock.unknown";
+        public const string ASSET_URL_EXPIRED = "flock.asset_url_expired";
+        public const string ASSET_DECODE_FAILED = "flock.asset_decode_failed";
+        public const string ASSET_NOT_SAVED = "flock.asset_not_saved";
+        public const string UNAUTHORIZED = "flock.unauthorized";
+        public const string PAYMENT_REQUIRED = "flock.payment_required";
+        public const string FORBIDDEN = "flock.forbidden";
+        public const string NOT_FOUND = "flock.not_found";
+        public const string CONFLICT = "flock.conflict";
+        public const string VALIDATION_FAILED = "flock.validation_failed";
+        public const string RATE_LIMITED = "flock.rate_limited";
+        public const string SERVER_ERROR = "flock.server_error";
+
         /// <summary>The coded error — <c>shop.insufficient_funds</c>, or one of the SDK's own <c>flock.*</c>.</summary>
         public string Code { get; }
 
@@ -18,24 +41,39 @@ namespace Flock
         /// <summary>HTTP status, or 0 when the request never reached the server.</summary>
         public long Status { get; }
 
-        /// <summary>What to do about it, or empty when the code has no hint.</summary>
+        /// <summary>What to do about it. Never empty.</summary>
         public string Hint { get; }
 
+        /// <summary>The server's own message, when it sent one; empty otherwise.</summary>
+        public string ServerMessage { get; } = string.Empty;
+
+        /// <summary>True when the request reached the server and it answered.</summary>
+        public bool ReachedServer { get; }
+
+        /// <summary>True when the same call may well succeed if made again later.</summary>
+        public bool IsTransient { get; }
+
+        /// <summary>True when the server refused the call for good: sending it again changes nothing.</summary>
+        public bool IsPermanentlyRefused { get; }
+
+        /// <summary>One line naming the code, the cause and the fix, for a log.</summary>
+        public string Describe() => ToString();
+
         /// <summary>A failure composed on this side of the boundary.</summary>
-        internal FlockError(string code, string message)
+        internal FlockError(string code, string message, string hint)
         {
             Code = code;
             Message = message;
-            Hint = string.Empty;
+            Hint = hint;
         }
 
         internal FlockError(GodotObject error)
         {
             if (error == null)
             {
-                Code = "flock.unknown";
+                Code = UNKNOWN;
                 Message = "The call failed and reported no error.";
-                Hint = string.Empty;
+                Hint = "Turn on FlockConfig.VerboseLogging and make the call again; the log names what failed.";
                 return;
             }
 
@@ -43,6 +81,10 @@ namespace Flock
             Message = error.Get("message").AsString();
             Status = error.Get("status").AsInt64();
             Hint = error.Call("hint").AsString();
+            ServerMessage = error.Get("server_message").AsString();
+            ReachedServer = error.Call("reached_server").AsBool();
+            IsTransient = error.Call("is_transient").AsBool();
+            IsPermanentlyRefused = error.Call("is_permanently_refused").AsBool();
         }
 
         public override string ToString()
@@ -91,13 +133,13 @@ namespace Flock
         /// Kept as a result rather than an exception for the same reason every other failure is: a
         /// caller has one thing to check, whichever side the problem came from.
         /// </remarks>
-        internal static FlockResult Failed(string code, string message) =>
-            new FlockResult(code, message);
+        internal static FlockResult Failed(string code, string message, string hint) =>
+            new FlockResult(code, message, hint);
 
-        private FlockResult(string code, string message)
+        private FlockResult(string code, string message, string hint)
         {
             Ok = false;
-            Error = new FlockError(code, message);
+            Error = new FlockError(code, message, hint);
         }
 
         /// <summary>The same outcome, for a result that carries another value.</summary>
@@ -128,6 +170,9 @@ namespace Flock
                 Value = convert(result.Get("value"));
             }
         }
+
+        /// <summary>The value when the call succeeded, otherwise <paramref name="fallback"/>.</summary>
+        public T ValueOr(T fallback) => Ok ? Value : fallback;
 
         /// <summary><paramref name="source"/>'s outcome carrying <paramref name="value"/>: what generated content classes answer.</summary>
         internal FlockResult(FlockResult source, T value) : base(source)

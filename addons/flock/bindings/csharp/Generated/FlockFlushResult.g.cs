@@ -19,7 +19,7 @@ namespace Flock
         /// <summary>Queued entries the server took.</summary>
         public long Sent { get; }
 
-        /// <summary>Queued entries dropped: refused by the server for good, or given up on after <c>FlockAnalyticsProvider.MAX_SEND_ATTEMPTS</c> answered failures.</summary>
+        /// <summary>Queued entries dropped: refused by the server for good, or given up on after failing too many times.</summary>
         public long Refused { get; }
 
         /// <summary>Why the first dropped entry went, or empty when nothing was dropped.</summary>

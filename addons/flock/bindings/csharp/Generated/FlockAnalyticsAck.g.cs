@@ -16,17 +16,11 @@ namespace Flock
     {
         private readonly GodotObject _handle;
 
-        /// <summary>Whether the server reported the write as accepted.</summary>
+        /// <summary>An <c>long</c>, or null when the server did not say: how many entries it accepted.</summary>
         /// <remarks>
-        /// <para>Defaults to true, because the routes that answer nothing at all are declared as succeeding with an empty body — see the class note. Only an explicit <c>"ok": false</c> on the wire makes this false.</para>
+        /// <para><b>Null rather than 0, because those are different answers.</b> A batch that legitimately sent nothing reports 0, and a route that does not report a count at all reports null; collapsing them would make "the server accepted none" indistinguishable from "the server does not tell us".</para>
         /// </remarks>
-        public bool Ok { get; }
-
-        /// <summary>How many entries the server accepted, or -1 when it did not say.</summary>
-        /// <remarks>
-        /// <para><b>-1 rather than 0, because those are different answers.</b> A batch drain that legitimately sent nothing reports 0, and a route that does not report a count at all reports -1; collapsing them would make "the server accepted none" indistinguishable from "the server does not tell us". Use <c>has_count</c> rather than testing for a sentinel at a call site.</para>
-        /// </remarks>
-        public long Count { get; }
+        public long? Count { get; }
 
         /// <summary>The server-issued id of a recorded transaction, or empty when this was not a transaction call.</summary>
         public string TransactionId { get; }
@@ -38,8 +32,7 @@ namespace Flock
             {
                 return;
             }
-            Ok = handle.Get("ok").AsBool();
-            Count = handle.Get("count").AsInt64();
+            Count = FlockConvert.NullableLong(handle.Get("count"));
             TransactionId = handle.Get("transaction_id").AsString();
         }
 

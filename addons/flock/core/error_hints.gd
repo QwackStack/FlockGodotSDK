@@ -14,7 +14,7 @@ extends RefCounted
 ## [b]Hints are engine-specific and must name symbols that exist here.[/b] Every
 ## API named below is a real part of this SDK's public surface — `FlockConfig`
 ## fields, `Flock.auth` methods, `Flock.events` signals. A hint that names a
-## symbol from another engine's SDK is worse than no hint, because it sends a
+## symbol this SDK does not have is worse than no hint, because it sends a
 ## developer looking for something they will never find.
 ##
 ## [b]The text is for a developer, not for a player.[/b] It says "set
@@ -34,7 +34,7 @@ const SHOP_ITEM_ID_FROM_SHOP := "`Flock.shop.purchase()` and `Flock.shop.get_ite
 	+ "`FlockConfig.api_key` is the key of the game that owns the shop."
 
 ## A wallet is built once, at registration; neither a purchase nor
-## `Flock.commands.add_game_funds()` adds a currency to it.
+## `Flock.player.add_game_funds()` adds a currency to it.
 const WALLET_HOLDS_TEMPLATE_CURRENCIES := "A wallet holds the currencies of its game version's " \
 	+ "currency template, each starting at zero when the player registers."
 
@@ -56,19 +56,19 @@ const HINTS := {
 		+ "token must be fresh, since provider tokens last minutes. Decode the token and compare "
 		+ "`aud` before spending another request.",
 	"player.game_version_id_required":
-		"Set `FlockConfig.game_version_id` before offering provider sign-in. The OAuth routes are "
-		+ "the only ones that require it, so email and device sign-in working is not evidence that "
-		+ "it is set.",
+		"The server got this sign-in without a game version. The SDK sends "
+		+ "`FlockConfig.game_version_id` on every request, so something between the game and the "
+		+ "server (a proxy) dropped the `X-Game-Version-ID` header: let it through.",
 
 	# ── Credentials and registration ────────────────────────────────────────
 	"player.invalid_login_credentials":
-		"The email or password did not match an account. This is the same answer for an unknown "
-		+ "email as for a wrong password, on purpose — do not tell the player which it was.",
+		"No account matches these credentials. Signing in never creates an account: call the "
+		+ "matching `Flock.auth.register_with_*()` once first.",
 	"player.name_already_registered":
 		"Player names are unique per game. Call `Flock.auth.is_name_available()` before "
 		+ "registering, or leave the display name empty and let the server assign one.",
 	"player.device_already_registered":
-		"This device id already has an account. Use `Flock.auth.login_with_device()` instead of "
+		"This device id already has an account. Use `Flock.auth.sign_in_with_device()` instead of "
 		+ "registering again.",
 	"player.account_already_linked":
 		"That credential is already attached — to this player, or to a different one. Read "
@@ -80,14 +80,19 @@ const HINTS := {
 	# ── Tokens and session ──────────────────────────────────────────────────
 	"player.missing_token":
 		"This route needs a signed-in player and no bearer was sent. Sign in first, or call "
-		+ "`Flock.auth.try_restore_session()` on launch to recover a stored session.",
+		+ "`Flock.auth.restore_sign_in()` on launch to recover a saved sign-in.",
 	"player.expired_token":
-		"The access token has expired. The SDK normally refreshes and retries this automatically, "
-		+ "so seeing it usually means the refresh token was rejected too — handle "
-		+ "`Flock.events.auth_expired` and send the player back to sign-in.",
+		"The player's access token had expired, so the server did nothing with this call. The SDK "
+		+ "renews an expired token and sends the call once more, a purchase, a consume and a grant of "
+		+ "funds included, so this means the renewal did not go through. If `Flock.events.sign_in_expired` "
+		+ "fired, the server refused it: send the player back to sign-in. Otherwise the renewal could "
+		+ "not reach the server, or the player signed out or changed while the call was out: make the "
+		+ "call again once the server can be reached. `Flock.auth.sign_out()` renews an expired token "
+		+ "too, and answers this only when that renewal did not go through; it still signs the player "
+		+ "out on this device.",
 	"player.invalid_token":
 		"The server could not read the access token. If it was restored from disk, the stored "
-		+ "session is unusable — clear it by calling `Flock.auth.sign_out()` and sign in again.",
+		+ "sign-in is unusable — clear it by calling `Flock.auth.sign_out()` and sign in again.",
 	"player.invalid_refresh_token":
 		"The refresh token is no longer valid. A password reset and a sign-out both invalidate it "
 		+ "server-side, so every other device is signed out too. The player must sign in again.",
@@ -153,7 +158,7 @@ const HINTS := {
 		"Call `Flock.initialize(config)` before using any provider, or commit a "
 		+ "`res://flock_config.tres` so the autoload initializes itself on launch.",
 	FlockError.NOT_SIGNED_IN:
-		"This call needs a signed-in player. Sign in, or call `Flock.auth.try_restore_session()` and "
+		"This call needs a signed-in player. Sign in, or call `Flock.auth.restore_sign_in()` and "
 		+ "branch on its value — `false` means there was nothing stored, which is a normal first "
 		+ "launch rather than an error.",
 	FlockError.PLAYER_ALREADY_SIGNED_IN:
@@ -197,7 +202,7 @@ const HINTS := {
 		+ "across environments — a player id from another backend will not resolve here.",
 	"game_config.player_no_game_version":
 		"The player has no current game version recorded server-side, so there is no version whose "
-		+ "features could be resolved. The player needs a session on a build that sets "
+		+ "features could be resolved. The player needs to have played a build that sets "
 		+ "`FlockConfig.game_version_id`.",
 	"game_config.feature_config_not_found":
 		"This game version has no feature-tagged config, so there is nothing to resolve for the "
@@ -222,8 +227,8 @@ const HINTS := {
 		+ "never saved has none — `Flock.player.get_my_data_by_template()` answers null for that "
 		+ "case rather than failing.",
 	"player_ban.player_not_found":
-		"No player with that id. Leave the argument off `Flock.player.get_ban()` to ask about the "
-		+ "signed-in player, rather than passing an id stored from another environment.",
+		"No player with that id. Call `Flock.player.get_my_ban()` to ask about the signed-in "
+		+ "player, rather than passing an id stored from another environment.",
 
 	# ── Notification templates and scheduling ───────────────────────────────
 	"notification_template.not_found":
@@ -260,13 +265,14 @@ const HINTS := {
 		+ "This refusal drops the shops this SDK had cached, so read the shop again and offer only what "
 		+ "it lists.",
 	"shop.player_mismatch":
-		"While the main player is signed in, `Flock.shop.purchase()` buys for that player only, and a "
-		+ "`player_id` naming anyone else, a local player included, is refused. Leave `player_id` empty. "
-		+ "A local player has no shop of its own: to buy for one, sign the main player out and sign in "
-		+ "as that player through `Flock.auth`.",
+		"While the main player is signed in, a purchase buys for that player only, and "
+		+ "`Flock.shop.purchase_for_player()` naming anyone else, a local player included, is refused. "
+		+ "Call `Flock.shop.purchase()`, which buys for the signed-in player. A local player has no "
+		+ "shop of its own: to buy for one, sign the main player out and sign in as that player "
+		+ "through `Flock.auth`.",
 	"shop.player_not_found":
-		"No player has that id in this game. Leave `player_id` off `Flock.shop.purchase()` so it acts "
-		+ "on the signed-in player; a player id from another game or another backend is not found.",
+		"No player has that id in this game. Call `Flock.shop.purchase()` to buy for the signed-in "
+		+ "player; a player id from another game or another backend is not found.",
 	"shop.insufficient_funds":
 		"The player cannot afford this item. Read the wallet balance before offering the purchase.",
 	"shop.wallet_not_found":
@@ -332,18 +338,18 @@ const HINTS := {
 	# ── Credentials and registration ────────────────────────────────────────
 	"player.email_already_registered":
 		"This email already has an account in this game. Sign in with "
-		+ "`Flock.auth.login_with_email()`, or start `Flock.auth.forgot_password()` if the player "
-		+ "lost the password. A registration whose answer was lost is sent again, so the account "
-		+ "may be the one the first attempt made.",
+		+ "`Flock.auth.sign_in_with_email()`, or start `Flock.auth.forgot_password()` if the player "
+		+ "lost the password. A registration that got no answer may still have made the account, "
+		+ "so after one, sign in with the same email and password before registering again.",
 	"player.google_account_already_registered":
 		"This Google account already has a player in this game. Sign in with "
-		+ "`Flock.auth.login_with_google()` instead of registering again.",
+		+ "`Flock.auth.sign_in_with_google()` instead of registering again.",
 	"player.apple_account_already_registered":
 		"This Apple account already has a player in this game. Sign in with "
-		+ "`Flock.auth.login_with_apple()` instead of registering again.",
+		+ "`Flock.auth.sign_in_with_apple()` instead of registering again.",
 	"player.steam_account_already_registered":
 		"This Steam account already has a player in this game. Sign in with "
-		+ "`Flock.auth.login_with_steam()`, with a fresh session ticket, instead of registering again.",
+		+ "`Flock.auth.sign_in_with_steam()`, with a fresh session ticket, instead of registering again.",
 
 	# ── Account linking and email codes ─────────────────────────────────────
 	"player.invalid_link_request":
@@ -367,13 +373,13 @@ const HINTS := {
 		+ "`Flock.auth.forgot_password()` replaces the one before; a code lasts 30 minutes and works "
 		+ "once; and the email must be the account's exactly as registered, letter case included. "
 		+ "An unknown email gets this same answer on purpose — do not tell the player which it was. "
-		+ "A reset sent again after its answer was lost lands here too, though the first one set "
-		+ "the new password: try signing in with it.",
+		+ "A reset made again after an earlier one got no answer lands here too, though that one may "
+		+ "have set the new password: try signing in with it.",
 	"player.invalid_verification_code":
 		"The code did not match. Use the newest one, since each "
 		+ "`Flock.auth.send_email_verification()` replaces the one before; a code lasts 30 minutes "
-		+ "and works once. A check sent again after its answer was lost lands here too, though the "
-		+ "first one verified the address: read `email_verified` from "
+		+ "and works once. A check made again after an earlier one got no answer lands here too, though "
+		+ "that one may have verified the address: read `email_verified` from "
 		+ "`Flock.auth.list_linked_accounts()` before asking for a new code.",
 
 	# ── Analytics ───────────────────────────────────────────────────────────
@@ -390,8 +396,8 @@ const HINTS := {
 		+ "needs fixing; the next "
 		+ "`Flock.analytics.start_session()` starts a new one.",
 	"analytics.invalid_currency_id":
-		"`currency_id` on `Flock.analytics.record_transaction()` must be a 26-character id of "
-		+ "letters and digits. Leave it empty unless you have one: the currency goes in "
+		"The `currency_id` detail of `Flock.analytics.record_transaction()` must be a 26-character "
+		+ "id of letters and digits. Leave it out unless you have one: the currency goes in "
 		+ "`currency_code`, such as USD.",
 
 	# ── Game and versions ───────────────────────────────────────────────────
@@ -421,36 +427,36 @@ const HINTS := {
 		"The row does not match its template; the message names the field. Every field the template "
 		+ "declares is required, nullable ones included, and no other field is allowed: check the "
 		+ "name (letter case included), that none is missing, and the value's type. "
-		+ "`Flock.commands.update_player_data()` replaces the whole row, so build it from the row you "
+		+ "`Flock.player.update_player_data()` replaces the whole row, so build it from the row you "
 		+ "read (`FlockPlayerData.data.to_dictionary()`). If the field named is one the call did not "
 		+ "write, the template changed after the row was saved: write the whole row with "
 		+ "`update_player_data()`, that field included. `unlock_achievement()` writes a date and time.",
 	"game_command.rate_limited":
 		"Too many writes to this one player-data row (by default the server takes 60 a minute per "
 		+ "row), so this write was refused. Wait up to a minute and send it again; meanwhile send the "
-		+ "fields together in one `Flock.commands.update_player_data()` rather than one "
+		+ "fields together in one `Flock.player.update_player_data()` rather than one "
 		+ "`update_player_data_field()` each, and save less often. Writes queued while offline count "
-		+ "too and stay queued: call `Flock.commands.flush_pending_writes()` after the wait.",
+		+ "too and stay queued: call `Flock.player.flush_pending_writes()` after the wait.",
 	"game_command.currency_server_only":
-		"This game lets only the server change currency, so `Flock.commands.add_game_funds()` and "
+		"This game lets only the server change currency, so `Flock.player.add_game_funds()` and "
 		+ "writes to the wallet row (the row of the template tagged currency) are refused. Hand out "
 		+ "currency through the shop (`Flock.shop.purchase()`, `consume()`), a trigger set up in the "
 		+ "dashboard, or the dashboard itself; or, if the game should grant it, turn off the game's "
 		+ "server-only currency setting.",
 	"game_command.not_a_wallet":
-		"The row `Flock.commands.add_game_funds()` wrote to is not a wallet: its template is not "
+		"The row `Flock.player.add_game_funds()` wrote to is not a wallet: its template is not "
 		+ "tagged currency. A `currency_template_id` passed to it must be the id of the template "
 		+ "tagged currency. Without one, the SDK finds that template in the list it keeps for the "
 		+ "launch, so after moving the currency tag in the dashboard call "
 		+ "`Flock.player.clear_cache()` and try again.",
 	"game_command.not_an_achievement_record":
-		"The row `Flock.commands.unlock_achievement()` wrote to is not an achievements row: its "
+		"The row `Flock.player.unlock_achievement()` wrote to is not an achievements row: its "
 		+ "template is no longer tagged achievement. The SDK finds that template in the list it keeps "
 		+ "for the launch, so after moving the achievement tag in the dashboard call "
 		+ "`Flock.player.clear_cache()` and try again.",
 	"game_command.achievement_not_found":
 		"The achievements template declares no field by that name. Pass "
-		+ "`Flock.commands.unlock_achievement()` a field name from the `schema` of the template "
+		+ "`Flock.player.unlock_achievement()` a field name from the `schema` of the template "
 		+ "tagged achievement (`Flock.player.get_template_by_tag(\"achievement\")`), letter case "
 		+ "included.",
 	"game_command.player_data_not_linked_to_template":
@@ -462,9 +468,8 @@ const HINTS := {
 		"The row's player template no longer exists on the server, so the write cannot be checked "
 		+ "against it. No change to the call fixes this: the row has to be repaired on the server.",
 	"player_data.player_not_found":
-		"No player has that id in this game. `Flock.player.get_all_data()` lists every player's rows "
-		+ "when `player_id` is empty, so use `get_my_data()` for the signed-in player's; a player id "
-		+ "from another game or another backend is not found. If a call acting on the signed-in "
+		"No player has that id in this game. Call `Flock.player.get_my_data()` for the signed-in "
+		+ "player's rows; a player id from another game or another backend is not found. If a call acting on the signed-in "
 		+ "player meets this, that player belongs to another game or was removed from the server: check "
 		+ "`FlockConfig.api_key`, then call `Flock.auth.sign_out()` and sign in again.",
 
@@ -493,10 +498,31 @@ const HINTS := {
 		+ "consume that failed with no answer may still have gone through, so read the inventory "
 		+ "before calling `Flock.shop.consume()` again.",
 	"player_inventory.player_not_found":
-		"No player has that id in this game. Leave `player_id` off "
-		+ "`Flock.shop.get_player_inventory()`, or call `get_my_inventory()`, to read the signed-in "
-		+ "player's; a player id from another game or another backend is not found.",
+		"No player has that id in this game. Call `Flock.shop.get_my_inventory()` to read the "
+		+ "signed-in player's; a player id from another game or another backend is not found.",
 }
+
+
+## The next step when a sign-in answers `player.invalid_login_credentials`, which
+## means something different for each way in: "register this device first" for a
+## device, "wrong email or password" for an email. [param method] is a
+## [FlockAuthInfo] method.
+static func for_sign_in(method: String) -> String:
+	match method:
+		FlockAuthInfo.METHOD_DEVICE:
+			return "No player has this device id yet. Call `register_with_device()` once, on the same " \
+				+ "`auth` and with the same id you signed in with (none for this device's own id), to create " \
+				+ "the account; then `sign_in_with_device()` with that id on later launches."
+		FlockAuthInfo.METHOD_EMAIL:
+			return "Wrong email or password. If the account does not exist yet, call " \
+				+ "`Flock.auth.register_with_email(email, password)` first: signing in never creates one. " \
+				+ "The answer is the same for an unknown email as for a wrong password, on purpose, so do " \
+				+ "not tell the player which it was."
+		FlockAuthInfo.METHOD_GOOGLE, FlockAuthInfo.METHOD_APPLE, FlockAuthInfo.METHOD_STEAM:
+			return ("No Flock account is linked to that %s identity yet. Call " \
+				+ "`Flock.auth.register_with_%s()` once, or link it to the signed-in player with " \
+				+ "`Flock.auth.link_oauth(\"%s\", token)`.") % [method.capitalize(), method, method]
+	return for_code("player.invalid_login_credentials")
 
 
 ## The next step for [param code], or an empty String when there is no hint.

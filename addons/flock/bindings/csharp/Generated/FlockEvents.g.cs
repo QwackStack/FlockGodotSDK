@@ -39,39 +39,36 @@ namespace Flock
 
         /// <summary>The transport's view of reachability changed. Edge-triggered.</summary>
         /// <remarks>
-        /// <para><b>Not a platform connectivity query.</b> Only a request that never arrived sets this, and any completed exchange clears it — a 500 means the server is reachable. An OS-level "connected" answer says nothing about whether this API in particular can be reached, which is why the transport latch is the source.</para>
+        /// <para><b>Not a platform connectivity query.</b> Only a request that never arrived sets this, and any completed exchange clears it — a 500 means the server is reachable. It is cleared too when the window lapses, and when [method FlockClient.initialize] moves to another <c>api_url</c>, which has not failed yet. An OS-level "connected" answer says nothing about whether this API in particular can be reached, which is why the transport latch is the source.</para>
         /// </remarks>
         public event Action<bool> OfflineChanged;
 
-        /// <summary>A player signed in, by any route — login, register, or a restored session.</summary>
-        /// <remarks>
-        /// <para>Carries a <see cref="FlockAuthInfo"/>. The parameter stays untyped because that is what let the model arrive without changing a signature every subscriber follows — the reason it was declared this way in the first place.</para>
-        /// </remarks>
-        public event Action<FlockAuthInfo> Authenticated;
+        /// <summary>A player signed in, by any route — a sign-in, a registration, or a restored sign-in. Carries who signed in, and how.</summary>
+        public event Action<FlockAuthInfo> SignedIn;
 
-        /// <summary>The access token was renewed successfully.</summary>
-        public event Action TokenRefreshed;
+        /// <summary>The sign-in was renewed: the player's access token was replaced with a new one.</summary>
+        public event Action SignInRenewed;
 
-        /// <summary>Token refresh failed and the stored session is gone. The player must sign in again; nothing else will recover it.</summary>
-        public event Action AuthExpired;
+        /// <summary>The server refused to renew the sign-in, and the saved sign-in is gone. The player must sign in again; nothing else will recover it.</summary>
+        public event Action SignInExpired;
 
-        /// <summary>Sign-out completed on this device. Local only — nothing is revoked server-side.</summary>
-        public event Action LoggedOut;
+        /// <summary>Sign-out completed on this device: the player's sign-in is cleared here and its token revoked on the server when the server could be reached.</summary>
+        public event Action SignedOut;
 
-        /// <summary>A persisted-session restore finished. <paramref name="wasRestored"/> is false when there was no session to restore, which is a normal outcome rather than a failure.</summary>
-        public event Action<bool> SessionRestored;
+        /// <summary>Restoring the saved sign-in finished. <paramref name="wasRestored"/> is false when there was no sign-in to restore, which is a normal outcome rather than a failure.</summary>
+        public event Action<bool> SignInRestored;
 
-        /// <summary>A credential was attached to the signed-in player.</summary>
+        /// <summary>A credential was attached to the signed-in player. <paramref name="provider"/> is the login type, such as <c>FlockAuthInfo.METHOD_GOOGLE</c>.</summary>
         public event Action<string> AccountLinked;
 
-        /// <summary>A credential was removed from the signed-in player.</summary>
+        /// <summary>A credential was removed from the signed-in player. <paramref name="provider"/> is the login type, such as <c>FlockAuthInfo.METHOD_GOOGLE</c>.</summary>
         public event Action<string> AccountUnlinked;
 
         /// <summary>A gameplay session began. Carries the local session id.</summary>
         public event Action<string> SessionStarted;
 
-        /// <summary>A gameplay session ended, by any path. The payload carries the final metrics and the reason it ended.</summary>
-        public event Action<Variant> SessionEnded;
+        /// <summary>A gameplay session ended: by the game, a sign-out, a timeout, a quit or a re-initialize. Carries what it accumulated, as <c>FlockAnalyticsProvider.session_summary</c> answered it last. A session erased by <c>FlockAnalyticsProvider.clear_local_data</c> or dropped by a consent withdrawal ends without it.</summary>
+        public event Action<FlockSessionSummary> SessionEnded;
 
         /// <summary>The active session was paused — the application was backgrounded.</summary>
         public event Action SessionPaused;
@@ -87,7 +84,7 @@ namespace Flock
 
         /// <summary>A notification the SDK has not surfaced before came back from a fetch.</summary>
         /// <remarks>
-        /// <para>Carries a <see cref="FlockNotification"/>. Raised once per notification, oldest first. A player's first read that can see the newest rows is silent, so an inbox that already holds mail does not arrive as a burst.</para>
+        /// <para>Raised once per notification, oldest first. A player's first read that can see the newest rows is silent, so an inbox that already holds mail does not arrive as a burst.</para>
         /// </remarks>
         public event Action<FlockNotification> NotificationReceived;
 
@@ -97,15 +94,15 @@ namespace Flock
             hub.Connect("initialized", Callable.From(() => Initialized?.Invoke()));
             hub.Connect("initialization_failed", Callable.From((Variant error) => InitializationFailed?.Invoke(FlockConvert.Model(error, o => new FlockError(o)))));
             hub.Connect("offline_changed", Callable.From((Variant isOffline) => OfflineChanged?.Invoke(isOffline.AsBool())));
-            hub.Connect("authenticated", Callable.From((Variant info) => Authenticated?.Invoke(FlockConvert.Model(info, o => new FlockAuthInfo(o)))));
-            hub.Connect("token_refreshed", Callable.From(() => TokenRefreshed?.Invoke()));
-            hub.Connect("auth_expired", Callable.From(() => AuthExpired?.Invoke()));
-            hub.Connect("logged_out", Callable.From(() => LoggedOut?.Invoke()));
-            hub.Connect("session_restored", Callable.From((Variant wasRestored) => SessionRestored?.Invoke(wasRestored.AsBool())));
+            hub.Connect("signed_in", Callable.From((Variant info) => SignedIn?.Invoke(FlockConvert.Model(info, o => new FlockAuthInfo(o)))));
+            hub.Connect("sign_in_renewed", Callable.From(() => SignInRenewed?.Invoke()));
+            hub.Connect("sign_in_expired", Callable.From(() => SignInExpired?.Invoke()));
+            hub.Connect("signed_out", Callable.From(() => SignedOut?.Invoke()));
+            hub.Connect("sign_in_restored", Callable.From((Variant wasRestored) => SignInRestored?.Invoke(wasRestored.AsBool())));
             hub.Connect("account_linked", Callable.From((Variant provider) => AccountLinked?.Invoke(provider.AsString())));
             hub.Connect("account_unlinked", Callable.From((Variant provider) => AccountUnlinked?.Invoke(provider.AsString())));
             hub.Connect("session_started", Callable.From((Variant sessionId) => SessionStarted?.Invoke(sessionId.AsString())));
-            hub.Connect("session_ended", Callable.From((Variant info) => SessionEnded?.Invoke(info)));
+            hub.Connect("session_ended", Callable.From((Variant summary) => SessionEnded?.Invoke(FlockConvert.Model(summary, o => new FlockSessionSummary(o)))));
             hub.Connect("session_paused", Callable.From(() => SessionPaused?.Invoke()));
             hub.Connect("session_resumed", Callable.From(() => SessionResumed?.Invoke()));
             hub.Connect("consent_changed", Callable.From((Variant granted) => ConsentChanged?.Invoke(granted.AsBool())));
@@ -124,8 +121,5 @@ namespace Flock
 
         /// <summary>True once the SDK has reported itself initialized.</summary>
         public bool IsInitialized => _hub.Call("is_initialized").AsBool();
-
-        /// <summary>Warns about handlers attached to signals whose feature has not landed yet.</summary>
-        public void CheckInertSubscribers() => _hub.Call("check_inert_subscribers");
     }
 }

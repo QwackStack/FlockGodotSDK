@@ -14,11 +14,15 @@ namespace Flock
 {
     /// <summary>Remote config, patches and per-player features.</summary>
     /// <remarks>Reached as <see cref="FlockClient.GameConfig"/>.</remarks>
-    public sealed partial class FlockConfigProvider
+    public sealed partial class FlockGameConfigProvider
     {
         private readonly GodotObject _provider;
 
-        internal FlockConfigProvider(GodotObject provider) => _provider = provider;
+        internal FlockGameConfigProvider(GodotObject provider) => _provider = provider;
+
+        /// <summary>Whether this facade speaks to <paramref name="provider"/>, not one an earlier initialize built.</summary>
+        internal bool Wraps(GodotObject provider) =>
+            GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
 
         /// <summary>Every config this game's key can see, optionally narrowed to one tag.</summary>
         /// <remarks>

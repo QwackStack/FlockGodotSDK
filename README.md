@@ -2,10 +2,6 @@
 
 Access to Flock's game backend services from Godot, in **GDScript and C#**.
 
-> **Pre-release.** Everything listed under [What's in](#whats-in) is built, tested against a live
-> backend, and shipping. The SDK registers push tokens but does not yet obtain them from the
-> platform — pass the token your push plugin gives you. See the [CHANGELOG](CHANGELOG.md).
-
 ```gdscript
 var board: FlockResult = await Flock.leaderboard.get_standings("HighScores").completed
 for entry in board.value.items:
@@ -13,6 +9,9 @@ for entry in board.value.items:
 ```
 
 ```csharp
+using Flock;
+using Godot;
+
 var board = await FlockClient.Leaderboard.GetStandingsAsync("HighScores");
 foreach (var entry in board.Value.Items)
     GD.Print($"{entry.Rank} {entry.PlayerName} {entry.Score}");
@@ -26,12 +25,12 @@ foreach (var entry in board.Value.Items)
 - [Quick start](#quick-start)
 - [How calls work](#how-calls-work)
 - [GDScript and C#](#gdscript-and-c) — the two-language layer
-- [Feature guides](#feature-guides) — the per-topic docs, starting with [Setup](docs/setup.md)
+- [Feature guides](#feature-guides) — the per-topic docs, starting with [Setup](addons/flock/docs/setup.md)
 - [What's in](#whats-in)
+- [Coming later](#coming-later)
 - [Licence](#licence)
 
 ## Requirements
-
 
 Godot **4.4.1 to 4.7.2**, the standard build or the **.NET build** (for C#). Every pull request runs the
 unit suite, the import check and, on the .NET build, a build of the C# bindings on 4.4.1, 4.5.2, 4.6.3
@@ -44,29 +43,24 @@ yet. An Android export needs no setup for the SDK: the addon turns on the INTERN
 
 ## Installation
 
+A Godot addon is a folder under `res://addons/` containing a `plugin.cfg`. Install it from a release
+archive:
 
-A Godot addon is a folder under `res://addons/` containing a `plugin.cfg`. Install it either way:
+1. Download `flock-godot-sdk-v<version>.zip` from the latest
+   [release](https://github.com/QwackStack/FlockGodotSDK/releases) (not GitHub's "Source code" archive) and
+   extract it into your project's folder. The archive holds only
+   `addons/flock/`: the addon, its licence and its guides.
+2. Enable **Flock** in **Project Settings → Plugins**.
 
-**From a release archive**
-
-1. Download the latest release and extract it.
-2. Copy the `flock` folder into your project's `addons/` directory, creating it if it does not exist.
-3. Enable **Flock** in **Project Settings → Plugins**.
-
-**As a git submodule**
-
-```bash
-git submodule add <repository-url> addons/flock
-```
-
-Then enable **Flock** in **Project Settings → Plugins**.
+**To update**, delete `addons/flock/` and extract the new release in its place. Nothing of yours lives
+in that folder: your settings are `res://flock_config.tres` and generated content code goes to
+`res://flock/generated/` by default.
 
 Enabling the plugin registers the `Flock` autoload. That is the whole install — there is nothing to
 add to a scene and no node to place. **C# projects need no extra step**: the bindings ship inside the
 addon and your `.csproj` picks them up automatically.
 
 ## Configuration
-
 
 Create a `FlockConfig` resource and save it as `res://flock_config.tres`. The SDK finds it on startup
 and initializes itself, so most projects never call `initialize()` at all.
@@ -84,11 +78,11 @@ default.
 
 That window also edits every setting on this page, and resolves **which game your API key opens** —
 type the name alongside the version, and a key pointing at the wrong game is caught there instead
-of silently succeeding against the wrong project. See the [setup guide](docs/setup.md).
+of silently succeeding against the wrong project. See the [setup guide](addons/flock/docs/setup.md).
 
 > **Do not commit a production API key.** A `.tres` under `res://` ships inside your exported game
-> and is readable. Keep the committed resource pointed at development and override the key at build
-> time.
+> and is readable. There is no build-time switch for the key: to ship another key, set
+> `auto_initialize = false` and initialize by hand with the key you want.
 
 To initialize by hand instead — after a splash screen, or once a player has accepted a consent
 prompt — set `auto_initialize = false` on the resource, or skip the resource entirely:
@@ -105,6 +99,9 @@ func _ready() -> void:
 ```
 
 ```csharp
+using Flock;
+using Godot;
+
 public override void _Ready()
 {
     var config = FlockConfig.Create();
@@ -117,55 +114,76 @@ public override void _Ready()
 }
 ```
 
-`initialize()` touches no network and returns immediately, so a launch with no connectivity still
+`initialize()` needs no network and returns immediately, so a launch with no connectivity still
 produces a usable client.
 
 ## Quick start
 
+Once the SDK has started, pick up the player's saved sign-in, and sign the player in with this device
+only when there was none. Signing in does not create an account: on the first launch on a device,
+`sign_in_with_device()` answers `player.invalid_login_credentials`, and `register_with_device()` creates
+the player and signs them in.
 
 ```gdscript
 func _ready() -> void:
     Flock.events.when_initialized(_on_ready)
 
 func _on_ready() -> void:
-    var result: FlockResult = await Flock.auth.login_with_device().completed
-    if result.ok:
+    var restored: FlockResult = await Flock.auth.restore_sign_in().completed
+    if restored.value:
+        return
+    var signed_in: FlockResult = await Flock.auth.sign_in_with_device().completed
+    if signed_in.error_code() == "player.invalid_login_credentials":
+        signed_in = await Flock.auth.register_with_device().completed
+    if signed_in.ok:
         print("signed in as ", Flock.auth.player_id())
     else:
-        push_warning(result.error.describe())
+        push_warning(signed_in.error.describe())
 ```
 
 ```csharp
-public override async void _Ready()
+using Flock;
+using Godot;
+
+public override void _Ready()
 {
-    var result = await FlockClient.Auth.LoginWithDeviceAsync();
-    if (result.Ok)
+    FlockClient.Events.WhenInitialized(OnFlockReady);
+}
+
+private async void OnFlockReady()
+{
+    var restored = await FlockClient.Auth.RestoreSignInAsync();
+    if (restored.Value)
+        return;
+    var signedIn = await FlockClient.Auth.SignInWithDeviceAsync();
+    if (signedIn.ErrorCode == "player.invalid_login_credentials")
+        signedIn = await FlockClient.Auth.RegisterWithDeviceAsync();
+    if (signedIn.Ok)
         GD.Print($"signed in as {FlockClient.Auth.PlayerId}");
     else
-        GD.PushWarning(result.Error.ToString());
+        GD.PushWarning(signedIn.Error.ToString());
 }
 ```
 
 ## How calls work
-
 
 Every call that crosses the network returns a **`FlockRequest`** — a handle carrying a `completed`
 signal. This is the same shape as Godot's own async APIs (`create_timer().timeout`,
 `tween.finished`), so both styles work:
 
 ```gdscript
-var result: FlockResult = await Flock.auth.login_with_email(email, password).completed   # await
+var result: FlockResult = await Flock.auth.sign_in_with_email(email, password).completed   # await
 
-Flock.auth.login_with_email(email, password).completed.connect(_on_signed_in)  # connect
+Flock.auth.sign_in_with_email(email, password).completed.connect(_on_signed_in)  # connect
 ```
 
-Await the handle's signal, not the method — `await Flock.auth.login_with_email(...)` without
+Await the handle's signal, not the method — `await Flock.auth.sign_in_with_email(...)` without
 `.completed` will not do what you expect.
 
 Every result is a **`FlockResult`** with `ok`, `value` and `error`:
 
 ```gdscript
-var result: FlockResult = await Flock.auth.auth_test().completed
+var result: FlockResult = await Flock.auth.check_sign_in_with_server().completed
 if not result.ok:
     push_warning(result.error.describe())   # what went wrong, then "Fix: ..."
     return
@@ -175,7 +193,7 @@ use(result.value)
 **`ok` is the only success test.** Several routes answer with no body, and a couple answer a nullable
 model, so a `null` payload on a successful result is meaningful data rather than a failure.
 
-Nothing throws. A failed call is a returned result on both languages — including in C#, where an
+Once the SDK has started, nothing throws. A failed call is a returned result on both languages — including in C#, where an
 exception would have been the more conventional choice. That is deliberate: a mixed-language project
 would otherwise have to handle the same failure two different ways depending on which side made the
 call.
@@ -192,11 +210,11 @@ autoload; C# gets a generated, fully typed facade that calls straight into it.
             │                    │  Flock.* facade  │   generated, typed, ships in the addon
             │                    │  FlockClient.Auth│
             │                    └────────┬─────────┘
-            │                             │  Call("login_with_email", …)
+            │                             │  Call("sign_in_with_email", …)
             ▼                             ▼
       ┌──────────────────────────────────────────────┐
       │   Flock autoload — GDScript core             │
-      │   one session · one token store · one cache  │
+      │   one sign-in · one token store · one cache  │
       └──────────────────────────────────────────────┘
                             │
                             ▼
@@ -205,7 +223,7 @@ autoload; C# gets a generated, fully typed facade that calls straight into it.
 
 One core rather than two clients, because a Godot C# project is almost never pure C# — plugins and
 most addons are GDScript, so it is a mixed-language process. Two clients in one process would mean
-two auth sessions, two token stores, and two writers to the same cache files. Signing in on either
+two sign-ins, two token stores, and two writers to the same cache files. Signing in on either
 side signs in on both.
 
 Names map mechanically, so the GDScript docs tell you the C# name: `get_standings` →
@@ -213,27 +231,27 @@ Names map mechanically, so the GDScript docs tell you the C# name: `get_standing
 GDScript spelling.
 
 **Full detail — what crosses the boundary, cancellation, events, and the complete naming table — is
-in the [GDScript and C# guide](docs/csharp.md).**
+in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 
 ## Feature guides
 
 | Guide | Covers |
 |---|---|
-| [Setup window](docs/setup.md) | `Project > Tools > Flock` — setup checklist, every config setting, resolving the game version, the play guard |
-| [GDScript and C#](docs/csharp.md) | The two-language layer, what crosses the boundary, naming rules, cancellation |
-| [Authentication](docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; local players; sessions and token refresh |
-| [Events](docs/events.md) | The `Flock.events` hub, deferred emission, and replay for late subscribers |
-| [Game and remote config](docs/game-config.md) | Game and version metadata, dashboard config, patches, per-player features |
-| [Player data](docs/player-data.md) | Templates, rows, bans, writes, and the offline write queue |
-| [Shop and inventory](docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
-| [Leaderboards](docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
-| [Notifications](docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
-| [Assets](docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
-| [Analytics](docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
-| [Diagnostics](docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
-| [Error handling](docs/errors.md) | `FlockError`, codes, and the hints that name a next step |
-| [Content code](docs/content-code.md) | Typed classes for your configs, templates, shop items, currencies and achievements; the CI drift check |
-| [Working offline](docs/offline.md) | What is cached, what deliberately is not, and how writes queue |
+| [Setup window](addons/flock/docs/setup.md) | `Project > Tools > Flock` — setup checklist, every config setting, resolving the game version, the play guard |
+| [GDScript and C#](addons/flock/docs/csharp.md) | The two-language layer, what crosses the boundary, naming rules, cancellation |
+| [Authentication](addons/flock/docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; local players; keeping and renewing a sign-in |
+| [Events](addons/flock/docs/events.md) | The `Flock.events` hub, deferred emission, and replay for late subscribers |
+| [Game and remote config](addons/flock/docs/game-config.md) | Game and version metadata, dashboard config, patches, per-player features |
+| [Player data](addons/flock/docs/player-data.md) | Templates, rows, bans, writes, and the offline write queue |
+| [Shop and inventory](addons/flock/docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
+| [Leaderboards](addons/flock/docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
+| [Notifications](addons/flock/docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
+| [Assets](addons/flock/docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
+| [Analytics](addons/flock/docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
+| [Diagnostics](addons/flock/docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
+| [Error handling](addons/flock/docs/errors.md) | `FlockError`, codes, and the hints that name a next step |
+| [Content code](addons/flock/docs/content-code.md) | Typed classes for your configs, templates, shop items, currencies and achievements; the CI drift check |
+| [Working offline](addons/flock/docs/offline.md) | What is cached, what deliberately is not, and how writes queue |
 
 ## What's in
 
@@ -243,8 +261,8 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | HTTP transport, retry, reachability | ✅ | ✅ |
 | Events hub — 17 signals | ✅ | ✅ |
 | Offline snapshot cache | ✅ | ✅ |
-| Player auth — email, device, refresh, session restore | ✅ | ✅ |
-| Encrypted session storage | ✅ | ✅ |
+| Player sign-in — email, device, renewal, restoring a saved sign-in | ✅ | ✅ |
+| Encrypted sign-in storage | ✅ | ✅ |
 | OAuth providers — Google, Apple, Steam | ✅ | ✅ |
 | Account linking — link, unlink, list credentials | ✅ | ✅ |
 | Account recovery — password reset, email verification | ✅ | ✅ |
@@ -262,7 +280,22 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | Editor setup window — config editing, version resolution, checklist, play guard | ✅ | — |
 | Content code — typed classes and ids from the dashboard, drift check | ✅ | ✅ |
 
-Every shipped surface is exercised against a live backend, not only unit-tested.
+Every shipped surface is exercised against a live backend, not only unit-tested. What changed in
+each version is in the [CHANGELOG](CHANGELOG.md).
+
+## Coming later
+
+Not in this release, and planned for the ones that follow:
+
+- **Multiplayer**: matchmaking, sessions, parties and the Flock relay.
+- **Payment validation**: store receipts checked by the server, real-money shop items, web checkout.
+- **More analytics defaults**: the standard parameters on every event, a switch that turns the
+  automatic events off, and typed calls for a tracking plan (level start, checkpoint, tutorial step
+  and the like).
+- **Automatic exception capture**: today a game reports exceptions with `log_exception`.
+- **Push tokens from the platform**: today the game passes the token its push plugin gives it.
+- **Assets**: lookup by name, preloading and download progress.
+- **Facebook and Discord sign-in.**
 
 ## Licence
 

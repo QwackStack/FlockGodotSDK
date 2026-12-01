@@ -1,8 +1,9 @@
 class_name FlockPlayerProvider
 extends FlockProviderBase
 
-## Player data, the templates behind it, and the ban lookup — reached as
-## [code]Flock.player[/code].
+## Player data and the templates behind it, writing it, granting currency,
+## unlocking achievements, the offline write queue, and the ban lookup — reached
+## as [code]Flock.player[/code].
 ##
 ## [codeblock]
 ## var result: FlockResult = await Flock.player.get_my_data_by_template(template_id).completed
@@ -14,19 +15,25 @@ extends FlockProviderBase
 ## [FlockPlayerData] is one player's row against it. Both carry their values in
 ## the same typed-field handle a game config uses.
 ##
-## [b]Read-only.[/b] Writing a row goes through the game-command surface, not
-## here — which is also where the offline queue and the money rules live.
+## [b]The "my" reads and every write need a signed-in player; the rest do not.[/b]
+## Templates are game-wide content identified by the API key, so a loading screen
+## can read them before anyone signs in.
 ##
-## [b]The "my" reads need a signed-in player; the rest do not.[/b] Templates are
-## game-wide content identified by the API key, so a loading screen can read
-## them before anyone signs in.
+## [b]Writes survive being offline, except a grant of funds.[/b] A write made with
+## no server to send it to is queued on disk and replayed when one is reachable, so
+## a game can keep saving through a tunnel. Money is never queued.
 ##
-## [b]The ban is never cached.[/b] Everything else here is, twice: an in-memory
-## copy per launch, and — for the template list only — a snapshot that serves
-## while the server is unreachable.
+## [b]The ban and the listing pages are never cached.[/b] Everything else here is,
+## twice: an in-memory copy per launch, and a snapshot that serves while the
+## server is unreachable — all but the signed-in player's walked rows, which stay
+## in memory.
+##
+## [b]A cached answer is shared, so treat it as read-only.[/b] The models and lists
+## a read hands back are the ones the cache holds, and the next read of the same
+## thing answers them again: change a copy you made, and write changes through
+## [method update_player_data].
 
-## First segment of every scope this provider writes, matching the category both
-## reference implementations use. The game version leads, as the snapshot store
+## First segment of every scope this provider writes. The game version leads, as the snapshot store
 ## requires, so a build shipping a new version can drop the previous one's.
 const _SCOPE_LEAF := "player_template"
 
@@ -37,13 +44,12 @@ const _KEY_TEMPLATE_DATA := "template_data_"
 const _KEY_DATA := "player_data_"
 const _KEY_MY_ROWS := "my_rows_"
 
-## What [method get_all_data] asks for when the caller does not say.
+## What [method get_player_data] and [method get_my_data] ask for when the caller does not say.
 ##
 ## [b]Deliberately larger than the server's own default of 10.[/b] A game that
 ## reads one page and stops would silently see a fraction of what exists — no
 ## error, just a short list — and 10 is small enough that it would happen on
-## almost every real account. Both reference implementations pick the same
-## number for the same reason.
+## almost every real account.
 const DEFAULT_PAGE_SIZE := 100
 
 ## Hard ceiling on the pages [method get_my_data_by_template] will walk.
@@ -72,6 +78,16 @@ var _rows_from_writes: Dictionary = {}
 ## game-wide content, and serving it stale is worse than a request.
 var _rows_by_player: Dictionary = {}
 
+## Writing, granting and unlocking, with the offline write queue behind them. The
+## calls under "Writing" reach it; nothing else should.
+var _commands: FlockCommandProvider
+
+
+func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
+		cache: FlockCache = null) -> void:
+	super(http, session, events, cache)
+	_commands = FlockCommandProvider.new(http, session, events, cache, self)
+
 
 # ── Templates ────────────────────────────────────────────────────────────────
 
@@ -80,7 +96,7 @@ var _rows_by_player: Dictionary = {}
 ## Completes with an [Array] of [FlockPlayerTemplate].
 func get_templates() -> FlockRequest:
 	if _all_templates_fetched:
-		return FlockRequest.succeeded(_all_templates)
+		return FlockRequest._succeeded(_all_templates)
 
 	return _read(_KEY_TEMPLATES, TYPE_ARRAY,
 		func() -> FlockRequest: return _send("get_player_templates", null, {}, {}, false),
@@ -96,9 +112,9 @@ func get_templates() -> FlockRequest:
 ## One template by its dashboard id.
 func get_template(template_id: String) -> FlockRequest:
 	if template_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A template id is required.")
 	if _templates_by_id.has(template_id):
-		return FlockRequest.succeeded(_templates_by_id[template_id])
+		return FlockRequest._succeeded(_templates_by_id[template_id])
 
 	return _read(_KEY_TEMPLATE + template_id, TYPE_DICTIONARY,
 		func() -> FlockRequest:
@@ -119,9 +135,9 @@ func get_template(template_id: String) -> FlockRequest:
 ## so that ambiguity is unreachable rather than guarded here.
 func get_template_by_name(name: String) -> FlockRequest:
 	if name.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template name is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A template name is required.")
 	if _template_id_by_name.has(name) and _templates_by_id.has(_template_id_by_name[name]):
-		return FlockRequest.succeeded(_templates_by_id[_template_id_by_name[name]])
+		return FlockRequest._succeeded(_templates_by_id[_template_id_by_name[name]])
 
 	return _read(_KEY_TEMPLATE_BY_NAME + name, TYPE_DICTIONARY,
 		func() -> FlockRequest:
@@ -137,7 +153,7 @@ func get_template_by_name(name: String) -> FlockRequest:
 ##
 ## [b]No route of its own — this reads the list and matches locally.[/b] The API
 ## exposes no by-tag lookup, so the cost is one template list, cached after the
-## first call. Both reference implementations do the same.
+## first call.
 ##
 ## Completes with null when no template carries the tag: a game asking "is there
 ## a currency template" is asking a question, not making a mistake.
@@ -145,40 +161,44 @@ func get_template_by_name(name: String) -> FlockRequest:
 ## Completes with a [FlockPlayerTemplate], or a null value when no template carries the tag.
 func get_template_by_tag(tag: String) -> FlockRequest:
 	if tag.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template tag is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A template tag is required.")
 
 	var out := FlockRequest.new()
 	_when_done(get_templates(), func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		for template in (result.value as Array):
 			if (template as FlockPlayerTemplate).tag == tag:
-				out.complete(FlockResult.success(template))
+				out._complete(FlockResult.success(template))
 				return
-		out.complete(FlockResult.success(null)))
+		out._complete(FlockResult.success(null)))
 	return out
 
 
-## Every player's rows against one template.
+## The rows against one template that the server shows the signed-in player:
+## their own. With nobody signed in, the server answers every player's rows for
+## as long as it still accepts calls without a player, so do not build on that.
+## For the signed-in player's one row, use [method get_my_data_by_template].
 ##
-## An admin-shaped read: it spans players. For the signed-in player's own row,
-## use [method get_my_data_by_template].
+## Remembered per player, in memory and in the snapshot, so a player signing in
+## on the same device is never answered with the previous one's rows.
 ##
 ## Completes with an [Array] of [FlockPlayerData].
 func get_template_player_data(template_id: String) -> FlockRequest:
 	if template_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template id is required.")
-	if _template_data.has(template_id):
-		return FlockRequest.succeeded(_template_data[template_id])
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A template id is required.")
+	var key := "%s%s_%s" % [_KEY_TEMPLATE_DATA, template_id, _session.player_id()]
+	if _template_data.has(key):
+		return FlockRequest._succeeded(_template_data[key])
 
-	return _read(_KEY_TEMPLATE_DATA + template_id, TYPE_ARRAY,
+	return _read(key, TYPE_ARRAY,
 		func() -> FlockRequest:
 			return _send("get_player_template_player_data", null,
-				{"player_template_id": template_id}, {}, false),
+				{"player_template_id": template_id}, {}, true),
 		func(rows: Array) -> Variant:
 			var data := _to_rows(rows)
-			_template_data[template_id] = data
+			_template_data[key] = data
 			return data)
 
 
@@ -187,9 +207,9 @@ func get_template_player_data(template_id: String) -> FlockRequest:
 ## One row by its id.
 func get_data_by_id(player_data_id: String) -> FlockRequest:
 	if player_data_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
 	if _data_by_id.has(player_data_id):
-		return FlockRequest.succeeded(_data_by_id[player_data_id])
+		return FlockRequest._succeeded(_data_by_id[player_data_id])
 
 	return _read(_KEY_DATA + player_data_id, TYPE_DICTIONARY,
 		func() -> FlockRequest:
@@ -200,25 +220,21 @@ func get_data_by_id(player_data_id: String) -> FlockRequest:
 			return row)
 
 
-## A page of rows, optionally narrowed to one player.
-##
-## [b]An empty [param player_id] means every player[/b] — an admin-shaped query
-## rather than "mine". [method get_my_data] is the one that answers for the
-## signed-in player, and it is named separately so the two cannot be confused at
-## a call site.
+## A page of one player's rows. [method get_my_data] is the signed-in player's.
 ##
 ## Completes with a [FlockPlayerDataPage]; check
 ## [method FlockPlayerDataPage.has_more] before assuming the list is whole.
-## Not cached — a page of an admin query is a snapshot of a moving set.
-func get_all_data(player_id: String = "", page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
+## Not cached — a page is a snapshot of a moving set.
+func get_player_data(player_id: String, page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
+	if player_id.is_empty():
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT,
+			"A player id is required. For the signed-in player's rows, call get_my_data().")
 	if page < 1:
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "Pages are numbered from 1.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "Pages are numbered from 1.")
 	if limit < 1:
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A page must hold at least one row.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A page must hold at least one row.")
 
-	var query := {"page": page, "limit": limit}
-	if not player_id.is_empty():
-		query["player_id"] = player_id
+	var query := {"page": page, "limit": limit, "player_id": player_id}
 
 	return _uncached("", TYPE_DICTIONARY,
 		func() -> FlockRequest: return _send("list_player_data", null, {}, query, false),
@@ -226,10 +242,12 @@ func get_all_data(player_id: String = "", page: int = 1, limit: int = DEFAULT_PA
 
 
 ## A page of the signed-in player's rows.
+##
+## Completes with a [FlockPlayerDataPage].
 func get_my_data(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in("Reading your own player data")
-	return get_all_data(_session.player_id(), page, limit)
+	return get_player_data(_session.player_id(), page, limit)
 
 
 ## The signed-in player's row for one template — [b]the code generation seam[/b].
@@ -250,17 +268,17 @@ func get_my_data(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
 ## Completes with a [FlockPlayerData], or a null value when the player has no row yet.
 func get_my_data_by_template(template_id: String) -> FlockRequest:
 	if template_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A template id is required.")
 	if not _session.is_signed_in():
 		return _require_sign_in("Reading your own player data")
 
 	var out := FlockRequest.new()
 	_when_done(_my_rows(), func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		var rows: Dictionary = result.value
-		out.complete(FlockResult.success(rows.get(template_id) if rows.has(template_id) else null)))
+		out._complete(FlockResult.success(rows.get(template_id) if rows.has(template_id) else null)))
 	return out
 
 
@@ -272,28 +290,166 @@ func get_my_data_by_template(template_id: String) -> FlockRequest:
 ## Completes with a [FlockPlayerData], or a null value when there is no such row.
 func get_my_data_by_tag(tag: String) -> FlockRequest:
 	if tag.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A template tag is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A template tag is required.")
 	if not _session.is_signed_in():
 		return _require_sign_in("Reading your own player data")
 
 	var out := FlockRequest.new()
 	_when_done(get_template_by_tag(tag), func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		if result.value == null:
-			out.complete(FlockResult.success(null))
+			out._complete(FlockResult.success(null))
 			return
 		_when_done(get_my_data_by_template((result.value as FlockPlayerTemplate).id),
-			func(row: FlockResult) -> void: out.complete(row)))
+			func(row: FlockResult) -> void: out._complete(row)))
 	return out
+
+
+# ── Writing ──────────────────────────────────────────────────────────────────
+
+## Replaces the values in one player-data row.
+##
+## [codeblock]
+## var row: FlockPlayerData = (await Flock.player.get_my_data_by_template(id).completed).value
+## var fields := row.data.to_dictionary()
+## fields["Level"]["Stage"] = 7
+## await Flock.player.update_player_data(row.id, fields).completed
+## [/codeblock]
+##
+## [b]This replaces the whole row, and every field the template declares is
+## required — nullable ones included.[/b] Measured against the running server:
+## leaving a field out answers `game_command.template_validation_failed` naming
+## it, whether or not the template says it may be null. So build [param fields]
+## from [method FlockStructuredData.to_dictionary] on the row you read, as above,
+## and change what you mean to change. Writing a partial object is not a partial
+## update — it is a rejected one. Use [method update_player_data_field] to set a
+## single field without reading first.
+##
+## Keys are the template's field names, kept exactly as authored. Values keep
+## their own shape: a nested object is a [Dictionary], and a null is the value
+## the field will hold rather than a field being left out.
+## Completes with a [FlockCommandResult] carrying the row the server stored,
+## and any leaderboard refusals the write provoked.
+func update_player_data(player_data_id: String, fields: Dictionary) -> FlockRequest:
+	return _commands.update_player_data(player_data_id, fields)
+
+
+## Writes one field of a player-data row, leaving the rest alone.
+##
+## [param key] is a [b]top-level field name, not a path[/b]: the server stores it
+## as the literal key it is given, so "Level.Stage" would be written under that
+## exact string and then refused by template validation. Write the whole nested
+## object instead — pass a [Dictionary] as [param value].
+##
+## [param value] may be null, and that means the field is set to null rather than
+## left unwritten. Nullable fields exist to hold one.
+## Completes with a [FlockCommandResult] carrying the row the server stored,
+## and any leaderboard refusals the write provoked.
+func update_player_data_field(player_data_id: String, key: String, value: Variant) -> FlockRequest:
+	return _commands.update_player_data_field(player_data_id, key, value)
+
+
+## Credits [param amount] of [param currency] to the signed-in player's wallet.
+##
+## [codeblock]
+## await Flock.player.add_game_funds("Gold", 100).completed
+## [/codeblock]
+##
+## The wallet is the player's row against the template tagged
+## [code]currency[/code], resolved for you — so there is no row id to pass.
+## [param currency] is a field name inside that row, as the dashboard spells it.
+##
+## [b]Never queued, and never retried.[/b] A grant that failed ambiguously may
+## already have been applied, and nothing the client can see tells it which — so
+## replaying one later risks crediting the player twice. With no reachable server
+## this fails with [constant FlockError.NETWORK_UNREACHABLE] rather than
+## promising to deliver it. The other three kinds of write queue. A failure that may
+## still have gone through (no answer, a server failure, an answer that could not
+## be read) says so in its fix, and drops the player's cached rows so the wallet a
+## game reads next comes from the server. The one refusal it is sent again after
+## is [code]player.expired_token[/code], once the sign-in is renewed: the server
+## checks the token before it credits anything. A grant cancelled before it is
+## sent, or while its sign-in is renewed, is not sent.
+##
+## [b]Refused while earlier writes are waiting[/b] ([method pending_write_count]
+## above 0), with [constant FlockError.INVALID_ARGUMENT]: the grant would reach the
+## server before them. Call [method flush_pending_writes] first.
+##
+## [param currency_template_id] skips resolving the template by tag when the id
+## is already known; an empty value resolves it at runtime.
+##
+## Completes with a [FlockCommandResult] carrying the wallet afterwards.
+func add_game_funds(currency: String, amount: int, currency_template_id: String = "") -> FlockRequest:
+	return _commands.add_game_funds(currency, amount, currency_template_id)
+
+
+## Unlocks [param achievement_name] on the signed-in player's achievements row.
+##
+## The row is the player's one against the template tagged
+## [code]achievement[/code], resolved for you. [param achievement_name] must be a
+## field that template declares; anything else answers
+## `game_command.achievement_not_found`.
+##
+## [b]Unlocking twice is not an error.[/b] Measured: a second unlock answers the
+## row unchanged, keeping the first unlock's timestamp — which is what makes this
+## safe to queue and replay.
+##
+## Completes with a [FlockCommandResult] carrying the achievements row.
+func unlock_achievement(achievement_name: String) -> FlockRequest:
+	return _commands.unlock_achievement(achievement_name)
+
+
+## Sends the signed-in player's queued writes, oldest first.
+##
+## Stops at the first failure the server did not answer, leaving that write and
+## everything behind it queued in order. Drops one the server refused for good,
+## since it will never succeed and would otherwise block everything after it.
+##
+## Called for you when the transport stops believing it is offline, when a
+## player signs in and when a write is queued behind earlier ones, so a game
+## rarely needs this. Asked while one is running, it completes with that one's
+## result, as [method FlockAnalyticsProvider.flush] does.
+##
+## Completes with a [FlockFlushResult]: how many queued writes the server took,
+## and how many were dropped, with why the first went.
+func flush_pending_writes() -> FlockRequest:
+	return _commands.flush_pending_writes()
+
+
+## How many writes are waiting for the signed-in player. Reads the queue off
+## disk the first time it is asked.
+func pending_write_count() -> int:
+	return _commands.pending_write_count()
+
+
+## Discards the signed-in player's queued writes without sending them.
+##
+## [b]This is the only thing that drops the queue, and it is named for what it
+## does.[/b] [method clear_cache] leaves the queue alone: a queued write is state
+## rather than a response that can be fetched again, and dropping it under a
+## cache-shaped name would silently throw away changes a player made and believes
+## are saved.
+##
+## The values the discarded writes were showing go with them, so the next read
+## answers what the server holds.
+func clear_pending_writes() -> void:
+	_commands.clear_pending_writes()
 
 
 # ── Bans ─────────────────────────────────────────────────────────────────────
 
-## Whether a player is banned, and from what.
+## Whether the signed-in player is banned, and from what. See [method get_player_ban].
 ##
-## [param player_id] defaults to the signed-in player.
+## Completes with a [FlockPlayerBan].
+func get_my_ban() -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Checking your own ban")
+	return get_player_ban(_session.player_id())
+
+
+## Whether a player is banned, and from what.
 ##
 ## [b]Not being banned is a success.[/b] The server answers 200 with a null
 ## result for a player with no ban, and that becomes an empty
@@ -302,12 +458,13 @@ func get_my_data_by_tag(tag: String) -> FlockRequest:
 ##
 ## [b]Never cached.[/b] A ban is security state the server can change at any
 ## moment, and a stale "not banned" is the one answer this must never give.
-func get_ban(player_id: String = "") -> FlockRequest:
+##
+## Completes with a [FlockPlayerBan].
+func get_player_ban(player_id: String) -> FlockRequest:
+	if player_id.is_empty():
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT,
+			"A player id is required. For the signed-in player's ban, call get_my_ban().")
 	var subject := player_id
-	if subject.is_empty():
-		if not _session.is_signed_in():
-			return _require_sign_in("Checking a ban without naming a player")
-		subject = _session.player_id()
 
 	var out := FlockRequest.new()
 	# The route wants the player as a query parameter — it is not in the path,
@@ -315,19 +472,19 @@ func get_ban(player_id: String = "") -> FlockRequest:
 	_when_done(_send("get_player_ban", null, {}, {"player_id": subject}, false),
 		func(result: FlockResult) -> void:
 			if not result.ok:
-				out.complete(result)
+				out._complete(result)
 				return
 			# A null result is the documented "no ban". Anything else must be
 			# the record itself.
 			if result.value == null:
-				out.complete(FlockResult.success(FlockPlayerBan.none()))
+				out._complete(FlockResult.success(FlockPlayerBan.none()))
 				return
 			if typeof(result.value) != TYPE_DICTIONARY:
-				out.complete(FlockResult.fail(
+				out._complete(FlockResult.fail(
 					FlockError.INVALID_RESPONSE,
 					"The server's answer did not carry a ban record."))
 				return
-			out.complete(FlockResult.success(FlockPlayerBan.from_dict(result.value))))
+			out._complete(FlockResult.success(FlockPlayerBan.from_dict(result.value))))
 	return out
 
 
@@ -354,9 +511,9 @@ func clear_player_data_cache() -> void:
 
 # ── Write-through seams ──────────────────────────────────────────────────────
 #
-# Called by the command surface when a write changes a row this provider may be
+# Called by the command provider when a write changes a row this provider may be
 # holding a copy of. Underscored because they are SDK-internal: a game changes a
-# row through `Flock.commands`, never by handing this provider a new one.
+# row through the writes above, never by handing this provider a new one.
 
 
 ## Records [param row] as the current state of the row it identifies.
@@ -436,7 +593,7 @@ func _scope() -> String:
 func _my_rows() -> FlockRequest:
 	var player := _session.player_id()
 	if _rows_by_player.has(player):
-		return FlockRequest.succeeded(_rows_by_player[player])
+		return FlockRequest._succeeded(_rows_by_player[player])
 
 	var key := _KEY_MY_ROWS
 	var joined := _joining(key)
@@ -451,22 +608,21 @@ func _my_rows() -> FlockRequest:
 
 ## One page of the walk, recursing until the total is covered.
 func _walk_pages(out: FlockRequest, player: String, page: int, collected: Dictionary) -> void:
-	_when_done(get_all_data(player, page, DEFAULT_PAGE_SIZE),
+	_when_done(get_player_data(player, page, DEFAULT_PAGE_SIZE),
 		func(result: FlockResult) -> void:
 			if not result.ok:
-				out.complete(result)
+				out._complete(result)
 				return
 			var answer: FlockPlayerDataPage = result.value
 			for row in answer.items:
-				# Last row wins for a template with more than one row — the
-				# reference implementations key the same way, and the server
+				# Last row wins for a template with more than one row; the server
 				# creates one row per template per player.
 				collected[(row as FlockPlayerData).player_template_id] = row
 			if answer.has_more() and page < _MAX_PAGES:
 				_walk_pages(out, player, page + 1, collected)
 				return
 			_rows_by_player[player] = collected
-			out.complete(FlockResult.success(collected)))
+			out._complete(FlockResult.success(collected)))
 
 
 func _to_templates(rows: Array) -> Array:

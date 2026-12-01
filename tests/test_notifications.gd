@@ -42,6 +42,7 @@ const UNREAD := "/v1/notification/unread_count"
 const READ_ALL := "/v1/notification/read_all"
 const MARK := "/read"
 const INBOX := "/v1/notification"
+const REFRESH := "/v1/player/token/refresh"
 
 
 # ── Fixtures, off the wire ───────────────────────────────────────────────────
@@ -113,6 +114,7 @@ func run(t) -> void:
 	await _state(t)
 	await _caching(t)
 	await _write_invalidation(t)
+	await _cancelled_while_renewed(t)
 	await _live_counts(t)
 	await _unreadable_counts(t)
 	await _session_end(t)
@@ -248,6 +250,9 @@ func _page_and_summary(t) -> void:
 	t.check(page.items[0] is FlockNotification)
 	t.equal(page.total, 2)
 	t.equal(page.page, 1)
+	t.equal(FlockNotificationPage.new().page, 1, "the first page is 1 when nothing says otherwise")
+	t.equal(FlockNotificationPage.from_dict({}).page, 1)
+	t.equal(FlockScheduledNotificationPage.from_dict({}).page, 1)
 	t.equal(page.limit, 50)
 	t.equal(page.items[0].id, _NEW_ID, "newest first, as served")
 
@@ -710,7 +715,7 @@ func _count_event(t) -> void:
 	# The edge must be per player. Without that, player B signing in on a shared
 	# device with the same 4 unread would see a badge that never updates.
 	_sign_in(kit["session"], OTHER_PLAYER)
-	kit["events"].raise(kit["events"].authenticated, [FlockAuthInfo.make(OTHER_PLAYER, "email")])
+	kit["events"]._raise(kit["events"].signed_in, [FlockAuthInfo.make(OTHER_PLAYER, "email")])
 	await t.settle()
 	http.routes = {SUMMARY: [{"text": _enveloped('{"unread_count":4,"items":[]}')}]}
 	await t.await_request(provider.get_summary())
@@ -998,8 +1003,8 @@ func _caching(t) -> void:
 	# it later is what a queue does, and it is triggered by exactly these two.
 	writes["http"].routes = {MARK: [{"text": _enveloped(_ROW_OLD_READ)}], READ_ALL: [{"text": _READ_ALL_0}]}
 	var attempts: int = writes["http"].calls.size()
-	writes["events"].raise(writes["events"].offline_changed, [false])
-	writes["events"].raise(writes["events"].authenticated, [FlockAuthInfo.make(PLAYER, "email")])
+	writes["events"]._raise(writes["events"].offline_changed, [false])
+	writes["events"]._raise(writes["events"].signed_in, [FlockAuthInfo.make(PLAYER, "email")])
 	await t.settle()
 	await t.wait(0.2)
 	t.equal(writes["http"].calls.size(), attempts,
@@ -1022,16 +1027,55 @@ func _caching(t) -> void:
 	t.check(store.read(other_scope, "inbox:p1:l50:u0").found)
 
 	t.test("signing out drops the departing player's cache, and keeps the watermark")
-	# `logged_out` is delivered after the session is cleared, so the player to
+	# `signed_out` is delivered after the session is cleared, so the player to
 	# clear for has to be remembered rather than read — which is what this proves.
 	await t.await_request(provider.get_inbox())
 	t.check(store.read(scope, "inbox:p1:l50:u0").found, "cached again before signing out")
 	kit["session"].clear()
-	kit["events"].raise(kit["events"].logged_out)
+	kit["events"]._raise(kit["events"].signed_out)
 	await t.settle()
 	t.check(not store.read(scope, "inbox:p1:l50:u0").found, "the departing player's inbox is gone")
 	t.check(store.read(other_scope, "inbox:p1:l50:u0").found, "no one else's")
 	t.check(store.read(provider._state_scope(PLAYER), "seen_watermark").found, "the watermark stays")
+
+
+## A mark the game cancelled while its player's token was renewed is not sent again.
+func _cancelled_while_renewed(t) -> void:
+	t.section("N1 — a mark cancelled while its token is renewed is not sent again")
+
+	const EXPIRED := '{"detail":{"code":"player.expired_token","message":"Token expired"}}'
+	var marks := [
+		{"label": "marking one read", "route": MARK, "answer": _enveloped(_ROW_OLD_READ),
+			"run": func(p: FlockNotificationProvider) -> FlockRequest: return p.mark_read(_OLD_ID)},
+		{"label": "marking every one read", "route": READ_ALL, "answer": _READ_ALL_1,
+			"run": func(p: FlockNotificationProvider) -> FlockRequest: return p.mark_all_read()},
+	]
+	for mark in marks:
+		for cancelled in [true, false]:
+			t.test("%s %s while its renewal is held is %s" % [mark["label"],
+				["not cancelled", "cancelled"][int(cancelled)],
+				["sent again once", "not sent again"][int(cancelled)]])
+			var kit := _kit(t, false)
+			var http = kit["http"]
+			http.routes = _route_table()
+			http.routes[mark["route"]] = [{"status": 401, "text": EXPIRED}, {"text": mark["answer"]}]
+			http.routes[REFRESH] = [{"held": true,
+				"text": '{"player_id":"%s","access_token":"access-2","refresh_token":"refresh-2"}' % [PLAYER]}]
+			var marking: FlockRequest = mark["run"].call(kit["provider"])
+			for _frame in 20:
+				if http.count(REFRESH) > 0:
+					break
+				await t.settle()
+			t.equal(http.count(REFRESH), 1, "the precondition: the renewal is on its way")
+			if cancelled:
+				marking.cancel()
+			http.release()
+			var answered: FlockResult = await t.await_request(marking)
+			for _frame in 3:
+				await t.settle()
+			t.equal(http.count(mark["route"]), 1 if cancelled else 2,
+				"nothing is sent for a call the game was told was cancelled")
+			t.check(answered.ok != cancelled, answered.error_code() if not answered.ok else "ok")
 
 
 func _write_invalidation(t) -> void:
@@ -1233,10 +1277,10 @@ func _session_end(t) -> void:
 	await t.settle()
 	t.check(store.read(expiring_scope, "inbox:p1:l50:u0").found, "cached first")
 	expiring["session"].clear()
-	expiring["events"].raise(expiring["events"].auth_expired)
+	expiring["events"]._raise(expiring["events"].sign_in_expired)
 	await t.settle()
 	t.check(not store.read(expiring_scope, "inbox:p1:l50:u0").found,
-		"an expired session raises no logged_out, and must still take the inbox with it")
+		"an expired session raises no signed_out, and must still take the inbox with it")
 	t.check(store.read(expiring["provider"]._state_scope(expiring_player), "seen_watermark").found,
 		"the watermark stays")
 
@@ -1248,19 +1292,19 @@ func _session_end(t) -> void:
 
 
 	t.test("a session restored after this provider was built still takes its cache on sign-out")
-	# The player is learned from `authenticated` and `session_restored`, never as a
-	# side effect of a read, so a restore that raises no `authenticated` must be heard.
+	# The player is learned from `signed_in` and `sign_in_restored`, never as a
+	# side effect of a read, so a restore that raises no `signed_in` must be heard.
 	var restoring := "01M0RESTOREDPLAYER00000000"
 	var restored := _kit(t, true, false, "")
 	var restored_scope: String = restored["provider"]._cache_scope(restoring)
 	restored["http"].routes = {INBOX: [{"text": _inbox([_ROW_NEW], 1, 1, 50)}]}
 	_sign_in(restored["session"], restoring)
-	restored["events"].raise(restored["events"].session_restored, [true])
+	restored["events"]._raise(restored["events"].sign_in_restored, [true])
 	await t.settle()
 	await t.await_request(restored["provider"].get_inbox())
 	t.check(store.read(restored_scope, "inbox:p1:l50:u0").found, "cached first")
 	restored["session"].clear()
-	restored["events"].raise(restored["events"].logged_out)
+	restored["events"]._raise(restored["events"].signed_out)
 	await t.settle()
 	t.check(not store.read(restored_scope, "inbox:p1:l50:u0").found,
 		"a restored player's inbox stayed on disk after they signed out")
@@ -1335,26 +1379,26 @@ func _client_wiring(t) -> void:
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
-	config.persist_session = false
-	config.enable_offline_cache = false
+	config.persist_sign_in = false
+	config.offline_cache_enabled = false
 	t.check(client.initialize(config).ok)
 
 	t.test("initialize builds the notification provider")
 	t.check(client.notifications is FlockNotificationProvider)
 
 	t.test("it shares the client's transport, session, events and cache")
-	t.check(client.notifications._http == client.http())
-	t.check(client.notifications._session == client.session())
+	t.check(client.notifications._http == client._http)
+	t.check(client.notifications._session == client._session)
 	t.check(client.notifications._events == client.events)
-	t.check(client.notifications._cache == client.cache())
+	t.check(client.notifications._cache == client._cache)
 
 	t.test("it listens for sign-in and sign-out on the client's hub")
 	var targets: Array = []
-	for connection in client.events.logged_out.get_connections():
+	for connection in client.events.signed_out.get_connections():
 		targets.append(connection["callable"].get_object())
 	t.check(client.notifications in targets, "sign-out would leave the departing player's inbox on disk")
 	var expiry_targets: Array = []
-	for connection in client.events.auth_expired.get_connections():
+	for connection in client.events.sign_in_expired.get_connections():
 		expiry_targets.append(connection["callable"].get_object())
 	t.check(client.notifications in expiry_targets, "an expired session would leave the inbox on disk")
 

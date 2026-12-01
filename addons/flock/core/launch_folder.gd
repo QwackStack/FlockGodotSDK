@@ -32,7 +32,7 @@ extends RefCounted
 ## [br]- [b]Where only one copy of a game can run at all[/b] (Android, iOS), every
 ## folder but this launch's own belongs to a launch that has ended, so it is taken
 ## over at once — no heartbeat, and no two minutes for a crash to wait out before
-## the next launch reports it (owner, 2026-11-16).
+## the next launch reports it.
 ## [br]Never a process id: Godot can only ask about processes it started itself.
 ##
 ## [b]One claimant at a time.[/b] Taking an ended launch over renames its lock to a

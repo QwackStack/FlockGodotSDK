@@ -166,8 +166,8 @@ func keep_alive() -> bool:
 	_own_scope = "%s/%s" % [launches_scope(_game_key), _own_folder.directory.get_file()]
 	push_warning(("Flock: another copy of this game took over this launch's analytics "
 		+ "folder after it stopped responding for %d seconds (a debugger pause, or the "
-		+ "system suspending the game); its files are now kept in %s. Events it had "
-		+ "spooled may be sent twice, once by each copy.")
+		+ "system suspending the game); its files are now kept in %s. Events it was "
+		+ "still waiting to send may be sent twice, once by each copy.")
 		% [FlockLaunchFolder.SILENT_FOR_SECONDS, _own_folder.directory])
 	return true
 
@@ -217,8 +217,8 @@ func _take_over_ended_launches() -> void:
 		var scope := "%s/%s" % [launches_scope(_game_key), folder.directory.get_file()]
 		_collect_marker(scope)
 		var hit := _store.read(scope, FlockAnalyticsState.SPOOLED_EVENTS_KEY)
-		if hit.found and typeof(hit.data) == TYPE_ARRAY:
-			_rows.append_array(hit.data as Array)
+		if hit.found:
+			_rows.append_array(FlockEventSpool.rows_from_saved(hit.data))
 		_folders_taken_over.append({"folder": folder, "scope": scope})
 		_taken_over += 1
 	if _verbose and not _folders_taken_over.is_empty():

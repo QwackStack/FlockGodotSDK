@@ -7,44 +7,16 @@ extends RefCounted
 ## latched state behind for another suite to trip over. The client-wiring section
 ## instantiates the autoload's script the same way the F2 suite does.
 ##
-## [b]This suite deliberately prints warnings and one error.[/b] The inert-signal
-## section exercises `check_inert_subscribers`, whose whole job is to warn, and
-## the robustness section proves a misdirected `raise()` is rejected loudly. Those
-## lines in the output are the assertions passing, not the suite failing — the
-## harness reports failures as `FAIL`.
-
-## Signals that something in the SDK actually emits today.
-##
-## The five auth signals joined this list in A1, and their `PENDING_EMITTERS`
-## entries were deleted in the same change — a stale entry warns about a signal
-## that works, which is worse than not warning at all.
-##
-## `account_linked` / `account_unlinked` joined in A5. **A4 shipped the linking
-## surface without raising them**, which left `PENDING_EMITTERS` telling games
-## those signals were waiting on a feature that already existed — exactly the
-## stale-entry failure the rule above exists to prevent, and this assertion did
-## not catch it because a *missing* emitter keeps the two lists balanced.
-##
-## The five analytics signals joined in 0.16.0 — [b]three releases after the
-## analytics provider began raising them[/b], found while wiring the two
-## notification signals. Same failure, same blind spot: the sum below balances
-## whether or not a pending entry is still genuinely pending. The public-scan
-## assertion in `_inert` is what now covers it behaviourally.
-const WIRED := [
-	"initialized", "initialization_failed", "offline_changed",
-	"authenticated", "token_refreshed", "auth_expired", "logged_out",
-	"session_restored", "account_linked", "account_unlinked",
-	"session_started", "session_ended", "session_paused", "session_resumed",
-	"consent_changed",
-	"unread_count_changed", "notification_received",
-]
+## [b]This suite deliberately prints one error.[/b] The robustness section proves
+## a misdirected `_raise()` is rejected loudly. That line in the output is the
+## assertion passing, not the suite failing — the harness reports failures as `FAIL`.
 
 ## The full declared surface. Listed here so a rename or an accidental deletion
 ## fails the build rather than silently removing a signal a game connects to.
 const DECLARED := [
 	"initialized", "initialization_failed", "offline_changed",
-	"authenticated", "token_refreshed", "auth_expired", "logged_out",
-	"session_restored", "account_linked", "account_unlinked",
+	"signed_in", "sign_in_renewed", "sign_in_expired", "signed_out",
+	"sign_in_restored", "account_linked", "account_unlinked",
 	"session_started", "session_ended", "session_paused", "session_resumed",
 	"consent_changed",
 	"unread_count_changed", "notification_received",
@@ -56,7 +28,7 @@ func run(t) -> void:
 	await _deferral(t)
 	await _replay(t)
 	await _client_wiring(t)
-	_inert(t)
+	_typed_payloads(t)
 	await _robustness(t)
 
 
@@ -71,19 +43,15 @@ func _surface(t) -> void:
 	for signal_name in DECLARED:
 		t.check(hub.has_signal(signal_name), "missing signal: " + signal_name)
 
-	t.test("every PENDING_EMITTERS entry names a real signal")
-	for signal_name in FlockEvents.PENDING_EMITTERS:
-		t.check(hub.has_signal(signal_name), "PENDING_EMITTERS names a non-signal: " + signal_name)
-
-	t.test("no wired signal is listed as pending")
-	# A stale entry warns about a signal that works, which is worse than not
-	# warning at all -- so the entry must go in the same change as its emitter.
-	for signal_name in WIRED:
-		t.check(not FlockEvents.PENDING_EMITTERS.has(signal_name),
-			signal_name + " has an emitter and must not still be listed as pending")
-
-	t.test("wired and pending together account for the whole surface")
-	t.equal(WIRED.size() + FlockEvents.PENDING_EMITTERS.size(), DECLARED.size())
+	t.test("nothing beyond the declared surface is a signal of the hub's own")
+	var own: Array = []
+	for entry in hub.get_signal_list():
+		if not RefCounted.new().has_signal(entry["name"]):
+			own.append(str(entry["name"]))
+	own.sort()
+	var declared := DECLARED.duplicate()
+	declared.sort()
+	t.equal(own, declared)
 
 
 # ── Deferral ─────────────────────────────────────────────────────────────────
@@ -95,10 +63,10 @@ func _deferral(t) -> void:
 	var seen := {"count": 0}
 	hub.initialized.connect(func() -> void: seen["count"] += 1)
 
-	t.test("raise() does not emit synchronously")
+	t.test("_raise() does not emit synchronously")
 	# An autoload's _ready() runs before every other node's, so a synchronous
 	# emit at init time is missed by every script in the project.
-	hub.raise(hub.initialized)
+	hub._raise(hub.initialized)
 	t.equal(seen["count"], 0)
 
 	t.test("the emission lands on a later frame")
@@ -109,7 +77,7 @@ func _deferral(t) -> void:
 	var hub2 := FlockEvents.new()
 	var got := {"offline": null}
 	hub2.offline_changed.connect(func(v: bool) -> void: got["offline"] = v)
-	hub2.raise(hub2.offline_changed, [true])
+	hub2._raise(hub2.offline_changed, [true])
 	await t.settle()
 	t.equal(got["offline"], true)
 
@@ -121,7 +89,7 @@ func _replay(t) -> void:
 
 	t.test("when_initialized replays to a subscriber that arrives late")
 	var hub := FlockEvents.new()
-	hub.raise(hub.initialized)
+	hub._raise(hub.initialized)
 	await t.settle()
 	t.check(hub.is_initialized())
 	var late := {"count": 0}
@@ -141,12 +109,12 @@ func _replay(t) -> void:
 	hub2.when_initialized(func() -> void: fwd["count"] += 1)
 	await t.settle()
 	t.equal(fwd["count"], 0)
-	hub2.raise(hub2.initialized)
+	hub2._raise(hub2.initialized)
 	await t.settle()
 	t.equal(fwd["count"], 1)
 
 	t.test("when_initialized is one-shot across a re-initialize")
-	hub2.raise(hub2.initialized)
+	hub2._raise(hub2.initialized)
 	await t.settle()
 	t.equal(fwd["count"], 1)
 
@@ -156,7 +124,7 @@ func _replay(t) -> void:
 	# AND receive the queued emission.
 	var hub3 := FlockEvents.new()
 	var once := {"count": 0}
-	hub3.raise(hub3.initialized)
+	hub3._raise(hub3.initialized)
 	hub3.when_initialized(func() -> void: once["count"] += 1)
 	await t.settle()
 	t.equal(once["count"], 1)
@@ -166,7 +134,7 @@ func _replay(t) -> void:
 	# get ordinary Godot semantics, or the two behaviours become impossible to
 	# tell apart at a call site.
 	var hub4 := FlockEvents.new()
-	hub4.raise(hub4.initialized)
+	hub4._raise(hub4.initialized)
 	await t.settle()
 	var plain := {"count": 0}
 	hub4.initialized.connect(func() -> void: plain["count"] += 1)
@@ -176,7 +144,7 @@ func _replay(t) -> void:
 	t.test("when_initialization_failed replays the recorded error")
 	var hub5 := FlockEvents.new()
 	var err := FlockError.make(FlockError.NOT_INITIALIZED, "api_key is not set.")
-	hub5.raise(hub5.initialization_failed, [err])
+	hub5._raise(hub5.initialization_failed, [err])
 	await t.settle()
 	var caught := {"error": null}
 	hub5.when_initialization_failed(func(e) -> void: caught["error"] = e)
@@ -188,15 +156,15 @@ func _replay(t) -> void:
 	# The hub mirrors the client, which leaves a working configuration standing
 	# when a later initialize() is rejected.
 	var hub6 := FlockEvents.new()
-	hub6.raise(hub6.initialized)
+	hub6._raise(hub6.initialized)
 	await t.settle()
-	hub6.raise(hub6.initialization_failed, [err])
+	hub6._raise(hub6.initialization_failed, [err])
 	await t.settle()
 	t.check(hub6.is_initialized(), "an earlier success should still stand")
 	t.check(hub6.initialization_error() != null)
 
 	t.test("a successful init clears a recorded failure")
-	hub6.raise(hub6.initialized)
+	hub6._raise(hub6.initialized)
 	await t.settle()
 	t.check(hub6.initialization_error() == null)
 	var after := {"count": 0}
@@ -224,7 +192,7 @@ func _client_wiring(t) -> void:
 	hub.initialization_failed.connect(func(e) -> void: seen["failed"].append(e))
 
 	t.test("a successful initialize() raises initialized")
-	var config := FlockConfig.new()
+	var config: FlockConfig = t.client_config()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
@@ -267,7 +235,7 @@ func _client_wiring(t) -> void:
 	# hear that the server went away.
 	var offline_seen := []
 	hub.offline_changed.connect(func(v: bool) -> void: offline_seen.append(v))
-	var http: FlockHttpClient = client.http()
+	var http: FlockHttpClient = client._http
 	http._arm_offline()
 	t.check(offline_seen.is_empty(), "the transport emits inline; the hub must not")
 	await t.settle()
@@ -292,63 +260,49 @@ func _client_wiring(t) -> void:
 	client.free()
 
 
-# ── Inert-signal diagnostics ─────────────────────────────────────────────────
+# ── Typed payloads ───────────────────────────────────────────────────────────
 
-func _inert(t) -> void:
-	t.section("FlockEvents (inert-signal diagnostics)")
+## A hub-shaped object with an untyped payload: what the check below must refuse.
+class UntypedHub extends RefCounted:
+	signal answered(value)
 
-	# [b]Nothing is genuinely pending any more, so the scan is driven with its own
-	# map.[/b] This test used a real pending signal for as long as one existed —
-	# `account_linked` until A5, then `consent_changed` — and each time a feature
-	# landed the example had to be re-picked or the assertion would start proving
-	# the opposite of its name. With every signal wired there is no honest real
-	# example left, so the map is passed in, and the public scan is asserted
-	# separately to flag nothing at all.
-	const PENDING := {"consent_changed": "a test feature", "session_started": "a test feature"}
+
+## The type every payload of [param object]'s signal [param signal_name] declares:
+## a class name, or the Variant type's name, or "untyped".
+static func _payload_types(object: Object, signal_name: String) -> Array:
+	for entry in object.get_signal_list():
+		if entry["name"] == signal_name:
+			var types: Array = []
+			for argument in entry["args"]:
+				if not str(argument["class_name"]).is_empty():
+					types.append(str(argument["class_name"]))
+				elif int(argument["type"]) == TYPE_NIL:
+					types.append("untyped")
+				else:
+					types.append(type_string(int(argument["type"])))
+			return types
+	return []
+
+
+func _typed_payloads(t) -> void:
+	t.section("FlockEvents (typed payloads)")
 
 	var hub := FlockEvents.new()
 
-	t.test("every declared signal has an emitter, so nothing is pending")
-	t.check(FlockEvents.PENDING_EMITTERS.is_empty(),
-		"still pending: %s" % [FlockEvents.PENDING_EMITTERS.keys()])
+	t.test("every payload of every signal declares its type")
+	for signal_name in DECLARED:
+		t.check(not _payload_types(hub, signal_name).has("untyped"),
+			"%s carries an untyped payload" % [signal_name])
 
-	t.test("a signal with no subscribers is not flagged")
-	hub._check_inert(PENDING)
-	t.check(hub._warned_inert.is_empty(), "nothing connected, so nothing to warn about")
+	t.test("the models each signal carries")
+	t.equal(_payload_types(hub, "signed_in"), ["FlockAuthInfo"])
+	t.equal(_payload_types(hub, "session_ended"), ["FlockSessionSummary"])
+	t.equal(_payload_types(hub, "notification_received"), ["FlockNotification"])
+	t.equal(_payload_types(hub, "account_linked"), ["String"])
+	t.equal(_payload_types(hub, "account_unlinked"), ["String"])
 
-	t.test("connecting to a signal listed as pending is flagged")
-	hub.consent_changed.connect(func(_granted) -> void: pass)
-	hub._check_inert(PENDING)
-	t.check(hub._warned_inert.has("consent_changed"))
-	t.equal(hub._warned_inert.size(), 1)
-
-	t.test("re-running does not re-flag the same signal")
-	hub._check_inert(PENDING)
-	t.equal(hub._warned_inert.size(), 1)
-
-	t.test("a subscriber wired up later is still caught")
-	hub.session_started.connect(func(_id) -> void: pass)
-	hub._check_inert(PENDING)
-	t.equal(hub._warned_inert.size(), 2)
-
-	t.test("a signal not listed as pending is never flagged, however many subscribers it has")
-	hub.initialized.connect(func() -> void: pass)
-	hub.offline_changed.connect(func(_v) -> void: pass)
-	hub._check_inert(PENDING)
-	t.equal(hub._warned_inert.size(), 2)
-
-	t.test("the public scan flags nothing, because every signal now has an emitter")
-	# The counter-case to the section above, and the one that would have caught
-	# the five analytics entries left behind at 0.13.0: subscribers on signals
-	# that really fire must produce no warning at all.
-	var wired_hub := FlockEvents.new()
-	wired_hub.consent_changed.connect(func(_granted) -> void: pass)
-	wired_hub.session_started.connect(func(_id) -> void: pass)
-	wired_hub.unread_count_changed.connect(func(_count) -> void: pass)
-	wired_hub.notification_received.connect(func(_n) -> void: pass)
-	wired_hub.check_inert_subscribers()
-	t.check(wired_hub._warned_inert.is_empty(),
-		"a working signal was reported as inert: %s" % [wired_hub._warned_inert.keys()])
+	t.test("the counter-case: an untyped payload is seen as untyped")
+	t.equal(_payload_types(UntypedHub.new(), "answered"), ["untyped"])
 
 
 # ── Robustness ───────────────────────────────────────────────────────────────
@@ -358,14 +312,14 @@ func _robustness(t) -> void:
 
 	var hub := FlockEvents.new()
 
-	t.test("raise() rejects a signal belonging to another object")
+	t.test("_raise() rejects a signal belonging to another object")
 	# Emitting it would fire on the wrong object, where no hub subscriber is
 	# listening -- a silent no-op, which is the failure mode the Signal-not-name
 	# argument exists to prevent. Prints one expected ERROR line.
 	var other := FlockEvents.new()
 	var stray := {"count": 0}
 	other.initialized.connect(func() -> void: stray["count"] += 1)
-	hub.raise(other.initialized)
+	hub._raise(other.initialized)
 	await t.settle()
 	t.equal(stray["count"], 0)
 	t.check(not hub.is_initialized(), "a rejected raise must not latch state either")
@@ -382,7 +336,7 @@ func _robustness(t) -> void:
 	t.equal(hub.initialized.get_connections().size(), 2)
 	doomed.free()
 	t.equal(hub.initialized.get_connections().size(), 1)
-	hub.raise(hub.initialized)
+	hub._raise(hub.initialized)
 	await t.settle()
 	t.equal(live["count"], 1)
 

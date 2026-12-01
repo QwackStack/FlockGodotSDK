@@ -21,7 +21,7 @@ export/
 *.wasm
 
 # export_presets.cfg can carry keystore paths, passwords and signing
-# credentials. Keep it local; document required presets in docs/ instead.
+# credentials. Keep it local.
 export_presets.cfg
 
 # ────────────────────────────────────────────────────────────
@@ -72,6 +72,9 @@ desktop.ini
 CLAUDE.md
 CLAUDE.local.md
 .claude/
+
+# Python bytecode from the maintainer tools under Tooling/
+__pycache__/
 
 # graphify knowledge graph output (local-only)
 graphify-out/

@@ -1,4 +1,4 @@
-class_name FlockConfigProvider
+class_name FlockGameConfigProvider
 extends FlockProviderBase
 
 ## Remote config — reached as [code]Flock.game_config[/code].
@@ -35,6 +35,10 @@ extends FlockProviderBase
 ## [i]not[/i] a freshness cache: [method FlockCache.read_through] serves it only while
 ## the server cannot be reached, and an answer it served is kept in memory only until
 ## the server can be reached again, so the first read after that asks the server.
+##
+## [b]A cached answer is shared, so treat it as read-only.[/b] The models and lists
+## a read hands back are the ones the cache holds, and the next read of the same
+## thing answers them again.
 
 ## First segment of every scope this provider writes. The game version leads, as
 ## the snapshot store requires, so a build shipping a new version can drop the
@@ -112,7 +116,7 @@ var _warned_of_no_game_version_sign_in: int = -1
 func get_configs(tag: String = "") -> FlockRequest:
 	var key := _KEY_CONFIGS + (tag if not tag.is_empty() else _TAG_ANY)
 	if _configs_by_tag.has(key):
-		return FlockRequest.succeeded(_configs_by_tag[key])
+		return FlockRequest._succeeded(_configs_by_tag[key])
 
 	return _read(key, TYPE_ARRAY,
 		func() -> FlockRequest: return _send("get_game_configs", null, {}, _tag_query(tag), false),
@@ -133,7 +137,7 @@ func get_configs(tag: String = "") -> FlockRequest:
 func get_configs_for_version(tag: String = "") -> FlockRequest:
 	var key := _KEY_CONFIGS_VERSION + (tag if not tag.is_empty() else _TAG_ANY)
 	if _configs_by_version_tag.has(key):
-		return FlockRequest.succeeded(_configs_by_version_tag[key])
+		return FlockRequest._succeeded(_configs_by_version_tag[key])
 
 	return _read(key, TYPE_ARRAY,
 		func() -> FlockRequest: return _send("get_game_configs_by_version", null, {}, _tag_query(tag), false),
@@ -146,9 +150,9 @@ func get_configs_for_version(tag: String = "") -> FlockRequest:
 ## One config by its dashboard id.
 func get_config(config_id: String) -> FlockRequest:
 	if config_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A config id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A config id is required.")
 	if _configs_by_id.has(config_id):
-		return FlockRequest.succeeded(_configs_by_id[config_id])
+		return FlockRequest._succeeded(_configs_by_id[config_id])
 
 	return _read(_KEY_CONFIG + config_id, TYPE_DICTIONARY,
 		func() -> FlockRequest:
@@ -169,9 +173,9 @@ func get_config(config_id: String) -> FlockRequest:
 ## that ambiguity is unreachable rather than guarded here.
 func get_config_by_name(name: String) -> FlockRequest:
 	if name.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A config name is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A config name is required.")
 	if _configs_by_name.has(name):
-		return FlockRequest.succeeded(_configs_by_name[name])
+		return FlockRequest._succeeded(_configs_by_name[name])
 
 	return _read(_KEY_CONFIG_BY_NAME + name, TYPE_DICTIONARY,
 		func() -> FlockRequest:
@@ -190,9 +194,9 @@ func get_config_by_name(name: String) -> FlockRequest:
 ## cheaper mistake.
 func get_player_features(player_id: String) -> FlockRequest:
 	if player_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A player id is required.")
 	if _features_by_player.has(player_id):
-		return FlockRequest.succeeded(_features_by_player[player_id])
+		return FlockRequest._succeeded(_features_by_player[player_id])
 
 	return _uncached("game_config_features_" + player_id, TYPE_DICTIONARY,
 		func() -> FlockRequest:
@@ -210,7 +214,7 @@ func get_player_features(player_id: String) -> FlockRequest:
 ## Completes with an [Array] of [FlockGamePatch].
 func get_patches() -> FlockRequest:
 	if _all_patches_fetched:
-		return FlockRequest.succeeded(_all_patches)
+		return FlockRequest._succeeded(_all_patches)
 
 	return _read(_KEY_PATCHES, TYPE_ARRAY,
 		func() -> FlockRequest: return _send("get_game_patches", null, {}, {}, false),
@@ -223,9 +227,9 @@ func get_patches() -> FlockRequest:
 ## One patch by id.
 func get_patch(patch_id: String) -> FlockRequest:
 	if patch_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A patch id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A patch id is required.")
 	if _patches_by_id.has(patch_id):
-		return FlockRequest.succeeded(_patches_by_id[patch_id])
+		return FlockRequest._succeeded(_patches_by_id[patch_id])
 
 	return _read(_KEY_PATCH + patch_id, TYPE_DICTIONARY,
 		func() -> FlockRequest:
@@ -246,9 +250,9 @@ func get_patch(patch_id: String) -> FlockRequest:
 ## Completes with an [Array] of [FlockGamePatch].
 func get_patches_for_config(config_id: String) -> FlockRequest:
 	if config_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A config id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A config id is required.")
 	if _patches_by_config.has(config_id):
-		return FlockRequest.succeeded(_patches_by_config[config_id])
+		return FlockRequest._succeeded(_patches_by_config[config_id])
 
 	return _read(_KEY_PATCHES_BY_CONFIG + config_id, TYPE_ARRAY,
 		func() -> FlockRequest:
@@ -290,12 +294,12 @@ func get_patches_for_config(config_id: String) -> FlockRequest:
 ## the order the server sends. Revisit if a second patch ever appears.
 func resolve_config_data(config_id: String) -> FlockRequest:
 	if config_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A config id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A config id is required.")
 
 	var out := FlockRequest.new()
 	_when_done(_read_for_the_signed_in_player(config_id), func(result: FlockResult) -> void:
 		if result.ok and result.value != null:
-			out.complete(FlockResult.success((result.value as FlockGameConfig).data))
+			out._complete(FlockResult.success((result.value as FlockGameConfig).data))
 		else:
 			_resolve_for_the_game(config_id, out))
 	return out
@@ -305,17 +309,17 @@ func resolve_config_data(config_id: String) -> FlockRequest:
 func _resolve_for_the_game(config_id: String, out: FlockRequest) -> void:
 	var on_config := func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
-		out.complete(FlockResult.success((result.value as FlockGameConfig).data))
+		out._complete(FlockResult.success((result.value as FlockGameConfig).data))
 
 	var on_patches := func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		var patches: Array = result.value
 		if not patches.is_empty():
-			out.complete(FlockResult.success((patches[0] as FlockGamePatch).data))
+			out._complete(FlockResult.success((patches[0] as FlockGamePatch).data))
 			return
 		_when_done(get_config(config_id), on_config)
 
@@ -329,7 +333,7 @@ func _resolve_for_the_game(config_id: String, out: FlockRequest) -> void:
 ## answers as it does for a player signed out. Never fails.
 func _read_for_the_signed_in_player(config_id: String) -> FlockRequest:
 	if _session == null or not _session.is_signed_in():
-		return FlockRequest.succeeded(null)
+		return FlockRequest._succeeded(null)
 	var joined := _joining(_KEY_PLAYER_CONFIG + config_id)
 	if joined != null:
 		return joined
@@ -341,12 +345,12 @@ func _read_for_the_signed_in_player(config_id: String) -> FlockRequest:
 func _read_for_the_player_into(config_id: String, out: FlockRequest) -> void:
 	var player := _session.player_id() if _session.is_signed_in() else ""
 	if player.is_empty():
-		out.complete(FlockResult.success(null))
+		out._complete(FlockResult.success(null))
 		return
 	var sign_in := _session._sign_in_number()
 	var held := _player_configs_of(sign_in)
 	if held.has(config_id):
-		out.complete(FlockResult.success(held[config_id]))
+		out._complete(FlockResult.success(held[config_id]))
 		return
 
 	var key := _KEY_PLAYER_CONFIG + config_id + "_" + player
@@ -354,7 +358,7 @@ func _read_for_the_player_into(config_id: String, out: FlockRequest) -> void:
 	# No connection, or no answer a moment ago: the player's saved copy, else the game's read, at once.
 	if (_http != null and _http.is_likely_offline()) \
 			or Time.get_ticks_msec() < int(_player_reads_paused_until.get(config_id, 0)):
-		out.complete(FlockResult.success(saved))
+		out._complete(FlockResult.success(saved))
 		return
 
 	var clears := _clears
@@ -368,7 +372,7 @@ func _read_for_the_player_into(config_id: String, out: FlockRequest) -> void:
 		if not result.ok and result.error != null and result.error.is_transient():
 			if clears == _clears:
 				_player_reads_paused_until[config_id] = Time.get_ticks_msec() + int(_player_read_pause_seconds * 1000.0)
-			out.complete(FlockResult.success(saved))
+			out._complete(FlockResult.success(saved))
 			return
 		if not result.ok:
 			# A refusal, or a failure that will not change during this sign-in: the game's read answers for the rest of it.
@@ -378,7 +382,7 @@ func _read_for_the_player_into(config_id: String, out: FlockRequest) -> void:
 			if code == "game_config.player_no_game_version" and _warned_of_no_game_version_sign_in != sign_in:
 				_warned_of_no_game_version_sign_in = sign_in
 				_warn(_NO_GAME_VERSION_WARNING)
-			out.complete(FlockResult.success(null))
+			out._complete(FlockResult.success(null))
 			return
 		# Another config's values (renamed during the launch, another version's config of that name) are not this one's.
 		var answer: FlockGameConfig = FlockGameConfig.from_dict(result.value) if result.value != null else null
@@ -391,7 +395,7 @@ func _read_for_the_player_into(config_id: String, out: FlockRequest) -> void:
 					_cache.put(_scope(), key, result.value)
 			else:
 				_leave_to_the_games_read(config_id, key, answer != null)
-		out.complete(FlockResult.success(answer if for_this_config else null)))
+		out._complete(FlockResult.success(answer if for_this_config else null)))
 
 
 ## Reads by the config's name, which the game's read by id gives (kept, so asked
@@ -402,20 +406,20 @@ func _fetch_for_the_player(config_id: String, has_saved: bool) -> FlockRequest:
 	var out := FlockRequest.new()
 	_when_done(get_config(config_id), func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		var config: FlockGameConfig = result.value
 		if config.name.is_empty() or not config.tag.to_lower() in _TAGS_RESOLVED_FOR_THE_PLAYER:
-			out.complete(FlockResult.success(null))
+			out._complete(FlockResult.success(null))
 			return
 		_when_done(_send("get_player_game_config_by_name", null, {"name": config.name}, {}, true,
 				1 if has_saved else 0),
 			func(answer: FlockResult) -> void:
 				if answer.ok and typeof(answer.value) != TYPE_DICTIONARY:
-					out.complete(FlockResult.fail(FlockError.INVALID_RESPONSE,
+					out._complete(FlockResult.fail(FlockError.INVALID_RESPONSE,
 						"The server's answer did not carry the expected object."))
 				else:
-					out.complete(answer)))
+					out._complete(answer)))
 	return out
 
 

@@ -70,7 +70,7 @@ static func platform_of_this_device() -> String:
 ## length. What this refuses is the mistake that matters — an FCM registration token
 ## filed under iOS, which the server accepts and which then fails on every send
 ## without ever being retired.
-static func is_apns_token(token: String) -> bool:
+static func is_apple_push_token(token: String) -> bool:
 	if token.length() < 2 or token.length() % 2 != 0:
 		return false
 	for i in token.length():

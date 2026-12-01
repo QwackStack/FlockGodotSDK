@@ -14,11 +14,11 @@ autoload; C# gets a generated, fully typed facade that calls straight into it.
             │                    │  Flock.* facade  │   generated, typed, ships in the addon
             │                    │  FlockClient.Auth│
             │                    └────────┬─────────┘
-            │                             │  Call("login_with_email", …)
+            │                             │  Call("sign_in_with_email", …)
             ▼                             ▼
       ┌──────────────────────────────────────────────┐
       │   Flock autoload — GDScript core             │
-      │   one session · one token store · one cache  │
+      │   one sign-in · one token store · one cache  │
       └──────────────────────────────────────────────┘
                             │
                             ▼
@@ -27,9 +27,9 @@ autoload; C# gets a generated, fully typed facade that calls straight into it.
 
 **Why a facade and not a separate C# client.** A Godot C# project is almost never pure C#: plugins,
 tool scripts and most addons are GDScript, so it is a mixed-language process. Two independent clients
-in one process would mean two auth sessions (signing in from C# would leave the GDScript side signed
-out), two token stores with no authority after a refresh, and two writers to the same cache files.
-One autoload holding one session is simply correct. It also means anything you sign in with on one
+in one process would mean two sign-ins (signing in from C# would leave the GDScript side signed
+out), two token stores with no authority after a renewal, and two writers to the same cache files.
+One autoload holding one sign-in is simply correct. It also means anything you sign in with on one
 side is immediately visible on the other.
 
 **What crosses the boundary.** Signals are the only async currency both languages can await, which is
@@ -37,7 +37,7 @@ what `FlockRequest` exists for. The facade awaits the handle for you and hands b
 
 ```csharp
 // what the generated facade does for you
-var handle = _provider.Call("login_with_email", email, password).As<GodotObject>();
+var handle = _provider.Call("sign_in_with_email", email, password).As<GodotObject>();
 var result = await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken);
 ```
 
@@ -47,8 +47,9 @@ var result = await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken);
 |---|---|---|
 | provider method | PascalCase + `Async` | `get_standings` → `GetStandingsAsync` |
 | model property | PascalCase | `player_name` → `PlayerName` |
-| zero-argument predicate | property, no parens | `is_ranked()` → `IsRanked` |
+| zero-argument reader (a check or a getter) | property, no parens | `is_ranked()` → `IsRanked`, `player_id()` → `PlayerId` |
 | non-async method | PascalCase, stays a method | `clear_cache()` → `ClearCache()` |
+| conversion (`to_*`) | PascalCase, stays a method | `to_dictionary()` → `ToDictionary()` |
 | constant | **kept verbatim** | `REASON_GAIN_LIMIT` → `REASON_GAIN_LIMIT` |
 | `static func` | `static`, called on the class | `FlockDeviceToken.platform_of_this_device()` → `FlockDeviceToken.PlatformOfThisDevice` |
 | `int` | `long` | `size_bytes` → `long SizeBytes` |
@@ -67,6 +68,9 @@ carrying `flock.cancelled`, never as an exception. A call the server has already
 cancelled — that is real semantics, not a quirk.
 
 ```csharp
+using System.Threading;
+using Flock;
+
 var cts = new CancellationTokenSource();
 var listing = await FlockClient.Assets.GetAllAsync(cts.Token);
 ```
@@ -74,8 +78,10 @@ var listing = await FlockClient.Assets.GetAllAsync(cts.Token);
 **Events reach C# as ordinary events:**
 
 ```csharp
-FlockClient.Events.Authenticated += info => GD.Print($"signed in: {info.PlayerId}");
-FlockClient.Events.AuthExpired += () => ShowLogin();
+using Flock;
+
+FlockClient.Events.SignedIn += info => GD.Print($"signed in: {info.PlayerId}");
+FlockClient.Events.SignInExpired += () => ShowLogin();
 ```
 
 **GDScript projects pay nothing for any of this.** The C# files are inert in a non-.NET project —

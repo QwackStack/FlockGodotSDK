@@ -12,8 +12,8 @@ extends RefCounted
 ## How each id class is used, shown in its doc comment.
 const _ID_EXAMPLES := {
 	"FlockShopItemId": "Flock.shop.purchase(FlockShopItemId.%s)",
-	"FlockCurrencyId": "Flock.commands.add_game_funds(FlockCurrencyId.%s, 50)",
-	"FlockAchievementId": "Flock.commands.unlock_achievement(FlockAchievementId.%s)",
+	"FlockCurrencyId": "Flock.player.add_game_funds(FlockCurrencyId.%s, 50)",
+	"FlockAchievementId": "Flock.player.unlock_achievement(FlockAchievementId.%s)",
 }
 
 const _SCALAR := {
