@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-01
+
+When an analytics session starts and ends, made safe against answers that land late.
+
+### Fixed
+
+- **Withdrawing and agreeing again while a session start was on its way left no session.** The second start was
+  refused as "already being started", and the first one's answer was then dropped. A start's answer now belongs to
+  the session it was sent for: agreeing again sends a start of its own, and the earlier answer changes nothing.
+- **The late answer to one session's end cleared the next session's crash marker**, so a crash during that next
+  session was not reported. The answer now clears the marker only while it is still the ended session's.
+- **Signing out while a session start was on its way left a live session after the sign-out**, and events recorded
+  under it were later counted for whoever signed in next. Signing out now drops a start still on its way.
+- **A quit or a re-initialize during a session start wrote an end with no session id** over an earlier session's
+  undelivered end, so that session was never closed. A start still on its way is now dropped instead.
+- A start dropped while on its way (by a withdrawal, a sign-out, a quit or a newer start) now answers
+  `flock.cancelled`. Before, it answered success with an id that was not the live session's.
+
 ## [0.28.0] - 2026-12-01
 
 What a quit, a consent answer and an unknown sign-in do, made to match what they say.

@@ -96,6 +96,7 @@ func run(t) -> void:
 	await _consent(t)
 	await _termination(t)
 	await _consent_and_quit_settings(t)
+	await _session_start_races(t)
 	await _heartbeat_makes_no_call(t)
 	await _draining(t)
 	await _queue_correctness(t)
@@ -789,6 +790,102 @@ func _consent_and_quit_settings(t) -> void:
 			t.check(reported > 0, "the control: on, the next launch reports the crash")
 		else:
 			t.equal(reported, 0, "off, nothing is reported for it")
+
+	await t.settle()
+	_cleanup()
+
+
+# ── A session start's reply belongs to the session it was sent for ───────────
+
+func _session_start_races(t) -> void:
+	_cleanup()
+
+	t.test("Godot-51 — withdrawing and agreeing while a start is in flight ends with one live session")
+	var regrant := _kit(t, ROOT + "/race-regrant")
+	# Both answers held, the withdrawn one released first: the order that writes a
+	# stale id into the newer session when the reply checks anything but its own.
+	regrant["http"].routes = {SESSIONS: [
+		{"status": 200, "held": true, "text": '{"session_id":"s-first"}'},
+		{"status": 200, "held": true, "text": '{"session_id":"s-second"}'}]}
+	var first: FlockRequest = regrant["provider"].start_session()
+	await t.settle()
+	regrant["provider"].withdraw_consent()
+	regrant["provider"].grant_consent()
+	await t.settle()
+	t.equal(regrant["http"].count(SESSIONS), 2, "agreeing again sends a start of its own")
+	regrant["http"].release_oldest()
+	await t.settle()
+	t.check(not regrant["provider"].has_session(), "the withdrawn start's answer makes nothing live")
+	t.equal(first.result.error_code(), FlockError.CANCELLED, "and its caller is told it was dropped")
+	regrant["http"].release_oldest()
+	await t.settle()
+	t.equal(regrant["provider"].current_session_id(), "s-second",
+		"the session started after the answer is the live one")
+	_teardown(regrant)
+
+	t.test("Godot-52 — the late answer to one session's end leaves the next session's marker")
+	var ends := _kit(t, ROOT + "/race-end")
+	ends["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-a"}'},
+		{"status": 200, "held": true, "text": '{"ok":true}'},
+		{"status": 200, "text": '{"session_id":"s-b"}'}]}
+	await t.await_request(ends["provider"].start_session())
+	ends["provider"].end_session()
+	await t.settle()
+	await t.await_request(ends["provider"].start_session())
+	ends["http"].release_oldest()
+	await t.settle()
+	var crash := _next_launch_marker_after_kit(ends, 8181)
+	t.equal(str(crash.get("session_id", "")), "s-b", "the live session's marker is still there")
+	t.check(not FlockTerminationTracker.ended_cleanly(crash), "so a crash during it is still reported")
+	_teardown(ends)
+
+	t.test("Godot-53 — signing out while a start is in flight leaves no session")
+	var ghost := _kit(t, ROOT + "/race-sign-out")
+	ghost["http"].routes = {SESSIONS: [{"status": 200, "held": true, "text": '{"session_id":"s-ghost"}'}]}
+	ghost["provider"].start_session()
+	await t.settle()
+	ghost["session"].clear()
+	ghost["events"].raise(ghost["events"].logged_out)
+	await t.settle()
+	ghost["http"].release_oldest()
+	await t.settle()
+	t.check(not ghost["provider"].has_session(), "the late reply makes no session for nobody")
+	t.check(_next_launch_marker_after_kit(ghost, 8282).is_empty(), "and arms no marker")
+	_teardown(ghost)
+
+	t.test("Godot-53 — the next player signing in before the late reply gets a session of their own")
+	var next := _kit(t, ROOT + "/race-next-player")
+	next["http"].routes = {SESSIONS: [
+		{"status": 200, "held": true, "text": '{"session_id":"s-p1"}'},
+		{"status": 200, "text": '{"session_id":"s-p2"}'}]}
+	next["provider"].start_session()
+	await t.settle()
+	next["session"].clear()
+	next["events"].raise(next["events"].logged_out)
+	await t.settle()
+	next["session"].adopt({"player_id": "p-2", "access_token": "access-2", "refresh_token": "refresh-2"}, "email")
+	next["events"].raise(next["events"].authenticated, [FlockAuthInfo.make("p-2", "email")])
+	await t.settle()
+	next["http"].release_oldest()
+	await t.settle()
+	t.equal(next["provider"].current_session_id(), "s-p2", "the first player's late session is not theirs")
+	_teardown(next)
+
+	t.test("A quit while a start is in flight keeps an earlier session's undelivered end")
+	var quit := _kit(t, ROOT + "/race-quit")
+	quit["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-a"}'},
+		{"status": 200, "held": true, "text": '{"ok":true}'},
+		{"status": 200, "held": true, "text": '{"session_id":"s-b"}'}]}
+	await t.await_request(quit["provider"].start_session())
+	quit["provider"].end_session()
+	quit["provider"].start_session()
+	await t.settle()
+	quit["provider"]._shut_down_as_the_process_ends()
+	var left := _next_launch_marker_after_kit(quit, 8383)
+	t.equal(str(left.get("session_id", "")), "s-a", "the next launch still delivers s-a's end")
+	_teardown(quit)
 
 	await t.settle()
 	_cleanup()

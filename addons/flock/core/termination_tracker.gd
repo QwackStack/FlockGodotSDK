@@ -218,6 +218,13 @@ func disarm() -> void:
 		_cache.store().delete(_scope, _MARKER_KEY)
 
 
+## Disarms only while the marker is still [param session_id]'s: the answer to
+## one session's end can land after the next session has armed its own.
+func disarm_for_session(session_id: String) -> void:
+	if str(_last_written.get("session_id", "")) == session_id:
+		disarm()
+
+
 ## The next session an ended launch left behind, or an empty dictionary when there
 ## are no more.
 ##

@@ -160,7 +160,6 @@ var _flush_in_flight: bool = false
 # caller reads the drain that actually happened.
 var _running_flush: FlockRequest = null
 var _fps_elapsed: float = 0.0
-var _starting_session: bool = false
 
 # The periodic flush waits longer each time the server answers a send with a
 # failure (a 5xx, a 429), doubling up to MAX_FLUSH_WAIT_SECONDS, so an outage is
@@ -288,13 +287,16 @@ func start_session() -> FlockRequest:
 		return _require_sign_in("Starting an analytics session")
 	if has_session():
 		return FlockRequest.succeeded(current_session_id())
-	if _starting_session:
+	# A session with no id yet is a start in flight.
+	if _session_state != null:
 		return FlockRequest.failed(
 			FlockError.INVALID_ARGUMENT, "A session is already being started.")
 
-	_starting_session = true
 	var number := _next_session_number()
 	_session_state = FlockAnalyticsSession.begin(number, _now_iso())
+	# The reply belongs to this session: a withdrawal, a sign-out, a shutdown or
+	# a newer start replaces it meanwhile, and the reply must then change nothing.
+	var starting := _session_state
 
 	var body := {
 		"player_id": _session.player_id(),
@@ -307,29 +309,26 @@ func start_session() -> FlockRequest:
 
 	var out := FlockRequest.new()
 	_when_done(_send("start_session", body, {}, {}, false), func(result: FlockResult) -> void:
-		_starting_session = false
+		if _session_state != starting:
+			# Dropped while the request was in flight. Adopting the id would resurrect a
+			# session something has deliberately ended, or overwrite a newer one; the
+			# server keeps one open that closes itself as any abandoned session does.
+			out.complete(FlockResult.fail(FlockError.CANCELLED,
+				"The analytics session was ended or replaced before the server answered its start."))
+			return
+		var id := ""
+		if result.ok and typeof(result.value) == TYPE_DICTIONARY:
+			var raw: Variant = (result.value as Dictionary).get("session_id")
+			id = "" if raw == null else str(raw)
 		if not result.ok:
 			_session_state = null
 			out.complete(result)
 			return
-		var id := ""
-		if typeof(result.value) == TYPE_DICTIONARY:
-			var raw: Variant = (result.value as Dictionary).get("session_id")
-			id = "" if raw == null else str(raw)
 		if id.is_empty():
 			_session_state = null
 			out.complete(FlockResult.failure(FlockError.make(
 				FlockError.INVALID_RESPONSE,
 				"The server started a session but did not name it.")))
-			return
-		if _session_state == null:
-			# The session was dropped while the request was in flight — a consent
-			# withdrawal, a shutdown, or a re-initialize. Assigning onto it here
-			# raised on a null base, and adopting the id would resurrect a session
-			# something has deliberately ended. The server has one open that
-			# nothing will ever end; that is the lesser of the two, and it closes
-			# itself the way any abandoned session does.
-			out.complete(FlockResult.success(id))
 			return
 		_session_state.session_id = id
 		_persist_session_number(_session_state.session_number)
@@ -380,8 +379,9 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 				# flagged clean so it reports as a late session rather than a crash.
 				out.complete(result)
 				return
+			# Only this session's marker: a session started since has armed its own.
 			if _termination != null:
-				_termination.disarm()
+				_termination.disarm_for_session(state.session_id)
 			out.complete(FlockResult.success(FlockAnalyticsAck.from_wire(result.value))))
 	return out
 
@@ -901,6 +901,11 @@ func _shut_down(process_ending: bool) -> void:
 		if process_ending and _termination != null and _termination.is_armed():
 			_termination.disarm()
 		return
+	if _session_state != null and not has_session():
+		# A start still in flight has nothing to end, and an empty-id end would
+		# overwrite an earlier session's undelivered one.
+		_session_state = null
+		return
 	if _session_state == null or not _session_state.mark_ended(FlockAnalyticsSession.REASON_QUIT):
 		return
 	# Left in the crash marker rather than sent: a request started on the way out
@@ -947,7 +952,11 @@ func _on_crashed() -> void:
 ## end is delivered if it can be; if not, the marker keeps it for the next launch
 ## like any other undelivered end.
 func _on_logged_out() -> void:
-	if _session_state == null or not has_session():
+	if _session_state == null:
+		return
+	if not has_session():
+		# A start still in flight: its reply must not make a session for nobody.
+		_session_state = null
 		return
 	end_session(FlockAnalyticsSession.REASON_LOGOUT)
 
