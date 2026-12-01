@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.28.2] - 2026-12-01
+
+Whose an analytics session is, and what happens to its end.
+
+### Changed
+
+- **An expired sign-in ends the analytics session, as signing out does** (owner, 2026-12-01). Before, a session
+  whose sign-in could no longer be renewed carried on for nobody, and the next player's events joined it.
+- **Another player signing in without a sign-out ends the previous player's session** the same way, and the new
+  player gets a session of their own. Before, the new player's events joined the old session.
+- The session summary (`session_summary()`, `session_ended`) carries the session's `player_id`.
+
+### Fixed
+
+- **A session's `session_end` event was counted for the next player** after a sign-out or a re-initialize: it was
+  recorded after the sign-in was cleared, so it carried no player and went to whoever signed in next. It now
+  carries the session's own player, and so does the `app_termination` the next launch records for it.
+- **An ended session whose end had not reached the server was lost when the next session started**: the next
+  session's crash marker took its place. The same end request, with the time the session really ended, is now
+  sent again before the marker is replaced, or as soon as its own send fails if a newer session already holds the
+  marker. An end still being sent is not sent twice, and one erased by `clear_local_data()` or a withdrawal is not
+  sent at all.
+- **A session whose start was still on its way was treated as live**: ending it did not stop it, heartbeats and
+  crash notes were recorded for it, pause and resume could be announced unpaired, and coming back after a long
+  absence adopted it rather than starting afresh. Now ending it means it never goes live, heartbeats and crash
+  notes wait for a live session, a pause during the start is counted but neither it nor its resume is announced,
+  and a long absence starts a new one.
+
 ## [0.28.1] - 2026-12-01
 
 When an analytics session starts and ends, made safe against answers that land late.

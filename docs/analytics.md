@@ -24,8 +24,8 @@ which method name is closest to hand.
 ## Sessions
 
 A session is the unit everything else is attributed to. One starts automatically when a player signs
-in (or agrees to collection while signed in) unless you turn that off, and ends on sign-out and on
-quit.
+in (or agrees to collection while signed in) unless you turn that off, and ends on sign-out, when the
+sign-in expires, when another player signs in, and on quit.
 
 ```gdscript
 var result: FlockResult = await Flock.analytics.start_session().completed

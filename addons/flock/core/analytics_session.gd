@@ -46,6 +46,10 @@ var end_reason: String = ""
 ## Server-issued id, empty until the session has been registered.
 var session_id: String = ""
 
+## The player the session was started for: its end is theirs, even once they
+## have signed out.
+var player_id: String = ""
+
 ## Which session this is for the player on this device, counting from 1.
 ##
 ## Persisted across launches, so it survives a relaunch and a crash. A counter
@@ -258,6 +262,7 @@ func end_event_properties(bounce_threshold_seconds: float) -> Dictionary:
 func to_summary() -> Dictionary:
 	var summary := {
 		"session_id": session_id,
+		"player_id": player_id,
 		"session_number": session_number,
 		"started_at": started_at,
 		"duration_seconds": duration_seconds,

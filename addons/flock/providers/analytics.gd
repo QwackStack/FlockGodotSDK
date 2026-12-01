@@ -160,6 +160,14 @@ var _flush_in_flight: bool = false
 # caller reads the drain that actually happened.
 var _running_flush: FlockRequest = null
 var _fps_elapsed: float = 0.0
+## Session id -> the end request that failed, kept while its end waits in the marker.
+var _unsent_ends: Dictionary = {}
+## The session `session_paused` was raised for, so the resume is announced only
+## for that same session.
+var _paused_session: FlockAnalyticsSession = null
+## Counts `clear_local_data()` and withdrawals: an end sent before one is never
+## sent again after it.
+var _erasures: int = 0
 
 # The periodic flush waits longer each time the server answers a send with a
 # failure (a 5xx, a 429), doubling up to MAX_FLUSH_WAIT_SECONDS, so an outage is
@@ -194,6 +202,8 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 	if _events != null:
 		_events.authenticated.connect(_on_authenticated)
 		_events.logged_out.connect(_on_logged_out)
+		# An expired sign-in ends it the same way (owner, 2026-12-01, Godot-54).
+		_events.auth_expired.connect(_on_logged_out)
 		_events.offline_changed.connect(_on_offline_changed)
 
 
@@ -248,6 +258,8 @@ func withdraw_consent() -> void:
 	if _consent == null or not _consent.withdraw():
 		return
 	_session_state = null
+	_unsent_ends.clear()
+	_erasures += 1
 	if _termination != null:
 		_termination.disarm()
 	_events.raise(_events.consent_changed, [false])
@@ -294,6 +306,7 @@ func start_session() -> FlockRequest:
 
 	var number := _next_session_number()
 	_session_state = FlockAnalyticsSession.begin(number, _now_iso())
+	_session_state.player_id = _session.player_id()
 	# The reply belongs to this session: a withdrawal, a sign-out, a shutdown or
 	# a newer start replaces it meanwhile, and the reply must then change nothing.
 	var starting := _session_state
@@ -333,6 +346,7 @@ func start_session() -> FlockRequest:
 		_session_state.session_id = id
 		_persist_session_number(_session_state.session_number)
 		if _termination != null:
+			_send_waiting_end_before_it_is_overwritten()
 			_termination.arm(_session_state.to_summary())
 		_events.raise(_events.session_started, [id])
 		out.complete(FlockResult.success(id)))
@@ -346,7 +360,10 @@ func start_session() -> FlockRequest:
 ## quitting a game that never started a session is ordinary, not an error.
 ## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockRequest:
-	if _session_state == null or not has_session():
+	if _session_state != null and not has_session():
+		# A start still in flight: ending it means it never goes live.
+		_session_state = null
+	if _session_state == null:
 		return FlockRequest.succeeded(FlockAnalyticsAck.plain())
 	if not _session_state.mark_ended(reason):
 		return FlockRequest.succeeded(FlockAnalyticsAck.plain())
@@ -357,8 +374,8 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 	# Recorded BEFORE the state is dropped and before the send, for the same
 	# reason the marker is: this is spool-only, so it survives a failed PATCH and
 	# is delivered by whichever flush comes next.
-	track_event(EVENT_SESSION_END, state.end_event_properties(_bounce_threshold()),
-			CATEGORY_SESSION)
+	_record_event(EVENT_SESSION_END, state.end_event_properties(_bounce_threshold()),
+			CATEGORY_SESSION, state.player_id)
 	_session_state = null
 
 	# [b]Recorded first, cleared after the server has taken it.[/b] The marker is
@@ -371,12 +388,21 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 		_termination.mark_ended(summary)
 
 	var out := FlockRequest.new()
+	var erasures_at_send := _erasures
 	_when_done(_send("end_session", body, {"session_id": state.session_id}, {}, false),
 		func(result: FlockResult) -> void:
 			_events.raise(_events.session_ended, [summary])
 			if not result.ok:
 				# Left on disk deliberately. The next launch delivers it, and it is
 				# flagged clean so it reports as a late session rather than a crash.
+				# Kept here too: a newer session arming over it sends it again first. If
+				# the marker no longer holds it (another session armed, or a later end
+				# cleared it), it is sent again now; never after the data was erased (Godot-56).
+				if _termination != null and _erasures == erasures_at_send:
+					if _termination.holds(state.session_id):
+						_unsent_ends[state.session_id] = body
+					else:
+						_send_end_again(state.session_id, body)
 				out.complete(result)
 				return
 			# Only this session's marker: a session started since has armed its own.
@@ -422,8 +448,17 @@ func track_event(event_name: String, properties: Dictionary = {},
 			% [event_name.left(MAX_EVENT_NAME_LENGTH), event_name.length(), event_category.length(),
 				MAX_EVENT_NAME_LENGTH, MAX_EVENT_CATEGORY_LENGTH])
 		return false
+	return _record_event(event_name, properties, event_category,
+			_session.player_id() if _session != null else "")
+
+
+## Spools one event for [param player_id].
+func _record_event(event_name: String, properties: Dictionary, event_category: String,
+		player_id: String) -> bool:
+	if not is_collecting() or event_name.is_empty():
+		return false
 	var body := {
-		"player_id": _session.player_id() if _session != null else "",
+		"player_id": player_id,
 		"event_name": event_name,
 		"timestamp": _now_iso(),
 		# Godot parses every JSON number as a float, so an authored `{"level": 3}`
@@ -635,6 +670,8 @@ func clear_local_data() -> void:
 	if _cache != null and _cache.is_enabled():
 		FlockAnalyticsState.erase_every_game(_cache.store())
 	_session_state = null
+	_unsent_ends.clear()
+	_erasures += 1
 
 
 # ── Internals: draining ──────────────────────────────────────────────────────
@@ -806,7 +843,7 @@ func _on_tick(delta: float) -> void:
 ## keeping falsifiable is that an idle game with an empty spool makes no network
 ## call at all on a heartbeat.
 func _on_heartbeat() -> void:
-	if not is_collecting() or _session_state == null:
+	if not is_collecting() or not has_session():
 		return
 	var summary := _session_state.to_summary()
 	if _termination != null:
@@ -845,7 +882,9 @@ func _on_paused() -> void:
 	if _session_state == null:
 		return
 	_session_state.pause()
-	_events.raise(_events.session_paused)
+	_paused_session = _session_state if has_session() else null
+	if _paused_session != null:
+		_events.raise(_events.session_paused)
 
 
 func _on_resumed(away_seconds: float) -> void:
@@ -853,8 +892,19 @@ func _on_resumed(away_seconds: float) -> void:
 		_termination.note_backgrounded(false)
 	if _session_state == null:
 		return
+	if not has_session():
+		# A start in flight after a long absence: start afresh rather than adopt it.
+		if FlockAnalyticsSession.should_rotate(away_seconds, _session_timeout()):
+			_session_state = null
+			if _config != null and _config.analytics_auto_start_session:
+				start_session()
+		else:
+			_session_state.resume()
+		return
 	_session_state.resume()
-	_events.raise(_events.session_resumed)
+	if _paused_session == _session_state:
+		_events.raise(_events.session_resumed)
+	_paused_session = null
 	if FlockAnalyticsSession.should_rotate(away_seconds, _session_timeout()):
 		_rotate_session()
 
@@ -923,8 +973,8 @@ func _shut_down(process_ending: bool) -> void:
 	var summary := _session_state.to_summary()
 	# Spooled, not sent — the quit path deliberately issues no request, and this
 	# is the one record of WHY the session ended. The next launch drains it.
-	track_event(EVENT_SESSION_END,
-			_session_state.end_event_properties(_bounce_threshold()), CATEGORY_SESSION)
+	_record_event(EVENT_SESSION_END, _session_state.end_event_properties(_bounce_threshold()),
+			CATEGORY_SESSION, _session_state.player_id)
 	if _termination != null:
 		_termination.mark_ended(summary)
 	_events.raise(_events.session_ended, [summary])
@@ -936,12 +986,31 @@ func _shut_down(process_ending: bool) -> void:
 ## nothing that could itself fail is attempted, because this runs on the way
 ## down and a handler that raises makes the crash worse than it already is.
 func _on_crashed() -> void:
-	if not is_collecting() or _session_state == null:
+	if not is_collecting() or not has_session():
 		return
 	log_logic_error("The game crashed.", "engine reported NOTIFICATION_CRASH", "", "", {
 		"session_id": _session_state.session_id,
 		"duration_seconds": int(round(_session_state.duration_seconds)),
 	})
+
+
+## Sends again the failed end that is waiting in the marker, before the next
+## session arms over it (Godot-56). An end still being sent is not in the map:
+## its own answer sends it again if it fails.
+## shortcut: one more send, then the end is lost if that fails too; a queue of ended
+## sessions on disk would keep every one until delivered, if offline ends matter.
+func _send_waiting_end_before_it_is_overwritten() -> void:
+	for session_id in _unsent_ends.keys():
+		if _termination.holds(session_id):
+			_send_end_again(session_id, _unsent_ends[session_id])
+	_unsent_ends.clear()
+
+
+## The same end request again, with the time the session really ended.
+func _send_end_again(session_id: String, body: Dictionary) -> void:
+	_unsent_ends.erase(session_id)
+	if is_collecting():
+		_send("end_session", body, {"session_id": session_id}, {}, false)
 
 
 ## Signing out ends the session, because it stops being that player's session.
@@ -968,6 +1037,9 @@ func _on_authenticated(_info) -> void:
 		var tagged := _spool.attribute_orphans(_session.player_id())
 		if tagged > 0:
 			print("[Flock] analytics: attributed %d event(s) recorded before sign-in." % [tagged])
+	if _session_state != null and _session_state.player_id != _session.player_id():
+		# Another player signed in without a sign-out: the session was the last one's.
+		_on_logged_out()
 	if _config != null and _config.analytics_auto_start_session and not has_session():
 		start_session()
 	flush()
@@ -1036,13 +1108,13 @@ func _report_one_lost_session(lost: Dictionary) -> void:
 	# every heartbeat, so its duration is the session's age as of the last moment
 	# the process was known to be running. Adding it to `started_at` is that
 	# moment. An approximation, and named as one.
-	track_event(EVENT_APP_TERMINATION, {
+	_record_event(EVENT_APP_TERMINATION, {
 		"previous_session_id": id,
 		"classification": FlockTerminationTracker.classify(lost),
 		"last_alive_at": _last_alive_at(lost),
 		"session_number": int(lost.get("session_number", 0)),
 		"sdk_version": FlockVersion.SDK_VERSION,
-	}, CATEGORY_SESSION)
+	}, CATEGORY_SESSION, str(lost.get("player_id", "")))
 	_send("end_session", body, {"session_id": id}, {}, false)
 
 

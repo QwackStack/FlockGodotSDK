@@ -77,7 +77,7 @@ class AnalyticsFake extends AuthSuite.RouteFake:
 	var sent: Array[Dictionary] = []
 
 	func _dispatch(state: Dictionary) -> void:
-		sent.append({"route": _match(str(state["url"])), "body": str(state["body"])})
+		sent.append({"route": _match(str(state["url"])), "body": str(state["body"]), "url": str(state["url"])})
 		super(state)
 
 
@@ -97,6 +97,7 @@ func run(t) -> void:
 	await _termination(t)
 	await _consent_and_quit_settings(t)
 	await _session_start_races(t)
+	await _session_ownership(t)
 	await _heartbeat_makes_no_call(t)
 	await _draining(t)
 	await _queue_correctness(t)
@@ -889,6 +890,284 @@ func _session_start_races(t) -> void:
 
 	await t.settle()
 	_cleanup()
+
+
+# ── Who a session belongs to, and what happens to its end ─────────────────────
+
+func _session_ownership(t) -> void:
+	_cleanup()
+
+	t.test("Godot-54 — an expired sign-in ends the session, as a sign-out does")
+	for signal_name in ["auth_expired", "authenticated"]:
+		var kit := _kit(t, ROOT + "/expired-%s" % [signal_name])
+		kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-expiring"}'}]}
+		await t.await_request(kit["provider"].start_session())
+		kit["session"].clear()
+		if signal_name == "auth_expired":
+			kit["events"].raise(kit["events"].auth_expired)
+		await t.settle()
+		if signal_name == "auth_expired":
+			t.check(not kit["provider"].has_session(), "the session ends with the sign-in")
+		else:
+			t.check(kit["provider"].has_session(), "the control: nothing raised, the session is still live")
+		_teardown(kit)
+
+	t.test("Godot-55 — a sign-out's session_end is the signed-out player's, not the next one's")
+	var leaving := _kit(t, ROOT + "/end-player")
+	leaving["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-p1"}'}]}
+	await t.await_request(leaving["provider"].start_session())
+	leaving["session"].clear()
+	leaving["events"].raise(leaving["events"].logged_out)
+	await t.settle()
+	var ended := _spooled_event(leaving["cache"], leaving["config"], "session_end")
+	t.equal(str(ended.get("player_id", "")), "p-1", "the end is recorded for the player whose session it was")
+	t.equal(str(ended.get("session_id", "")), "s-p1", "and for that session")
+	_teardown(leaving)
+
+	t.test("Godot-56 — a failed end is sent again when a newer session would overwrite it")
+	var failed := _kit(t, ROOT + "/end-failed")
+	failed["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-a"}'},
+		{"status": 503, "text": '{"detail":{"code":"request.failed","message":"busy"}}'},
+		{"status": 200, "text": '{"session_id":"s-b"}'},
+		{"status": 200, "text": '{"ok":true}'}]}
+	failed["http"].retry_base_delay_seconds = 0.0
+	failed["http"].max_attempts = 1
+	await t.await_request(failed["provider"].start_session())
+	await t.await_request(failed["provider"].end_session())
+	var ends_before: int = _patches_for(failed["http"], "s-a")
+	await t.await_request(failed["provider"].start_session())
+	await t.settle()
+	t.check(_patches_for(failed["http"], "s-a") > ends_before,
+		"s-a's end is sent again before s-b's marker takes its place")
+
+	t.test("Godot-56 — the end sent again is the same request, with the time the session really ended")
+	var again_bodies := _patch_bodies_for(failed["http"], "s-a")
+	t.check(again_bodies.size() >= 2 and again_bodies[-1] == again_bodies[0], "the same ended_at and duration")
+	t.equal(_spooled_event(failed["cache"], failed["config"], "app_termination"), {},
+		"and no app_termination is recorded mid-run")
+
+	t.test("Godot-56 — an end that fails after a newer session armed is sent again then")
+	var late := _kit(t, ROOT + "/end-fails-late")
+	late["http"].max_attempts = 1
+	late["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-a"}'},
+		{"status": 503, "held": true, "text": '{"detail":{"code":"request.failed","message":"busy"}}'},
+		{"status": 200, "text": '{"session_id":"s-b"}'},
+		{"status": 200, "text": '{"ok":true}'}]}
+	await t.await_request(late["provider"].start_session())
+	late["provider"].end_session()
+	await t.settle()
+	await t.await_request(late["provider"].start_session())
+	late["http"].release_oldest()
+	await t.settle()
+	t.equal(_patches_for(late["http"], "s-a"), 2, "the failed end is sent once more")
+	_teardown(late)
+
+	t.test("Godot-56 — an end erased by clear_local_data is not sent again")
+	var erased := _kit(t, ROOT + "/end-erased")
+	erased["http"].max_attempts = 1
+	erased["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-a"}'},
+		{"status": 503, "held": true, "text": '{"detail":{"code":"request.failed","message":"busy"}}'},
+		{"status": 200, "text": '{"ok":true}'}]}
+	await t.await_request(erased["provider"].start_session())
+	erased["provider"].end_session()
+	await t.settle()
+	erased["provider"].clear_local_data()
+	erased["http"].release_oldest()
+	await t.settle()
+	t.equal(_patches_for(erased["http"], "s-a"), 1, "the counter-case: nothing is sent for erased data")
+	_teardown(erased)
+
+	t.test("Godot-54 — the expired sign-in's end is sent, with reason logout")
+	var expiring := _kit(t, ROOT + "/expired-end")
+	expiring["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-exp"}'}, {"status": 200, "text": '{"ok":true}'}]}
+	await t.await_request(expiring["provider"].start_session())
+	expiring["session"].clear()
+	expiring["events"].raise(expiring["events"].auth_expired)
+	await t.settle()
+	t.equal(_patches_for(expiring["http"], "s-exp"), 1, "the end goes to the server")
+	var expired_end := _spooled_event(expiring["cache"], expiring["config"], "session_end")
+	t.equal(str((expired_end.get("properties", {}) as Dictionary).get("end_reason", "")), "logout", "as a sign-out's")
+	_teardown(expiring)
+
+	t.test("Godot-56 — an end that fails after a later end cleared the marker is sent again")
+	var cleared := _kit(t, ROOT + "/end-fails-after-clear")
+	cleared["http"].max_attempts = 1
+	cleared["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-a"}'},
+		{"status": 503, "held": true, "text": '{"detail":{"code":"request.failed","message":"busy"}}'},
+		{"status": 200, "text": '{"session_id":"s-b"}'},
+		{"status": 200, "text": '{"ok":true}'},
+		{"status": 200, "text": '{"ok":true}'}]}
+	await t.await_request(cleared["provider"].start_session())
+	cleared["provider"].end_session()
+	await t.settle()
+	await t.await_request(cleared["provider"].start_session())
+	await t.await_request(cleared["provider"].end_session())
+	cleared["http"].release_oldest()
+	await t.settle()
+	t.equal(_patches_for(cleared["http"], "s-a"), 2, "s-a's end is not lost with the marker")
+	_teardown(cleared)
+
+	t.test("Godot-57 — a pause announced for one session is not resumed for the next")
+	var swapped := _kit(t, ROOT + "/pause-swap")
+	swapped["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-1"}'}, {"status": 200, "text": '{"ok":true}'},
+		{"status": 200, "text": '{"session_id":"s-2"}'}]}
+	var pairs := [0, 0]
+	swapped["events"].session_paused.connect(func() -> void: pairs[0] += 1)
+	swapped["events"].session_resumed.connect(func() -> void: pairs[1] += 1)
+	await t.await_request(swapped["provider"].start_session())
+	swapped["provider"]._on_paused()
+	await t.await_request(swapped["provider"].end_session())
+	await t.await_request(swapped["provider"].start_session())
+	swapped["provider"]._on_resumed(1.0)
+	await t.settle()
+	t.equal(pairs, [1, 0], "s-2 was never paused, so no resume is announced for it")
+	_teardown(swapped)
+
+	t.test("Godot-55 — a re-initialize's session_end is the session's player's")
+	var reinit_dir := ROOT + "/reinit-player"
+	var client := _client_with_fake_transport(t)
+	var reinit_config := _start_game(client, API_KEY, reinit_dir)
+	client._http.routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-re"}'}]}
+	await t.await_request(client.analytics.start_session())
+	client.initialize(reinit_config)
+	await t.settle()
+	var reinit_end := _spooled_event(_cache_at(reinit_dir), reinit_config, "session_end")
+	t.equal(str(reinit_end.get("player_id", "")), "p-1", "not left for whoever signs in next")
+	await _free_client(t, client)
+
+	t.test("Godot-57 — pause and resume are announced as a pair, and counted during a start")
+	var paired := _kit(t, ROOT + "/pause-pair")
+	paired["http"].routes = {SESSIONS: [{"status": 200, "held": true, "text": '{"session_id":"s-pp"}'}]}
+	var announced := [0, 0]
+	paired["events"].session_paused.connect(func() -> void: announced[0] += 1)
+	paired["events"].session_resumed.connect(func() -> void: announced[1] += 1)
+	paired["provider"].start_session()
+	await t.settle()
+	paired["provider"]._on_paused()
+	paired["http"].release_oldest()
+	await t.settle()
+	paired["provider"]._on_resumed(1.0)
+	await t.settle()
+	t.equal(announced, [0, 0], "a pause begun during the start is not announced, nor its resume")
+	t.equal(int(paired["provider"].session_summary().get("pause_count", 0)), 1, "but it is counted")
+	paired["provider"]._on_paused()
+	paired["provider"]._on_resumed(1.0)
+	await t.settle()
+	t.equal(announced, [1, 1], "the control: a live session's pause and resume are both announced")
+	_teardown(paired)
+
+	t.test("Godot-57 — a crash during a start records no crash note")
+	var crashing := _kit(t, ROOT + "/crash-in-flight")
+	crashing["http"].routes = {SESSIONS: [{"status": 200, "held": true, "text": '{"session_id":"s-c"}'}]}
+	crashing["provider"].start_session()
+	await t.settle()
+	var before_crash: int = crashing["provider"].spooled_count()
+	crashing["provider"]._on_crashed()
+	t.equal(crashing["provider"].spooled_count(), before_crash, "nothing for a session not yet live")
+	crashing["http"].release_oldest()
+	await t.settle()
+	_teardown(crashing)
+
+	t.test("A player signing in over another ends the previous player's session")
+	var switch := _kit(t, ROOT + "/player-switch")
+	switch["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-p1"}'}, {"status": 200, "text": '{"ok":true}'},
+		{"status": 200, "text": '{"session_id":"s-p2"}'}]}
+	await t.await_request(switch["provider"].start_session())
+	switch["session"].adopt({"player_id": "p-2", "access_token": "a-2", "refresh_token": "r-2"}, "email")
+	switch["events"].raise(switch["events"].authenticated, [FlockAuthInfo.make("p-2", "email")])
+	await t.settle()
+	t.equal(_patches_for(switch["http"], "s-p1"), 1, "p-1's session is ended")
+	t.equal(switch["provider"].current_session_id(), "s-p2", "and p-2 gets one of their own")
+	switch["session"].adopt({"player_id": "p-2", "access_token": "a-3", "refresh_token": "r-3"}, "email")
+	switch["events"].raise(switch["events"].authenticated, [FlockAuthInfo.make("p-2", "email")])
+	await t.settle()
+	t.equal(switch["provider"].current_session_id(), "s-p2", "the control: the same player again ends nothing")
+	_teardown(switch)
+
+	_teardown(failed)
+
+	t.test("Godot-56 — an end still being sent is not sent twice")
+	var pending := _kit(t, ROOT + "/end-pending")
+	pending["http"].routes = {SESSIONS: [
+		{"status": 200, "text": '{"session_id":"s-a"}'},
+		{"status": 200, "held": true, "text": '{"ok":true}'},
+		{"status": 200, "text": '{"session_id":"s-b"}'}]}
+	await t.await_request(pending["provider"].start_session())
+	pending["provider"].end_session()
+	await t.settle()
+	await t.await_request(pending["provider"].start_session())
+	await t.settle()
+	t.equal(_patches_for(pending["http"], "s-a"), 1, "the counter-case: one end for s-a while its answer is pending")
+	pending["http"].release_oldest()
+	await t.settle()
+	_teardown(pending)
+
+	t.test("Godot-57 — ending a session whose start is in flight means it never goes live")
+	var stopped := _kit(t, ROOT + "/end-in-flight")
+	stopped["http"].routes = {SESSIONS: [{"status": 200, "held": true, "text": '{"session_id":"s-late"}'}]}
+	stopped["provider"].start_session()
+	await t.settle()
+	await t.await_request(stopped["provider"].end_session())
+	stopped["http"].release_oldest()
+	await t.settle()
+	t.check(not stopped["provider"].has_session(), "the late start makes nothing live")
+	_teardown(stopped)
+
+	t.test("Godot-57 — a heartbeat during a start records nothing")
+	var beat := _kit(t, ROOT + "/beat-in-flight")
+	beat["http"].routes = {SESSIONS: [{"status": 200, "held": true, "text": '{"session_id":"s-slow"}'}]}
+	beat["provider"].start_session()
+	await t.settle()
+	var spooled: int = beat["provider"].spooled_count()
+	beat["pump"].heartbeat.emit()
+	t.equal(beat["provider"].spooled_count(), spooled, "no heartbeat without a live session")
+	beat["http"].release_oldest()
+	await t.settle()
+	beat["pump"].heartbeat.emit()
+	t.equal(beat["provider"].spooled_count(), spooled + 1, "the control: once live, a heartbeat is recorded")
+	_teardown(beat)
+
+	t.test("Godot-57 — coming back after a long absence during a start starts afresh")
+	var away := _kit(t, ROOT + "/away-in-flight")
+	away["config"].analytics_session_timeout_seconds = 30.0
+	away["http"].routes = {SESSIONS: [
+		{"status": 200, "held": true, "text": '{"session_id":"s-stale"}'},
+		{"status": 200, "text": '{"session_id":"s-fresh"}'}]}
+	away["provider"].start_session()
+	await t.settle()
+	away["provider"]._on_resumed(3600.0)
+	await t.settle()
+	away["http"].release_oldest()
+	await t.settle()
+	t.equal(away["provider"].current_session_id(), "s-fresh", "the start from before the absence is not adopted")
+	_teardown(away)
+
+	await t.settle()
+	_cleanup()
+
+
+## The bodies of the end requests the fake received for [param session_id], in order.
+func _patch_bodies_for(http, session_id: String) -> Array:
+	var bodies := []
+	for sent in http.sent:
+		if str(sent.get("url", "")).ends_with("/sessions/" + session_id):
+			bodies.append(str(sent["body"]))
+	return bodies
+
+
+## How many end requests the fake received for [param session_id].
+func _patches_for(http, session_id: String) -> int:
+	var count := 0
+	for sent in http.sent:
+		if str(sent.get("url", "")).ends_with("/sessions/" + session_id):
+			count += 1
+	return count
 
 
 # ── Termination ──────────────────────────────────────────────────────────────
