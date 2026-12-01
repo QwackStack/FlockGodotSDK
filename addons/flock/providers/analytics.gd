@@ -1409,7 +1409,7 @@ func _log(message: String, data: Dictionary) -> bool:
 ## A release build keeps no call stack, so it reports the message and the error
 ## data with no frames. With `debug/settings/gdscript/always_track_call_stacks`
 ## on (Godot 4.5+), `get_stack()` returns the frames there too (measured on 4.7.1,
-## 2026-11-30). docs/diagnostics.md tells the game.
+## 2026-11-30). addons/flock/docs/diagnostics.md tells the game.
 func _capture_stack() -> Array[String]:
 	var lines: Array[String] = []
 	for frame in get_stack():

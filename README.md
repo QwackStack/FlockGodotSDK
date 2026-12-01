@@ -14,6 +14,7 @@ for entry in board.value.items:
 
 ```csharp
 using Flock;
+using Godot;
 
 var board = await FlockClient.Leaderboard.GetStandingsAsync("HighScores");
 foreach (var entry in board.Value.Items)
@@ -28,12 +29,12 @@ foreach (var entry in board.Value.Items)
 - [Quick start](#quick-start)
 - [How calls work](#how-calls-work)
 - [GDScript and C#](#gdscript-and-c) — the two-language layer
-- [Feature guides](#feature-guides) — the per-topic docs, starting with [Setup](docs/setup.md)
+- [Feature guides](#feature-guides) — the per-topic docs, starting with [Setup](addons/flock/docs/setup.md)
 - [What's in](#whats-in)
+- [Coming later](#coming-later)
 - [Licence](#licence)
 
 ## Requirements
-
 
 Godot **4.4.1 to 4.7.2**, the standard build or the **.NET build** (for C#). Every pull request runs the
 unit suite, the import check and, on the .NET build, a build of the C# bindings on 4.4.1, 4.5.2, 4.6.3
@@ -46,20 +47,24 @@ yet. An Android export needs no setup for the SDK: the addon turns on the INTERN
 
 ## Installation
 
-
 A Godot addon is a folder under `res://addons/` containing a `plugin.cfg`. Install it from a release
 archive:
 
-1. Download the latest release and extract it.
-2. Copy the `flock` folder into your project's `addons/` directory, creating it if it does not exist.
-3. Enable **Flock** in **Project Settings → Plugins**.
+1. Download `flock-godot-sdk-v<version>.zip` from the latest
+   [release](https://github.com/QwackStack/FlockGodotSDK/releases) (not GitHub's "Source code" archive) and
+   extract it into your project's folder. The archive holds only
+   `addons/flock/`: the addon, its licence and its guides.
+2. Enable **Flock** in **Project Settings → Plugins**.
+
+**To update**, delete `addons/flock/` and extract the new release in its place. Nothing of yours lives
+in that folder: your settings are `res://flock_config.tres` and generated content code goes to
+`res://flock/generated/` by default.
 
 Enabling the plugin registers the `Flock` autoload. That is the whole install — there is nothing to
 add to a scene and no node to place. **C# projects need no extra step**: the bindings ship inside the
 addon and your `.csproj` picks them up automatically.
 
 ## Configuration
-
 
 Create a `FlockConfig` resource and save it as `res://flock_config.tres`. The SDK finds it on startup
 and initializes itself, so most projects never call `initialize()` at all.
@@ -77,7 +82,7 @@ default.
 
 That window also edits every setting on this page, and resolves **which game your API key opens** —
 type the name alongside the version, and a key pointing at the wrong game is caught there instead
-of silently succeeding against the wrong project. See the [setup guide](docs/setup.md).
+of silently succeeding against the wrong project. See the [setup guide](addons/flock/docs/setup.md).
 
 > **Do not commit a production API key.** A `.tres` under `res://` ships inside your exported game
 > and is readable. There is no build-time switch for the key: to ship another key, set
@@ -99,6 +104,7 @@ func _ready() -> void:
 
 ```csharp
 using Flock;
+using Godot;
 
 public override void _Ready()
 {
@@ -116,7 +122,6 @@ public override void _Ready()
 produces a usable client.
 
 ## Quick start
-
 
 Once the SDK has started, pick up the player's saved sign-in, and sign the player in with this device
 only when there was none. Signing in does not create an account: on the first launch on a device,
@@ -165,7 +170,6 @@ private async void OnFlockReady()
 ```
 
 ## How calls work
-
 
 Every call that crosses the network returns a **`FlockRequest`** — a handle carrying a `completed`
 signal. This is the same shape as Godot's own async APIs (`create_timer().timeout`,
@@ -231,27 +235,27 @@ Names map mechanically, so the GDScript docs tell you the C# name: `get_standing
 GDScript spelling.
 
 **Full detail — what crosses the boundary, cancellation, events, and the complete naming table — is
-in the [GDScript and C# guide](docs/csharp.md).**
+in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 
 ## Feature guides
 
 | Guide | Covers |
 |---|---|
-| [Setup window](docs/setup.md) | `Project > Tools > Flock` — setup checklist, every config setting, resolving the game version, the play guard |
-| [GDScript and C#](docs/csharp.md) | The two-language layer, what crosses the boundary, naming rules, cancellation |
-| [Authentication](docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; local players; keeping and renewing a sign-in |
-| [Events](docs/events.md) | The `Flock.events` hub, deferred emission, and replay for late subscribers |
-| [Game and remote config](docs/game-config.md) | Game and version metadata, dashboard config, patches, per-player features |
-| [Player data](docs/player-data.md) | Templates, rows, bans, writes, and the offline write queue |
-| [Shop and inventory](docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
-| [Leaderboards](docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
-| [Notifications](docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
-| [Assets](docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
-| [Analytics](docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
-| [Diagnostics](docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
-| [Error handling](docs/errors.md) | `FlockError`, codes, and the hints that name a next step |
-| [Content code](docs/content-code.md) | Typed classes for your configs, templates, shop items, currencies and achievements; the CI drift check |
-| [Working offline](docs/offline.md) | What is cached, what deliberately is not, and how writes queue |
+| [Setup window](addons/flock/docs/setup.md) | `Project > Tools > Flock` — setup checklist, every config setting, resolving the game version, the play guard |
+| [GDScript and C#](addons/flock/docs/csharp.md) | The two-language layer, what crosses the boundary, naming rules, cancellation |
+| [Authentication](addons/flock/docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; local players; keeping and renewing a sign-in |
+| [Events](addons/flock/docs/events.md) | The `Flock.events` hub, deferred emission, and replay for late subscribers |
+| [Game and remote config](addons/flock/docs/game-config.md) | Game and version metadata, dashboard config, patches, per-player features |
+| [Player data](addons/flock/docs/player-data.md) | Templates, rows, bans, writes, and the offline write queue |
+| [Shop and inventory](addons/flock/docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
+| [Leaderboards](addons/flock/docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
+| [Notifications](addons/flock/docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
+| [Assets](addons/flock/docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
+| [Analytics](addons/flock/docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
+| [Diagnostics](addons/flock/docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
+| [Error handling](addons/flock/docs/errors.md) | `FlockError`, codes, and the hints that name a next step |
+| [Content code](addons/flock/docs/content-code.md) | Typed classes for your configs, templates, shop items, currencies and achievements; the CI drift check |
+| [Working offline](addons/flock/docs/offline.md) | What is cached, what deliberately is not, and how writes queue |
 
 ## What's in
 
@@ -281,6 +285,20 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | Content code — typed classes and ids from the dashboard, drift check | ✅ | ✅ |
 
 Every shipped surface is exercised against a live backend, not only unit-tested.
+
+## Coming later
+
+Not in this release, and planned for the ones that follow:
+
+- **Multiplayer**: matchmaking, sessions, parties and the Flock relay.
+- **Payment validation**: store receipts checked by the server, real-money shop items, web checkout.
+- **More analytics defaults**: the standard parameters on every event, a switch that turns the
+  automatic events off, and typed calls for a tracking plan (level start, checkpoint, tutorial step
+  and the like).
+- **Automatic exception capture**: today a game reports exceptions with `log_exception`.
+- **Push tokens from the platform**: today the game passes the token its push plugin gives it.
+- **Assets**: lookup by name, preloading and download progress.
+- **Facebook and Discord sign-in.**
 
 ## Licence
 

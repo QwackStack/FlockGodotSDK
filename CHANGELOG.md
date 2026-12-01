@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-01
+
+The download is the addon folder and nothing else, ready for Godot's Asset Library.
+
+### Changed
+
+- **A release archive holds only `addons/flock/`**: the addon, its licence, a short README and the guides. Extract it
+  into your project's folder; to update, delete `addons/flock/` and extract the new release in its place. Your
+  settings (`res://flock_config.tres`) and generated content code live outside it. The archive no longer carries the
+  full README and the CHANGELOG, which stay on the repository page.
+- **The guides live in `addons/flock/docs/`** in the repository too, so a checkout and an install have them in the
+  same place. **Project → Tools → Flock → Setup guide** looks there, and says to install the whole folder again
+  when the guide is missing.
+- The licence names Qwacks as the copyright holder.
+
 ## [0.29.0] - 2026-12-01
 
 The public API as it will be at 1.0, and every defect a review of the whole SDK found before it.

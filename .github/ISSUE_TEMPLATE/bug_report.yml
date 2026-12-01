@@ -1,0 +1,82 @@
+name: Bug report
+description: Report a problem with the Flock Godot SDK
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug.
+      placeholder: What did you do, and what went wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Say whether the call came from GDScript or from C# — the C# calls go through generated bindings.
+      placeholder: |
+        1. Enable the Flock plugin and fill in Project > Tools > Flock > Open Flock setup
+        2. Call Flock.auth.sign_in_with_email (GDScript) / FlockClient.Auth.SignInWithEmailAsync (C#)
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: input
+    id: sdk-version
+    attributes:
+      label: SDK version
+      description: version= in addons/flock/plugin.cfg, or FlockVersion.SDK_VERSION at runtime.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: godot-version
+    attributes:
+      label: Godot version
+      description: The full version from Help > About, e.g. 4.7.1.stable. Say which build — standard or .NET.
+      placeholder: "4.7.1.stable (.NET)"
+    validations:
+      required: true
+  - type: dropdown
+    id: build-type
+    attributes:
+      label: Where did this happen?
+      description: A defect that only appears in an exported game is a different defect — the editor provides things an export does not.
+      options:
+        - Editor
+        - Running the project from the editor (F5)
+        - Exported debug build
+        - Exported release build
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target platform
+      multiple: true
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android
+        - iOS
+        - Web
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: |
+        The [Flock] lines from the Output panel or the game's log. Turn on Verbose Logging (the Diagnostics group of the Flock setup
+        window, or verbose_logging on your FlockConfig) before reproducing, so the SDK's step-by-step lines
+        are included.
+      render: shell

@@ -155,3 +155,60 @@ jobs:
 
       - name: Every code a called route can send has a hint
         run: python Tooling/check_error_codes.py
+
+  download:
+    # What a game gets is `git archive` of a commit: the Asset Library serves exactly that, and the
+    # release workflow packages the same archive. .gitattributes decides what is in it.
+    name: The download holds the addon and nothing else
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No tracked file is matched by an ignore rule
+        # A tracked file an ignore rule matches is one somebody forgot to remove (a .pyc was once committed).
+        # Matched without case, as on Windows and macOS where most games are made.
+        run: |
+          set -euo pipefail
+          ignored=$(git -c core.ignorecase=true ls-files -ci --exclude-standard)
+          if [ -n "$ignored" ]; then
+            echo "::error::These tracked files match a .gitignore rule. Remove them from git or narrow the rule:"
+            echo "$ignored"
+            exit 1
+          fi
+          echo "No tracked file is ignored."
+
+      - name: The archive is the addon, with its licence, README and guides
+        run: |
+          set -euo pipefail
+          check_download() {
+            local files outside
+            files=$(git archive --format=tar HEAD | tar -t)
+            outside=$(grep -vE '^addons/(flock/.*)?$' <<<"$files" || true)
+            if [ -n "$outside" ]; then
+              echo "::error::The download holds files outside addons/flock. Add them to .gitattributes as export-ignore:"
+              echo "$outside"
+              return 1
+            fi
+            for wanted in addons/flock/plugin.cfg addons/flock/LICENSE.md addons/flock/README.md addons/flock/docs/setup.md; do
+              if ! grep -qx "$wanted" <<<"$files"; then
+                echo "::error::$wanted is missing from the download."
+                return 1
+              fi
+            done
+            if [ "$(git rev-parse HEAD:LICENSE.md)" != "$(git rev-parse HEAD:addons/flock/LICENSE.md)" ]; then
+              echo "::error::addons/flock/LICENSE.md differs from LICENSE.md. Copy LICENSE.md over it."
+              return 1
+            fi
+            echo "The download is addons/flock: $(grep -c . <<<"$files") entries."
+          }
+          check_download
+          # The check must refuse what it exists to refuse: without the export-ignore rules the archive
+          # carries the tests and tooling, and the same check fails.
+          git config user.email ci@example.com && git config user.name ci
+          sed -i '/export-ignore/d' .gitattributes && git commit -qam "no export rules"
+          if check_download >/dev/null 2>&1; then
+            echo "::error::The download check passed an archive that holds the tests and tooling."
+            exit 1
+          fi
+          echo "Without the export rules the check fails, as it should."

@@ -29,45 +29,20 @@ jobs:
             exit 1
           fi
 
-      - name: Package the addon
-        # Only addons/flock ships, and the archive keeps the addons/ prefix so it unpacks
-        # straight into a consumer project.
-        #
-        # This step is what enforces the C# arrangement, so it is load-bearing beyond its size:
-        # the GENERATED bindings under addons/flock/bindings/csharp/ are included, while
-        # Tooling/generate_facade.py sits outside addons/ and is not. A customer gets working C#
-        # with no toolchain and nothing to run; the generator stays a maintainer tool.
-        #
-        # The docs ship too, and they are staged INSIDE addons/flock rather than at the archive
-        # root. That is not tidiness: this archive unpacks over a consumer's project, so a
-        # top-level README.md would overwrite theirs.
-        #
-        # Relative links survive the move because README and docs/ move together — `docs/x.md`
-        # from the README, and `../README.md` back, resolve identically at the repo root and at
-        # addons/flock/. Nothing is rewritten.
+      - name: The CHANGELOG has an entry for the tag
         run: |
-          set -euo pipefail
-          mkdir -p dist/addons
-          cp -r addons/flock dist/addons/flock
-          cp README.md CHANGELOG.md LICENSE.md dist/addons/flock/
-          cp -r docs dist/addons/flock/docs
-          cd dist
-          zip -r "../flock-godot-sdk-${GITHUB_REF_NAME}.zip" addons -x "*.gitkeep"
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! grep -qF "## [$VERSION]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$VERSION]' entry. Add one describing what changed, then tag again."
+            exit 1
+          fi
 
-      - name: Show what is being shipped
-        # Cheap insurance against the two mistakes this step can make silently: shipping the
-        # generator, or shipping no docs at all.
-        run: |
-          set -euo pipefail
-          unzip -l "flock-godot-sdk-${GITHUB_REF_NAME}.zip" | sed -n "1,15p"
-          if unzip -l "flock-godot-sdk-${GITHUB_REF_NAME}.zip" | grep -q "generate_facade.py"; then
-            echo "::error::The maintainer-only generator is in the release archive"
-            exit 1
-          fi
-          if ! unzip -l "flock-godot-sdk-${GITHUB_REF_NAME}.zip" | grep -q "addons/flock/docs/"; then
-            echo "::error::The docs are missing from the release archive"
-            exit 1
-          fi
+      - name: Package the addon
+        # The archive is `git archive` of the tag: the same files the Asset Library serves (GitHub's own
+        # source archive adds a top folder; this one does not). .gitattributes keeps it to addons/flock:
+        # the addon, its licence, its README and its guides. The tests workflow checks it on every pull
+        # request, so it unpacks over a game's project folder and adds nothing outside addons/flock.
+        run: git archive --format=zip -o "flock-godot-sdk-${GITHUB_REF_NAME}.zip" "$GITHUB_REF_NAME"
 
       - name: Publish
         uses: softprops/action-gh-release@v2

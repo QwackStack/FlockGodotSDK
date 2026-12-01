@@ -3515,7 +3515,7 @@ func _surface_classification(t) -> void:
 
 ## The comparison table is duplicated across both docs pages and must not drift.
 ##
-## [b]`docs/analytics.md` and `docs/diagnostics.md` each open with the same
+## [b]`addons/flock/docs/analytics.md` and `diagnostics.md` each open with the same
 ## table[/b], because a reader arriving at either one needs the whole split
 ## rather than half of it. Duplication is the right call there — and it is only
 ## safe while the two copies agree, which nothing checked.
@@ -3531,8 +3531,8 @@ func _surface_classification(t) -> void:
 ## is the same defect wearing a tidier face.
 func _docs_agree(t) -> void:
 	t.test("C2/C3 — both docs pages tell the same story about the split")
-	const ANALYTICS_DOC := "res://docs/analytics.md"
-	const DIAGNOSTICS_DOC := "res://docs/diagnostics.md"
+	const ANALYTICS_DOC := "res://addons/flock/docs/analytics.md"
+	const DIAGNOSTICS_DOC := "res://addons/flock/docs/diagnostics.md"
 	# Rows carried by BOTH tables. `Calls` is analytics.md's alone — the
 	# diagnostics page has a fuller per-category table right below it.
 	const SHARED_ROWS := ["Answers", "Read by", "Routes", "Dashboard"]
