@@ -466,8 +466,13 @@ func _csharp_text(t) -> void:
 	t.check(level.contains("global::Flock.FlockClient.Player.GetMyDataByTemplateAsync"))
 
 	t.test("whether a project builds C# is read from a .csproj beside project.godot")
-	t.check(not FlockContentCodeGenerator.project_has_csharp("res://"), "this test host builds no C#")
+	# A folder of its own, never res://: CI's .NET jobs write a .csproj into this test host.
 	DirAccess.make_dir_recursive_absolute(FOLDER)
+	for file in DirAccess.get_files_at(FOLDER):
+		DirAccess.remove_absolute(FOLDER + "/" + file)
+	_write(FOLDER + "/project.godot", "")
+	t.check(not FlockContentCodeGenerator.project_has_csharp(FOLDER), "a folder with no .csproj builds no C#")
+	DirAccess.remove_absolute(FOLDER + "/project.godot")
 	_write(FOLDER + "/Game.csproj", "<Project />")
 	t.check(FlockContentCodeGenerator.project_has_csharp(FOLDER))
 	DirAccess.remove_absolute(FOLDER + "/Game.csproj")
