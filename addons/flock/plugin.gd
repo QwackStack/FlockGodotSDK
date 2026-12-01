@@ -38,6 +38,7 @@ const _MENU_OPEN := 0
 const _MENU_RESOLVE := 1
 const _MENU_TEST := 2
 const _MENU_DOCS := 3
+const _MENU_GENERATE := 4
 
 ## Where the guide lives. Two paths because the layout differs by install: a
 ## release archive stages the docs INSIDE the addon, while a checkout or a
@@ -74,6 +75,8 @@ func _enter_tree() -> void:
 	_menu.add_separator()
 	_menu.add_item("Resolve game version", _MENU_RESOLVE)
 	_menu.add_item("Test connection", _MENU_TEST)
+	_menu.add_separator()
+	_menu.add_item("Generate content code", _MENU_GENERATE)
 	_menu.add_separator()
 	_menu.add_item("Setup guide", _MENU_DOCS)
 	_menu.id_pressed.connect(_on_menu_pressed)
@@ -129,6 +132,8 @@ func _on_menu_pressed(id: int) -> void:
 			_panel.resolve_version()
 		_MENU_TEST:
 			_panel.test_connection()
+		_MENU_GENERATE:
+			_panel.generate_content_code()
 
 
 ## Reveals the setup guide in the FileSystem dock.

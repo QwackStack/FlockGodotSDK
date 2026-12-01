@@ -41,10 +41,11 @@ var data: FlockStructuredData = null
 
 ## The field declarations behind [member data], exactly as the server sent them.
 ##
-## [b]Inert today, and deliberately unparsed.[/b] Nothing in the SDK reads this —
-## it is what code generation consumes to emit typed accessors, and it is kept
-## verbatim so that work is not redone later. Any normalizing pass over it would
-## rename author-chosen fields and destroy the only description of them there is.
+## [b]Deliberately unparsed.[/b] Nothing reads it at runtime: the editor's
+## content code generator ([b]Project > Tools > Flock > Generate content code[/b])
+## turns it into a typed class per config. It is kept verbatim because any
+## normalizing pass over it would rename author-chosen fields and destroy the only
+## description of them there is.
 ##
 ## An [Array] of field declarations on current configs, a [Dictionary] on older
 ## ones, and null when the config declares no schema at all.

@@ -115,6 +115,7 @@ namespace Flock
 
         /// <summary>A config's values as they stand right now — patched where a patch applies.</summary>
         /// <remarks>
+        /// <para><b>With a player signed in</b>, a gameplay or feature config answers as the server resolves it for that player: the newest patch, then the overrides of the segments they are in, then their own. The answer is held for the sign-in and saved for that player, so offline, or for 30 seconds after the server gave no answer, their saved copy answers. Where the player's read cannot answer (no game version for the player, no config by that name), the game's read below answers for the rest of the sign-in.</para>
         /// <para>Completes with <see cref="FlockStructuredData"/>, not with the config, because the answer to "what is this value" should not depend on the caller knowing whether a patch exists.</para>
         /// <para><b>A failed patch read is reported, not swallowed.</b> Falling back to the base config there would quietly hand a game unpatched values — the exact outcome patches exist to prevent — and it would look like success.</para>
         /// <para><b>The first patch wins when several apply.</b> The API publishes no ordering contract and no config in any test data carries more than one, so this follows the order the server sends. Revisit if a second patch ever appears.</para>

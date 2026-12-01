@@ -61,7 +61,7 @@ namespace Flock
         /// <remarks>
         /// <para>The wallet is the player's row against the template tagged <c>currency</c>, resolved for you — so there is no row id to pass. <paramref name="currency"/> is a field name inside that row, as the dashboard spells it.</para>
         /// <para><b>Never queued, and never retried.</b> A grant that failed ambiguously may already have been applied, and nothing the client can see tells it which — so replaying one later risks crediting the player twice. With no reachable server this fails with <c>FlockError.NETWORK_UNREACHABLE</c> rather than promising to deliver it. The other three commands queue.</para>
-        /// <para><paramref name="currencyTemplateId"/> skips resolving the template by tag when the id is already known. Generated code passes the id baked at sync time; an empty value resolves it at runtime.</para>
+        /// <para><paramref name="currencyTemplateId"/> skips resolving the template by tag when the id is already known; an empty value resolves it at runtime.</para>
         /// <para>Completes with a <see cref="FlockCommandResult"/> carrying the wallet afterwards.</para>
         /// </remarks>
         public async Task<FlockResult<FlockCommandResult>> AddGameFundsAsync(string currency, long amount, string currencyTemplateId = "", CancellationToken cancellationToken = default)

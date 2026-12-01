@@ -20,7 +20,8 @@ extends FlockProviderBase
 ##
 ## [b]None of it needs a signed-in player.[/b] These routes are identified by the
 ## API key, so they work on a loading screen before sign-in — which is why none
-## carries a session guard.
+## carries a session guard. With a player signed in, [method resolve_config_data]
+## answers a gameplay or feature config as the server resolves it for that player.
 ##
 ## [b]Two of them are resolved against [member FlockConfig.game_version_id][/b],
 ## and the server does not fail kindly without it: a by-name lookup answers
@@ -49,6 +50,23 @@ const _KEY_CONFIG_BY_NAME := "game_config_name_"
 const _KEY_PATCHES := "game_patch_all"
 const _KEY_PATCH := "game_patch_"
 const _KEY_PATCHES_BY_CONFIG := "game_patch_config_"
+const _KEY_PLAYER_CONFIG := "player_config_"
+
+## The tags of the configs the server resolves for a signed-in player. A config of
+## any other tag comes back from the player's route as stored, without its patch,
+## so the game's read answers it.
+const _TAGS_RESOLVED_FOR_THE_PLAYER := [FlockGameConfig.TAG_GAMEPLAY, FlockGameConfig.TAG_FEATURE]
+
+## The refusals saying the player's read cannot answer a config: no such player, no
+## game version to read it for, no config by that name.
+const _NOT_FOR_THE_PLAYERS_READ := [
+	"game_config.player_not_found", "game_config.player_no_game_version", "game_config.config_not_found"]
+
+const _NO_GAME_VERSION_WARNING := ("[Flock] Config values are the game's, not the signed-in player's: "
+	+ "the X-Game-Version-ID header the SDK sends did not reach the server, and none is recorded for this "
+	+ "player, so their segments' overrides and their own are left out. Fix: let every proxy or CDN between "
+	+ "the game and the server pass the X-Game-Version-ID header; the player then gets their own values from "
+	+ "their next signed-in read.")
 
 ## Stands in for "no tag filter" inside a cache key, so an unfiltered list and a
 ## list tagged with the empty string cannot collide.
@@ -66,6 +84,20 @@ var _all_patches_fetched: bool = false
 ## Per-player resolved features, memoized for the launch and deliberately never
 ## written to disk. See [method get_player_features].
 var _features_by_player: Dictionary = {}
+
+## How long a config's player read is not sent again after it got no answer; until
+## then the player's saved copy, else the game's read, answers at once.
+var _player_read_pause_seconds: float = 30.0
+
+## The configs as the signed-in player reads them, by config id, held for one
+## sign-in only. A null entry means the game's read answers that config.
+var _player_configs: Dictionary = {}
+## The player's copies on disk, read once a sign-in (a null entry: none).
+var _saved_player_configs: Dictionary = {}
+## Config id -> the engine tick (msec) until which its player read is not sent.
+var _player_reads_paused_until: Dictionary = {}
+var _player_configs_sign_in: int = -1
+var _warned_of_no_game_version_sign_in: int = -1
 
 
 # ── Configs ──────────────────────────────────────────────────────────────────
@@ -231,6 +263,14 @@ func get_patches_for_config(config_id: String) -> FlockRequest:
 
 ## A config's values as they stand right now — patched where a patch applies.
 ##
+## [b]With a player signed in[/b], a gameplay or feature config answers as the
+## server resolves it for that player: the newest patch, then the overrides of the
+## segments they are in, then their own. The answer is held for the sign-in and
+## saved for that player, so offline, or for 30 seconds after the server gave no
+## answer, their saved copy answers. Where the player's read cannot answer (no
+## game version for the player, no config by that name), the game's read below
+## answers for the rest of the sign-in.
+##
 ## Completes with [FlockStructuredData], not with the config, because the answer to
 ## "what is this value" should not depend on the caller knowing whether a patch
 ## exists.
@@ -253,7 +293,16 @@ func resolve_config_data(config_id: String) -> FlockRequest:
 		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A config id is required.")
 
 	var out := FlockRequest.new()
+	_when_done(_read_for_the_signed_in_player(config_id), func(result: FlockResult) -> void:
+		if result.ok and result.value != null:
+			out.complete(FlockResult.success((result.value as FlockGameConfig).data))
+		else:
+			_resolve_for_the_game(config_id, out))
+	return out
 
+
+## The game-wide answer: the config's first patch, else the config itself.
+func _resolve_for_the_game(config_id: String, out: FlockRequest) -> void:
 	var on_config := func(result: FlockResult) -> void:
 		if not result.ok:
 			out.complete(result)
@@ -271,7 +320,143 @@ func resolve_config_data(config_id: String) -> FlockRequest:
 		_when_done(get_config(config_id), on_config)
 
 	_when_done(get_patches_for_config(config_id), on_patches)
+
+
+# ── The signed-in player's configs ───────────────────────────────────────────
+
+## Completes with the config as the signed-in player reads it, or with null when
+## nobody is signed in or the player's read cannot answer, so the game's read
+## answers as it does for a player signed out. Never fails.
+func _read_for_the_signed_in_player(config_id: String) -> FlockRequest:
+	if _session == null or not _session.is_signed_in():
+		return FlockRequest.succeeded(null)
+	var joined := _joining(_KEY_PLAYER_CONFIG + config_id)
+	if joined != null:
+		return joined
+	var out := FlockRequest.new()
+	_read_for_the_player_into(config_id, out)
+	return _share(_KEY_PLAYER_CONFIG + config_id, out)
+
+
+func _read_for_the_player_into(config_id: String, out: FlockRequest) -> void:
+	var player := _session.player_id() if _session.is_signed_in() else ""
+	if player.is_empty():
+		out.complete(FlockResult.success(null))
+		return
+	var sign_in := _session._sign_in_number()
+	var held := _player_configs_of(sign_in)
+	if held.has(config_id):
+		out.complete(FlockResult.success(held[config_id]))
+		return
+
+	var key := _KEY_PLAYER_CONFIG + config_id + "_" + player
+	var saved := _saved_player_config(config_id, key)
+	# No connection, or no answer a moment ago: the player's saved copy, else the game's read, at once.
+	if (_http != null and _http.is_likely_offline()) \
+			or Time.get_ticks_msec() < int(_player_reads_paused_until.get(config_id, 0)):
+		out.complete(FlockResult.success(saved))
+		return
+
+	var clears := _clears
+	# shortcut: a retry the transport scheduled goes out with whatever bearer is current, and its answer is then
+	# dropped below; bind retries to the sign-in if this read ever writes or its retries cost the player.
+	_when_done(_fetch_for_the_player(config_id, saved != null), func(result: FlockResult) -> void:
+		# Answered after its sign-in ended: kept nowhere, and read again for whoever is signed in now.
+		if _session._sign_in_number() != sign_in:
+			_read_for_the_player_into(config_id, out)
+			return
+		if not result.ok and result.error != null and result.error.is_transient():
+			if clears == _clears:
+				_player_reads_paused_until[config_id] = Time.get_ticks_msec() + int(_player_read_pause_seconds * 1000.0)
+			out.complete(FlockResult.success(saved))
+			return
+		if not result.ok:
+			# A refusal, or a failure that will not change during this sign-in: the game's read answers for the rest of it.
+			var code := result.error.code if result.error != null else ""
+			if clears == _clears:
+				_leave_to_the_games_read(config_id, key, code in _NOT_FOR_THE_PLAYERS_READ)
+			if code == "game_config.player_no_game_version" and _warned_of_no_game_version_sign_in != sign_in:
+				_warned_of_no_game_version_sign_in = sign_in
+				_warn(_NO_GAME_VERSION_WARNING)
+			out.complete(FlockResult.success(null))
+			return
+		# Another config's values (renamed during the launch, another version's config of that name) are not this one's.
+		var answer: FlockGameConfig = FlockGameConfig.from_dict(result.value) if result.value != null else null
+		var for_this_config := answer != null and answer.id == config_id
+		if clears == _clears:
+			if for_this_config:
+				_player_configs[config_id] = answer
+				_saved_player_configs[config_id] = answer
+				if _cache != null:
+					_cache.put(_scope(), key, result.value)
+			else:
+				_leave_to_the_games_read(config_id, key, answer != null)
+		out.complete(FlockResult.success(answer if for_this_config else null)))
+
+
+## Reads by the config's name, which the game's read by id gives (kept, so asked
+## once a launch). Completes with the raw config, or null for a config the server
+## does not resolve for a player, which the game's read answers with its patch.
+## With a saved copy to fall back on, the player's read is sent once, not retried.
+func _fetch_for_the_player(config_id: String, has_saved: bool) -> FlockRequest:
+	var out := FlockRequest.new()
+	_when_done(get_config(config_id), func(result: FlockResult) -> void:
+		if not result.ok:
+			out.complete(result)
+			return
+		var config: FlockGameConfig = result.value
+		if config.name.is_empty() or not config.tag.to_lower() in _TAGS_RESOLVED_FOR_THE_PLAYER:
+			out.complete(FlockResult.success(null))
+			return
+		_when_done(_send("get_player_game_config_by_name", null, {"name": config.name}, {}, true,
+				1 if has_saved else 0),
+			func(answer: FlockResult) -> void:
+				if answer.ok and typeof(answer.value) != TYPE_DICTIONARY:
+					out.complete(FlockResult.fail(FlockError.INVALID_RESPONSE,
+						"The server's answer did not carry the expected object."))
+				else:
+					out.complete(answer)))
 	return out
+
+
+## The game's read answers [param config_id] for the rest of the sign-in; a saved
+## copy the server no longer stands behind is deleted.
+func _leave_to_the_games_read(config_id: String, key: String, delete_the_saved_copy: bool) -> void:
+	_player_configs[config_id] = null
+	if not delete_the_saved_copy:
+		return
+	_saved_player_configs[config_id] = null
+	if _cache != null and _cache.is_enabled():
+		_cache.store().delete(_scope(), key)
+
+
+## Separate so a test can count the warnings.
+func _warn(text: String) -> void:
+	push_warning(text)
+
+
+## The player's saved copy of a config, read from disk once a sign-in.
+func _saved_player_config(config_id: String, key: String) -> FlockGameConfig:
+	if _saved_player_configs.has(config_id):
+		return _saved_player_configs[config_id]
+	var saved: FlockGameConfig = null
+	if _cache != null:
+		var read := _cache.peek(_scope(), key)
+		if read.found and typeof(read.data) == TYPE_DICTIONARY:
+			saved = FlockGameConfig.from_dict(read.data)
+	_saved_player_configs[config_id] = saved
+	return saved
+
+
+## The player's configs, emptied when the sign-in they were read for is no longer
+## the one asked about.
+func _player_configs_of(sign_in: int) -> Dictionary:
+	if _player_configs_sign_in != sign_in:
+		_player_configs.clear()
+		_saved_player_configs.clear()
+		_player_reads_paused_until.clear()
+		_player_configs_sign_in = sign_in
+	return _player_configs
 
 
 # ── Cache ────────────────────────────────────────────────────────────────────
@@ -285,6 +470,9 @@ func resolve_config_data(config_id: String) -> FlockRequest:
 func clear_cache() -> void:
 	_clear_cached_content(_scope())
 	_features_by_player.clear()
+	_player_configs.clear()
+	_saved_player_configs.clear()
+	_player_reads_paused_until.clear()
 
 
 # ── Internals ────────────────────────────────────────────────────────────────

@@ -41,7 +41,7 @@ namespace Flock
 
         /// <summary>The field declarations behind <c>data</c>, exactly as the server sent them.</summary>
         /// <remarks>
-        /// <para><b>Inert today, and deliberately unparsed.</b> Nothing in the SDK reads this — it is what code generation consumes to emit typed accessors, and it is kept verbatim so that work is not redone later. Any normalizing pass over it would rename author-chosen fields and destroy the only description of them there is.</para>
+        /// <para><b>Deliberately unparsed.</b> Nothing reads it at runtime: the editor's content code generator (<b>Project &gt; Tools &gt; Flock &gt; Generate content code</b>) turns it into a typed class per config. It is kept verbatim because any normalizing pass over it would rename author-chosen fields and destroy the only description of them there is.</para>
         /// <para>An <c>Array</c> of field declarations on current configs, a <c>Dictionary</c> on older ones, and null when the config declares no schema at all.</para>
         /// </remarks>
         public Variant Schema { get; }

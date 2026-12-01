@@ -32,7 +32,7 @@ const KINDS := [TEXT, SECRET, DIRECTORY, FILE, BOOLEAN, NUMBER]
 const PRIMARY_GROUPS := ["Connection", "HTTP", "Initialization"]
 
 ## Everything else, on the Advanced tab.
-const ADVANCED_GROUPS := ["Offline Cache", "Assets", "Analytics", "Codegen",
+const ADVANCED_GROUPS := ["Offline Cache", "Assets", "Analytics", "Content Code",
 	"Editor", "Diagnostics"]
 
 ## Godot's own `Resource` members, which are not this SDK's settings.

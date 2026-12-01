@@ -99,6 +99,29 @@ static func describe_game(game: Dictionary) -> String:
 	return name if stage.is_empty() else "%s (%s)" % [name, stage]
 
 
+## One GET, hosted by [param parent] and freed when it ends. Answers
+## [code]{"result", "status", "body"}[/code], whatever happened: the edit-time
+## tools read a failure from it rather than waiting on one.
+static func request_once(parent: Node, url: String, headers: PackedStringArray,
+		timeout: float = 15.0) -> Dictionary:
+	var http := HTTPRequest.new()
+	http.timeout = timeout
+	parent.add_child(http)
+	var started := http.request(url, headers, HTTPClient.METHOD_GET)
+	if started != OK:
+		http.queue_free()
+		# A request that never left never emits request_completed, so awaiting it
+		# would hang the caller with no error rather than failing.
+		return {"result": HTTPRequest.RESULT_CANT_CONNECT, "status": 0, "body": ""}
+	var answer: Array = await http.request_completed
+	http.queue_free()
+	return {
+		"result": answer[0],
+		"status": answer[1],
+		"body": (answer[3] as PackedByteArray).get_string_from_utf8(),
+	}
+
+
 ## Headers for an edit-time lookup.
 ##
 ## No bearer: measured, this route takes none, which is what makes resolving

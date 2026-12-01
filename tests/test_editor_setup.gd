@@ -28,6 +28,8 @@ func run(t) -> void:
 	_resolver_name_check(t)
 	_config_form(t)
 	_export_options(t)
+	_export_version(t)
+	_play_guard_switch(t)
 	_purity(t)
 
 
@@ -681,6 +683,82 @@ func _export_options(t) -> void:
 	t.test("the export plugin has no class_name, so an exported game never tries to load it")
 	t.equal(plugin.get_global_name(), StringName(),
 		"a named script extending an editor class fails to load in an exported game")
+
+
+func _export_version(t) -> void:
+	t.section("Owner-58 — an export reports a game version it cannot use")
+	var plugin: GDScript = load("res://addons/flock/editor/export_plugin.gd")
+
+	t.test("the export plugin runs for every platform, so every export is checked")
+	# Its export hook runs only for a platform it supports; Android-only would leave
+	# the version unchecked on every desktop, phone and web export. Read off the
+	# source: an editor export plugin cannot be made outside the editor.
+	t.check(plugin.source_code.contains(
+		"func _supports_platform(_platform: EditorExportPlatform) -> bool:\n\treturn true\n"),
+		"the plugin must support every platform")
+
+	t.test("no game version: the export is reported, with the fix")
+	var unresolved: String = plugin.version_problem("", "", true)
+	t.check(unresolved.contains("not resolved") and unresolved.contains("Resolve game version"), unresolved)
+	t.check(unresolved.contains("Fail export if version unresolved"), "the problem must say how to turn the check off")
+
+	t.test("content code generated for another version: reported, naming both")
+	var drifted: String = plugin.version_problem("gv-new", "gv-old", true)
+	t.check(drifted.contains("gv-new") and drifted.contains("gv-old")
+		and drifted.contains("Generate content code"), drifted)
+
+	t.test("the matching version, or no content code at all, exports quietly")
+	t.equal(plugin.version_problem("gv-1", "gv-1", true), "")
+	t.equal(plugin.version_problem("gv-1", "", true), "")
+
+	t.test("counter-case: the setting off silences both")
+	t.equal(plugin.version_problem("", "", false), "")
+	t.equal(plugin.version_problem("gv-new", "gv-old", false), "")
+
+	t.test("the export hook reads the config's own setting and content code folder")
+	var source: String = plugin.source_code
+	t.check(source.contains("config.fail_export_if_version_unresolved")
+		and source.contains("generated_version(config.generated_code_path)")
+		and source.contains("EXPORT_MESSAGE_ERROR"), "_export_begin must check the config and report an error")
+
+	t.test("the version the content code was generated for is read off its manifest")
+	var folder := "user://flock_test/export_version"
+	DirAccess.make_dir_recursive_absolute(folder)
+	t.equal(FlockContentCodeGenerator.generated_version(folder), "", "no manifest yet")
+	var manifest := FileAccess.open(folder + "/" + FlockContentCodeGenerator.MANIFEST_FILE, FileAccess.WRITE)
+	manifest.store_string(FlockContentCodeGdscript.manifest("gv-made", "hash", "2026-12-01T00:00:00Z", {}))
+	manifest.close()
+	t.equal(FlockContentCodeGenerator.generated_version(folder), "gv-made")
+	t.equal(FlockContentCodeGenerator.generated_version(folder + "/"), "gv-made", "a trailing slash")
+	DirAccess.remove_absolute(folder + "/" + FlockContentCodeGenerator.MANIFEST_FILE)
+	DirAccess.remove_absolute(folder)
+
+
+func _play_guard_switch(t) -> void:
+	t.section("Owner-58 — the play guard follows the config's switch")
+	var panel: GDScript = load("res://addons/flock/editor/setup_panel.gd")
+
+	t.test("the config's play_mode_guard_enabled turns the guard off and on")
+	var config := FlockConfig.new()
+	config.play_mode_guard_enabled = false
+	t.equal(panel.guard_enabled(config), false)
+	config.play_mode_guard_enabled = true
+	t.equal(panel.guard_enabled(config), true)
+
+	t.test("with no config the guard runs: nothing holds the switch")
+	t.check(not ResourceLoader.exists(panel.CONFIG_PATH), "the test host must have no flock_config.tres")
+	t.equal(panel.guard_enabled(), true)
+
+	t.test("called as the editor calls it, the guard reads flock_config.tres")
+	var saved := FlockConfig.new()
+	saved.play_mode_guard_enabled = false
+	t.equal(ResourceSaver.save(saved, panel.CONFIG_PATH), OK)
+	t.equal(panel.guard_enabled(), false, "the project's config turned the guard off")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(panel.CONFIG_PATH))
+	t.check(not FileAccess.file_exists(panel.CONFIG_PATH), "the temporary config must be removed")
+
+	t.test("no project setting holds the switch any more")
+	t.check(not panel.source_code.contains("guard_on_play"), "the guard must have one switch, on the config")
 
 
 func _purity(t) -> void:

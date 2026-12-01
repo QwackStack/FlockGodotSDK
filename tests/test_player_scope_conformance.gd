@@ -128,6 +128,22 @@ func _specs() -> Array:
 			"owner": func(v) -> String: return (v as FlockGameConfig).id.trim_prefix("feat-"),
 		},
 		{
+			"name": "config.resolve_config_data", "file": "config.gd", "clears_on_session_end": false,
+			# The 30 s pause after an unanswered player read is the config suite's to test; here
+			# it would keep B's online read on the game's answer right after the unreachable one.
+			"make": func(http, session, events, cache) -> Object:
+				var provider := FlockConfigProvider.new(http, session, events, cache)
+				provider._player_read_pause_seconds = 0.0
+				return provider,
+			"routes": func(player: String) -> Dictionary: return {
+				"/v1/game_config/me/by-name/": [{"text": _enveloped(_player_config(player))}],
+				"/v1/game_config/cfg-p": [{"text": _enveloped(_player_config(""))}],
+				"/v1/game_patch/config/cfg-p": [{"text": _enveloped("[]")}],
+			},
+			"read": func(p, _kit) -> FlockRequest: return p.resolve_config_data("cfg-p"),
+			"owner": func(v) -> String: return (v as FlockStructuredData).get_string("Owner"),
+		},
+		{
 			"name": "notifications.get_scheduled", "file": "notifications.gd", "clears_on_session_end": false,
 			"make": func(http, session, events, cache) -> Object: return FlockNotificationProvider.new(http, session, events, cache),
 			"routes": func(player: String) -> Dictionary: return {"/v1/notification/schedule": [{"text": _schedule_page(player)}]},
@@ -531,6 +547,8 @@ func _end(kit: Dictionary, how: String) -> void:
 
 func _online(kit: Dictionary, spec: Dictionary, player: String) -> void:
 	kit["state"]["offline"] = false
+	# In a game the cache asks the transport, so both say "online" together.
+	kit["http"]._clear_offline()
 	kit["http"].routes = spec["routes"].call(player)
 
 
@@ -606,6 +624,14 @@ func _standings(player: String) -> String:
 func _features(player: String) -> String:
 	return ('{"id":"feat-%s","name":"features","game_id":"game-1","game_version_id":"gv-1","tag":"feature",'
 		+ '"data":[],"schema":null,"created_at":"","updated_at":""}') % [player]
+
+
+## A gameplay config whose one value names the player it was resolved for; empty
+## for the game's own read.
+func _player_config(player: String) -> String:
+	return ('{"id":"cfg-p","name":"pc","game_id":"game-1","game_version_id":"gv-1","tag":"gameplay",'
+		+ '"data":[{"type":"string","value":"%s","type_name":"gameplay","field_name":"Owner"}],'
+		+ '"schema":null,"created_at":"","updated_at":""}') % [player]
 
 
 func _player_templates() -> String:

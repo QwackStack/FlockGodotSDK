@@ -17,10 +17,19 @@ extends RefCounted
 
 const AuthSuite := preload("res://tests/test_auth.gd")
 
+
+## Counts the warnings instead of printing them.
+class WarningCounter extends FlockConfigProvider:
+	var warnings: Array[String] = []
+
+	func _warn(text: String) -> void:
+		warnings.append(text)
+
 const ROOT := "user://flock_test/config"
 
 # Route substrings for the fake. Order matters where one is a prefix of another
 # — see _route_table().
+const CONFIG_FOR_ME := "/v1/game_config/me/by-name/"
 const CONFIG_BY_NAME := "/v1/game_config/by-name/"
 const CONFIG_FEATURES := "/v1/game_config/player/"
 const CONFIGS_VERSION := "/v1/game_config/version"
@@ -38,6 +47,7 @@ static func _routes() -> Array:
 		{"key": "get_game_configs_by_version", "path": "/v1/game_config/version"},
 		{"key": "get_game_config", "path": "/v1/game_config/{game_config_id}"},
 		{"key": "get_game_config_by_name", "path": "/v1/game_config/by-name/{name}"},
+		{"key": "get_player_game_config_by_name", "path": "/v1/game_config/me/by-name/{name}"},
 		{"key": "get_feature_config_by_player", "path": "/v1/game_config/player/{player_id}/features"},
 		{"key": "get_game_patches", "path": "/v1/game_patch"},
 		{"key": "get_game_patch", "path": "/v1/game_patch/{patch_id}"},
@@ -53,6 +63,7 @@ func run(t) -> void:
 	await _routing(t)
 	await _decoding(t)
 	await _resolution(t)
+	await _for_the_signed_in_player(t)
 	await _memory_cache(t)
 	await _in_flight(t)
 	await _snapshot_cache(t)
@@ -82,9 +93,10 @@ func _endpoint_table(t) -> void:
 
 		# All eight are enveloped — three of them with a list in `result`, which
 		# is what P1's dictionary-only read helper could not have handled.
-		t.test("%s is enveloped and needs no bearer" % [key])
+		var acts_as_the_player: bool = key == "get_player_game_config_by_name"
+		t.test("%s is enveloped and %s" % [key, "acts as the player" if acts_as_the_player else "needs no bearer"])
 		t.equal(endpoint["shape"], FlockEndpoints.SHAPE_ENVELOPED)
-		t.equal(endpoint["bearer"], false, "the API key identifies the game, not a bearer")
+		t.equal(endpoint["bearer"], acts_as_the_player, "only the player's own read carries their bearer")
 
 		t.test("%s is retryable — a repeated read means nothing different" % [key])
 		t.equal(endpoint["retryable"], true)
@@ -516,6 +528,201 @@ func _resolution(t) -> void:
 	t.equal(http4.calls.size(), 0)
 
 
+# ── The signed-in player's configs (Owner-41) ────────────────────────────────
+
+## A kit with [param player] signed in and the player's route answering
+## [param answers] (first match wins, so the route is put before the game's).
+func _player_kit(t, player: String, answers: Array) -> Dictionary:
+	_cleanup()  # one test's saved copy must not answer the next
+	var kit := _kit(t)
+	var routes := {CONFIG_FOR_ME: answers}
+	routes.merge(_route_table())
+	kit["http"].routes = routes
+	kit["provider"] = FlockConfigProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	if not player.is_empty():
+		_sign_in(kit, player)
+	return kit
+
+
+func _sign_in(kit: Dictionary, player: String) -> void:
+	(kit["session"] as FlockSession).adopt(AuthSuite.new()._login_payload(player, 3600.0), FlockAuthInfo.METHOD_EMAIL)
+
+
+## The player's answer for cfg-1: TestName "whatPlayer". The game's read of cfg-1
+## answers the patch's "whatPatched", so each test can tell which one answered.
+func _for_me(id: String = "cfg-1", value: String = "whatPlayer") -> Dictionary:
+	return {"text": _enveloped_raw(_config_payload(id, "by-id-hit", "gameplay",
+		'[{"type":"string","value":"%s","type_name":"gameplay","field_name":"TestName"}]' % [value], "null"))}
+
+
+func _refused(status: int, code: String) -> Dictionary:
+	return {"status": status, "text": '{"detail":{"code":"%s","message":"refused"}}' % [code]}
+
+
+func _test_name(result: FlockResult) -> String:
+	return (result.value as FlockStructuredData).get_string("TestName") if result.ok else "failed: " + _describe(result)
+
+
+func _for_the_signed_in_player(t) -> void:
+	t.section("Owner-41 — a signed-in player reads their own gameplay and feature configs")
+
+	t.test("nobody signed in: the game's read answers, the player's route is never asked")
+	var out := _player_kit(t, "", [_for_me()])
+	t.equal(_test_name(await t.await_request(out["provider"].resolve_config_data("cfg-1"))), "whatPatched")
+	t.equal(out["http"].count(CONFIG_FOR_ME), 0)
+
+	t.test("signed in: a gameplay config answers as the server resolves it for the player")
+	var kit := _player_kit(t, "p-1", [_for_me()])
+	t.equal(_test_name(await t.await_request(kit["provider"].resolve_config_data("cfg-1"))), "whatPlayer")
+	t.check(kit["http"].last_url.contains(CONFIG_FOR_ME + "by-id-hit"), "read by the config's name: " + kit["http"].last_url)
+	t.equal(kit["http"].count(PATCHES_BY_CONFIG), 0, "the player's answer already has the patch applied")
+
+	t.test("held for the sign-in: a second read asks nothing")
+	t.equal(_test_name(await t.await_request(kit["provider"].resolve_config_data("cfg-1"))), "whatPlayer")
+	t.equal(kit["http"].count(CONFIG_FOR_ME), 1)
+
+	t.test("saved for that player, and only under their id")
+	var saved: FlockSnapshotResult = kit["cache"].peek("gv-1/config", "player_config_cfg-1_p-1")
+	t.check(saved.found, "the player's answer must be saved for offline reads")
+	t.check(not kit["cache"].peek("gv-1/config", "player_config_cfg-1_p-2").found)
+
+	t.test("two reads on one frame share one exchange")
+	var pair := _player_kit(t, "p-1", [_for_me()])
+	var first: FlockRequest = pair["provider"].resolve_config_data("cfg-1")
+	var second: FlockRequest = pair["provider"].resolve_config_data("cfg-1")
+	await t.await_request(first)
+	await t.await_request(second)
+	t.equal(pair["http"].count(CONFIG_FOR_ME), 1)
+
+	t.test("a currency config is not resolved for the player: the game's read answers it")
+	var currency := _player_kit(t, "p-1", [_for_me()])
+	currency["http"].routes[CONFIG_ONE] = [{"text": _enveloped_raw(
+		_config_payload("cfg-1", "coins", "currency", _QUEST_DATA, _QUEST_SCHEMA))}]
+	t.equal(_test_name(await t.await_request(currency["provider"].resolve_config_data("cfg-1"))), "whatPatched")
+	t.equal(currency["http"].count(CONFIG_FOR_ME), 0)
+
+	t.test("a feature config is resolved for the player, its tag read in any case")
+	var feature := _player_kit(t, "p-1", [_for_me()])
+	feature["http"].routes[CONFIG_ONE] = [{"text": _enveloped_raw(
+		_config_payload("cfg-1", "flags", "Feature", _QUEST_DATA, _QUEST_SCHEMA))}]
+	t.equal(_test_name(await t.await_request(feature["provider"].resolve_config_data("cfg-1"))), "whatPlayer")
+
+	for code in ["game_config.player_not_found", "game_config.player_no_game_version", "game_config.config_not_found"]:
+		t.test("%s: the game's read answers, for the rest of the sign-in" % [code])
+		var refused := _player_kit(t, "p-1", [_refused(404, code)])
+		t.equal(_test_name(await t.await_request(refused["provider"].resolve_config_data("cfg-1"))), "whatPatched")
+		await t.await_request(refused["provider"].resolve_config_data("cfg-1"))
+		t.equal(refused["http"].count(CONFIG_FOR_ME), 1, "a refusal that will not change is not asked again")
+
+	t.test("that refusal deletes the player's saved copy, which the server no longer stands behind")
+	var stale := _player_kit(t, "p-1", [_for_me(), _refused(404, "game_config.player_not_found")])
+	await t.await_request(stale["provider"].resolve_config_data("cfg-1"))
+	_sign_in(stale, "p-1")  # a new sign-in of the same player reads again
+	await t.await_request(stale["provider"].resolve_config_data("cfg-1"))
+	t.check(not stale["cache"].peek("gv-1/config", "player_config_cfg-1_p-1").found, "the saved copy must be gone")
+
+	t.test("counter-case: another refusal keeps the saved copy")
+	var kept := _player_kit(t, "p-1", [_for_me(), _refused(403, "player.banned")])
+	await t.await_request(kept["provider"].resolve_config_data("cfg-1"))
+	_sign_in(kept, "p-1")
+	t.equal(_test_name(await t.await_request(kept["provider"].resolve_config_data("cfg-1"))), "whatPatched")
+	t.check(kept["cache"].peek("gv-1/config", "player_config_cfg-1_p-1").found, "only the three not-for-the-player refusals delete")
+
+	t.test("no answer: the player's saved copy answers, and the read pauses")
+	var down := _player_kit(t, "p-1", [_for_me(), _refused(503, "flock.server_error")])
+	await t.await_request(down["provider"].resolve_config_data("cfg-1"))
+	_sign_in(down, "p-1")
+	t.equal(_test_name(await t.await_request(down["provider"].resolve_config_data("cfg-1"))), "whatPlayer")
+	var asked: int = down["http"].count(CONFIG_FOR_ME)
+	t.equal(_test_name(await t.await_request(down["provider"].resolve_config_data("cfg-1"))), "whatPlayer")
+	t.equal(down["http"].count(CONFIG_FOR_ME), asked, "paused: the saved copy answers at once")
+
+	t.test("counter-case: with no pause the read is asked again")
+	var again := _player_kit(t, "p-1", [_refused(503, "flock.server_error")])
+	again["provider"]._player_read_pause_seconds = 0.0
+	t.equal(_test_name(await t.await_request(again["provider"].resolve_config_data("cfg-1"))), "whatPatched",
+		"no saved copy: the game's read answers")
+	var asked_again: int = again["http"].count(CONFIG_FOR_ME)
+	await t.await_request(again["provider"].resolve_config_data("cfg-1"))
+	t.check(again["http"].count(CONFIG_FOR_ME) > asked_again, "an unanswered read is not remembered as a refusal")
+
+	t.test("offline: the saved copy answers at once, nothing is sent")
+	var offline := _player_kit(t, "p-1", [_for_me()])
+	await t.await_request(offline["provider"].resolve_config_data("cfg-1"))
+	_sign_in(offline, "p-1")
+	offline["http"]._arm_offline()
+	var before: int = offline["http"].calls.size()
+	t.equal(_test_name(await t.await_request(offline["provider"].resolve_config_data("cfg-1"))), "whatPlayer")
+	t.equal(offline["http"].count(CONFIG_FOR_ME), 1, "offline, the player's route is not asked")
+	t.check(offline["http"].calls.size() == before, "nothing sent")
+
+	t.test("another config's answer (renamed meanwhile) is not used, and the saved copy is deleted")
+	var renamed := _player_kit(t, "p-1", [_for_me(), _for_me("cfg-other")])
+	await t.await_request(renamed["provider"].resolve_config_data("cfg-1"))
+	t.check(renamed["cache"].peek("gv-1/config", "player_config_cfg-1_p-1").found, "the first answer is saved")
+	_sign_in(renamed, "p-1")
+	t.equal(_test_name(await t.await_request(renamed["provider"].resolve_config_data("cfg-1"))), "whatPatched")
+	t.check(not renamed["cache"].peek("gv-1/config", "player_config_cfg-1_p-1").found,
+		"a saved copy the server no longer stands behind is deleted")
+
+	t.test("a saved copy to fall back on: the player's read is sent once, not retried")
+	var once := _player_kit(t, "p-1", [_for_me(), _refused(503, "flock.server_error")])
+	await t.await_request(once["provider"].resolve_config_data("cfg-1"))
+	_sign_in(once, "p-1")
+	await t.await_request(once["provider"].resolve_config_data("cfg-1"))
+	t.equal(once["http"].count(CONFIG_FOR_ME), 2, "one first read, then one try with no retries")
+
+	t.test("counter-case: with no saved copy the transport retries as usual")
+	var retried := _player_kit(t, "p-1", [_refused(503, "flock.server_error")])
+	await t.await_request(retried["provider"].resolve_config_data("cfg-1"))
+	t.equal(retried["http"].count(CONFIG_FOR_ME), retried["http"].max_attempts)
+
+	t.test("a missing game version is warned about once a sign-in")
+	var warned := _player_kit(t, "p-1", [_refused(404, "game_config.player_no_game_version")])
+	warned["http"].routes[CONFIG_PATCHED] = [{"text": _enveloped_raw(
+		_config_payload("cfg-patched", "second", "gameplay", "[]", "null"))}]
+	var provider := WarningCounter.new(warned["http"], warned["session"], warned["events"], warned["cache"])
+	await t.await_request(provider.resolve_config_data("cfg-1"))
+	t.equal(provider.warnings.size(), 1, "the first refusal warns")
+	t.check(provider.warnings[0].contains("X-Game-Version-ID"), "the warning names the header to let through")
+	await t.await_request(provider.resolve_config_data("cfg-patched"))
+	t.equal(provider.warnings.size(), 1, "a second config's refusal in the same sign-in does not warn again")
+	_sign_in(warned, "p-1")
+	await t.await_request(provider.resolve_config_data("cfg-1"))
+	t.equal(provider.warnings.size(), 2, "a new sign-in warns again")
+
+	t.test("an answer landing after the player changed is dropped and read again for the new player")
+	var switched := _player_kit(t, "p-1", [
+		{"held": true, "text": _for_me("cfg-1", "forP1")["text"]}, _for_me("cfg-1", "forP2")])
+	var on_its_way: FlockRequest = switched["provider"].resolve_config_data("cfg-1")
+	while switched["http"].held.is_empty():
+		await t.root.get_tree().process_frame
+	_sign_in(switched, "p-2")
+	switched["http"].release()
+	t.equal(_test_name(await t.await_request(on_its_way)), "forP2")
+	t.check(not switched["cache"].peek("gv-1/config", "player_config_cfg-1_p-1").found,
+		"the earlier player's answer is kept nowhere")
+
+	t.test("signed out: the game's read answers again")
+	var gone := _player_kit(t, "p-1", [_for_me()])
+	await t.await_request(gone["provider"].resolve_config_data("cfg-1"))
+	(gone["session"] as FlockSession).clear()
+	t.equal(_test_name(await t.await_request(gone["provider"].resolve_config_data("cfg-1"))), "whatPatched")
+
+	t.test("an answer on its way across clear_cache() reaches its caller but is not kept")
+	var cleared := _player_kit(t, "p-1", [{"held": true, "text": _for_me()["text"]}])
+	var across: FlockRequest = cleared["provider"].resolve_config_data("cfg-1")
+	while cleared["http"].held.is_empty():
+		await t.root.get_tree().process_frame
+	cleared["provider"].clear_cache()
+	cleared["http"].release()
+	t.equal(_test_name(await t.await_request(across)), "whatPlayer")
+	t.check(not cleared["cache"].peek("gv-1/config", "player_config_cfg-1_p-1").found)
+	cleared["http"].routes[CONFIG_FOR_ME] = [_for_me()]
+	await t.await_request(cleared["provider"].resolve_config_data("cfg-1"))
+	t.equal(cleared["http"].count(CONFIG_FOR_ME), 2, "not held in memory either")
+
+
 # ── The in-memory layer ──────────────────────────────────────────────────────
 
 func _memory_cache(t) -> void:
@@ -829,10 +1036,12 @@ func _kit(t, caching: bool = true, offline: bool = false) -> Dictionary:
 	http.retry_base_delay_seconds = 0.01
 	t.root.add_child(http)
 	var events := FlockEvents.new()
+	var state := {"offline": offline}
 	var cache := FlockCache.new(
 		FlockSnapshotStore.new(ROOT) if caching else null,
-		func() -> bool: return offline)
+		func() -> bool: return state["offline"])
 	return {
+		"state": state,
 		"http": http,
 		"events": events,
 		"cache": cache,

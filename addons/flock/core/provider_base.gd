@@ -32,6 +32,9 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents, ca
 
 ## Sends a request, refreshing and retrying once if the server rejects the token.
 ##
+## [param attempts] caps the transport's tries for this call (0: the configured
+## [member FlockHttpClient.max_attempts]); a renewal's resend keeps the same cap.
+##
 ## [param authenticated] marks calls that carry a bearer. A route that does not
 ## take one — sign-in, register, refresh itself — passes false, otherwise a 401
 ## from a wrong password would trigger a pointless refresh and report the wrong
@@ -41,10 +44,11 @@ func _send(
 	body: Variant = null,
 	path_params: Dictionary = {},
 	query: Dictionary = {},
-	authenticated: bool = true
+	authenticated: bool = true,
+	attempts: int = 0
 ) -> FlockRequest:
 	var out := FlockRequest.new()
-	_attempt(out, endpoint_key, body, path_params, query, authenticated)
+	_attempt(out, endpoint_key, body, path_params, query, authenticated, attempts)
 	return out
 
 
@@ -54,7 +58,8 @@ func _attempt(
 	body: Variant,
 	path_params: Dictionary,
 	query: Dictionary,
-	may_refresh: bool
+	may_refresh: bool,
+	attempts: int = 0
 ) -> void:
 	# Both captured before the call. The token count tells a token replaced while
 	# this request was in flight from one that was already stale when it started;
@@ -62,17 +67,17 @@ func _attempt(
 	# the one signed in by the time the answer comes back.
 	var token_change_count := _session._token_change_count()
 	var sign_in_number := _session._sign_in_number()
-	var inner := _http.send(endpoint_key, body, path_params, query)
+	var inner := _http.send(endpoint_key, body, path_params, query, attempts)
 
 	if inner.is_done() and inner.result != null:
 		_on_attempt_done(out, endpoint_key, body, path_params, query, may_refresh,
-			token_change_count, sign_in_number, inner.result)
+			token_change_count, sign_in_number, inner.result, attempts)
 		return
 
 	inner.completed.connect(
 		func(result: FlockResult) -> void:
 			_on_attempt_done(out, endpoint_key, body, path_params, query, may_refresh,
-				token_change_count, sign_in_number, result),
+				token_change_count, sign_in_number, result, attempts),
 		CONNECT_ONE_SHOT)
 
 
@@ -85,7 +90,8 @@ func _on_attempt_done(
 	may_refresh: bool,
 	token_change_count: int,
 	sign_in_number: int,
-	result: FlockResult
+	result: FlockResult,
+	attempts: int = 0
 ) -> void:
 	if result.ok or not may_refresh or not _is_token_rejection(result) or not _session.is_signed_in():
 		out.complete(result)
@@ -103,7 +109,7 @@ func _on_attempt_done(
 	# again is enough; renewing again would spend a second exchange and, worse,
 	# could rotate a refresh token another call in flight still holds.
 	if _session._token_change_count() != token_change_count:
-		_attempt(out, endpoint_key, body, path_params, query, false)
+		_attempt(out, endpoint_key, body, path_params, query, false, attempts)
 		return
 
 	# Renewed for this sign-in and no other, so a player change between the
@@ -117,7 +123,7 @@ func _on_attempt_done(
 			# session alone on purpose.
 			out.complete(result)
 			return
-		_attempt(out, endpoint_key, body, path_params, query, false)
+		_attempt(out, endpoint_key, body, path_params, query, false, attempts)
 
 	if refreshing.is_done() and refreshing.result != null:
 		on_refreshed.call(refreshing.result)

@@ -152,8 +152,7 @@ func update_player_data_field(player_data_id: String, key: String, value: Varian
 ## promising to deliver it. The other three commands queue.
 ##
 ## [param currency_template_id] skips resolving the template by tag when the id
-## is already known. Generated code passes the id baked at sync time; an empty
-## value resolves it at runtime.
+## is already known; an empty value resolves it at runtime.
 ##
 ## Completes with a [FlockCommandResult] carrying the wallet afterwards.
 func add_game_funds(currency: String, amount: int, currency_template_id: String = "") -> FlockRequest:
