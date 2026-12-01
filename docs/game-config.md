@@ -11,7 +11,7 @@ No sign-in needed; the API key identifies the game.
 
 ```gdscript
 var game: FlockResult = await Flock.game.get_game().completed
-var version: FlockResult = await Flock.game.get_game_version(version_id).completed
+var version: FlockResult = await Flock.game.get_game_version().completed   # the configured game_version_id
 var by_name: FlockResult = await Flock.game.get_game_version_by_name("1.4.0").completed
 
 if version.value.is_production():
@@ -53,5 +53,5 @@ arrives as a float, so an `integer` field would otherwise never be one.
 Per-player feature flags:
 
 ```gdscript
-var features: FlockResult = await Flock.game_config.get_player_features().completed
+var features: FlockResult = await Flock.game_config.get_player_features(Flock.auth.player_id()).completed
 ```

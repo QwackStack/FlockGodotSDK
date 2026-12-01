@@ -53,6 +53,12 @@ func requires_explicit_consent() -> bool:
 	return _require_explicit
 
 
+## Whether the player has granted or withdrawn, as opposed to never answered.
+func has_decision() -> bool:
+	_load()
+	return _decision != null
+
+
 ## Whether collection is permitted right now.
 func is_granted() -> bool:
 	_load()

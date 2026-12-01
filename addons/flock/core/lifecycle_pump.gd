@@ -67,7 +67,7 @@ signal crashed
 var heartbeat_interval_seconds: float = 60.0
 
 ## Seconds between spool drains. Zero disables the timer, leaving drains to the
-## other triggers (reconnect, sign-in, session end).
+## other triggers (reconnect, sign-in, backgrounding).
 var flush_interval_seconds: float = 10.0
 
 var _heartbeat_elapsed: float = 0.0

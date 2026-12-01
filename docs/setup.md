@@ -19,6 +19,11 @@ Project > Tools > Flock >
     Setup guide
 ```
 
+## On a new project
+
+Press **Create config** on the Setup tab first: it makes `res://flock_config.tres`, and until it
+exists there is nothing to save into (Resolve version and Test connection stay off).
+
 ## The three tabs
 
 | Tab | What it holds |

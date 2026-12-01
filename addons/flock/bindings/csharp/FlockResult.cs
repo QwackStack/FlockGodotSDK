@@ -18,7 +18,7 @@ namespace Flock
         /// <summary>HTTP status, or 0 when the request never reached the server.</summary>
         public long Status { get; }
 
-        /// <summary>What to do about it, or empty when the code has no hint.</summary>
+        /// <summary>What to do about it. Never empty for a failure the SDK reports, where a code with no advice of its own gets the advice for its kind; a failure the C# layer makes itself (no config resource) carries its fix in <see cref="Message"/>.</summary>
         public string Hint { get; }
 
         /// <summary>A failure composed on this side of the boundary.</summary>

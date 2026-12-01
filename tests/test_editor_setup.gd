@@ -230,8 +230,8 @@ func _classifier(t) -> void:
 
 	t.test("the reasons point at the panel that fixes them")
 	# A message naming the problem without naming the fix is half a message.
-	t.check(FlockSetupClassifier.reason(no_version).contains("Flock Setup"))
-	t.check(FlockSetupClassifier.reason(FlockSetupFacts.new()).contains("Flock Setup"))
+	t.check(FlockSetupClassifier.reason(no_version).contains("Open Flock setup"))
+	t.check(FlockSetupClassifier.reason(FlockSetupFacts.new()).contains("Open Flock setup"))
 
 
 # ── The resolver ─────────────────────────────────────────────────────────────

@@ -40,8 +40,8 @@ await Flock.auth.login_with_steam(session_ticket).completed     # Steamworks ses
 Each has a `register_with_*` counterpart. Google and Apple credentials are checked locally for shape
 and expiry before a request is spent on them.
 
-> **The OAuth routes require `game_version_id`.** They are the only routes that do, so email and
-> device sign-in working is not evidence that it is set.
+`player.invalid_login_credentials` means no account matches, and its fix names the call for the way
+in: register this device, a wrong email or password, or a provider identity not linked yet.
 
 `Flock.auth.is_signed_in()` and `Flock.auth.player_id()` answer without a call. In C# both are
 properties: `FlockClient.Auth.IsSignedIn`, `FlockClient.Auth.PlayerId`.

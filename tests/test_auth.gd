@@ -115,6 +115,48 @@ func run(t) -> void:
 	await _provider(t)
 	await _retry_across_sign_ins(t)
 	await _renewal_handles(t)
+	await _sign_in_advice(t)
+
+
+## `player.invalid_login_credentials` means something else for each way in, so the
+## fix names the call for that way in (Godot-47: a device was told its password was wrong).
+func _sign_in_advice(t) -> void:
+	const STEAM := "/v1/player/login/steam"
+	var refused := {"status": 400,
+		"text": '{"detail":{"code":"player.invalid_login_credentials","message":"Invalid login credentials"}}'}
+	var cases := [
+		["device", LOGIN_DEVICE, "register_with_device()"],
+		["email", LOGIN, "register_with_email(email, password)"],
+		["steam", STEAM, "link_oauth(\"steam\", token)"],
+	]
+	for case in cases:
+		t.test("an unknown %s sign-in names the call that registers it" % [case[0]])
+		var kit := _kit(t)
+		var http: RouteFake = kit["http"]
+		var auth := FlockAuthProvider.new(http, kit["session"], kit["events"])
+		http.routes = {case[1]: [refused]}
+		var request: FlockRequest
+		match case[0]:
+			"device": request = auth.login_with_device("dev-unknown")
+			"email": request = auth.login_with_email("a@b.c", "wrong")
+			"steam": request = auth.login_with_steam("ticket")
+		var result: FlockResult = await t.await_request(request)
+		t.equal(result.error_code(), "player.invalid_login_credentials", "the server's code is kept")
+		t.check(result.error.hint().contains(case[2]),
+			"the fix names %s: %s" % [case[2], result.error.hint()])
+		http.queue_free()
+
+	t.test("the counter-case: another code keeps its own advice")
+	var other_kit := _kit(t)
+	var other_http: RouteFake = other_kit["http"]
+	var other_auth := FlockAuthProvider.new(other_http, other_kit["session"], other_kit["events"])
+	other_http.routes = {LOGIN_DEVICE: [{"status": 403,
+		"text": '{"detail":{"code":"player.banned","message":"Banned"}}'}]}
+	var banned: FlockResult = await t.await_request(other_auth.login_with_device("dev-1"))
+	t.equal(banned.error.hint(), FlockErrorHints.for_failure(banned.error),
+		"only invalid_login_credentials gets the sign-in advice")
+	t.check(not banned.error.hint().contains("register_with_device"), "and it is not the device advice")
+	other_http.queue_free()
 
 
 # ── FlockJwt ─────────────────────────────────────────────────────────────────

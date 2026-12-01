@@ -17,6 +17,7 @@ if mine.value.is_ranked():
 ```
 
 ```csharp
+var board = await FlockClient.Leaderboard.GetByNameAsync("HighScores");
 var page = await FlockClient.Leaderboard.GetStandingsAsync("HighScores", 1, 50);
 foreach (FlockStandingEntry entry in page.Value.Items)
     GD.Print($"{entry.Rank} {entry.PlayerName} {board.Value.FormatScore(entry.Score)}");

@@ -28,9 +28,9 @@ foreach (var row in mine.Value.Items)
     GD.Print(row.Id);
 ```
 
-**Paged reads are walked for you.** `get_my_data()` returns a page with `has_more()` and `seen()`;
-the server's default page is small, so a caller that read page one and stopped would silently see a
-fraction. Row values are read through the same typed getters as config.
+**`get_my_data()` reads one page** (100 rows by default) with `has_more()` and `seen()`: read the
+next page while `has_more()` is true, or a player with more rows is silently cut short.
+`get_my_data_by_template()` and `get_my_data_by_tag()` walk every page for you. Row values are read through the same typed getters as config.
 
 **A player with no row is `null`, not an error** — rows are created by the first write, so their
 absence is the ordinary state of a new player.
@@ -42,7 +42,7 @@ Writes live on `Flock.commands`, separately from the reads above.
 
 ```gdscript
 # whole-row write — a full REPLACE, not a merge
-var row := (await Flock.player.get_my_data_by_template(id).completed).value
+var row: FlockPlayerData = (await Flock.player.get_my_data_by_template(id).completed).value
 var fields := row.data.to_dictionary()
 fields["Level"] = 7
 await Flock.commands.update_player_data(row.id, fields).completed
@@ -50,7 +50,7 @@ await Flock.commands.update_player_data(row.id, fields).completed
 # single field
 await Flock.commands.update_player_data_field(row.id, "Level", 7).completed
 
-await Flock.commands.unlock_achievement(achievement_id).completed
+await Flock.commands.unlock_achievement(achievement_name).completed   # the field name the template declares
 await Flock.commands.add_game_funds("Gold", 100).completed
 ```
 

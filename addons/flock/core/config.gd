@@ -132,6 +132,9 @@ extends Resource
 ## unreachable, so a game that has been online once still starts offline.
 ##
 ## Off means no snapshot is ever written or read; every call goes to the network.
+## It also turns off what analytics and writes keep on disk: analytics events and
+## the quit and crash marker are not recorded, the consent answer and the session
+## number are not saved, and queued writes are lost when the game closes.
 @export var enable_offline_cache: bool = true
 
 ## Where snapshots are written. Empty means `user://flock/snapshots`.
@@ -204,10 +207,14 @@ extends Resource
 ## written to disk, or sent.
 @export var analytics_enabled: bool = true
 
-## Start an analytics session automatically once the SDK initializes.
+## Start an analytics session automatically once a player signs in (or agrees
+## to collection while signed in).
 @export var analytics_auto_start_session: bool = true
 
-## End the current session when the application quits.
+## End the current session when the application quits; with
+## [member analytics_persist_session] on, the next launch sends the end. Off, a
+## quit ends nothing and reports nothing: the session stays open on the server.
+## A crash is still reported.
 @export var analytics_auto_end_on_quit: bool = true
 
 ## How long the game may be backgrounded before returning starts a new session
@@ -220,8 +227,9 @@ extends Resource
 ## Sessions shorter than this are flagged as bounces.
 @export_range(0.0, 600.0, 1.0) var analytics_bounce_threshold_seconds: float = 10.0
 
-## Persist the active session to disk so a session interrupted by a crash is
-## reported on the next launch instead of being lost.
+## Keep the live session on disk: its number between launches, and the marker
+## that reports a quit or a crash on the next launch. Off, neither is kept, so a
+## session ended by a quit or a crash stays open on the server.
 @export var analytics_persist_session: bool = true
 
 ## Sample and report frame-rate metrics.
@@ -237,8 +245,8 @@ extends Resource
 ## GDPR-style opt-in flow, where nothing may be recorded until the player agrees.
 @export var analytics_require_explicit_consent: bool = false
 
-## Spool events that failed to send and retry them on a later session, rather
-## than dropping them.
+## Keep analytics events and log entries on disk until the server takes them.
+## Off, nothing is kept, so they are not recorded at all.
 @export var analytics_cache_failed_events: bool = true
 
 ## Cap on spooled events. Oldest are dropped once the cap is reached, so a long
@@ -249,7 +257,8 @@ extends Resource
 @export_range(1, 1000) var analytics_cache_flush_batch_size: int = 50
 
 ## Interval for the periodic event-buffer flush. `0` disables interval flushing,
-## leaving the buffer to drain on session pause and session end only.
+## leaving the buffer to drain on sign-in, on reconnect, and when the game is
+## backgrounded or loses focus.
 @export_range(0.0, 600.0, 0.5) var analytics_event_buffer_flush_interval_seconds: float = 10.0
 
 # ── Content code ─────────────────────────────────────────────────────────────
@@ -351,7 +360,7 @@ func validation_error() -> String:
 	if api_key.is_empty():
 		return "api_key is not set."
 	if game_version_id.is_empty():
-		return ("game_version_id is not set. Open Project > Tools > Flock Setup and press "
+		return ("game_version_id is not set. Open Project > Tools > Flock > Open Flock setup and press "
 			+ "Resolve version — it is looked up by name and baked in for you. It is sent on "
 			+ "every request, and several routes answer a misleading \"not found\" without it "
 			+ "rather than saying what is wrong.")

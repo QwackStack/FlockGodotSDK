@@ -38,7 +38,7 @@ extends FlockProviderBase
 ## immediately — they never touch the network, never fail because the server is
 ## down, and are safe to call before anyone has signed in. Draining is
 ## [method flush]'s job, triggered on an interval, on reconnect, on
-## authentication and at session end. Anything else would make a game's frame
+## authentication and when the game is backgrounded or loses focus. Anything else would make a game's frame
 ## rate depend on its backend.
 ##
 ## [b]So these methods do not return a [FlockRequest], and that is deliberate.[/b]
@@ -218,8 +218,19 @@ func requires_consent() -> bool:
 
 ## Records that the player agreed to collection.
 func grant_consent() -> void:
-	if _consent != null and _consent.grant():
-		_events.raise(_events.consent_changed, [true])
+	if _consent == null or not _consent.grant():
+		return
+	_events.raise(_events.consent_changed, [true])
+	# The sign-in's auto-start was skipped while consent was missing.
+	if is_collecting() and _session != null and _session.is_signed_in() \
+			and _config != null and _config.analytics_auto_start_session and not has_session():
+		start_session()
+
+
+## Whether the player has answered the consent question: granted or withdrawn,
+## on this device. Ask the question only while this is false.
+func has_consent_answer() -> bool:
+	return _consent != null and _consent.has_decision()
 
 
 ## Records that the player declined or withdrew.
@@ -869,8 +880,26 @@ func _rotate_session() -> void:
 ##
 ## Idempotent, so being called twice costs nothing — [method
 ## FlockAnalyticsSession.mark_ended] is what makes the second call a no-op.
+##
+## With [member FlockConfig.analytics_auto_end_on_quit] off, a quit ends nothing
+## (owner, 2026-12-01): a close request the game may decline, or a re-initialize,
+## leaves the session as it is, and only [method _shut_down_as_the_process_ends]
+## clears a live session's marker, so the next launch does not report the quit
+## as a crash. A crash before that is still reported.
 func shutdown() -> void:
+	_shut_down(false)
+
+
+## The client's own teardown: the one call that means the process is going.
+func _shut_down_as_the_process_ends() -> void:
+	_shut_down(true)
+
+
+func _shut_down(process_ending: bool) -> void:
 	if _config != null and not _config.analytics_auto_end_on_quit:
+		# Only a live session's marker: an earlier session's undelivered end stays.
+		if process_ending and _termination != null and _termination.is_armed():
+			_termination.disarm()
 		return
 	if _session_state == null or not _session_state.mark_ended(FlockAnalyticsSession.REASON_QUIT):
 		return

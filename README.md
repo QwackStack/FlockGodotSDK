@@ -45,21 +45,12 @@ yet. An Android export needs no setup for the SDK: the addon turns on the INTERN
 ## Installation
 
 
-A Godot addon is a folder under `res://addons/` containing a `plugin.cfg`. Install it either way:
-
-**From a release archive**
+A Godot addon is a folder under `res://addons/` containing a `plugin.cfg`. Install it from a release
+archive:
 
 1. Download the latest release and extract it.
 2. Copy the `flock` folder into your project's `addons/` directory, creating it if it does not exist.
 3. Enable **Flock** in **Project Settings → Plugins**.
-
-**As a git submodule**
-
-```bash
-git submodule add <repository-url> addons/flock
-```
-
-Then enable **Flock** in **Project Settings → Plugins**.
 
 Enabling the plugin registers the `Flock` autoload. That is the whole install — there is nothing to
 add to a scene and no node to place. **C# projects need no extra step**: the bindings ship inside the
@@ -117,7 +108,7 @@ public override void _Ready()
 }
 ```
 
-`initialize()` touches no network and returns immediately, so a launch with no connectivity still
+`initialize()` needs no network and returns immediately, so a launch with no connectivity still
 produces a usable client.
 
 ## Quick start
@@ -175,7 +166,7 @@ use(result.value)
 **`ok` is the only success test.** Several routes answer with no body, and a couple answer a nullable
 model, so a `null` payload on a successful result is meaningful data rather than a failure.
 
-Nothing throws. A failed call is a returned result on both languages — including in C#, where an
+Once the SDK has started, nothing throws. A failed call is a returned result on both languages — including in C#, where an
 exception would have been the more conventional choice. That is deliberate: a mixed-language project
 would otherwise have to handle the same failure two different ways depending on which side made the
 call.

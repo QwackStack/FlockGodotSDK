@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-01
+
+What a quit, a consent answer and an unknown sign-in do, made to match what they say.
+
+### Added
+
+- **`Flock.analytics.has_consent_answer()`** (`HasConsentAnswer` in C#): true once the player has granted or
+  withdrawn on this device, so a game asks its consent question only while it is false. `requires_consent()`
+  still reports the setting alone.
+
+### Changed
+
+- **`analytics_persist_session` off now turns quit and crash tracking off too**, as decided for 1.0 (owner,
+  2026-11-15). Before, it only stopped the session number being kept. Off, no marker is kept, so the next launch
+  reports nothing, and **a session ended by a quit or a crash stays open on the server**.
+- **`player.invalid_login_credentials` names the call for the way in.** A device is told to call
+  `register_with_device()` once, an email that the email or password is wrong (or to register first), and a
+  Google, Apple or Steam identity to register or `link_oauth()` it. Before, every sign-in got the email advice.
+
+### Fixed
+
+- **With `analytics_auto_end_on_quit` off, a quit was reported as a crash** on the next launch: the session's
+  marker stayed armed. The game closing now clears it and sends nothing, so the session stays open on the
+  server, as the setting says. A close request the game declines, a re-initialize and a crash are unchanged.
+- **Agreeing to collection while signed in starts the session** the sign-in could not start without consent
+  (with `analytics_auto_start_session` on).
+  Before, a player who signed in first and agreed second had no session until their next sign-in.
+- The SDK's own docs and comments, where they disagreed with the code: a session starts on sign-in, not at
+  start-up; the spool is not sent at session end; `app_termination` follows a quit as well as a crash;
+  `record_screen()` returns nothing; a player's own row list is kept in memory only; the offline window
+  (`offline_latch_seconds`) answers from disk without asking; turning the offline cache off also stops analytics
+  recording and the saved consent; the C# `FlockError` has no `Describe()` (use `ToString()`); the setup
+  window's menu item is **Open Flock setup**, and a new project starts with **Create config**;
+  `player.game_version_id_required` now says a proxy dropped the header, since the SDK always sends it.
+- Samples that would not run: `get_game_version()` takes no id, `get_player_features()` needs the player's
+  id, the C# leaderboard sample read a `board` it never fetched, and a `:=` on an awaited value could not
+  infer its type. `get_my_data()` reads one page (the docs said it walked every page), `unlock_achievement()`
+  takes the achievement's name, template reads need no sign-in, and the README no longer offers a git
+  submodule install, which put the plugin a folder too deep.
+
 ## [0.27.0] - 2026-12-01
 
 A signed-in player reads their own config values, and the two editor settings do what they say.

@@ -23,8 +23,9 @@ which method name is closest to hand.
 
 ## Sessions
 
-A session is the unit everything else is attributed to. One starts automatically unless you turn that
-off, and ends on quit.
+A session is the unit everything else is attributed to. One starts automatically when a player signs
+in (or agrees to collection while signed in) unless you turn that off, and ends on sign-out and on
+quit.
 
 ```gdscript
 var result: FlockResult = await Flock.analytics.start_session().completed
@@ -50,12 +51,15 @@ one ends the old session with reason `timeout` and starts a fresh one, so a play
 morning does not report a fourteen-hour session.
 
 Set `FlockConfig.analytics_auto_start_session` to `false` if you would rather start the session when
-play actually begins, rather than at initialization — a launcher or a long menu otherwise counts as
+play actually begins, rather than at sign-in — a launcher or a long menu otherwise counts as
 playtime.
 
 A session that ends in a crash is still reported. The SDK leaves a marker on disk while a session is
 live; the next launch of the same game finds it, knows the previous process never reached its quit
-path, and reports that session before starting a new one.
+path, and reports that session before starting a new one. A quit uses the same marker: the quit
+records the session's end in it, and the next launch sends that end. With
+`analytics_auto_end_on_quit` off, a quit ends nothing and clears the marker as the game closes, so
+the session stays open on the server and no crash is reported; a crash before then still is.
 
 ## What the SDK records by itself
 
@@ -67,7 +71,7 @@ about itself needs an event to travel on.
 |---|---|---|---|
 | `sdk_heartbeat` | `system` | every `analytics_heartbeat_interval_seconds` | duration so far, screens viewed, average FPS |
 | `session_end` | `session` | every session end, including a timeout rotation | the end reason, session number, duration, screens viewed, bounce, pause count, min/max/average FPS |
-| `app_termination` | `session` | the launch after a run that ended badly | which session died, the classification, and roughly when |
+| `app_termination` | `session` | the launch after a run whose session end was not sent: a quit or a crash | which session it was, the classification, and roughly when |
 | `screen_view` | `navigation` | each `record_screen()` call | the screen name |
 
 `app_termination` carries the one thing worth watching: `classification` is `abnormal` when the game
@@ -103,13 +107,16 @@ which the SDK keeps on the device and does not send.
 
 `analytics_enabled` off, or consent withheld, stops all four. `analytics_heartbeat_interval_seconds`
 at `0` stops the heartbeat alone. `analytics_persist_session` off stops `app_termination`, because
-there is no marker to find. `screen_view` stops when you stop calling `record_screen()`.
+there is no marker to find: a session ended by a quit or a crash then stays open on the server, and
+the session number is not kept between launches. `screen_view` stops when you stop calling `record_screen()`.
 
 
 ## Screens and events
 
 Both are recorded locally and delivered later. Neither touches the network, neither can fail because
-the server is down, and both are safe to call before anyone has signed in.
+the server is down, and both are safe to call before anyone has signed in. They need the spool: with
+`enable_offline_cache` or `analytics_cache_failed_events` off nothing is recorded, and that includes
+the four events the SDK records by itself.
 
 ```gdscript
 Flock.analytics.record_screen("shop")
@@ -125,8 +132,8 @@ FlockClient.Analytics.TrackEvent("level_complete", new Godot.Collections.Diction
 });
 ```
 
-They return `bool` — whether the entry reached the spool — rather than a request handle, because
-there is no exchange to hand you. `record_screen()` is `track_event()` with the event name
+Neither returns a request handle, because there is no exchange to hand you: `track_event()` returns
+a `bool`, whether the entry reached the spool, and `record_screen()` returns nothing. `record_screen()` is `track_event()` with the event name
 `screen_view`.
 
 The optional third argument on `track_event()` is an event category, which is how the dashboard groups
@@ -166,7 +173,7 @@ records nothing either.
 ## Consent
 
 ```gdscript
-if Flock.analytics.requires_consent():
+if Flock.analytics.requires_consent() and not Flock.analytics.has_consent_answer():
     show_consent_dialog()
 
 Flock.analytics.grant_consent()
@@ -182,10 +189,14 @@ requests, and `clear_local_data()` is the second one. It erases the spool and th
 game on the install, not only the running game's.
 
 The decision is kept once for the install, not per game: it is the player's privacy decision on this
-device, so a game whose `api_url` or `api_key` changes still has it.
+device, so a game whose `api_url` or `api_key` changes still has it. With `enable_offline_cache` off it
+is kept for the launch only, so the player is asked again on the next one.
 
 The consent store is tri-state — granted, withdrawn, or never decided — so `withdraw_consent()` does
-something real even on a project that never asked in the first place.
+something real even on a project that never asked in the first place. `has_consent_answer()` is true
+once the player has granted or withdrawn, so a game asks the question only while it is false.
+Granting while a player is signed in starts the session their sign-in could not (with
+`analytics_auto_start_session` on).
 
 **The gate covers log events too.** A player who opts out stops generating diagnostics as well as
 telemetry. If your crash reporting needs to survive an analytics opt-out, that is a product decision
@@ -194,7 +205,7 @@ to make deliberately rather than discover.
 ## Delivery, offline and flushing
 
 Everything except transactions is written to an on-disk spool and drained on a schedule: on an
-interval, on reconnect, on authentication, when the game is backgrounded, and at session end.
+interval, on reconnect, on authentication, and when the game is backgrounded or loses focus.
 
 ```gdscript
 print(Flock.analytics.spooled_count(), " waiting, ", Flock.analytics.dropped_count(), " dropped")

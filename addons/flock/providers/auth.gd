@@ -148,13 +148,11 @@ static func device_type() -> String:
 # field is rejected by the server, not by the SDK, which is why the field names
 # are asserted in the unit suite rather than left to a live run.
 #
-# [b]All six routes require a configured `game_version_id`[/b], and they are the
-# only ones that do. The API declares `X-Game-Version-ID` optional everywhere, so
-# email and device sign-in work without it and these fail — with
-# `player.game_version_id_required`, which at least names the cause. Set
-# [member FlockConfig.game_version_id] before offering OAuth. Measured against a
-# live server for every provider, not read off the spec, because the spec says
-# the header is optional here.
+# [b]All six routes require the `X-Game-Version-ID` header[/b], although the API
+# declares it optional (measured against a live server for every provider). The
+# SDK always sends it, as `initialize()` refuses a config without
+# [member FlockConfig.game_version_id], so `player.game_version_id_required` means
+# something between the game and the server dropped the header.
 
 
 ## Signs in with a Google ID token.
@@ -636,12 +634,18 @@ func _revoke(out: FlockRequest) -> void:
 		out.complete(result))
 
 
+const _INVALID_LOGIN_CREDENTIALS := "player.invalid_login_credentials"
+
+
 ## Turns a login/register response into a session, or passes the failure through.
 func _authenticate(request: FlockRequest, method: String) -> FlockRequest:
 	var out := FlockRequest.new()
 
 	var on_done := func(result: FlockResult) -> void:
 		if not result.ok:
+			# The code means something else for each way in (register this device, a wrong password).
+			if result.error_code() == _INVALID_LOGIN_CREDENTIALS and result.error.fix.is_empty():
+				result.error.fix = FlockErrorHints.for_sign_in(method)
 			out.complete(result)
 			return
 		# The server keeps one sign-in per player, and this answer has just replaced

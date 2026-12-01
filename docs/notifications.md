@@ -5,7 +5,7 @@ templates a game schedules from, reminders the server delivers later, and push t
 
 ← [Back to the README](../README.md)
 
-Every call needs a signed-in player — an inbox belongs to one.
+Every inbox call needs a signed-in player — an inbox belongs to one. Reading templates does not.
 
 ```gdscript
 var page: FlockResult = await Flock.notifications.get_inbox().completed        # newest first, 50 a page

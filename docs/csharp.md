@@ -47,7 +47,7 @@ var result = await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken);
 |---|---|---|
 | provider method | PascalCase + `Async` | `get_standings` → `GetStandingsAsync` |
 | model property | PascalCase | `player_name` → `PlayerName` |
-| zero-argument predicate | property, no parens | `is_ranked()` → `IsRanked` |
+| zero-argument reader (a check or a getter) | property, no parens | `is_ranked()` → `IsRanked`, `player_id()` → `PlayerId` |
 | non-async method | PascalCase, stays a method | `clear_cache()` → `ClearCache()` |
 | constant | **kept verbatim** | `REASON_GAIN_LIMIT` → `REASON_GAIN_LIMIT` |
 | `static func` | `static`, called on the class | `FlockDeviceToken.platform_of_this_device()` → `FlockDeviceToken.PlatformOfThisDevice` |

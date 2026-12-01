@@ -83,6 +83,10 @@ namespace Flock
         /// <summary>Records that the player agreed to collection.</summary>
         public void GrantConsent() => _provider.Call("grant_consent");
 
+        /// <summary>Whether the player has answered the consent question: granted or withdrawn, on this device. Ask the question only while this is false.</summary>
+        public bool HasConsentAnswer =>
+            _provider.Call("has_consent_answer").AsBool();
+
         /// <summary>Records that the player declined or withdrew.</summary>
         /// <remarks>
         /// <para><b>Withdrawing stops collection; it does NOT erase what was already collected.</b> Those are two different requests, kept apart deliberately — objecting to further processing is not the same as demanding erasure, and a player who does want the queued data gone calls <c>clear_local_data</c>. Collapsing them also has a practical cost: a mis-tap on a consent toggle would silently destroy a session's telemetry with no way to undo it.</para>
@@ -204,6 +208,7 @@ namespace Flock
         /// <remarks>
         /// <para><b>Public, and called from two places on purpose.</b> The pump raises it from <c>_exit_tree</c>, and <see cref="FlockClient"/> calls it directly from its own. Belt and braces because the two are not equally reliable: this provider is a <c>RefCounted</c> the client holds, and this engine drops a signal connection the moment either end is freed — so if the provider is released before the pump reaches its own teardown, the pump's signal is delivered to nobody and the crash marker is left armed. Measured, not feared: every sweep run was reporting a crash that had not happened, because the previous run exited with a live session still marked.</para>
         /// <para>Idempotent, so being called twice costs nothing — [method FlockAnalyticsSession.mark_ended] is what makes the second call a no-op.</para>
+        /// <para>With <c>FlockConfig.analytics_auto_end_on_quit</c> off, a quit ends nothing (owner, 2026-12-01): a close request the game may decline, or a re-initialize, leaves the session as it is, and only <c>_shut_down_as_the_process_ends</c> clears a live session's marker, so the next launch does not report the quit as a crash. A crash before that is still reported.</para>
         /// </remarks>
         public void Shutdown() => _provider.Call("shutdown");
 

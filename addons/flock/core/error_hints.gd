@@ -56,14 +56,14 @@ const HINTS := {
 		+ "token must be fresh, since provider tokens last minutes. Decode the token and compare "
 		+ "`aud` before spending another request.",
 	"player.game_version_id_required":
-		"Set `FlockConfig.game_version_id` before offering provider sign-in. The OAuth routes are "
-		+ "the only ones that require it, so email and device sign-in working is not evidence that "
-		+ "it is set.",
+		"The server got this sign-in without a game version. The SDK sends "
+		+ "`FlockConfig.game_version_id` on every request, so something between the game and the "
+		+ "server (a proxy) dropped the `X-Game-Version-ID` header: let it through.",
 
 	# ── Credentials and registration ────────────────────────────────────────
 	"player.invalid_login_credentials":
-		"The email or password did not match an account. This is the same answer for an unknown "
-		+ "email as for a wrong password, on purpose — do not tell the player which it was.",
+		"No account matches these credentials. Signing in never creates an account: call the "
+		+ "matching `Flock.auth.register_with_*()` once first.",
 	"player.name_already_registered":
 		"Player names are unique per game. Call `Flock.auth.is_name_available()` before "
 		+ "registering, or leave the display name empty and let the server assign one.",
@@ -497,6 +497,28 @@ const HINTS := {
 		+ "`Flock.shop.get_player_inventory()`, or call `get_my_inventory()`, to read the signed-in "
 		+ "player's; a player id from another game or another backend is not found.",
 }
+
+
+## The next step when a sign-in answers `player.invalid_login_credentials`, which
+## means something different for each way in: "register this device first" for a
+## device, "wrong email or password" for an email. [param method] is a
+## [FlockAuthInfo] method.
+static func for_sign_in(method: String) -> String:
+	match method:
+		FlockAuthInfo.METHOD_DEVICE:
+			return "No player has this device id yet. Call `register_with_device()` once, on the same " \
+				+ "`auth` and with the same id you signed in with (none for this device's own id), to create " \
+				+ "the account; then `login_with_device()` with that id on later launches."
+		FlockAuthInfo.METHOD_EMAIL:
+			return "Wrong email or password. If the account does not exist yet, call " \
+				+ "`Flock.auth.register_with_email(email, password)` first: signing in never creates one. " \
+				+ "The answer is the same for an unknown email as for a wrong password, on purpose, so do " \
+				+ "not tell the player which it was."
+		FlockAuthInfo.METHOD_GOOGLE, FlockAuthInfo.METHOD_APPLE, FlockAuthInfo.METHOD_STEAM:
+			return ("No Flock account is linked to that %s identity yet. Call " \
+				+ "`Flock.auth.register_with_%s()` once, or link it to the signed-in player with " \
+				+ "`Flock.auth.link_oauth(\"%s\", token)`.") % [method.capitalize(), method, method]
+	return for_code("player.invalid_login_credentials")
 
 
 ## The next step for [param code], or an empty String when there is no hint.

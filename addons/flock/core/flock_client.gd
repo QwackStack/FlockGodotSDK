@@ -290,7 +290,10 @@ func initialize(config: FlockConfig) -> FlockResult:
 		launch_scope,
 		config.analytics_max_cached_events if config.analytics_cache_failed_events else 0,
 		config.verbose_logging)
-	_analytics_tracker = FlockTerminationTracker.new(_cache, launch_scope)
+	# Off with the session kept on disk (owner, 2026-11-15, X41): no marker, so no quit
+	# or crash report, and a session ended by a quit or a crash stays open on the server.
+	_analytics_tracker = FlockTerminationTracker.new(_cache, launch_scope) \
+			if config.analytics_persist_session else null
 	if _analytics_launches != null:
 		_analytics_launches.hand_over(_analytics_spool, _analytics_tracker)
 	_start_launch_keep_alive()
@@ -360,7 +363,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 ## [method FlockAnalyticsProvider.shutdown] is idempotent, so both firing is fine.
 func _exit_tree() -> void:
 	if analytics != null:
-		analytics.shutdown()
+		analytics._shut_down_as_the_process_ends()
 	# Last, once the session's end is in the marker: a later launch may take the
 	# folder over at once rather than waiting for it to fall silent.
 	if _analytics_launches != null:

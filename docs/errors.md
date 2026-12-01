@@ -17,7 +17,7 @@ if not result.ok:
 
 ```csharp
 if (!result.Ok)
-    GD.PushWarning(result.Error.Describe());
+    GD.PushWarning(result.Error.ToString());   // the code, the message, then "Fix: ..."
 ```
 
 Hints are for you, not for players: they name config fields and dashboard settings. `hint()` is never

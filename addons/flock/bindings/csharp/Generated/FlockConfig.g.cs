@@ -172,7 +172,7 @@ namespace Flock
 
         /// <summary>Snapshot read-only API responses to disk and serve them when the server is unreachable, so a game that has been online once still starts offline.</summary>
         /// <remarks>
-        /// <para>Off means no snapshot is ever written or read; every call goes to the network.</para>
+        /// <para>Off means no snapshot is ever written or read; every call goes to the network. It also turns off what analytics and writes keep on disk: analytics events and the quit and crash marker are not recorded, the consent answer and the session number are not saved, and queued writes are lost when the game closes.</para>
         /// </remarks>
         public bool EnableOfflineCache
         {
@@ -260,14 +260,14 @@ namespace Flock
             set => Resource.Set("analytics_enabled", Variant.From(value));
         }
 
-        /// <summary>Start an analytics session automatically once the SDK initializes.</summary>
+        /// <summary>Start an analytics session automatically once a player signs in (or agrees to collection while signed in).</summary>
         public bool AnalyticsAutoStartSession
         {
             get => Resource.Get("analytics_auto_start_session").AsBool();
             set => Resource.Set("analytics_auto_start_session", Variant.From(value));
         }
 
-        /// <summary>End the current session when the application quits.</summary>
+        /// <summary>End the current session when the application quits; with <c>analytics_persist_session</c> on, the next launch sends the end. Off, a quit ends nothing and reports nothing: the session stays open on the server. A crash is still reported.</summary>
         public bool AnalyticsAutoEndOnQuit
         {
             get => Resource.Get("analytics_auto_end_on_quit").AsBool();
@@ -295,7 +295,7 @@ namespace Flock
             set => Resource.Set("analytics_bounce_threshold_seconds", Variant.From(value));
         }
 
-        /// <summary>Persist the active session to disk so a session interrupted by a crash is reported on the next launch instead of being lost.</summary>
+        /// <summary>Keep the live session on disk: its number between launches, and the marker that reports a quit or a crash on the next launch. Off, neither is kept, so a session ended by a quit or a crash stays open on the server.</summary>
         public bool AnalyticsPersistSession
         {
             get => Resource.Get("analytics_persist_session").AsBool();
@@ -326,7 +326,7 @@ namespace Flock
             set => Resource.Set("analytics_require_explicit_consent", Variant.From(value));
         }
 
-        /// <summary>Spool events that failed to send and retry them on a later session, rather than dropping them.</summary>
+        /// <summary>Keep analytics events and log entries on disk until the server takes them. Off, nothing is kept, so they are not recorded at all.</summary>
         public bool AnalyticsCacheFailedEvents
         {
             get => Resource.Get("analytics_cache_failed_events").AsBool();
@@ -347,7 +347,7 @@ namespace Flock
             set => Resource.Set("analytics_cache_flush_batch_size", Variant.From(value));
         }
 
-        /// <summary>Interval for the periodic event-buffer flush. <c>0</c> disables interval flushing, leaving the buffer to drain on session pause and session end only.</summary>
+        /// <summary>Interval for the periodic event-buffer flush. <c>0</c> disables interval flushing, leaving the buffer to drain on sign-in, on reconnect, and when the game is backgrounded or loses focus.</summary>
         public double AnalyticsEventBufferFlushIntervalSeconds
         {
             get => Resource.Get("analytics_event_buffer_flush_interval_seconds").AsDouble();

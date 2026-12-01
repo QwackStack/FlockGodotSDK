@@ -95,6 +95,7 @@ func run(t) -> void:
 	_pump(t)
 	await _consent(t)
 	await _termination(t)
+	await _consent_and_quit_settings(t)
 	await _heartbeat_makes_no_call(t)
 	await _draining(t)
 	await _queue_correctness(t)
@@ -684,6 +685,110 @@ func _consent(t) -> void:
 		"a null decision is not a grant")
 	t.check(FlockConsentStore.new(_cache(), false).is_granted(),
 		"and under an opt-out policy a null decision is still the project default")
+
+	await t.settle()
+	_cleanup()
+
+
+# ── The settings that decide what a quit and a consent answer do ─────────────
+
+func _consent_and_quit_settings(t) -> void:
+	_cleanup()
+
+	t.test("Godot-50 — with auto end on quit off, a quit leaves no crash for the next launch")
+	for auto_end in [false, true]:
+		var kit := _kit(t, ROOT + "/quit-%s" % [auto_end])
+		kit["config"].analytics_auto_end_on_quit = auto_end
+		kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-quit"}'}]}
+		var started: FlockResult = await t.await_request(kit["provider"].start_session())
+		t.check(started.ok, "session started")
+		var spooled_before: int = kit["provider"].spooled_count()
+		kit["provider"]._shut_down_as_the_process_ends()
+		var left := _next_launch_marker_after_kit(kit, 5151)
+		if auto_end:
+			t.check(FlockTerminationTracker.ended_cleanly(left),
+				"the control: on, the quit leaves a clean end for the next launch")
+		else:
+			t.check(left.is_empty(),
+				"off, nothing is ended and nothing is left: the next launch must not report a crash")
+			t.equal(kit["provider"].spooled_count(), spooled_before, "and the quit records nothing")
+		_teardown(kit)
+
+	t.test("Godot-50 — with auto end on quit off, a declined close request ends nothing")
+	var declined := _kit(t, ROOT + "/quit-declined")
+	declined["config"].analytics_auto_end_on_quit = false
+	declined["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-stays"}'}]}
+	await t.await_request(declined["provider"].start_session())
+	declined["provider"].shutdown()   # the pump's quit signal: the game may still be running
+	t.check(declined["provider"].has_session(), "the session goes on")
+	var crashed_after := _next_launch_marker_after_kit(declined, 5252)
+	t.check(not crashed_after.is_empty() and not FlockTerminationTracker.ended_cleanly(crashed_after),
+		"the counter-case: a crash after it is still reported")
+	_teardown(declined)
+
+	t.test("Godot-48 — agreeing while signed in starts the session the sign-in skipped")
+	for auto_start in [true, false]:
+		var gated := _kit(t, ROOT + "/consent-%s" % [auto_start], true)
+		gated["config"].analytics_auto_start_session = auto_start
+		gated["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-consent"}'}]}
+		t.check(not gated["provider"].is_collecting(), "nothing is collected before the answer")
+		gated["provider"].grant_consent()
+		await t.settle()
+		if auto_start:
+			t.equal(gated["http"].count(SESSIONS), 1, "agreeing starts the session")
+			t.check(gated["provider"].has_session(), "and it is live")
+		else:
+			t.equal(gated["http"].count(SESSIONS), 0,
+				"the control: with auto start off, agreeing starts nothing")
+		_teardown(gated)
+
+	t.test("Godot-49 — has_consent_answer() tells an answer from no answer")
+	var asked := _kit(t, ROOT + "/answer", true)
+	t.check(not asked["provider"].has_consent_answer(), "never asked: no answer")
+	asked["provider"].withdraw_consent()
+	t.check(asked["provider"].has_consent_answer(), "declining is an answer")
+	t.check(FlockConsentStore.new(asked["cache"], true).has_decision(),
+		"and it is kept for the next launch")
+	asked["provider"].grant_consent()
+	await t.settle()
+	t.check(asked["provider"].has_consent_answer(), "agreeing is an answer too")
+	_teardown(asked)
+	var open := _kit(t, ROOT + "/answer-open", false)
+	t.check(open["provider"].is_collecting() and not open["provider"].has_consent_answer(),
+		"the counter-case: collecting by the project's default is not an answer")
+	_teardown(open)
+
+	t.test("G18 — analytics_persist_session off keeps no marker, so a quit reports nothing")
+	for persist in [false, true]:
+		var directory := ROOT + "/persist-%s" % [persist]
+		var client := _client_with_fake_transport(t)
+		var config := _start_game(client, API_KEY, directory, false, persist)
+		client._http.routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-persist"}'}]}
+		var live: FlockResult = await t.await_request(client.analytics.start_session())
+		t.check(live.ok, "session started through the client")
+		await _free_client(t, client)
+		var marker := _next_launch_marker(_cache_at(directory), 6161, config.game_key())
+		if persist:
+			t.check(FlockTerminationTracker.ended_cleanly(marker),
+				"the control: on, the quit's end waits for the next launch")
+		else:
+			t.check(marker.is_empty(), "off, no marker is kept: the session stays open on the server")
+
+	t.test("G18 — with analytics_persist_session off, an earlier launch's crash is not reported")
+	for persist in [false, true]:
+		var earlier_dir := ROOT + "/persist-earlier-%s" % [persist]
+		var game := FlockConfig.game_key_of(API_URL, API_KEY)
+		var crashed := _launch(_cache_at(earlier_dir), 7171, game)
+		crashed["tracker"].arm({"session_id": "s-earlier", "duration_seconds": 5.0})
+		_crash(crashed)
+		var later := _client_with_fake_transport(t)
+		_start_game(later, API_KEY, earlier_dir, false, persist)
+		var reported: int = later.analytics.spooled_count()
+		await _free_client(t, later)
+		if persist:
+			t.check(reported > 0, "the control: on, the next launch reports the crash")
+		else:
+			t.equal(reported, 0, "off, nothing is reported for it")
 
 	await t.settle()
 	_cleanup()
@@ -1817,7 +1922,7 @@ func _kept_per_game(t) -> void:
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
 
-func _kit(t, root: String = ROOT) -> Dictionary:
+func _kit(t, root: String = ROOT, require_consent: bool = false) -> Dictionary:
 	var http = AnalyticsFake.new()
 	http.configure(API_URL, API_KEY, "gv-1")
 	http.retry_base_delay_seconds = 0.01
@@ -1845,7 +1950,7 @@ func _kit(t, root: String = ROOT) -> Dictionary:
 	launches.hand_over(spool, tracker)
 	var provider := FlockAnalyticsProvider.new(
 		http, session, events, cache, config, spool,
-		FlockConsentStore.new(cache, false), tracker, pump)
+		FlockConsentStore.new(cache, require_consent), tracker, pump)
 	return {
 		"http": http, "events": events, "cache": cache, "session": session,
 		"config": config, "pump": pump, "provider": provider, "game": config.game_key(),
@@ -1879,7 +1984,7 @@ func _client_with_fake_transport(t) -> Node:
 ## Signed in with `adopt()`, which raises no `authenticated`, so nothing starts or
 ## drains on its own; a test that wants the real sign-in path raises it.
 func _start_game(client: Node, api_key: String, directory: String,
-		require_consent: bool = false) -> FlockConfig:
+		require_consent: bool = false, persist_analytics_session: bool = true) -> FlockConfig:
 	var config := FlockConfig.new()
 	config.api_url = API_URL
 	config.api_key = api_key
@@ -1888,6 +1993,7 @@ func _start_game(client: Node, api_key: String, directory: String,
 	config.enable_asset_cache = false
 	config.persist_session = false
 	config.analytics_require_explicit_consent = require_consent
+	config.analytics_persist_session = persist_analytics_session
 	config.analytics_heartbeat_interval_seconds = 0.0
 	config.analytics_event_buffer_flush_interval_seconds = 0.0
 	client.initialize(config)
