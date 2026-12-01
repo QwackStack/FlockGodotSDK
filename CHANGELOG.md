@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-01
+
+The first release. The public API is now stable: from here on, a change that breaks a caller waits for 2.0.
+
+### What 1.0.0 is
+
+- **Sign-in**: device, email, Google, Apple and Steam sign-in, account linking, password reset and email
+  verification, local players, and a saved sign-in that is encrypted, tied to its API key and restored on the next
+  launch with `restore_sign_in()`.
+- **Game and remote config**: game and version metadata, dashboard config, patches and per-player features, with
+  answers kept on disk for when the server cannot be reached.
+- **Player data**: templates, rows and bans; writes, with a queue that keeps them through a lost connection and a
+  restart. Money is never re-sent after an unclear failure and never queued.
+- **Shop and inventory**: the catalogue, purchases, consuming and inventory.
+- **Leaderboards**: boards, standings, rank and the players around you.
+- **Notifications**: the inbox, unread counts, templates, scheduled reminders and push token registration.
+- **Assets**: the library, downloads, textures, audio and a cache on disk.
+- **Analytics**: sessions, events, transactions, crash reports and logs. Everything but transactions is sent in
+  batches and kept on disk across a quit or a crash; a transaction is sent at once. With
+  `analytics_require_explicit_consent` on, nothing is recorded until the player agrees (transactions excepted, as
+  part of the purchase record).
+- **GDScript and C#**: every call, signal and class from either language, with typed results.
+- **The editor**: the setup window with its checklist, the game version lookup, the play guard, and typed
+  GDScript and C# content code generated from your dashboard, with a drift check for CI.
+- **Every failure says what is wrong and how to fix it**, with the server's own reason when it gives one.
+- **Godot 4.4.1 to 4.7.2**, standard and .NET, with 4.4.1, 4.5.2, 4.6.3 and 4.7.2 tested on every change; exported
+  games tested on Windows, Linux, Android and the Web (the Web in the standard build).
+
+### Removed (breaking)
+
+- `Flock.is_beta()` and `FlockVersion.IS_BETA_VERSION`. They only marked the releases before this one.
+
 ## [0.29.1] - 2026-12-01
 
 The download is the addon folder and nothing else, ready for Godot's Asset Library.

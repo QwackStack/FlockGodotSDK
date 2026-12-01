@@ -2,10 +2,6 @@
 
 Access to Flock's game backend services from Godot, in **GDScript and C#**.
 
-> **Pre-release.** Everything listed under [What's in](#whats-in) is built, tested against a live
-> backend, and shipping. The SDK registers push tokens but does not yet obtain them from the
-> platform — pass the token your push plugin gives you. See the [CHANGELOG](CHANGELOG.md).
-
 ```gdscript
 var board: FlockResult = await Flock.leaderboard.get_standings("HighScores").completed
 for entry in board.value.items:
@@ -284,7 +280,8 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Editor setup window — config editing, version resolution, checklist, play guard | ✅ | — |
 | Content code — typed classes and ids from the dashboard, drift check | ✅ | ✅ |
 
-Every shipped surface is exercised against a live backend, not only unit-tested.
+Every shipped surface is exercised against a live backend, not only unit-tested. What changed in
+each version is in the [CHANGELOG](CHANGELOG.md).
 
 ## Coming later
 

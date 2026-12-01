@@ -435,10 +435,6 @@ func sdk_version() -> String:
 	return FlockVersion.SDK_VERSION
 
 
-func is_beta() -> bool:
-	return FlockVersion.IS_BETA_VERSION
-
-
 ## Replaces the token store, for a game that keeps the sign-in somewhere of its
 ## own. Call [b]before[/b] [method initialize]; called after it, the sign-in
 ## starts over signed out.
