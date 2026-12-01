@@ -35,6 +35,13 @@ var data: FlockResult = await Flock.game_config.resolve_config_data(config_id).c
 print(data.value.get_int("MaxLives", 3))
 ```
 
+**With a player signed in**, a `gameplay` or `feature` config answers with that player's values: the
+newest patch, then the overrides of the segments they are in (set in the dashboard), then their own
+override. Read it again after sign-in to get them. The answer is kept for the sign-in and saved for
+that player, so offline, or for 30 seconds after the server gave no answer, their saved copy answers.
+Nobody signed in, or a config of another tag: the game's values, as above. If the server has no game
+version for the player, the SDK warns once a sign-in and answers the game's values.
+
 Config values are read through typed getters, each taking the fallback you want when a field is
 missing or the wrong type. **The fallback is yours, always** — a schema saying a field is nullable
 means it may be absent, not that the SDK may invent a value for it.

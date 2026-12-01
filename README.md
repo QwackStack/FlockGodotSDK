@@ -232,6 +232,7 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | [Analytics](docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
 | [Diagnostics](docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
 | [Error handling](docs/errors.md) | `FlockError`, codes, and the hints that name a next step |
+| [Content code](docs/content-code.md) | Typed classes for your configs, templates, shop items, currencies and achievements; the CI drift check |
 | [Working offline](docs/offline.md) | What is cached, what deliberately is not, and how writes queue |
 
 ## What's in
@@ -259,7 +260,7 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | Push token acquisition from the platform | not yet | not yet |
 | Analytics — sessions, events, transactions, crash reports, logs | ✅ | ✅ |
 | Editor setup window — config editing, version resolution, checklist, play guard | ✅ | — |
-| Content codegen | not yet | not yet |
+| Content code — typed classes and ids from the dashboard, drift check | ✅ | ✅ |
 
 Every shipped surface is exercised against a live backend, not only unit-tested.
 

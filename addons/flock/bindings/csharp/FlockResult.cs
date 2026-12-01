@@ -100,6 +100,13 @@ namespace Flock
             Error = new FlockError(code, message);
         }
 
+        /// <summary>The same outcome, for a result that carries another value.</summary>
+        private protected FlockResult(FlockResult source)
+        {
+            Ok = source.Ok;
+            Error = source.Error;
+        }
+
         public override string ToString() => Ok ? "FlockResult(ok)" : $"FlockResult({Error})";
     }
 
@@ -120,6 +127,12 @@ namespace Flock
             {
                 Value = convert(result.Get("value"));
             }
+        }
+
+        /// <summary><paramref name="source"/>'s outcome carrying <paramref name="value"/>: what generated content classes answer.</summary>
+        internal FlockResult(FlockResult source, T value) : base(source)
+        {
+            Value = Ok ? value : default;
         }
     }
 }

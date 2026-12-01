@@ -172,7 +172,8 @@ func send(
 	endpoint_key: String,
 	body: Variant = null,
 	path_params: Dictionary = {},
-	query: Dictionary = {}
+	query: Dictionary = {},
+	attempts: int = 0
 ) -> FlockRequest:
 	var endpoint := FlockEndpoints.get_endpoint(endpoint_key)
 	if endpoint.is_empty():
@@ -194,6 +195,7 @@ func send(
 		"url": api_url + FlockEndpoints.build_path(endpoint["path"], path_params) + _query_string(query),
 		"body": _encode_body(body, bool(endpoint.get("strip_nulls", true))),
 		"attempt": 0,
+		"attempts": attempts if attempts > 0 else max_attempts,
 		"configuration": _configuration,
 	}
 
@@ -340,7 +342,7 @@ func compute_retry_delay(retry_index: int) -> float:
 ## charge a player twice — the failure being transient is exactly when that is
 ## most tempting and most dangerous.
 func _should_retry(state: Dictionary, result: FlockResult) -> bool:
-	if int(state["attempt"]) + 1 >= max_attempts:
+	if int(state["attempt"]) + 1 >= int(state.get("attempts", max_attempts)):
 		return false
 	if not bool((state["endpoint"] as Dictionary)["retryable"]):
 		return false

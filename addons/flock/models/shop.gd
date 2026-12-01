@@ -12,8 +12,8 @@ extends RefCounted
 ##
 ## [b][member shop_items] arrives inline and is kept whole.[/b] Every route that
 ## answers with a shop sends its items nested inside it, and the API declares
-## the member required. Code generation reads a shop's items from here at sync
-## time rather than making a second call per shop, so this list must not be
+## the member required. The content code generator reads a shop's items from
+## here rather than making a second call per shop, so this list must not be
 ## normalized away into a side lookup.
 
 var id: String = ""

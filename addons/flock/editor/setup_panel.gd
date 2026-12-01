@@ -18,9 +18,7 @@ extends Window
 ##
 ## [b]Three tabs, and the split is by when you need them.[/b] Setup is the
 ## first-run checklist and the actions that satisfy it. Configuration is what a
-## project must get right for anything to work. Advanced is everything else —
-## including the groups whose features are not built yet, which say so rather
-## than looking broken.
+## project must get right for anything to work. Advanced is everything else.
 ##
 ## [b]This file is allowed to touch the editor; the policy is not.[/b] Everything
 ## here gathers facts and draws them. What those facts mean lives in
@@ -34,9 +32,6 @@ extends Window
 
 const CONFIG_PATH := "res://flock_config.tres"
 const AUTOLOAD_SETTING := "autoload/Flock"
-
-## Where the guard's opt-out lives, so a project can turn it off and stay off.
-const GUARD_SETTING := "flock/editor/guard_on_play"
 
 const _STATE_COLOURS := {
 	FlockSetupChecklist.DONE: Color(0.42, 0.78, 0.47),
@@ -65,7 +60,6 @@ var _status: RichTextLabel
 var _create_button: Button
 var _resolve_button: Button
 var _test_button: Button
-var _guard_check: CheckBox
 var _tabs: TabContainer
 var _status_row: MarginContainer
 
@@ -334,6 +328,39 @@ func resolve_version() -> void:
 	refresh()
 
 
+## Writes the game's content code: typed classes for its configs and player
+## templates, and constants for its shop items, currencies and achievements.
+## [FlockContentCodeGenerator] does the work; this reports it.
+func generate_content_code() -> void:
+	if _busy:
+		return
+	if not save_config():
+		return
+
+	_set_busy(true, "Reading the game's content…")
+	var made := await FlockContentCodeGenerator.generate(self, _config)
+	_set_busy(false)
+	if not str(made.error).is_empty():
+		_say(made.error, FlockSetupChecklist.REQUIRED)
+		return
+	for warning in made.warnings:
+		push_warning(warning)
+
+	var folder := _config.generated_code_path
+	var written := FlockContentCodeGenerator.write(folder, made.files)
+	if not str(written.error).is_empty():
+		_say(written.error, FlockSetupChecklist.REQUIRED)
+		return
+
+	EditorInterface.get_resource_filesystem().scan()
+	var notes := "" if made.warnings.is_empty() \
+		else " %d note(s) in the Output panel." % [made.warnings.size()]
+	var with_csharp: bool = made.files.keys().any(func(path): return path.begins_with("csharp/"))
+	var build := " Build the C# project to use the C# classes." if with_csharp and written.written > 0 else ""
+	_say("Content code in %s: %d file(s) written, %d removed.%s%s" % [
+		folder, written.written, written.removed, build, notes], FlockSetupChecklist.DONE)
+
+
 ## Proves the server answers, without changing anything.
 func test_connection() -> void:
 	if _busy:
@@ -417,24 +444,7 @@ func _adopt_game(game: Dictionary) -> bool:
 ## runtime object wired to a configured client, and the whole point here is to
 ## work [i]before[/i] a valid configuration exists.
 func _request(url: String, headers: PackedStringArray) -> Dictionary:
-	var http := HTTPRequest.new()
-	add_child(http)
-	http.timeout = 15.0
-
-	var started := http.request(url, headers, HTTPClient.METHOD_GET)
-	if started != OK:
-		http.queue_free()
-		# A request that never left never emits request_completed, so awaiting it
-		# would hang the panel with no error rather than failing.
-		return {"result": HTTPRequest.RESULT_CANT_CONNECT, "status": 0, "body": ""}
-
-	var answer: Array = await http.request_completed
-	http.queue_free()
-	return {
-		"result": answer[0],
-		"status": answer[1],
-		"body": (answer[3] as PackedByteArray).get_string_from_utf8(),
-	}
+	return await FlockVersionResolver.request_once(self, url, headers)
 
 
 # ── Drawing ──────────────────────────────────────────────────────────────────
@@ -577,18 +587,6 @@ func _build_setup_tab() -> Control:
 	_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rows.add_theme_constant_override("separation", 8)
 	column.add_child(_rows)
-
-	column.add_child(HSeparator.new())
-
-	_guard_check = CheckBox.new()
-	_guard_check.text = "Warn me before running with an incomplete setup"
-	_guard_check.tooltip_text = ("Stored in the project, so the whole team shares the decision "
-		+ "rather than each developer re-making it")
-	_guard_check.button_pressed = guard_enabled()
-	_guard_check.toggled.connect(func(on: bool) -> void:
-		ProjectSettings.set_setting(GUARD_SETTING, on)
-		ProjectSettings.save())
-	column.add_child(_guard_check)
 	return scroll
 
 
@@ -886,11 +884,10 @@ func _say(message: String, state: String) -> void:
 		_status_row.visible = not message.strip_edges().is_empty()
 
 
-## Whether the project wants to be warned before running with a broken setup.
-##
-## Defaults to on, and is a project setting rather than an editor one so a team
-## shares the decision instead of each developer re-making it.
-static func guard_enabled() -> bool:
-	if not ProjectSettings.has_setting(GUARD_SETTING):
-		return true
-	return bool(ProjectSettings.get_setting(GUARD_SETTING))
+## Whether the project wants to be warned before running with a broken setup:
+## [member FlockConfig.play_mode_guard_enabled], stored on the config so the team
+## shares it. With no config there is nothing to hold the switch, so the guard runs.
+static func guard_enabled(config: FlockConfig = null) -> bool:
+	if config == null and ResourceLoader.exists(CONFIG_PATH):
+		config = load(CONFIG_PATH) as FlockConfig
+	return config == null or config.play_mode_guard_enabled

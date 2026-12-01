@@ -39,11 +39,11 @@ var data: FlockStructuredData = null
 
 ## The field declarations behind [member data], exactly as the server sent them.
 ##
-## [b]Inert today, and deliberately unparsed.[/b] Nothing in the SDK reads it —
-## it is what code generation consumes to emit a typed class per template, and
-## it is kept verbatim so that work is not redone later. Any normalizing pass
-## would rename author-chosen fields and destroy the only description of them
-## there is.
+## [b]Deliberately unparsed.[/b] Nothing reads it at runtime: the editor's
+## content code generator ([b]Project > Tools > Flock > Generate content code[/b])
+## turns it into a typed class per template. It is kept verbatim because any
+## normalizing pass would rename author-chosen fields and destroy the only
+## description of them there is.
 ##
 ## An [Array] of field declarations on current templates, a [Dictionary] on
 ## older ones, and null when the template declares no schema at all.
@@ -53,8 +53,8 @@ var schema: Variant = null
 ## True when this template carries field declarations.
 ##
 ## Named rather than left as a null check at the call site: a template without a
-## schema is a documented, ordinary case, and code generation skips one rather
-## than failing on it.
+## schema is a documented, ordinary case, and the content code generator skips
+## one, saying so, rather than failing on it.
 func has_schema() -> bool:
 	return schema != null
 

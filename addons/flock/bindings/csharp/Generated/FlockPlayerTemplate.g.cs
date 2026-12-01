@@ -40,7 +40,7 @@ namespace Flock
 
         /// <summary>The field declarations behind <c>data</c>, exactly as the server sent them.</summary>
         /// <remarks>
-        /// <para><b>Inert today, and deliberately unparsed.</b> Nothing in the SDK reads it — it is what code generation consumes to emit a typed class per template, and it is kept verbatim so that work is not redone later. Any normalizing pass would rename author-chosen fields and destroy the only description of them there is.</para>
+        /// <para><b>Deliberately unparsed.</b> Nothing reads it at runtime: the editor's content code generator (<b>Project &gt; Tools &gt; Flock &gt; Generate content code</b>) turns it into a typed class per template. It is kept verbatim because any normalizing pass would rename author-chosen fields and destroy the only description of them there is.</para>
         /// <para>An <c>Array</c> of field declarations on current templates, a <c>Dictionary</c> on older ones, and null when the template declares no schema at all.</para>
         /// </remarks>
         public Variant Schema { get; }
@@ -62,7 +62,7 @@ namespace Flock
 
         /// <summary>True when this template carries field declarations.</summary>
         /// <remarks>
-        /// <para>Named rather than left as a null check at the call site: a template without a schema is a documented, ordinary case, and code generation skips one rather than failing on it.</para>
+        /// <para>Named rather than left as a null check at the call site: a template without a schema is a documented, ordinary case, and the content code generator skips one, saying so, rather than failing on it.</para>
         /// </remarks>
         public bool HasSchema =>
             _handle == null ? default : _handle.Call("has_schema").AsBool();

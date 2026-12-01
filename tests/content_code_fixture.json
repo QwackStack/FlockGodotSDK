@@ -1,0 +1,820 @@
+{
+ "_about": "Real bodies from the local backend (2026-11-30): GET /v1/game_config/version, /v1/player_template and /v1/shop, as the content code generator reads them.",
+ "configs": [
+  {
+   "id": "01KVFX90SD2ECMSF0A2XQ9K9QF",
+   "name": "GameplayTest",
+   "game_id": "01KVCSANMD9V0CRW85ADE1WJA1",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "dict",
+     "schema": {
+      "type": "object",
+      "schema": [
+       {
+        "type": "string",
+        "type_name": "gameplay",
+        "field_name": "Name"
+       },
+       {
+        "type": "string",
+        "type_name": "gameplay",
+        "field_name": "Requirement"
+       },
+       {
+        "type": "integer",
+        "type_name": "gameplay",
+        "field_name": "Level"
+       }
+      ],
+      "type_name": "gameplay",
+      "field_name": "QuestModel"
+     },
+     "type_name": "gameplay",
+     "field_name": "Quest"
+    }
+   ],
+   "data": [
+    {
+     "type": "dict",
+     "value": {
+      "key_1": {
+       "type": "object",
+       "value": [
+        {
+         "type": "string",
+         "value": "idk",
+         "type_name": "gameplay",
+         "field_name": "Name"
+        },
+        {
+         "type": "string",
+         "value": "idk",
+         "type_name": "gameplay",
+         "field_name": "Requirement"
+        },
+        {
+         "type": "integer",
+         "value": 1,
+         "type_name": "gameplay",
+         "field_name": "Level"
+        }
+       ],
+       "type_name": "gameplay",
+       "field_name": "QuestModel"
+      }
+     },
+     "type_name": "gameplay",
+     "field_name": "Quest"
+    }
+   ],
+   "tag": "gameplay",
+   "created_at": "2026-06-19T12:21:46.926138Z",
+   "updated_at": "2026-06-19T12:21:46.926209Z"
+  },
+  {
+   "id": "01KVFX9EMHG9T2SZRKRV47GGZT",
+   "name": "TestConfig",
+   "game_id": "01KVCSANMD9V0CRW85ADE1WJA1",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "string",
+     "type_name": "gameplay",
+     "field_name": "TestName"
+    }
+   ],
+   "data": [
+    {
+     "type": "string",
+     "value": "what",
+     "type_name": "gameplay",
+     "field_name": "TestName"
+    }
+   ],
+   "tag": "gameplay",
+   "created_at": "2026-06-19T12:22:01.105775Z",
+   "updated_at": "2026-06-19T12:22:01.105788Z"
+  },
+  {
+   "id": "01KVFXBQ6CGEM1HNZXXB6K19D4",
+   "name": "features",
+   "game_id": "01KVCSANMD9V0CRW85ADE1WJA1",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "list",
+     "schema": {
+      "type": "string",
+      "type_name": "feature",
+      "field_name": "feature"
+     },
+     "type_name": "feature",
+     "field_name": "features"
+    }
+   ],
+   "data": [
+    {
+     "type": "list",
+     "value": [
+      {
+       "type": "string",
+       "value": "quest",
+       "type_name": "feature",
+       "field_name": "feature"
+      }
+     ],
+     "type_name": "feature",
+     "field_name": "features"
+    }
+   ],
+   "tag": "feature",
+   "created_at": "2026-06-19T12:23:15.404219Z",
+   "updated_at": "2026-06-19T12:23:24.621532Z"
+  },
+  {
+   "id": "01KVQ4323P09Q7Q0W2SHWV6DCD",
+   "name": "achievements",
+   "game_id": "01KVCSANMD9V0CRW85ADE1WJA1",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "list",
+     "schema": {
+      "type": "object",
+      "schema": [
+       {
+        "type": "string",
+        "type_name": "achievement",
+        "field_name": "name"
+       },
+       {
+        "type": "string",
+        "type_name": "achievement",
+        "field_name": "description"
+       }
+      ],
+      "type_name": "achievement",
+      "field_name": "achievement"
+     },
+     "type_name": "achievement",
+     "field_name": "achievements"
+    }
+   ],
+   "data": [
+    {
+     "type": "list",
+     "value": [
+      {
+       "type": "object",
+       "value": [
+        {
+         "type": "string",
+         "value": "YouRock",
+         "type_name": "achievement",
+         "field_name": "name"
+        },
+        {
+         "type": "string",
+         "value": "test",
+         "type_name": "achievement",
+         "field_name": "description"
+        }
+       ],
+       "type_name": "achievement",
+       "field_name": "achievement"
+      },
+      {
+       "type": "object",
+       "value": [
+        {
+         "type": "string",
+         "value": "YouSuck",
+         "type_name": "achievement",
+         "field_name": "name"
+        },
+        {
+         "type": "string",
+         "value": "idk",
+         "type_name": "achievement",
+         "field_name": "description"
+        }
+       ],
+       "type_name": "achievement",
+       "field_name": "achievement"
+      }
+     ],
+     "type_name": "achievement",
+     "field_name": "achievements"
+    }
+   ],
+   "tag": "achievement",
+   "created_at": "2026-06-22T07:35:32.726626Z",
+   "updated_at": "2026-06-30T08:33:35.522069Z"
+  },
+  {
+   "id": "01M0576GZW9Q1YZ397MMDFPN2C",
+   "name": "assets",
+   "game_id": "01KVCSANMD9V0CRW85ADE1WJA1",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "list",
+     "field_name": "assets",
+     "type_name": "asset",
+     "schema": {
+      "type": "object",
+      "field_name": "asset",
+      "type_name": "asset",
+      "schema": [
+       {
+        "type": "string",
+        "field_name": "id",
+        "type_name": "asset"
+       },
+       {
+        "type": "string",
+        "field_name": "name",
+        "type_name": "asset"
+       },
+       {
+        "type": "string?",
+        "field_name": "extension_type",
+        "type_name": "asset"
+       },
+       {
+        "type": "integer?",
+        "field_name": "size_bytes",
+        "type_name": "asset"
+       },
+       {
+        "type": "string",
+        "field_name": "download_url",
+        "type_name": "asset"
+       }
+      ]
+     }
+    }
+   ],
+   "data": [
+    {
+     "type": "list",
+     "field_name": "assets",
+     "type_name": "asset",
+     "value": [
+      {
+       "type": "object",
+       "field_name": "asset",
+       "type_name": "asset",
+       "value": [
+        {
+         "type": "string",
+         "field_name": "id",
+         "type_name": "asset",
+         "value": "01M057954G2ECVP12T8TAJC72Z"
+        },
+        {
+         "type": "string",
+         "field_name": "name",
+         "type_name": "asset",
+         "value": "iconTest.jpg"
+        },
+        {
+         "type": "string?",
+         "field_name": "extension_type",
+         "type_name": "asset",
+         "value": "jpg"
+        },
+        {
+         "type": "integer?",
+         "field_name": "size_bytes",
+         "type_name": "asset",
+         "value": 81081
+        },
+        {
+         "type": "string",
+         "field_name": "download_url",
+         "type_name": "asset",
+         "value": "http://localhost:9002/flock-assets/iconTest.jpg?X-Amz-Expires=500"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "tag": "asset",
+   "created_at": "2026-08-16T12:02:01.340226Z",
+   "updated_at": "2026-08-16T12:04:49.162001Z"
+  },
+  {
+   "id": "01KVFXCWAM13DN1P6P5JBFRZEE",
+   "name": "currencies",
+   "game_id": "01KVCSANMD9V0CRW85ADE1WJA1",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "list",
+     "schema": {
+      "type": "object",
+      "schema": [
+       {
+        "type": "string",
+        "type_name": "currency",
+        "field_name": "name"
+       },
+       {
+        "type": "string",
+        "type_name": "currency",
+        "field_name": "code"
+       }
+      ],
+      "type_name": "currency",
+      "field_name": "currency"
+     },
+     "type_name": "currency",
+     "field_name": "game_currencies"
+    },
+    {
+     "type": "list",
+     "schema": {
+      "type": "object",
+      "schema": [
+       {
+        "type": "string",
+        "type_name": "currency",
+        "field_name": "name"
+       },
+       {
+        "type": "string",
+        "type_name": "currency",
+        "field_name": "code"
+       }
+      ],
+      "type_name": "currency",
+      "field_name": "currency"
+     },
+     "type_name": "currency",
+     "field_name": "real_currencies"
+    }
+   ],
+   "data": [
+    {
+     "type": "list",
+     "value": [
+      {
+       "type": "object",
+       "value": [
+        {
+         "type": "string",
+         "value": "Shard",
+         "type_name": "currency",
+         "field_name": "name"
+        },
+        {
+         "type": "string",
+         "value": "Shard",
+         "type_name": "currency",
+         "field_name": "code"
+        }
+       ],
+       "type_name": "currency",
+       "field_name": "currency"
+      },
+      {
+       "type": "object",
+       "value": [
+        {
+         "type": "string",
+         "value": "Gold",
+         "type_name": "currency",
+         "field_name": "name"
+        },
+        {
+         "type": "string",
+         "value": "Gold",
+         "type_name": "currency",
+         "field_name": "code"
+        }
+       ],
+       "type_name": "currency",
+       "field_name": "currency"
+      },
+      {
+       "type": "object",
+       "value": [
+        {
+         "type": "string",
+         "value": "Coins",
+         "type_name": "currency",
+         "field_name": "name"
+        },
+        {
+         "type": "string",
+         "value": "Coins",
+         "type_name": "currency",
+         "field_name": "code"
+        }
+       ],
+       "type_name": "currency",
+       "field_name": "currency"
+      },
+      {
+       "type": "object",
+       "value": [
+        {
+         "type": "string",
+         "value": "Gems",
+         "type_name": "currency",
+         "field_name": "name"
+        },
+        {
+         "type": "string",
+         "value": "Gems",
+         "type_name": "currency",
+         "field_name": "code"
+        }
+       ],
+       "type_name": "currency",
+       "field_name": "currency"
+      }
+     ],
+     "type_name": "currency",
+     "field_name": "game_currencies"
+    },
+    {
+     "type": "list",
+     "value": [
+      {
+       "type": "object",
+       "value": [
+        {
+         "type": "string",
+         "value": "Saudi Riyal",
+         "type_name": "currency",
+         "field_name": "name"
+        },
+        {
+         "type": "string",
+         "value": "SAR",
+         "type_name": "currency",
+         "field_name": "code"
+        }
+       ],
+       "type_name": "currency",
+       "field_name": "currency"
+      }
+     ],
+     "type_name": "currency",
+     "field_name": "real_currencies"
+    }
+   ],
+   "tag": "currency",
+   "created_at": "2026-06-19T12:23:53.428948Z",
+   "updated_at": "2026-10-28T08:21:35.561941Z"
+  }
+ ],
+ "templates": [
+  {
+   "id": "01M7MAW385MN3XT5N2AJ5EDWES",
+   "name": "MatchScore",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "integer",
+     "type_name": "player",
+     "field_name": "Score"
+    }
+   ],
+   "data": [
+    {
+     "type": "integer",
+     "value": 0,
+     "type_name": "player",
+     "field_name": "Score"
+    }
+   ],
+   "tag": "gameplay"
+  },
+  {
+   "id": "01M7PXA1S6MR5WVHCVMM2EM4AP",
+   "name": "MatchTime",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "float",
+     "type_name": "player",
+     "field_name": "ElapsedSeconds"
+    }
+   ],
+   "data": [
+    {
+     "type": "float",
+     "value": 0,
+     "type_name": "player",
+     "field_name": "ElapsedSeconds"
+    }
+   ],
+   "tag": "gameplay"
+  },
+  {
+   "id": "01KVQ4323PHQNGVSNR5WP5Z9WV",
+   "name": "achievement record",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "datetime?",
+     "type_name": "achievement",
+     "field_name": "YouRock"
+    },
+    {
+     "type": "datetime?",
+     "type_name": "achievement",
+     "field_name": "YouSuck"
+    }
+   ],
+   "data": [],
+   "tag": "achievement"
+  },
+  {
+   "id": "01KVCTP3GJMF6G9J07952VJZMZ",
+   "name": "PlayerLevel",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "object",
+     "schema": [
+      {
+       "type": "string",
+       "type_name": "player",
+       "field_name": "Map"
+      },
+      {
+       "type": "integer",
+       "type_name": "player",
+       "field_name": "Stage"
+      }
+     ],
+     "type_name": "player",
+     "field_name": "Level"
+    },
+    {
+     "type": "string",
+     "type_name": "player",
+     "field_name": "test"
+    }
+   ],
+   "data": [
+    {
+     "type": "object",
+     "value": [
+      {
+       "type": "string",
+       "value": "defaulted",
+       "type_name": "player",
+       "field_name": "Map"
+      },
+      {
+       "type": "integer",
+       "value": 1,
+       "type_name": "player",
+       "field_name": "Stage"
+      }
+     ],
+     "type_name": "player",
+     "field_name": "Level"
+    },
+    {
+     "type": "string",
+     "value": "test",
+     "type_name": "player",
+     "field_name": "test"
+    }
+   ],
+   "tag": "gameplay"
+  },
+  {
+   "id": "01KVFXCWAN388ZW8P638MB1TFQ",
+   "name": "currencies",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "object",
+     "schema": [
+      {
+       "type": "integer",
+       "type_name": "currency",
+       "field_name": "Shard"
+      },
+      {
+       "type": "integer",
+       "type_name": "currency",
+       "field_name": "Gold"
+      },
+      {
+       "type": "integer",
+       "type_name": "currency",
+       "field_name": "Coins"
+      },
+      {
+       "type": "integer",
+       "type_name": "currency",
+       "field_name": "Gems"
+      }
+     ],
+     "type_name": "wallet",
+     "field_name": "game_currencies"
+    },
+    {
+     "type": "object",
+     "schema": [
+      {
+       "type": "integer",
+       "type_name": "currency",
+       "field_name": "SAR"
+      }
+     ],
+     "type_name": "wallet",
+     "field_name": "real_currencies"
+    }
+   ],
+   "data": [],
+   "tag": "currency"
+  },
+  {
+   "id": "01KVQYTZP404R4YSWVQD8DT8SG",
+   "name": "Test",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "schema": [
+    {
+     "type": "string",
+     "type_name": "player",
+     "field_name": "test"
+    }
+   ],
+   "data": [
+    {
+     "type": "string",
+     "value": "test",
+     "type_name": "player",
+     "field_name": "test"
+    }
+   ],
+   "tag": "gameplay"
+  }
+ ],
+ "shops": [
+  {
+   "id": "01KVCVERJQJZCZ91EZWYSWQFV9",
+   "name": "TestShop",
+   "status": "active",
+   "game_id": "01KVCSANMD9V0CRW85ADE1WJA1",
+   "game_version_id": "01KVCSB5ND68QBATA4468M0APS",
+   "data": {
+    "stats": {},
+    "web_shop_url": null,
+    "pwa_shop_url": null
+   },
+   "shop_items": [
+    {
+     "id": "01KVFXE77AQXR99Y8VT3H0WGB7",
+     "name": "GoldItem",
+     "status": "active",
+     "type": "standard",
+     "shop_id": "01KVCVERJQJZCZ91EZWYSWQFV9",
+     "patch_id": null,
+     "price": 20,
+     "currency": "Gold",
+     "is_real_money": false,
+     "rewards": [],
+     "store_skus": {},
+     "data": {},
+     "created_at": "2026-06-19T12:24:37.354307Z",
+     "updated_at": "2026-06-24T11:21:37.528697Z"
+    },
+    {
+     "id": "01KVFXEDXKEKXDQPGJ2V0FE1TP",
+     "name": "GemItem",
+     "status": "active",
+     "type": "standard",
+     "shop_id": "01KVCVERJQJZCZ91EZWYSWQFV9",
+     "patch_id": null,
+     "price": 20,
+     "currency": "Shard",
+     "is_real_money": false,
+     "rewards": [],
+     "store_skus": {},
+     "data": {},
+     "created_at": "2026-06-19T12:24:44.211038Z",
+     "updated_at": "2026-06-24T11:21:43.016052Z"
+    },
+    {
+     "id": "01KVWNT1NQ5G2VCMS5YQZC266G",
+     "name": "CoinItem",
+     "status": "active",
+     "type": "standard",
+     "shop_id": "01KVCVERJQJZCZ91EZWYSWQFV9",
+     "patch_id": null,
+     "price": 20,
+     "currency": "Coins",
+     "is_real_money": false,
+     "rewards": [],
+     "store_skus": {},
+     "data": {},
+     "created_at": "2026-06-24T11:21:23.895096Z",
+     "updated_at": "2026-06-24T11:27:09.007251Z"
+    },
+    {
+     "id": "01M0YJ64WSEGG4N4HT121NRA14",
+     "name": "RewardTest",
+     "status": "active",
+     "type": "currency_pack",
+     "shop_id": "01KVCVERJQJZCZ91EZWYSWQFV9",
+     "patch_id": null,
+     "price": 100,
+     "currency": "Gold",
+     "is_real_money": false,
+     "rewards": [
+      {
+       "type": "currency",
+       "code": "200",
+       "amount": 50
+      }
+     ],
+     "store_skus": {},
+     "data": {},
+     "created_at": "2026-08-26T08:15:04.089945Z",
+     "updated_at": "2026-08-26T08:15:04.089970Z"
+    },
+    {
+     "id": "01M60SP66VVH2JDHSMPTRRR1H7",
+     "name": "100 Gems",
+     "status": "active",
+     "type": "currency_pack",
+     "shop_id": "01KVCVERJQJZCZ91EZWYSWQFV9",
+     "patch_id": null,
+     "price": 399,
+     "currency": "SAR",
+     "is_real_money": true,
+     "rewards": [
+      {
+       "type": "currency",
+       "code": "Gems",
+       "amount": 100
+      }
+     ],
+     "store_skus": {
+      "google_play": "gems_100"
+     },
+     "data": {},
+     "created_at": "2026-10-28T08:23:07.739339Z",
+     "updated_at": "2026-10-28T08:23:21.073091Z"
+    },
+    {
+     "id": "01M60SQCEJJK4FY2MX7Y4EZ9FX",
+     "name": "Sword",
+     "status": "active",
+     "type": "standard",
+     "shop_id": "01KVCVERJQJZCZ91EZWYSWQFV9",
+     "patch_id": null,
+     "price": 799,
+     "currency": "SAR",
+     "is_real_money": true,
+     "rewards": [],
+     "store_skus": {
+      "google_play": "sword"
+     },
+     "data": {},
+     "created_at": "2026-10-28T08:23:46.898611Z",
+     "updated_at": "2026-10-28T08:23:46.898614Z"
+    },
+    {
+     "id": "01M60SR4AJ0HS65RAAEVST0KN1",
+     "name": "Potion",
+     "status": "active",
+     "type": "consumable",
+     "shop_id": "01KVCVERJQJZCZ91EZWYSWQFV9",
+     "patch_id": null,
+     "price": 199,
+     "currency": "SAR",
+     "is_real_money": true,
+     "rewards": [
+      {
+       "type": "currency",
+       "code": "Gold",
+       "amount": 10
+      }
+     ],
+     "store_skus": {
+      "google_play": "potion"
+     },
+     "data": {},
+     "created_at": "2026-10-28T08:24:11.346472Z",
+     "updated_at": "2026-10-29T15:02:49.781509Z"
+    }
+   ],
+   "created_at": "2026-06-18T07:52:14.679092Z",
+   "updated_at": "2026-06-19T12:24:53.167477Z"
+  }
+ ]
+}

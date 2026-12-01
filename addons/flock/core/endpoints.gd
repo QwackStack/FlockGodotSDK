@@ -14,18 +14,18 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 94 rows — 93 distinct `/v1` operations plus the one documented alias row
+## 95 rows — 94 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 48, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
+## EMPTY 0, ENVELOPED 49, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
 ## claimed 32 ROOT when there were 33, and nothing could see it.
 ##
-## [b]The table matches the spec's 94 `/v1` operations again.[/b] It was one short
-## from 2026-09-09 until the scheduling ticket added `GET /v1/notification/schedule`
-## — deliberately left for the feature that routes to it, rather than seeded as a
-## row nothing used.
+## [b]Routes the spec gained later are added by the feature that calls them[/b],
+## never seeded as rows nothing uses: `GET /v1/notification/schedule` with the
+## scheduling ticket, `GET /v1/game_config/me/by-name/{name}` with the signed-in
+## player's configs. `generate_endpoints.py --diff` lists the rest.
 ##
 ## [b]`shape` is the point of this table.[/b] Which response shape a route
 ## uses is a property of that route and does not follow the path prefix, so
@@ -144,6 +144,7 @@ const ALL := {
 	"get_party": {"method": "GET", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_player_ban": {"method": "GET", "path": "/v1/player-ban", "shape": SHAPE_ENVELOPED_NULLABLE, "retryable": true, "bearer": false},
 	"get_player_data": {"method": "GET", "path": "/v1/player_data/{player_data_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_player_game_config_by_name": {"method": "GET", "path": "/v1/game_config/me/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_player_inventory_by_player": {"method": "GET", "path": "/v1/player_inventory/player/{player_id}", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": false},
 	"get_player_notification_summary": {"method": "GET", "path": "/v1/notification/summary", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_player_notifications": {"method": "GET", "path": "/v1/notification", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": true},

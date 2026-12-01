@@ -14,6 +14,8 @@ Project > Tools > Flock >
     Resolve game version
     Test connection
     ─────────────────
+    Generate content code
+    ─────────────────
     Setup guide
 ```
 
@@ -23,7 +25,7 @@ Project > Tools > Flock >
 |---|---|
 | **Setup** | The first-run checklist, your credentials, the game your key opens, and the buttons that satisfy it |
 | **Configuration** | The settings a project must get right for anything to work: Connection, HTTP, Initialization |
-| **Advanced** | Everything else — offline cache, assets, analytics, codegen, editor and diagnostics |
+| **Advanced** | Everything else — offline cache, assets, analytics, content code, editor and diagnostics |
 
 **The Configuration and Advanced fields are generated from `FlockConfig` itself**, grouped exactly as
 the resource declares them. A setting added to the SDK appears here without anyone having to
@@ -130,9 +132,21 @@ It **blocks** only where the SDK provably cannot start:
 It **warns** where the SDK can still run — no config resource at all, which is legitimate if you are
 running a scene that does not use Flock.
 
-It does **neither** when you turn it off: untick **Warn me before running with an incomplete setup**.
-The setting lives in the project, not your editor, so a team shares the decision rather than each
-developer re-making it.
+It does **neither** when you turn it off: untick **Play mode guard enabled** on the **Advanced** tab
+(`play_mode_guard_enabled` on `flock_config.tres`). The setting lives on the config, not your editor,
+so a team shares the decision rather than each developer re-making it. With no config at all, the
+guard runs.
+
+## Exporting
+
+An export checks the game version on every platform. When `flock_config.tres` has no game version, or
+another version than the content code was generated for ([Content code](content-code.md)), the export
+ends with an error that names the fix: resolve the game version, or generate the content code again.
+
+**Godot cannot stop an export from an addon**, so the files are still written: the error appears in
+the export's result, and a command-line export prints it and still exits 0. Read the result, or check
+in CI with `content_code.gd -- --check` (exit 2 when the version changed). Turn the check off with
+**Fail export if version unresolved** on the **Advanced** tab.
 
 ## Testing the connection
 
