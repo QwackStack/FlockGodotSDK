@@ -1,6 +1,8 @@
 name: Release
 
-# Publishes a tagged release.
+# A `v*` tag publishes a GitHub release with the addon zip attached.
+# Run it by hand (Actions > Release > Run workflow, on any branch) to build the same zip as a test
+# build: it is attached to the run as an artifact and nothing is published.
 #
 # The tag must match `plugin.cfg`'s version. This check exists because a tag that
 # does not match ships a package claiming a version it is not — the failure mode
@@ -9,6 +11,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 jobs:
   release:
@@ -20,6 +23,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check the tag matches plugin.cfg
+        if: github.ref_type == 'tag'
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           DECLARED=$(grep -oP '(?<=^version=")[^"]+' addons/flock/plugin.cfg)
@@ -30,6 +34,7 @@ jobs:
           fi
 
       - name: The CHANGELOG has an entry for the tag
+        if: github.ref_type == 'tag'
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if ! grep -qF "## [$VERSION]" CHANGELOG.md; then
@@ -38,13 +43,29 @@ jobs:
           fi
 
       - name: Package the addon
-        # The archive is `git archive` of the tag: the same files the Asset Library serves (GitHub's own
+        # The archive is `git archive` of the commit: the same files the Asset Library serves (GitHub's own
         # source archive adds a top folder; this one does not). .gitattributes keeps it to addons/flock:
         # the addon, its licence, its README and its guides. The tests workflow checks it on every pull
         # request, so it unpacks over a game's project folder and adds nothing outside addons/flock.
-        run: git archive --format=zip -o "flock-godot-sdk-${GITHUB_REF_NAME}.zip" "$GITHUB_REF_NAME"
+        # A test build is named after its plugin.cfg version and commit, so it never passes for a release.
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            NAME="flock-godot-sdk-${GITHUB_REF_NAME}"
+          else
+            NAME="flock-godot-sdk-v$(grep -oP '(?<=^version=")[^"]+' addons/flock/plugin.cfg)-test-$(git rev-parse --short HEAD)"
+          fi
+          git archive --format=zip -o "$NAME.zip" HEAD
+          echo "ZIP_NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Keep the test build with the run
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: ${{ env.ZIP_NAME }}.zip
 
       - name: Publish
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           files: flock-godot-sdk-*.zip

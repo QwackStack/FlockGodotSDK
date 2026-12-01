@@ -73,4 +73,5 @@ review. House rules that trip people up most often:
 Maintainers cut releases by tagging `v<version>` matching `version=` in `addons/flock/plugin.cfg`;
 CI refuses a tag with no `## [version]` CHANGELOG entry and attaches the addon archive to the
 [GitHub release](https://github.com/QwackStack/FlockGodotSDK/releases). Merging to `main`
-publishes nothing.
+publishes nothing. To try a build before tagging, run **Actions → Release → Run workflow** on any
+branch: it builds the same zip and attaches it to the run, without publishing anything.
