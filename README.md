@@ -13,6 +13,8 @@ for entry in board.value.items:
 ```
 
 ```csharp
+using Flock;
+
 var board = await FlockClient.Leaderboard.GetStandingsAsync("HighScores");
 foreach (var entry in board.Value.Items)
     GD.Print($"{entry.Rank} {entry.PlayerName} {entry.Score}");
@@ -78,8 +80,8 @@ type the name alongside the version, and a key pointing at the wrong game is cau
 of silently succeeding against the wrong project. See the [setup guide](docs/setup.md).
 
 > **Do not commit a production API key.** A `.tres` under `res://` ships inside your exported game
-> and is readable. Keep the committed resource pointed at development and override the key at build
-> time.
+> and is readable. There is no build-time switch for the key: to ship another key, set
+> `auto_initialize = false` and initialize by hand with the key you want.
 
 To initialize by hand instead — after a splash screen, or once a player has accepted a consent
 prompt — set `auto_initialize = false` on the resource, or skip the resource entirely:
@@ -96,6 +98,8 @@ func _ready() -> void:
 ```
 
 ```csharp
+using Flock;
+
 public override void _Ready()
 {
     var config = FlockConfig.Create();
@@ -114,26 +118,49 @@ produces a usable client.
 ## Quick start
 
 
+Once the SDK has started, pick up the player's saved sign-in, and sign the player in with this device
+only when there was none. Signing in does not create an account: on the first launch on a device,
+`sign_in_with_device()` answers `player.invalid_login_credentials`, and `register_with_device()` creates
+the player and signs them in.
+
 ```gdscript
 func _ready() -> void:
     Flock.events.when_initialized(_on_ready)
 
 func _on_ready() -> void:
-    var result: FlockResult = await Flock.auth.login_with_device().completed
-    if result.ok:
+    var restored: FlockResult = await Flock.auth.restore_sign_in().completed
+    if restored.value:
+        return
+    var signed_in: FlockResult = await Flock.auth.sign_in_with_device().completed
+    if signed_in.error_code() == "player.invalid_login_credentials":
+        signed_in = await Flock.auth.register_with_device().completed
+    if signed_in.ok:
         print("signed in as ", Flock.auth.player_id())
     else:
-        push_warning(result.error.describe())
+        push_warning(signed_in.error.describe())
 ```
 
 ```csharp
-public override async void _Ready()
+using Flock;
+using Godot;
+
+public override void _Ready()
 {
-    var result = await FlockClient.Auth.LoginWithDeviceAsync();
-    if (result.Ok)
+    FlockClient.Events.WhenInitialized(OnFlockReady);
+}
+
+private async void OnFlockReady()
+{
+    var restored = await FlockClient.Auth.RestoreSignInAsync();
+    if (restored.Value)
+        return;
+    var signedIn = await FlockClient.Auth.SignInWithDeviceAsync();
+    if (signedIn.ErrorCode == "player.invalid_login_credentials")
+        signedIn = await FlockClient.Auth.RegisterWithDeviceAsync();
+    if (signedIn.Ok)
         GD.Print($"signed in as {FlockClient.Auth.PlayerId}");
     else
-        GD.PushWarning(result.Error.ToString());
+        GD.PushWarning(signedIn.Error.ToString());
 }
 ```
 
@@ -145,18 +172,18 @@ signal. This is the same shape as Godot's own async APIs (`create_timer().timeou
 `tween.finished`), so both styles work:
 
 ```gdscript
-var result: FlockResult = await Flock.auth.login_with_email(email, password).completed   # await
+var result: FlockResult = await Flock.auth.sign_in_with_email(email, password).completed   # await
 
-Flock.auth.login_with_email(email, password).completed.connect(_on_signed_in)  # connect
+Flock.auth.sign_in_with_email(email, password).completed.connect(_on_signed_in)  # connect
 ```
 
-Await the handle's signal, not the method — `await Flock.auth.login_with_email(...)` without
+Await the handle's signal, not the method — `await Flock.auth.sign_in_with_email(...)` without
 `.completed` will not do what you expect.
 
 Every result is a **`FlockResult`** with `ok`, `value` and `error`:
 
 ```gdscript
-var result: FlockResult = await Flock.auth.auth_test().completed
+var result: FlockResult = await Flock.auth.check_sign_in_with_server().completed
 if not result.ok:
     push_warning(result.error.describe())   # what went wrong, then "Fix: ..."
     return
@@ -183,11 +210,11 @@ autoload; C# gets a generated, fully typed facade that calls straight into it.
             │                    │  Flock.* facade  │   generated, typed, ships in the addon
             │                    │  FlockClient.Auth│
             │                    └────────┬─────────┘
-            │                             │  Call("login_with_email", …)
+            │                             │  Call("sign_in_with_email", …)
             ▼                             ▼
       ┌──────────────────────────────────────────────┐
       │   Flock autoload — GDScript core             │
-      │   one session · one token store · one cache  │
+      │   one sign-in · one token store · one cache  │
       └──────────────────────────────────────────────┘
                             │
                             ▼
@@ -196,7 +223,7 @@ autoload; C# gets a generated, fully typed facade that calls straight into it.
 
 One core rather than two clients, because a Godot C# project is almost never pure C# — plugins and
 most addons are GDScript, so it is a mixed-language process. Two clients in one process would mean
-two auth sessions, two token stores, and two writers to the same cache files. Signing in on either
+two sign-ins, two token stores, and two writers to the same cache files. Signing in on either
 side signs in on both.
 
 Names map mechanically, so the GDScript docs tell you the C# name: `get_standings` →
@@ -212,7 +239,7 @@ in the [GDScript and C# guide](docs/csharp.md).**
 |---|---|
 | [Setup window](docs/setup.md) | `Project > Tools > Flock` — setup checklist, every config setting, resolving the game version, the play guard |
 | [GDScript and C#](docs/csharp.md) | The two-language layer, what crosses the boundary, naming rules, cancellation |
-| [Authentication](docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; local players; sessions and token refresh |
+| [Authentication](docs/authentication.md) | Email, device and OAuth sign-in; account linking; recovery; local players; keeping and renewing a sign-in |
 | [Events](docs/events.md) | The `Flock.events` hub, deferred emission, and replay for late subscribers |
 | [Game and remote config](docs/game-config.md) | Game and version metadata, dashboard config, patches, per-player features |
 | [Player data](docs/player-data.md) | Templates, rows, bans, writes, and the offline write queue |
@@ -234,8 +261,8 @@ in the [GDScript and C# guide](docs/csharp.md).**
 | HTTP transport, retry, reachability | ✅ | ✅ |
 | Events hub — 17 signals | ✅ | ✅ |
 | Offline snapshot cache | ✅ | ✅ |
-| Player auth — email, device, refresh, session restore | ✅ | ✅ |
-| Encrypted session storage | ✅ | ✅ |
+| Player sign-in — email, device, renewal, restoring a saved sign-in | ✅ | ✅ |
+| Encrypted sign-in storage | ✅ | ✅ |
 | OAuth providers — Google, Apple, Steam | ✅ | ✅ |
 | Account linking — link, unlink, list credentials | ✅ | ✅ |
 | Account recovery — password reset, email verification | ✅ | ✅ |

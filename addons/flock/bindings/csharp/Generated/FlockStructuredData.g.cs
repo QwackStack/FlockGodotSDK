@@ -54,14 +54,14 @@ namespace Flock
             _handle == null ? default : _handle.Call("has_field", path).AsBool();
 
         /// <summary>The top-level field names, in the order the server sent them.</summary>
-        public Godot.Collections.Array FieldNames =>
-            _handle == null ? default : _handle.Call("field_names").AsGodotArray();
+        public string[] FieldNames =>
+            _handle == null ? default : _handle.Call("field_names").AsStringArray();
 
         /// <summary>The whole flattened structure.</summary>
         /// <remarks>
         /// <para>For the cases a path cannot reach: a dictionary key containing a <c>"."</c>, or code that wants to iterate rather than look up.</para>
         /// </remarks>
-        public Godot.Collections.Dictionary ToDictionary =>
+        public Godot.Collections.Dictionary ToDictionary() =>
             _handle == null ? default : _handle.Call("to_dictionary").AsGodotDictionary();
 
         /// <summary>True when this config carries no values at all.</summary>
@@ -85,8 +85,8 @@ namespace Flock
         public Godot.Collections.Array GetArray(string path, Godot.Collections.Array fallback = null) =>
             _handle == null ? default : _handle.Call("get_array", path, fallback ?? new Godot.Collections.Array()).AsGodotArray();
 
-        public Godot.Collections.Dictionary GetDict(string path, Godot.Collections.Dictionary fallback = null) =>
-            _handle == null ? default : _handle.Call("get_dict", path, fallback ?? new Godot.Collections.Dictionary()).AsGodotDictionary();
+        public Godot.Collections.Dictionary GetDictionary(string path, Godot.Collections.Dictionary fallback = null) =>
+            _handle == null ? default : _handle.Call("get_dictionary", path, fallback ?? new Godot.Collections.Dictionary()).AsGodotDictionary();
 
         /// <summary>Strips the nullable marker and normalizes the spellings the server accepts.</summary>
         /// <remarks>

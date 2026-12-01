@@ -12,7 +12,7 @@ extends RefCounted
 ## expiry, and a token can also stop working for reasons a clock cannot predict —
 ## revoked, rotated, invalidated server-side. A 401 is the only signal that is
 ## true in all of those cases, so it is the one the SDK acts on. The `exp` claim
-## is read in exactly one place ([FlockAuthProvider.restore_session]) where
+## is read in exactly one place ([method FlockAuthProvider.restore_sign_in]) where
 ## spending a refresh up front beats starting a session that is already dead.
 
 var _http: FlockHttpClient
@@ -39,16 +39,21 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents, ca
 ## take one — sign-in, register, refresh itself — passes false, otherwise a 401
 ## from a wrong password would trigger a pointless refresh and report the wrong
 ## error.
+##
+## [param caller] is the call a game holds for this one, when it is not the handle
+## this returns: once the game cancels it, nothing more is sent, neither after a
+## renewal nor while it waits for a connection slot or a retry.
 func _send(
 	endpoint_key: String,
 	body: Variant = null,
 	path_params: Dictionary = {},
 	query: Dictionary = {},
 	authenticated: bool = true,
-	attempts: int = 0
+	attempts: int = 0,
+	caller: FlockRequest = null
 ) -> FlockRequest:
 	var out := FlockRequest.new()
-	_attempt(out, endpoint_key, body, path_params, query, authenticated, attempts)
+	_attempt(out, endpoint_key, body, path_params, query, authenticated, attempts, caller)
 	return out
 
 
@@ -59,7 +64,8 @@ func _attempt(
 	path_params: Dictionary,
 	query: Dictionary,
 	may_refresh: bool,
-	attempts: int = 0
+	attempts: int = 0,
+	caller: FlockRequest = null
 ) -> void:
 	# Both captured before the call. The token count tells a token replaced while
 	# this request was in flight from one that was already stale when it started;
@@ -67,17 +73,17 @@ func _attempt(
 	# the one signed in by the time the answer comes back.
 	var token_change_count := _session._token_change_count()
 	var sign_in_number := _session._sign_in_number()
-	var inner := _http.send(endpoint_key, body, path_params, query, attempts)
+	var inner := _http.send(endpoint_key, body, path_params, query, attempts, caller if caller != null else out)
 
 	if inner.is_done() and inner.result != null:
 		_on_attempt_done(out, endpoint_key, body, path_params, query, may_refresh,
-			token_change_count, sign_in_number, inner.result, attempts)
+			token_change_count, sign_in_number, inner.result, attempts, caller)
 		return
 
 	inner.completed.connect(
 		func(result: FlockResult) -> void:
 			_on_attempt_done(out, endpoint_key, body, path_params, query, may_refresh,
-				token_change_count, sign_in_number, result, attempts),
+				token_change_count, sign_in_number, result, attempts, caller),
 		CONNECT_ONE_SHOT)
 
 
@@ -91,10 +97,11 @@ func _on_attempt_done(
 	token_change_count: int,
 	sign_in_number: int,
 	result: FlockResult,
-	attempts: int = 0
+	attempts: int = 0,
+	caller: FlockRequest = null
 ) -> void:
 	if result.ok or not may_refresh or not _is_token_rejection(result) or not _session.is_signed_in():
-		out.complete(result)
+		out._complete(result)
 		return
 
 	# Another player is signed in now. This rejection belongs to the player who
@@ -102,14 +109,17 @@ func _on_attempt_done(
 	# whoever is here now — reading or writing their data under a call the game
 	# made for somebody else. The caller is told what it was actually answered.
 	if _session._sign_in_number() != sign_in_number:
-		out.complete(result)
+		out._complete(result)
 		return
 
 	# The token this request was sent with has already been replaced. Sending it
 	# again is enough; renewing again would spend a second exchange and, worse,
 	# could rotate a refresh token another call in flight still holds.
 	if _session._token_change_count() != token_change_count:
-		_attempt(out, endpoint_key, body, path_params, query, false, attempts)
+		if _was_cancelled(out, caller):
+			out._complete(result)
+			return
+		_attempt(out, endpoint_key, body, path_params, query, false, attempts, caller)
 		return
 
 	# Renewed for this sign-in and no other, so a player change between the
@@ -119,16 +129,65 @@ func _on_attempt_done(
 		if not refresh_result.ok:
 			# Report the original rejection, not the renewal's failure — the caller
 			# asked for the first one. If the server refused the token, that already
-			# raised `auth_expired`; a renewal that failed any other way left the
+			# raised `sign_in_expired`; a renewal that failed any other way left the
 			# session alone on purpose.
-			out.complete(result)
+			out._complete(result)
 			return
-		_attempt(out, endpoint_key, body, path_params, query, false, attempts)
+		# Another player can sign in on the frame the renewal answers. The second send
+		# would carry their token: a revoke would end their sign-in, a read would
+		# answer their data as this call's.
+		if _was_cancelled(out, caller) or _session._sign_in_number() != sign_in_number:
+			out._complete(result)
+			return
+		_attempt(out, endpoint_key, body, path_params, query, false, attempts, caller)
 
 	if refreshing.is_done() and refreshing.result != null:
 		on_refreshed.call(refreshing.result)
 		return
 	refreshing.completed.connect(on_refreshed, CONNECT_ONE_SHOT)
+
+
+## Whether the game cancelled the call before it was sent again: [param out]
+## itself, or [param caller], the call a game holds that [param out] was made for.
+## The game was told nothing was done, so nothing more is sent — a purchase sent
+## after it was cancelled would charge the player all the same. [param out] then
+## answers the rejection it met.
+static func _was_cancelled(out: FlockRequest, caller: FlockRequest) -> bool:
+	return out.is_done() or (caller != null and caller.was_cancelled())
+
+
+## The refusal of the player's expired token, which the server makes before a route does anything.
+const _CODE_EXPIRED_TOKEN := "player.expired_token"
+
+
+## Sends a call that moves currency, and sends it once more only when the server
+## refused the player's token as expired and the sign-in was renewed.
+##
+## [b]That refusal is the one failure known to have changed nothing:[/b] the
+## server checks the token before the route does anything. Every other failure is
+## the answer and is never sent again. The renewal and the second send are
+## [method _on_attempt_done]'s, so nothing is sent for a player who signed out or
+## changed meanwhile, nor once the game cancelled [param caller], the call it holds.
+func _send_money(endpoint_key: String, body: Variant, path_params: Dictionary = {},
+		caller: FlockRequest = null) -> FlockRequest:
+	var out := FlockRequest.new()
+	var token_change_count := _session._token_change_count()
+	var sign_in_number := _session._sign_in_number()
+	_when_done(_send(endpoint_key, body, path_params, {}, false, 0, caller), func(result: FlockResult) -> void:
+		if result.error_code() != _CODE_EXPIRED_TOKEN:
+			out._complete(result)
+			return
+		_on_attempt_done(out, endpoint_key, body, path_params, {}, true,
+			token_change_count, sign_in_number, result, 0, caller))
+	return out
+
+
+## Whether a failed call that moves currency may still have been applied: no answer
+## came back, the server or something in front of it failed, or its answer could not
+## be read. A refusal the server answered with its own reason changed nothing.
+static func _outcome_unknown(error: FlockError) -> bool:
+	return error != null and (not error.reached_server() or error.status >= 500
+		or error.code == FlockError.INVALID_RESPONSE)
 
 
 ## Whether the server refused the request because of the token specifically.
@@ -156,16 +215,16 @@ func _require_sign_in(action: String) -> FlockRequest:
 	# sign in, signs in, and fails in exactly the same way, because the player it
 	# just signed in is on the client that replaced this one.
 	if _session != null and _session.was_replaced_by_a_new_client():
-		return FlockRequest.completed_with(FlockSession.belongs_to_an_earlier_client(action))
+		return FlockRequest._completed_with(FlockSession.belongs_to_an_earlier_client(action))
 	# A connection its owner ended (a removed local player) says so, and how to
 	# carry on, rather than telling the game to sign in on it.
 	if _http != null and _http.is_closed():
-		return FlockRequest.completed_with(_http.closed_failure())
+		return FlockRequest._completed_with(_http.closed_failure())
 	var error := FlockError.make(FlockError.NOT_SIGNED_IN,
 		"%s needs a signed-in player. Sign in first." % [action])
 	if _session != null and not _session.not_signed_in_fix.is_empty():
 		error.fix = _session.not_signed_in_fix
-	return FlockRequest.completed_with(FlockResult.failure(error))
+	return FlockRequest._completed_with(FlockResult.failure(error))
 
 
 # ── Coalescing and finishing reads ───────────────────────────────────────────
@@ -186,8 +245,12 @@ var _in_flight: Dictionary = {}
 
 
 ## The read already in flight for [param key], for the signed-in player, or null.
+##
+## Each caller gets a handle of its own, so one cancelling never ends the read for
+## the others.
 func _joining(key: String) -> FlockRequest:
-	return _in_flight.get(_flight_key(key))
+	var shared: FlockRequest = _in_flight.get(_flight_key(key))
+	return FlockRequest._following(shared) if shared != null else null
 
 
 ## Registers [param request] as the one in flight for [param key], releasing it
@@ -208,7 +271,7 @@ func _share(key: String, request: FlockRequest) -> FlockRequest:
 		var registered: FlockRequest = _in_flight.get(scoped)
 		if registered == null or registered.is_done():
 			_in_flight.erase(scoped), CONNECT_ONE_SHOT)
-	return request
+	return FlockRequest._following(request)
 
 
 ## Drops [param key] from the reads in flight for [b]every[/b] player, so the next
@@ -340,16 +403,16 @@ func _finish_read(reading: FlockRequest, expected: int, build: Callable) -> Floc
 	var out := FlockRequest.new()
 	_when_done(reading, func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		if typeof(result.value) != expected:
-			out.complete(FlockResult.fail(
+			out._complete(FlockResult.fail(
 				FlockError.INVALID_RESPONSE,
 				"The server's answer did not carry the expected %s."
 					% ["list" if expected == TYPE_ARRAY else "object"]))
 			return
 		var built: Variant = build.call(result.value)
-		out.complete(built if built is FlockResult else FlockResult.success(built)))
+		out._complete(built if built is FlockResult else FlockResult.success(built)))
 	return out
 
 
@@ -367,6 +430,9 @@ func _when_done(request: FlockRequest, callback: Callable) -> void:
 
 # ── Request bodies ───────────────────────────────────────────────────────────
 
+## 2^63: the first whole number past the largest integer.
+const _PAST_LARGEST_INTEGER := 9223372036854775808.0
+
 ## Rewrites integral floats as integers, throughout.
 ##
 ## [b]Godot parses every JSON number as a float[/b], so a value read back and sent
@@ -377,6 +443,11 @@ func _when_done(request: FlockRequest, callback: Callable) -> void:
 ## Going the other way is harmless: a field declared float accepts a whole number.
 ## So the only value that survives this unchanged is one that was already right.
 ##
+## [b]Only below 2^63[/b], where every whole float fits an integer as it is: a 64-bit
+## id read back (76561198012345680.0) goes out whole. From 2^63 a float stays a float:
+## `int()` of 9223372036854775807.0, which a float holds as 2^63, wraps to the most
+## negative integer.
+##
 ## Shared because three surfaces send author-supplied data — player rows, analytics
 ## properties and notification variables — and two of them had carried identical
 ## copies.
@@ -384,7 +455,8 @@ static func _normalize(value: Variant) -> Variant:
 	match typeof(value):
 		TYPE_FLOAT:
 			var number: float = value
-			return int(number) if number == floor(number) and is_finite(number) else number
+			return int(number) if number == floor(number) and number >= -_PAST_LARGEST_INTEGER \
+				and number < _PAST_LARGEST_INTEGER else number
 		TYPE_DICTIONARY:
 			var out := {}
 			for key in (value as Dictionary):

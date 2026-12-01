@@ -32,8 +32,8 @@ namespace Flock
         /// <summary>Whether the server expects this to succeed later. Prefer this over comparing <c>reason</c> yourself: the server is the one that knows, and it says so per refusal rather than per reason.</summary>
         public bool Retryable { get; }
 
-        /// <summary>How long to wait before trying again, or -1 when the server did not say. Declared nullable, and absent even on a refusal that is retryable.</summary>
-        public long RetryAfterSeconds { get; }
+        /// <summary>An <c>long</c>, or null when the server did not say: how many seconds to wait before trying again. The server may leave it out even on a refusal that is retryable.</summary>
+        public long? RetryAfterSeconds { get; }
 
         internal FlockLeaderboardRefusal(GodotObject handle)
         {
@@ -46,7 +46,7 @@ namespace Flock
             LeaderboardName = handle.Get("leaderboard_name").AsString();
             Reason = handle.Get("reason").AsString();
             Retryable = handle.Get("retryable").AsBool();
-            RetryAfterSeconds = handle.Get("retry_after_seconds").AsInt64();
+            RetryAfterSeconds = FlockConvert.NullableLong(handle.Get("retry_after_seconds"));
         }
 
         /// <summary>Whether the server said how long to wait.</summary>

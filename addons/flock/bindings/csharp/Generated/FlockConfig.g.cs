@@ -82,8 +82,7 @@ namespace Flock
 
         /// <summary>The resolved game id.</summary>
         /// <remarks>
-        /// <para><b>Edit-time metadata — never sent on the wire.</b> No API operation takes a game id — the API key is what identifies the game — so this is bookkeeping: the id the dashboard addresses this game by, resolved from the key in the setup window and written here. Leaving it empty does not block initialization.</para>
-        /// <para><b>This held the game's NAME before 0.12.0.</b> The name now has its own field (<c>game_name</c>), so both say what they are.</para>
+        /// <para><b>Edit-time metadata — never sent on the wire.</b> No API operation takes a game id — the API key is what identifies the game — so this is bookkeeping: the id the dashboard addresses this game by, resolved from the key in the setup window and written here. Leaving it empty does not block initialization. The game's name is <c>game_name</c>.</para>
         /// </remarks>
         public string GameId
         {
@@ -172,12 +171,12 @@ namespace Flock
 
         /// <summary>Snapshot read-only API responses to disk and serve them when the server is unreachable, so a game that has been online once still starts offline.</summary>
         /// <remarks>
-        /// <para>Off means no snapshot is ever written or read; every call goes to the network. It also turns off what analytics and writes keep on disk: analytics events and the quit and crash marker are not recorded, the consent answer and the session number are not saved, and queued writes are lost when the game closes.</para>
+        /// <para>Off means no snapshot is ever written or read; every call goes to the network. <b>It also turns off everything else the SDK keeps on disk:</b> analytics events and the quit and crash marker are not recorded, the consent answer and the session number are not saved, and the offline write queue is not kept, so queued writes are lost when the game closes.</para>
         /// </remarks>
-        public bool EnableOfflineCache
+        public bool OfflineCacheEnabled
         {
-            get => Resource.Get("enable_offline_cache").AsBool();
-            set => Resource.Set("enable_offline_cache", Variant.From(value));
+            get => Resource.Get("offline_cache_enabled").AsBool();
+            set => Resource.Set("offline_cache_enabled", Variant.From(value));
         }
 
         /// <summary>Where snapshots are written. Empty means <c>user://flock/snapshots</c>.</summary>
@@ -187,14 +186,14 @@ namespace Flock
             set => Resource.Set("offline_cache_directory", Variant.From(value));
         }
 
-        /// <summary>How long one failed-to-connect request keeps the SDK treating the server as unreachable.</summary>
+        /// <summary>How long the SDK treats the server as unreachable after one request failed to reach it.</summary>
         /// <remarks>
         /// <para><b>This window is what lets the SDK recover.</b> While it is open, cached reads are served without a call — which means no call can prove the server is back. The window lapsing is what allows exactly one request through to re-probe. Setting it to <c>0</c> disables the shortcut entirely: every read then attempts the network first and falls back to cache on failure, which is more correct and much slower on a device with no connectivity.</para>
         /// </remarks>
-        public double OfflineLatchSeconds
+        public double OfflineGraceSeconds
         {
-            get => Resource.Get("offline_latch_seconds").AsDouble();
-            set => Resource.Set("offline_latch_seconds", Variant.From(value));
+            get => Resource.Get("offline_grace_seconds").AsDouble();
+            set => Resource.Set("offline_grace_seconds", Variant.From(value));
         }
 
         /// <summary>Cache downloaded assets on disk, keyed by asset id and last-updated time.</summary>
@@ -202,10 +201,10 @@ namespace Flock
         /// <para>Keying on <c>updated_at</c> as well as the id is what makes a replaced file correct rather than merely fresh: new bytes land under a new key, so the old ones become unreachable instead of being served in their place.</para>
         /// <para>Turning this off does not stop downloads — it only stops them being kept, so every read costs a transfer and nothing is available offline.</para>
         /// </remarks>
-        public bool EnableAssetCache
+        public bool AssetCacheEnabled
         {
-            get => Resource.Get("enable_asset_cache").AsBool();
-            set => Resource.Set("enable_asset_cache", Variant.From(value));
+            get => Resource.Get("asset_cache_enabled").AsBool();
+            set => Resource.Set("asset_cache_enabled", Variant.From(value));
         }
 
         /// <summary>Where cached asset binaries are written. Empty means <c>user://flock/assets</c>.</summary>
@@ -225,9 +224,9 @@ namespace Flock
             set => Resource.Set("asset_cache_max_size_mb", Variant.From(value));
         }
 
-        /// <summary>Per-download timeout for assets, in seconds.</summary>
+        /// <summary>How long an asset download may go without receiving anything, in seconds, before it fails as a timeout. <c>0</c> means no limit.</summary>
         /// <remarks>
-        /// <para><c>0</c> — the default — means no timeout, so a large asset on a slow connection is not aborted mid-transfer. This is intentionally different from <c>request_timeout_seconds</c>: an API call that hangs for 30s is broken, a 200 MB download that takes longer is not.</para>
+        /// <para><b>Not a limit on the whole download.</b> A large asset on a slow connection keeps receiving and is never cut off, however long it takes; a download that has stopped receiving is. This is intentionally different from <c>request_timeout_seconds</c>: an API call that hangs for 30s is broken, a 200 MB download that takes longer is not. Time the game did not run (a long load, the app in the background) is not counted.</para>
         /// </remarks>
         public long AssetDownloadTimeoutSeconds
         {
@@ -235,15 +234,14 @@ namespace Flock
             set => Resource.Set("asset_download_timeout_seconds", Variant.From(value));
         }
 
-        /// <summary>Retry attempts for a failed asset download, <b>after</b> the first.</summary>
+        /// <summary>Attempts for an asset download, <b>including the first</b>, as <c>max_attempts</c> counts them. <c>1</c> means try once and report.</summary>
         /// <remarks>
-        /// <para><c>0</c> means try once and report. Note this counts differently from <c>max_attempts</c>, which is a total — the names are the guide, and the SDK adds one when it configures the downloader.</para>
         /// <para>Independent of the API retry policy, because the failure modes differ: only transient failures retry, while a permanent 4xx such as an expired presigned URL fails immediately so the record can be refetched — see <c>FlockError.ASSET_URL_EXPIRED</c>, which the asset provider handles by re-reading the record for a freshly signed URL and retrying once.</para>
         /// </remarks>
-        public long AssetDownloadRetryCount
+        public long AssetDownloadMaxAttempts
         {
-            get => Resource.Get("asset_download_retry_count").AsInt64();
-            set => Resource.Set("asset_download_retry_count", Variant.From(value));
+            get => Resource.Get("asset_download_max_attempts").AsInt64();
+            set => Resource.Set("asset_download_max_attempts", Variant.From(value));
         }
 
         /// <summary>Asset downloads allowed in flight at once; the rest queue.</summary>
@@ -333,14 +331,14 @@ namespace Flock
             set => Resource.Set("analytics_cache_failed_events", Variant.From(value));
         }
 
-        /// <summary>Cap on spooled events. Oldest are dropped once the cap is reached, so a long offline stretch cannot grow the spool without bound.</summary>
+        /// <summary>Cap on the events kept on disk waiting to be sent. Oldest are dropped once the cap is reached, so a long offline stretch cannot grow them without bound.</summary>
         public long AnalyticsMaxCachedEvents
         {
             get => Resource.Get("analytics_max_cached_events").AsInt64();
             set => Resource.Set("analytics_max_cached_events", Variant.From(value));
         }
 
-        /// <summary>How many spooled events are sent per batch when draining the spool.</summary>
+        /// <summary>How many waiting events are sent per batch.</summary>
         public long AnalyticsCacheFlushBatchSize
         {
             get => Resource.Get("analytics_cache_flush_batch_size").AsInt64();
@@ -382,23 +380,23 @@ namespace Flock
             set => Resource.Set("fail_export_if_version_unresolved", Variant.From(value));
         }
 
-        /// <summary>Keep the signed-in session across launches, in an encrypted file under <c>user://</c>.</summary>
+        /// <summary>Keep the player's sign-in across launches, in an encrypted file under <c>user://</c>.</summary>
         /// <remarks>
-        /// <para>On by default: a player who signed in last time expects to still be signed in, and <c>Flock.auth.try_restore_session()</c> has nothing to restore without it.</para>
+        /// <para>On by default: a player who signed in last time expects to still be signed in, and <c>Flock.auth.restore_sign_in()</c> has nothing to restore without it.</para>
         /// <para><b>Encryption at rest, not platform-secure storage.</b> The file is real ciphertext and is bound to the device and the game, so a copy is useless elsewhere — but anyone able to run code on the device can derive the same key. See <see cref="FlockEncryptedTokenStore"/> for the full statement of the guarantee.</para>
-        /// <para>Turn off to keep the session in memory only, which means signing in every launch. Either way, nothing is written until a player actually signs in.</para>
+        /// <para>Turn off to keep the sign-in in memory only, which means signing in every launch. Either way, nothing is written until a player actually signs in.</para>
         /// </remarks>
-        public bool PersistSession
+        public bool PersistSignIn
         {
-            get => Resource.Get("persist_session").AsBool();
-            set => Resource.Set("persist_session", Variant.From(value));
+            get => Resource.Get("persist_sign_in").AsBool();
+            set => Resource.Set("persist_sign_in", Variant.From(value));
         }
 
-        /// <summary>Where the session file is written. Empty means <c>user://flock/session.dat</c>.</summary>
-        public string SessionFilePath
+        /// <summary>Where the sign-in file is written. Empty means <c>user://flock/session.dat</c>.</summary>
+        public string SignInFilePath
         {
-            get => Resource.Get("session_file_path").AsString();
-            set => Resource.Set("session_file_path", Variant.From(value));
+            get => Resource.Get("sign_in_file_path").AsString();
+            set => Resource.Set("sign_in_file_path", Variant.From(value));
         }
 
         /// <summary>Initialize the SDK automatically when the autoload enters the tree, using this resource if it is found at <c>res://flock_config.tres</c>.</summary>

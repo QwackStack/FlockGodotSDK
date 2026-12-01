@@ -73,8 +73,8 @@ namespace Flock
         /// <remarks>
         /// <para><b>Deliberately not a length check.</b> Apple documents the token as variable length. What this refuses is the mistake that matters — an FCM registration token filed under iOS, which the server accepts and which then fails on every send without ever being retired.</para>
         /// </remarks>
-        public static bool IsApnsToken(string token) =>
-            ResourceLoader.Load<Script>("res://addons/flock/models/device_token.gd").Call("is_apns_token", token).AsBool();
+        public static bool IsApplePushToken(string token) =>
+            ResourceLoader.Load<Script>("res://addons/flock/models/device_token.gd").Call("is_apple_push_token", token).AsBool();
 
     }
 }

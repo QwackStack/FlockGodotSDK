@@ -28,6 +28,14 @@ namespace Flock
             return handle == null ? null : build(handle);
         }
 
+        /// <summary>A whole number the server may leave out: null when it did.</summary>
+        internal static long? NullableLong(Variant value) =>
+            value.VariantType == Variant.Type.Nil ? null : value.AsInt64();
+
+        /// <summary>A number the server may leave out: null when it did.</summary>
+        internal static double? NullableDouble(Variant value) =>
+            value.VariantType == Variant.Type.Nil ? null : value.AsDouble();
+
         /// <summary>Wraps every element of an array a call answered. Never null; empty when there is nothing.</summary>
         internal static T[] Array<T>(Variant value, Func<GodotObject, T> build) where T : class
         {

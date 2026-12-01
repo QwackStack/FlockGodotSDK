@@ -36,11 +36,12 @@ namespace Flock
             if (string.IsNullOrEmpty(playerDataId))
             {
                 return Task.FromResult(new FlockResult<FlockCommandResult>(FlockResult.Failed(
-                    "flock.invalid_argument",
-                    "This has no player data row to save to. Read it with FetchMineAsync() first, then change and save it."),
+                    FlockError.INVALID_ARGUMENT,
+                    "This has no player data row to save to.",
+                    "Read it with FetchMineAsync() first, then change and save it."),
                     null));
             }
-            return FlockClient.Commands.UpdatePlayerDataAsync(playerDataId, fields, cancellationToken);
+            return FlockClient.Player.UpdatePlayerDataAsync(playerDataId, fields, cancellationToken);
         }
 
         internal static Godot.Collections.Dictionary FieldsOf(Variant values) =>

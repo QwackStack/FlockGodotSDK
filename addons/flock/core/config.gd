@@ -54,9 +54,7 @@ extends Resource
 ## game id — the API key is what identifies the game — so this is bookkeeping:
 ## the id the dashboard addresses this game by, resolved from the key in the
 ## setup window and written here. Leaving it empty does not block initialization.
-##
-## [b]This held the game's NAME before 0.12.0.[/b] The name now has its own field
-## ([member game_name]), so both say what they are.
+## The game's name is [member game_name].
 @export var game_id: String = ""
 
 ## Human-readable game version name, e.g. `"1.4.0"`.
@@ -132,16 +130,17 @@ extends Resource
 ## unreachable, so a game that has been online once still starts offline.
 ##
 ## Off means no snapshot is ever written or read; every call goes to the network.
-## It also turns off what analytics and writes keep on disk: analytics events and
-## the quit and crash marker are not recorded, the consent answer and the session
-## number are not saved, and queued writes are lost when the game closes.
-@export var enable_offline_cache: bool = true
+## [b]It also turns off everything else the SDK keeps on disk:[/b] analytics events
+## and the quit and crash marker are not recorded, the consent answer and the
+## session number are not saved, and the offline write queue is not kept, so
+## queued writes are lost when the game closes.
+@export var offline_cache_enabled: bool = true
 
 ## Where snapshots are written. Empty means `user://flock/snapshots`.
 @export_dir var offline_cache_directory: String = ""
 
-## How long one failed-to-connect request keeps the SDK treating the server as
-## unreachable.
+## How long the SDK treats the server as unreachable after one request failed to
+## reach it.
 ##
 ## [b]This window is what lets the SDK recover.[/b] While it is open, cached
 ## reads are served without a call — which means no call can prove the server is
@@ -149,7 +148,7 @@ extends Resource
 ## re-probe. Setting it to `0` disables the shortcut entirely: every read then
 ## attempts the network first and falls back to cache on failure, which is more
 ## correct and much slower on a device with no connectivity.
-@export_range(0.0, 300.0, 1.0) var offline_latch_seconds: float = 30.0
+@export_range(0.0, 300.0, 1.0) var offline_grace_seconds: float = 30.0
 
 # ── Assets ───────────────────────────────────────────────────────────────────
 
@@ -163,7 +162,7 @@ extends Resource
 ##
 ## Turning this off does not stop downloads — it only stops them being kept, so
 ## every read costs a transfer and nothing is available offline.
-@export var enable_asset_cache: bool = true
+@export var asset_cache_enabled: bool = true
 
 ## Where cached asset binaries are written. Empty means `user://flock/assets`.
 ##
@@ -175,26 +174,26 @@ extends Resource
 ## otherwise least-recently-used entries are evicted at the cap.
 @export_range(0, 4096) var asset_cache_max_size_mb: int = 100
 
-## Per-download timeout for assets, in seconds.
+## How long an asset download may go without receiving anything, in seconds,
+## before it fails as a timeout. `0` means no limit.
 ##
-## `0` — the default — means no timeout, so a large asset on a slow connection is
-## not aborted mid-transfer. This is intentionally different from
+## [b]Not a limit on the whole download.[/b] A large asset on a slow connection
+## keeps receiving and is never cut off, however long it takes; a download that has
+## stopped receiving is. This is intentionally different from
 ## [member request_timeout_seconds]: an API call that hangs for 30s is broken, a
-## 200 MB download that takes longer is not.
-@export_range(0, 3600) var asset_download_timeout_seconds: int = 0
+## 200 MB download that takes longer is not. Time the game did not run (a long
+## load, the app in the background) is not counted.
+@export_range(0, 3600) var asset_download_timeout_seconds: int = 30
 
-## Retry attempts for a failed asset download, [b]after[/b] the first.
-##
-## `0` means try once and report. Note this counts differently from
-## [member max_attempts], which is a total — the names are the guide, and the
-## SDK adds one when it configures the downloader.
+## Attempts for an asset download, [b]including the first[/b], as
+## [member max_attempts] counts them. `1` means try once and report.
 ##
 ## Independent of the API retry policy, because the failure modes differ: only
 ## transient failures retry, while a permanent 4xx such as an expired presigned
 ## URL fails immediately so the record can be refetched — see
 ## [constant FlockError.ASSET_URL_EXPIRED], which the asset provider handles by
 ## re-reading the record for a freshly signed URL and retrying once.
-@export_range(0, 10) var asset_download_retry_count: int = 3
+@export_range(1, 11) var asset_download_max_attempts: int = 4
 
 ## Asset downloads allowed in flight at once; the rest queue.
 @export_range(1, 16) var asset_max_concurrent_downloads: int = 4
@@ -249,11 +248,11 @@ extends Resource
 ## Off, nothing is kept, so they are not recorded at all.
 @export var analytics_cache_failed_events: bool = true
 
-## Cap on spooled events. Oldest are dropped once the cap is reached, so a long
-## offline stretch cannot grow the spool without bound.
+## Cap on the events kept on disk waiting to be sent. Oldest are dropped once the
+## cap is reached, so a long offline stretch cannot grow them without bound.
 @export_range(0, 100000) var analytics_max_cached_events: int = 1000
 
-## How many spooled events are sent per batch when draining the spool.
+## How many waiting events are sent per batch.
 @export_range(1, 1000) var analytics_cache_flush_batch_size: int = 50
 
 ## Interval for the periodic event-buffer flush. `0` disables interval flushing,
@@ -302,23 +301,23 @@ extends Resource
 
 @export_group("Initialization")
 
-## Keep the signed-in session across launches, in an encrypted file under
+## Keep the player's sign-in across launches, in an encrypted file under
 ## `user://`.
 ##
 ## On by default: a player who signed in last time expects to still be signed in,
-## and `Flock.auth.try_restore_session()` has nothing to restore without it.
+## and `Flock.auth.restore_sign_in()` has nothing to restore without it.
 ##
 ## [b]Encryption at rest, not platform-secure storage.[/b] The file is real
 ## ciphertext and is bound to the device and the game, so a copy is useless
 ## elsewhere — but anyone able to run code on the device can derive the same key.
 ## See [FlockEncryptedTokenStore] for the full statement of the guarantee.
 ##
-## Turn off to keep the session in memory only, which means signing in every
+## Turn off to keep the sign-in in memory only, which means signing in every
 ## launch. Either way, nothing is written until a player actually signs in.
-@export var persist_session: bool = true
+@export var persist_sign_in: bool = true
 
-## Where the session file is written. Empty means `user://flock/session.dat`.
-@export_global_file var session_file_path: String = ""
+## Where the sign-in file is written. Empty means `user://flock/session.dat`.
+@export_global_file var sign_in_file_path: String = ""
 
 ## Initialize the SDK automatically when the autoload enters the tree, using this
 ## resource if it is found at `res://flock_config.tres`.
@@ -407,8 +406,8 @@ func resolved_asset_cache_directory() -> String:
 
 
 ## Deliberately a file rather than a directory, and deliberately not inside the
-## snapshot or asset caches: a session is state, not cache, and must not be
+## snapshot or asset caches: a sign-in is state, not cache, and must not be
 ## swept away by anything that clears cached responses.
-func resolved_session_file_path() -> String:
-	return session_file_path if not session_file_path.is_empty() \
+func resolved_sign_in_file_path() -> String:
+	return sign_in_file_path if not sign_in_file_path.is_empty() \
 		else "user://flock/session.dat"

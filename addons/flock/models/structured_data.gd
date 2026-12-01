@@ -107,8 +107,8 @@ func has_field(path: String) -> bool:
 
 
 ## The top-level field names, in the order the server sent them.
-func field_names() -> Array:
-	return _flat.keys()
+func field_names() -> PackedStringArray:
+	return PackedStringArray(_flat.keys())
 
 
 ## The whole flattened structure.
@@ -162,7 +162,7 @@ func get_array(path: String, fallback: Array = []) -> Array:
 	return value if typeof(value) == TYPE_ARRAY else fallback
 
 
-func get_dict(path: String, fallback: Dictionary = {}) -> Dictionary:
+func get_dictionary(path: String, fallback: Dictionary = {}) -> Dictionary:
 	var value: Variant = get_value(path)
 	return value if typeof(value) == TYPE_DICTIONARY else fallback
 

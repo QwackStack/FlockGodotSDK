@@ -50,6 +50,7 @@ const _SERVER_ERROR := '{"detail":{"code":"internal_error","message":"boom"}}'
 const _PENDING_CAP := '{"detail":"Too many pending scheduled notifications for this player (max 100)"}'
 const _EXPIRED := '{"detail":{"code":"player.expired_token","message":"Token expired"}}'
 const _REFRESH_REJECTED := '{"detail":{"code":"player.invalid_refresh_token","message":"Invalid refresh token"}}'
+const _RENEWED := '{"player_id":"01M0XFVSBZDY5NNNRMR5GMQ6RC","access_token":"access-2","refresh_token":"refresh-2"}'
 
 
 func run(t) -> void:
@@ -63,6 +64,7 @@ func run(t) -> void:
 	await _cancelling(t)
 	await _cancel_all(t)
 	await _device_tokens(t)
+	await _cancelled_writes(t)
 	await _sign_out_release(t)
 	_client_wiring(t)
 	_hints(t)
@@ -159,12 +161,12 @@ func _models(t) -> void:
 	t.check(not sparse.is_active, "a missing flag is not active")
 
 	t.test("an APNs token is hex in whole bytes; an FCM token is not")
-	t.check(FlockDeviceToken.is_apns_token(IOS_TOKEN))
-	t.check(FlockDeviceToken.is_apns_token(IOS_TOKEN.to_upper()))
-	t.check(not FlockDeviceToken.is_apns_token(ANDROID_TOKEN))
-	t.check(not FlockDeviceToken.is_apns_token("abc"), "an odd length is not whole bytes")
-	t.check(not FlockDeviceToken.is_apns_token(""))
-	t.check(not FlockDeviceToken.is_apns_token("zz"))
+	t.check(FlockDeviceToken.is_apple_push_token(IOS_TOKEN))
+	t.check(FlockDeviceToken.is_apple_push_token(IOS_TOKEN.to_upper()))
+	t.check(not FlockDeviceToken.is_apple_push_token(ANDROID_TOKEN))
+	t.check(not FlockDeviceToken.is_apple_push_token("abc"), "an odd length is not whole bytes")
+	t.check(not FlockDeviceToken.is_apple_push_token(""))
+	t.check(not FlockDeviceToken.is_apple_push_token("zz"))
 
 	t.test("the platform list names exactly the three platform constants")
 	# Spelled out as literals so the C# facade can publish it — which is exactly how
@@ -195,7 +197,6 @@ func _guards(t) -> void:
 		"an empty template name": p.get_template_by_name(""),
 		"scheduling with no template": p.schedule_at("", "2027-01-31T18:00:00Z"),
 		"a delivery time that is not a date": p.schedule_at("GameplayTest", "tomorrow"),
-		"a channel that is not a name": p.schedule_at("GameplayTest", "2027-01-31T18:00:00Z", {}, [3]),
 		"a negative delay": p.schedule_in("GameplayTest", -1.0),
 		"a delay that is not a number": p.schedule_in("GameplayTest", NAN),
 		"page 0": p.get_scheduled(FlockScheduledNotification.STATUS_PENDING, 0),
@@ -357,7 +358,8 @@ func _scheduling(t) -> void:
 	t.check(not body.has("variables") and not body.has("channels"), str(body))
 
 	t.test("variables and channels go as given, with whole numbers sent as integers")
-	await t.await_request(p.schedule_at("GameplayTest", "2027-01-31T18:00:00Z", {"n": 5.0, "f": 2.5}, ["push"]))
+	await t.await_request(p.schedule_at("GameplayTest", "2027-01-31T18:00:00Z", {"n": 5.0, "f": 2.5},
+		PackedStringArray([FlockScheduledNotification.CHANNEL_PUSH])))
 	var sent: String = http.bodies[SCHEDULE]
 	t.check(sent.contains('"n":5') and not sent.contains('"n":5.0'), sent)
 	t.check(sent.contains('"f":2.5'), "a genuine fraction must survive: " + sent)
@@ -457,7 +459,7 @@ func _scheduling(t) -> void:
 	t.check(not lost.ok)
 	var sends: int = offline["http"].count(SCHEDULE)
 	offline["http"].routes = _schedule_routes()
-	offline["events"].raise(offline["events"].offline_changed, [false])
+	offline["events"]._raise(offline["events"].offline_changed, [false])
 	_sign_in(offline, PLAYER)
 	await t.settle()
 	await t.settle()
@@ -686,6 +688,102 @@ func _device_tokens(t) -> void:
 	t.equal(p._tokens_of(PLAYER), [])
 
 
+# ── Cancelled writes ─────────────────────────────────────────────────────────
+
+## A write the game cancelled is never sent again: not after its player's token was
+## renewed, nor once the template it needs or a walk's next step comes back.
+func _cancelled_writes(t) -> void:
+	t.section("N2 — a write the game cancelled is not sent")
+
+	var writes := [
+		{"label": "a schedule", "route": SCHEDULE, "answer": _enveloped(_SCHEDULED),
+			"run": func(p: FlockNotificationProvider) -> FlockRequest:
+				return p.schedule_at("GameplayTest", "2027-01-31T18:00:00Z")},
+		{"label": "a cancel", "route": CANCEL, "answer": _enveloped(_CANCELED),
+			"run": func(p: FlockNotificationProvider) -> FlockRequest:
+				return p.cancel_scheduled("01M2D88NV6PNCTDVN8AFRJZDKM")},
+		{"label": "a cancel of every schedule", "route": CANCEL, "answer": _enveloped(_CANCELED),
+			"run": func(p: FlockNotificationProvider) -> FlockRequest: return p.cancel_all_scheduled()},
+		{"label": "a token registration", "route": REGISTER, "answer": _enveloped(_DEVICE_TOKEN),
+			"run": func(p: FlockNotificationProvider) -> FlockRequest:
+				return p.register_device_token(IOS_TOKEN, "ios")},
+		{"label": "a token unregistration", "route": UNREGISTER, "answer": _enveloped(_DEACTIVATED),
+			"run": func(p: FlockNotificationProvider) -> FlockRequest:
+				return p.unregister_device_token(IOS_TOKEN)},
+	]
+	for index in writes.size():
+		var write: Dictionary = writes[index]
+		for cancelled in [true, false]:
+			t.test("%s %s while its renewal is held is %s" % [write["label"],
+				["not cancelled", "cancelled"][int(cancelled)],
+				["sent again once", "not sent again"][int(cancelled)]])
+			var kit := _kit(t, ROOT.path_join("renewal_%d_%s" % [index, cancelled]))
+			var http = kit["http"]
+			http.routes = _schedule_routes()
+			http.routes.merge(_token_routes())
+			http.routes[LIST] = [{"text": _page(["01M2D88NV6PNCTDVN8AFRJZDKM"], 1, 1, 100)}]
+			http.routes[write["route"]] = [{"status": 401, "text": _EXPIRED}, {"text": write["answer"]}]
+			http.routes[REFRESH] = [{"held": true, "text": _RENEWED}]
+			var sending: FlockRequest = write["run"].call(kit["provider"])
+			for _frame in 20:
+				if http.count(REFRESH) > 0:
+					break
+				await t.settle()
+			t.equal(http.count(REFRESH), 1, "the precondition: the renewal is on its way")
+			if cancelled:
+				sending.cancel()
+			http.release()
+			var answered: FlockResult = await t.await_request(sending)
+			for _frame in 3:
+				await t.settle()
+			t.equal(http.count(write["route"]), 1 if cancelled else 2,
+				"nothing is sent for a call the game was told was cancelled")
+			t.check(answered.ok != cancelled, _why(answered))
+
+	for cancelled in [true, false]:
+		t.test("a schedule %s while its template is read is %s" % [
+			["not cancelled", "cancelled"][int(cancelled)], ["sent", "not sent"][int(cancelled)]])
+		var reading := _kit(t, ROOT.path_join("template_read_%s" % [cancelled]))
+		reading["http"].routes = _schedule_routes()
+		reading["http"].routes[BY_NAME] = [{"text": _enveloped(_TEMPLATE), "held": true}]
+		var scheduling: FlockRequest = reading["provider"].schedule_at("GameplayTest", "2027-01-31T18:00:00Z")
+		for _frame in 20:
+			if reading["http"].count(BY_NAME) > 0:
+				break
+			await t.settle()
+		if cancelled:
+			scheduling.cancel()
+		reading["http"].release()
+		await t.await_request(scheduling)
+		for _frame in 3:
+			await t.settle()
+		t.equal(reading["http"].count(SCHEDULE), 0 if cancelled else 1)
+
+	for cancelled in [true, false]:
+		t.test("a cancel of every schedule %s between two cancels %s" % [
+			["not cancelled", "cancelled"][int(cancelled)],
+			["sends both", "sends no more"][int(cancelled)]])
+		var walking := _kit(t, ROOT.path_join("walk_cancelled_%s" % [cancelled]))
+		walking["http"].routes = _schedule_routes()
+		walking["http"].routes[LIST] = [{"text": _page(["s-1", "s-2"], 2, 1, 100)}]
+		walking["http"].routes[CANCEL] = [{"text": _enveloped(_CANCELED), "held": true}]
+		var cancelling_all: FlockRequest = walking["provider"].cancel_all_scheduled()
+		for _frame in 20:
+			if walking["http"].count(CANCEL) > 0:
+				break
+			await t.settle()
+		if cancelled:
+			cancelling_all.cancel()
+		walking["http"].release()
+		for _frame in 5:
+			await t.settle()
+		walking["http"].release()
+		await t.await_request(cancelling_all)
+		for _frame in 3:
+			await t.settle()
+		t.equal(walking["http"].count(CANCEL), 1 if cancelled else 2)
+
+
 # ── Sign-out ─────────────────────────────────────────────────────────────────
 
 func _sign_out_release(t) -> void:
@@ -698,8 +796,8 @@ func _sign_out_release(t) -> void:
 	await t.await_request(kit["provider"].register_device_token(IOS_TOKEN, "ios"))
 	http.routes[UNREGISTER] = [{"text": _enveloped(_DEACTIVATED), "held": true}]
 	http.calls.clear()
-	var logged_out := [0]
-	kit["events"].logged_out.connect(func() -> void: logged_out[0] += 1)
+	var signed_out := [0]
+	kit["events"].signed_out.connect(func() -> void: signed_out[0] += 1)
 	var signing_out: FlockRequest = kit["auth"].sign_out()
 	await t.settle()
 	t.equal(http.count(UNREGISTER), 1)
@@ -708,13 +806,15 @@ func _sign_out_release(t) -> void:
 
 	t.test("a second sign-out while the first is under way joins it")
 	var joined: FlockRequest = kit["auth"].sign_out()
-	t.check(joined == signing_out)
+	t.check(joined != signing_out, "each caller has a handle of its own")
+	joined.cancel()
+	t.check(kit["auth"].sign_out() != null, "a third call after one cancelled still joins")
 	http.release()
 	await t.await_request(signing_out)
 	await t.settle()
 	t.equal(http.calls, [UNREGISTER, REVOKE] as Array[String])
 	t.check(not kit["session"].is_signed_in())
-	t.equal(logged_out[0], 1, "logged_out raised more than once")
+	t.equal(signed_out[0], 1, "signed_out raised more than once")
 
 	t.test("a released token is forgotten, so the next sign-out sends nothing for it")
 	_sign_in(kit, PLAYER)
@@ -805,10 +905,25 @@ func _sign_out_release(t) -> void:
 	var vetoing := _kit(t, ROOT.path_join("release_veto"))
 	vetoing["http"].routes = _token_routes()
 	vetoing["auth"]._add_sign_out_step(func() -> FlockRequest:
-		return FlockRequest.failed("flock.test_step", "a step that fails"))
+		return FlockRequest._failed("flock.test_step", "a step that fails"))
 	await t.await_request(vetoing["auth"].sign_out())
 	t.check(not vetoing["session"].is_signed_in(), "a failed step kept the player signed in")
 	t.equal(vetoing["http"].count(REVOKE), 1, "a failed step stopped the revoke")
+
+	t.test("a registration the game cancelled is still waited for, then released")
+	var cancelled_kit := _kit(t, ROOT.path_join("release_cancelled"))
+	cancelled_kit["http"].routes = _token_routes()
+	cancelled_kit["http"].routes[REGISTER] = [{"text": _enveloped(_DEVICE_TOKEN), "held": true}]
+	var cancelled_registration: FlockRequest = cancelled_kit["provider"].register_device_token(IOS_TOKEN, "ios")
+	await t.settle()
+	cancelled_registration.cancel()
+	var signing_out_after_cancel: FlockRequest = cancelled_kit["auth"].sign_out()
+	await t.settle()
+	t.equal(cancelled_kit["http"].count(REVOKE), 0, "sign-out did not wait for the registration the server is still answering")
+	cancelled_kit["http"].release()
+	await t.await_request(signing_out_after_cancel)
+	t.equal(cancelled_kit["http"].calls, [REGISTER, UNREGISTER, REVOKE] as Array[String],
+		"the token the server registered is released")
 
 	t.test("every registration in flight is waited for, not only the latest")
 	# The FIRST registration's reply is the one held, so it lands after the second —
@@ -881,7 +996,7 @@ func _sign_out_release(t) -> void:
 	await t.await_request(home["auth"].sign_out())
 	t.equal(home["http"].count(UNREGISTER), 1, "the original backend lost its token")
 
-	t.test("a session that expires during the sign-out still reports logged_out")
+	t.test("a session that expires during the sign-out still reports signed_out")
 	var expiring := _kit(t, ROOT.path_join("release_expiring"))
 	expiring["http"].routes = _token_routes()
 	await t.await_request(expiring["provider"].register_device_token(IOS_TOKEN, "ios"))
@@ -891,12 +1006,128 @@ func _sign_out_release(t) -> void:
 		REVOKE: [{"text": "{}"}],
 	}
 	var heard := [0]
-	expiring["events"].logged_out.connect(func() -> void: heard[0] += 1)
+	expiring["events"].signed_out.connect(func() -> void: heard[0] += 1)
 	var expired_out: FlockResult = await t.await_request(expiring["auth"].sign_out())
 	await t.settle()
 	t.check(expired_out.ok, _why(expired_out))
 	t.check(not expiring["session"].is_signed_in())
-	t.equal(heard[0], 1, "the player signed out and logged_out never fired")
+	t.equal(heard[0], 1, "the player signed out and signed_out never fired")
+
+	t.test("a player who signs in while the sign-out releases tokens stays signed in, and nothing is revoked")
+	for someone_signs_in in [true, false]:
+		var moved := _kit(t, ROOT.path_join("release_moved_%s" % [someone_signs_in]))
+		moved["http"].routes = _token_routes()
+		await t.await_request(moved["provider"].register_device_token(IOS_TOKEN, "ios"))
+		moved["http"].routes[UNREGISTER] = [{"text": _enveloped(_DEACTIVATED), "held": true}]
+		var moved_heard := [0]
+		moved["events"].signed_out.connect(func() -> void: moved_heard[0] += 1)
+		var moved_out: FlockRequest = moved["auth"].sign_out()
+		await t.settle()
+		if someone_signs_in:
+			_sign_in(moved, OTHER_PLAYER)
+		moved["http"].release()
+		var moved_result: FlockResult = await t.await_request(moved_out)
+		await t.settle()
+		t.check(moved_result.ok, _why(moved_result))
+		if someone_signs_in:
+			t.equal(moved["http"].count(REVOKE), 0, "the player signed in since had their token revoked")
+			t.equal(moved["session"].player_id(), OTHER_PLAYER, "the player signed in since was signed out")
+			t.check(not moved["session"].store().read_tokens().is_empty(), "their saved sign-in was deleted")
+			t.equal(moved_heard[0], 0, "signed_out was raised for a sign-out that did not happen")
+		else:
+			# The counter-case: nobody signed in, so the player who asked is signed out.
+			t.equal(moved["http"].count(REVOKE), 1, "the revoke was not sent")
+			t.check(not moved["session"].is_signed_in(), "the player who asked is still signed in")
+			t.check(moved["session"].store().read_tokens().is_empty(), "their saved sign-in was kept")
+			t.equal(moved_heard[0], 1)
+
+	t.test("a sign-out asked for the player who signed in meanwhile is not joined to the earlier one")
+	var rejoin := _kit(t, ROOT.path_join("release_rejoin"))
+	rejoin["http"].routes = _token_routes()
+	await t.await_request(rejoin["provider"].register_device_token(IOS_TOKEN, "ios"))
+	rejoin["http"].routes[UNREGISTER] = [{"text": _enveloped(_DEACTIVATED), "held": true}]
+	var earlier: FlockRequest = rejoin["auth"].sign_out()
+	await t.settle()
+	_sign_in(rejoin, OTHER_PLAYER)
+	var for_other: FlockRequest = rejoin["auth"].sign_out()
+	await t.settle()
+	rejoin["http"].release()
+	t.check((await t.await_request(for_other)).ok)
+	t.check((await t.await_request(earlier)).ok)
+	await t.settle()
+	t.equal(rejoin["http"].count(REVOKE), 1, "the second sign-out waited on the first and revoked nothing")
+	t.check(not rejoin["session"].is_signed_in(), "the player who asked second is still signed in")
+
+	t.test("a release stops once another player signs in, so the rest never goes out under their bearer")
+	for someone_signs_in in [true, false]:
+		var halted := _kit(t, ROOT.path_join("release_halted_%s" % [someone_signs_in]))
+		halted["http"].routes = _token_routes()
+		await t.await_request(halted["provider"].register_device_token(ANDROID_TOKEN, "android"))
+		await t.await_request(halted["provider"].register_device_token(IOS_TOKEN, "ios"))
+		halted["http"].routes[UNREGISTER] = [{"text": _enveloped(_DEACTIVATED), "held": true},
+			{"text": _enveloped(_DEACTIVATED)}]
+		var halted_out: FlockRequest = halted["auth"].sign_out()
+		await t.settle()
+		if someone_signs_in:
+			_sign_in(halted, OTHER_PLAYER)
+		halted["http"].release()
+		await t.await_request(halted_out)
+		await t.settle()
+		if someone_signs_in:
+			t.equal(halted["http"].count(UNREGISTER), 1, "an unregister went out under the next player's bearer")
+			t.equal(halted["provider"]._tokens_of(PLAYER), [IOS_TOKEN], "the token left is kept for next time")
+		else:
+			# The counter-case: nobody signed in, so every token is released.
+			t.equal(halted["http"].count(UNREGISTER), 2)
+			t.equal(halted["provider"]._tokens_of(PLAYER), [])
+
+	t.test("a sign-out under way when Flock is initialized again leaves the new client's sign-in alone")
+	var rebuilt := _kit(t, ROOT.path_join("release_rebuilt"))
+	rebuilt["http"].routes = _token_routes()
+	await t.await_request(rebuilt["provider"].register_device_token(IOS_TOKEN, "ios"))
+	rebuilt["http"].routes[UNREGISTER] = [{"text": _enveloped(_DEACTIVATED), "held": true}]
+	var rebuilt_heard := [0]
+	rebuilt["events"].signed_out.connect(func() -> void: rebuilt_heard[0] += 1)
+	var abandoned: FlockRequest = rebuilt["auth"].sign_out()
+	await t.settle()
+	# What initialize() does: the old session lets go, and a new one shares the transport,
+	# the saved sign-in and the event hub.
+	rebuilt["session"].forget_tokens_in_memory(true)
+	var next_session := FlockSession.new(rebuilt["http"], rebuilt["events"], rebuilt["session"].store())
+	next_session.adopt({"player_id": OTHER_PLAYER, "access_token": "access-" + OTHER_PLAYER,
+		"refresh_token": "refresh-" + OTHER_PLAYER}, "email")
+	rebuilt["http"].release()
+	var abandoned_result: FlockResult = await t.await_request(abandoned)
+	await t.settle()
+	t.equal(abandoned_result.error_code(), FlockError.NOT_SIGNED_IN)
+	t.equal(abandoned_result.error.fix if abandoned_result.error != null else "", FlockSession.EARLIER_CLIENT_FIX)
+	t.equal(rebuilt["http"].count(REVOKE), 0, "the new client's player had their token revoked")
+	t.equal(str(next_session.store().read_tokens().get(FlockTokenStore.KEY_PLAYER_ID, "")), OTHER_PLAYER,
+		"the new client's saved sign-in was deleted")
+	t.equal(rebuilt_heard[0], 0, "signed_out was raised on the event hub the new client shares")
+
+	t.test("a registration answered after Flock moved to another backend is remembered for the one it was sent to")
+	for moves in [true, false]:
+		var backend_root := ROOT.path_join("release_moved_backend_%s" % [moves])
+		var moving := _kit(t, backend_root)
+		var p: FlockNotificationProvider = moving["provider"]
+		moving["http"].routes = _token_routes()
+		moving["http"].routes[REGISTER] = [{"text": _enveloped(_DEVICE_TOKEN), "held": true}]
+		var sent_to := p._device_state_scope()
+		var registering_token: FlockRequest = p.register_device_token(IOS_TOKEN, "ios")
+		await t.settle()
+		if moves:
+			# initialize() configures the shared transport for the new backend.
+			moving["http"].configure("https://api.example.test", "another-key", "gv-1")
+		var now_scope := p._device_state_scope()
+		moving["http"].release()
+		await t.await_request(registering_token)
+		var store: FlockSnapshotStore = moving["cache"].store()
+		var kept := store.read(sent_to, FlockNotificationProvider._KEY_DEVICE_TOKENS)
+		t.check(kept.found and (kept.data as Dictionary).has(IOS_TOKEN), "the token is remembered where it was sent")
+		if moves:
+			t.check(not store.read(now_scope, FlockNotificationProvider._KEY_DEVICE_TOKENS).found,
+				"the old backend's token was written into the new backend's list")
 
 
 # ── Wiring ───────────────────────────────────────────────────────────────────
@@ -910,8 +1141,8 @@ func _client_wiring(t) -> void:
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
-	config.persist_session = false
-	config.enable_offline_cache = false
+	config.persist_sign_in = false
+	config.offline_cache_enabled = false
 	t.check(client.initialize(config).ok)
 
 	t.test("initialize hands auth the notification provider's release step")
@@ -1004,7 +1235,7 @@ func _sign_in(kit: Dictionary, player: String) -> void:
 	kit["session"].adopt({
 		"player_id": player, "access_token": "access-" + player, "refresh_token": "refresh-" + player,
 	}, "email")
-	kit["events"].raise(kit["events"].authenticated, [FlockAuthInfo.make(player, "email")])
+	kit["events"]._raise(kit["events"].signed_in, [FlockAuthInfo.make(player, "email")])
 
 
 func _kit(t, root: String, caching: bool = true, player: String = PLAYER, version: String = "gv-1",

@@ -50,9 +50,11 @@ namespace Flock
             using CancellationTokenRegistration registration = cancellationToken.CanBeCanceled
                 ? cancellationToken.Register(() =>
                 {
+                    // Deferred: a timed cancel (CancelAfter) runs this on a timer thread, and the
+                    // handle may only be completed on the main thread.
                     if (GodotObject.IsInstanceValid(handle))
                     {
-                        handle.Call("cancel");
+                        handle.CallDeferred("cancel");
                     }
                 })
                 : default;

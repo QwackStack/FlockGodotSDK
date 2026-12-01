@@ -46,11 +46,21 @@ CONST = re.compile(r"^const (\w+)\s*:?=\s*(.+)$", re.M)
 
 DOC_COMPLETES = re.compile(
     r"[Cc]ompletes with (?:an?\s+)?\[?([A-Za-z]\w*)\]?(?:\s+of\s+\[?([A-Za-z]\w*)\]?)?")
-BODY_MODEL = re.compile(r"\b(Flock[A-Z]\w+)\.(?:from_dict|from_wire|list_from|make|queued)\s*\(")
+BODY_MODEL = re.compile(r"\b(Flock[A-Z]\w+)\.(from_dict|from_wire|list_from|make|queued)\s*\(")
 DELEGATES = re.compile(r"^\treturn ([a-z_][a-z0-9_]*)\(", re.M)
 
 # `Array[FlockShopItem]` and friends — a typed array of models.
 TYPED_ARRAY = re.compile(r"^Array\[(Flock\w+)\]$")
+
+# A number the server may leave out. GDScript has no nullable int, so such a member is declared
+# `var count: Variant = null` and its doc opens by saying what it holds: "An [int], or null when the
+# server did not say". That opening line is what makes it a `long?` in C# rather than a bare Variant.
+NULLABLE_NUMBER = re.compile(r"^An? \[(int|float)\],? or null\b")
+NULLABLE = {"int": ("long?", "NullableLong"), "float": ("double?", "NullableDouble")}
+
+# Signals whose payload C# can only see as a Variant: an untyped or Variant parameter. --strict refuses
+# them, because a handler would have to guess what it was handed.
+VARIANT_SIGNALS = []
 
 # Every public member this run could NOT express in C#, as (file, member, gdscript type).
 #
@@ -120,21 +130,22 @@ HAND_WRITTEN_MODELS = {"leaderboard_window.gd"}
 PROVIDERS = [
     ("auth", "FlockAuthProvider", "auth.gd", "Signing a player in and out, and their credentials."),
     ("game", "FlockGameProvider", "game.gd", "The game this API key belongs to, and its versions."),
-    ("game_config", "FlockConfigProvider", "config.gd", "Remote config, patches and per-player features."),
-    ("player", "FlockPlayerProvider", "player.gd", "Player data, the templates behind it, and bans."),
+    ("game_config", "FlockGameConfigProvider", "config.gd", "Remote config, patches and per-player features."),
+    ("player", "FlockPlayerProvider", "player.gd",
+     "Player data, writing it, the offline write queue behind it, and bans."),
     ("shop", "FlockShopProvider", "shop.gd", "Shops, what they sell, buying it and what a player owns."),
-    ("commands", "FlockCommandProvider", "commands.gd", "Writing player data, with the offline queue behind it."),
     ("leaderboard", "FlockLeaderboardProvider", "leaderboard.gd", "Boards, standings and where the player stands."),
     ("assets", "FlockAssetProvider", "assets.gd", "The game's asset library, its bytes, and the cache behind them."),
     ("analytics", "FlockAnalyticsProvider", "analytics.gd", "Sessions, events, transactions and crash reports."),
     ("notifications", "FlockNotificationProvider", "notifications.gd", "The signed-in player's notification inbox."),
 ]
 
-# Provider files deliberately absent from PROVIDERS. Empty today, and the check
-# in `_unlisted_providers` exists so it stays deliberate: a provider added to the
-# addon without a row above generates NOTHING while every gate stays green,
-# because --strict can only measure what this list points it at.
-UNLISTED_PROVIDERS: set = set()
+# Provider files deliberately absent from PROVIDERS, and the check in `_unlisted_providers` exists so
+# it stays deliberate: a provider added to the addon without a row above generates NOTHING while every
+# gate stays green, because --strict can only measure what this list points it at.
+#
+# commands.gd is internal: the player provider owns one, and its calls reach C# as the player's.
+UNLISTED_PROVIDERS: set = {"commands.gd"}
 
 def _unlisted_providers() -> list:
     """Provider files present in the addon but absent from PROVIDERS.
@@ -250,8 +261,11 @@ def resolve(name, doc, body, index, seen=None):
     found = BODY_MODEL.findall(body)
     if found:
         # The outermost build is the one the caller sees; the last mentioned wins for the
-        # nested-builder shape these providers use.
-        return Completion(found[-1], "body")
+        # nested-builder shape these providers use. `list_from` builds a list of the model, not one.
+        model, builder = found[-1]
+        if builder == "list_from":
+            return Completion("Array", "body", model)
+        return Completion(model, "body")
 
     for target in DELEGATES.findall(body):
         if target in index:
@@ -292,6 +306,7 @@ def converter(completion):
 CONTAINER_DEFAULTS = {
     "[]": ("null", "new Godot.Collections.Array()"),
     "{}": ("null", "new Godot.Collections.Dictionary()"),
+    "PackedStringArray()": ("null", "System.Array.Empty<string>()"),
 }
 
 
@@ -439,6 +454,9 @@ def doc_block(doc, indent="        "):
     text = re.sub(r"\[code\](.*?)\[/code\]", r"<c>\1</c>", text, flags=re.S)
     text = text.replace("[b]", "<b>").replace("[/b]", "</b>")
     text = text.replace("[i]", "<i>").replace("[/i]", "</i>")
+    # GDScript's lowercase built-in types, named as C# sees them.
+    text = re.sub(r"\[(int|float|bool)\]",
+                  lambda m: "<c>%s</c>" % {"int": "long", "float": "double", "bool": "bool"}[m.group(1)], text)
     # A bare [Thing] is a type reference; only emit a cref for names this facade actually defines.
     text = re.sub(r"\[([A-Z]\w*)\]",
                   lambda m: '<see cref="%s"/>' % m.group(1) if m.group(1).startswith("Flock")
@@ -471,6 +489,9 @@ def emit_provider(member, class_name, filename, blurb, report):
     out.append(f"    public sealed partial class {class_name}\n    {{\n")
     out.append("        private readonly GodotObject _provider;\n\n")
     out.append(f"        internal {class_name}(GodotObject provider) => _provider = provider;\n")
+    out.append("\n        /// <summary>Whether this facade speaks to <paramref name=\"provider\"/>, not one an earlier initialize built.</summary>\n")
+    out.append("        internal bool Wraps(GodotObject provider) =>\n"
+               "            GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();\n")
     provider_consts = emit_constants(src, where=f"providers/{filename}")
     if provider_consts:
         out.append("\n")
@@ -530,6 +551,16 @@ def emit_provider(member, class_name, filename, blurb, report):
             out.append("\n")
             out.append(doc_block(doc))
             out.append(f"        public void {pascal(name)}({sig}) => _provider.Call(\"{name}\"{call_args});\n")
+        elif ret.startswith("Flock"):
+            # A model read straight off local state — `session_summary()`, or null when there is none.
+            ROOTS.add(ret)
+            out.append("\n")
+            out.append(doc_block(doc))
+            model = f"FlockConvert.Model(_provider.Call(\"{name}\"{call_args}), o => new {ret}(o))"
+            if sig:
+                out.append(f"        public {ret} {pascal(name)}({sig}) =>\n            {model};\n")
+            else:
+                out.append(f"        public {ret} {pascal(name)} =>\n            {model};\n")
 
         else:
             # The third silence, alongside an unexpressible MEMBER and an unlisted
@@ -578,7 +609,12 @@ def emit_model(path):
         if pname.startswith("_"):
             continue
         doc = doc_above(src, m.start())
-        if ptype in SCALARS:
+        nullable = NULLABLE_NUMBER.match(doc) if ptype == "Variant" else None
+        if nullable:
+            cs, reader = NULLABLE[nullable.group(1)]
+            props.append((doc, f"        public {cs} {pascal(pname)} {{ get; }}",
+                          f"            {pascal(pname)} = FlockConvert.{reader}(handle.Get(\"{pname}\"));"))
+        elif ptype in SCALARS:
             cs, reader = SCALARS[ptype]
             filled = re.search(LIST_FILL.format(member=re.escape(pname)), src) if ptype == "Array" else None
             if filled:
@@ -656,9 +692,11 @@ def emit_model(path):
         # A void member is ALWAYS a method: C# has no void property, so the
         # zero-argument-reader rule cannot apply to one. Emitting it as a
         # property is not valid C# and fails the build.
+        # A conversion (`to_dictionary`) is a method too, as .NET's own ToString and ToArray are: it
+        # builds something new on every call rather than reading state.
         if sig:
             out.append(f"        public {cs} {pascal(mname)}({sig}) =>\n")
-        elif cs == "void":
+        elif cs == "void" or mname.startswith("to_"):
             out.append(f"        public {cs} {pascal(mname)}() =>\n")
         else:
             out.append(f"        public {cs} {pascal(mname)} =>\n")
@@ -679,8 +717,14 @@ def emit_client():
         out.append(f"        private static {class_name} _{camel(member)};\n")
     for member, class_name, _, blurb in PROVIDERS:
         out.append(f"\n        /// <summary>{blurb}</summary>\n")
-        out.append(f"        public static {class_name} {pascal(member)} =>\n")
-        out.append(f"            _{camel(member)} ??= new {class_name}(Provider(\"{member}\"));\n")
+        # Checked on every read: initialize() builds new providers, and a facade kept from an
+        # earlier one would answer every call as belonging to an earlier client.
+        field = f"_{camel(member)}"
+        out.append(f"        public static {class_name} {pascal(member)}\n        {{\n            get\n            {{\n")
+        out.append(f"                GodotObject current = Provider(\"{member}\");\n")
+        out.append(f"                if ({field} == null || !{field}.Wraps(current))\n                {{\n")
+        out.append(f"                    {field} = new {class_name}(current);\n                }}\n")
+        out.append(f"                return {field};\n            }}\n        }}\n")
     out.append('''
         private static FlockEvents _events;
 
@@ -703,8 +747,9 @@ def emit_client():
             if (config == null)
             {
                 return FlockResult.Failed(
-                    "flock.not_initialized",
-                    $"No config resource. Author {ConfigPath}, or build one with FlockConfig.Create().");
+                    FlockError.NOT_INITIALIZED,
+                    "No config was given, so Flock was not initialized.",
+                    $"Author {ConfigPath} in Project > Tools > Flock, or build a config with FlockConfig.Create().");
             }
             return new FlockResult(Client().Call("initialize", config.Resource).AsGodotObject());
         }
@@ -731,17 +776,6 @@ EXPORT_VAR = re.compile(r"^@export(?:_range\([^)]*\)|_dir|_global_file|_file\([^
                         r"var (\w+)\s*:\s*(\w+)\s*=\s*(.+?)\s*$", re.M)
 
 SIGNAL = re.compile(r"^signal (\w+)(?:\((.*?)\))?\s*$", re.M)
-
-# GDScript leaves some signal payloads untyped ON PURPOSE, so a model can arrive later as an addition
-# rather than as a signature change every subscriber must follow. That is right for GDScript and
-# useless for C#, so the type comes from the emit site instead. Anything not named here stays Variant,
-# which is the honest answer for a payload whose feature has not been built.
-SIGNAL_PAYLOADS = {
-    "authenticated": "FlockAuthInfo",
-    "account_linked": "string",
-    "account_unlinked": "string",
-    "notification_received": "FlockNotification",
-}
 
 
 def const_literal(gd_type, value):
@@ -917,10 +951,9 @@ def emit_events():
         for part in [p.strip() for p in params.split(",") if p.strip()]:
             pname, _, ptype = part.partition(":")
             pname, ptype = pname.strip(), ptype.strip()
-            cs = SIGNAL_PAYLOADS.get(name) or (SCALARS.get(ptype, ("Variant", ""))[0]
-                                               if ptype else "Variant")
-            if ptype.startswith("Flock"):
-                cs = ptype
+            cs = ptype if ptype.startswith("Flock") else SCALARS.get(ptype, ("Variant", ""))[0]
+            if cs == "Variant":
+                VARIANT_SIGNALS.append((name, pname, ptype or "(untyped)"))
             payloads.append((pname, cs))
             if cs.startswith("Flock"):
                 ROOTS.add(cs)
@@ -980,9 +1013,6 @@ def emit_events():
 
         /// <summary>True once the SDK has reported itself initialized.</summary>
         public bool IsInitialized => _hub.Call("is_initialized").AsBool();
-
-        /// <summary>Warns about handlers attached to signals whose feature has not landed yet.</summary>
-        public void CheckInertSubscribers() => _hub.Call("check_inert_subscribers");
     }
 }
 """)
@@ -1031,6 +1061,7 @@ def narrow_numbers(files):
 
 def build():
     DROPPED.clear()
+    VARIANT_SIGNALS.clear()
     UNRESOLVED_DEFAULTS.clear()
     UNREACHABLE.clear()
     UNTYPED_MODEL_LISTS.clear()
@@ -1113,6 +1144,13 @@ def main():
                 print(f"    providers/{filename}")
             print("\nAdd a row to PROVIDERS, or name the file in UNLISTED_PROVIDERS to say")
             print("the omission is deliberate.")
+            return 1
+
+        if VARIANT_SIGNALS:
+            print("These signal payloads reach C# as a bare Variant, so a handler would have to guess its type:")
+            for signal_name, pname, ptype in VARIANT_SIGNALS:
+                print(f"    {signal_name}({pname}: {ptype})")
+            print("\nType the parameter in core/events.gd: a model, String, int, float or bool.")
             return 1
 
         if UNRESOLVED_DEFAULTS:

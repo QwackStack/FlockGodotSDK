@@ -1,38 +1,30 @@
 class_name FlockCommandProvider
 extends FlockProviderBase
 
-## Writing to a player's saved data — reached as [code]Flock.commands[/code].
+## Writing to a player's saved data, granting currency and unlocking achievements,
+## with the offline write queue behind them. Internal: the [FlockPlayerProvider]
+## owns one and a game reaches these calls through it, as [code]Flock.player[/code].
 ##
-## [codeblock]
-## var result: FlockResult = await Flock.commands.update_player_data_field(row_id, "Level", 7).completed
-## if result.ok:
-##     print("saved" if not result.value.was_queued else "queued until reconnect")
-## [/codeblock]
+## [b]Three of the four commands survive being offline.[/b] A write made with no
+## server to send it to is queued on disk and replayed when one is reachable.
+## Granting funds is the exception and fails instead: money is never queued.
 ##
-## Four commands: granting currency, unlocking an achievement, and the two ways
-## of writing a player-data row. Reading those rows back is
-## [FlockPlayerProvider]'s job; this surface only changes them, and tells that
-## provider what changed so a later read does not answer with stale values.
-##
-## [b]Three of the four survive being offline.[/b] A write made with no server to
-## send it to is queued on disk and replayed when one is reachable, so a game can
-## keep saving through a tunnel. [method add_game_funds] is the exception and
-## fails instead — see the money rule below.
-##
-## [b]No bearer is involved.[/b] Measured against the running server: all four
-## routes answer without an Authorization header, identifying the row from
-## `player_data_id` alone. That is also why the queue is scoped per player by the
-## SDK — the server would not refuse a replay made under a different sign-in.
+## [b]Every command needs a signed-in player[/b], whose token goes with it, and the
+## queue is scoped per player, so one player's writes are never replayed under
+## another's sign-in.
 
-## The feature segment of the scope this provider writes.
-##
-## [b]Public because the client names it when migrating a pre-0.10.0 queue[/b] —
-## see [method FlockSnapshotStore.migrate_legacy_state]. One source of truth, so
-## the migration cannot drift from the location it is migrating to.
-const STATE_LEAF := "command"
+## The feature segment of the scope this provider writes. The client names it when
+## it moves a queue an earlier version kept per game version — see
+## [method FlockSnapshotStore.migrate_legacy_state] — so the two cannot drift.
+const _STATE_LEAF := "command"
 
 ## The one key it stores. Not a cached response — see [method clear_pending_writes].
 const _PENDING_KEY := "pending_writes"
+
+## The fix a grant answers when it may have gone through: see [method _outcome_unknown].
+const _FIX_GRANT_OUTCOME_UNKNOWN := "The outcome is unknown: the funds may have been granted, and " \
+	+ "a grant is never sent again on its own. Before granting them again, read the player's wallet " \
+	+ "with `Flock.player.get_my_data_by_tag(\"currency\")`: it now comes from the server."
 
 ## The player template whose row [method add_game_funds] credits.
 const _TAG_CURRENCY := "currency"
@@ -43,12 +35,24 @@ const _TAG_ACHIEVEMENT := "achievement"
 ## How many answered failures a queued write may collect before it is dropped.
 ##
 ## [b]A backstop, not a policy[/b] — see [member FlockPendingCommand.attempts]
-## for why it exists and why only an answered exchange counts. High enough that a
-## multi-day outage keeps a player's writes; low enough that one the classifier
+## for why it exists and why only an answered exchange counts. A failure that
+## passes on its own (a 5xx, 408 or 429) does not count either, so an outage of any
+## length keeps a player's writes; this is low enough that one the classifier
 ## misread eventually stops holding up everything behind it.
-const MAX_REPLAY_ATTEMPTS := 50
+const _MAX_REPLAY_ATTEMPTS := 50
 
-var _player: FlockPlayerProvider = null
+## The player provider that owns this one, held weakly: it holds this provider,
+## and two objects holding each other would never be freed.
+var _player_ref: WeakRef = null
+
+## The player provider this one writes through to, or null once it is gone. Not
+## typed: the player provider names this class, and two scripts that name each
+## other are left loaded at exit.
+var _player: RefCounted:
+	get:
+		return _player_ref.get_ref() if _player_ref != null else null
+	set(value):
+		_player_ref = weakref(value) if value != null else null
 
 ## Oldest first; index 0 is the head. An [Array], not a queue type, because it is
 ## persisted as a list and read back the same way.
@@ -59,11 +63,13 @@ var _queue_loaded: bool = false
 ## touch, so one player's writes can never be sent during another's session.
 var _queue_player_id: String = ""
 
-var _flush_in_flight: bool = false
+## The replay under way, joined by every [method flush_pending_writes] asked for
+## while it runs.
+var _running_flush: FlockRequest = null
 
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
-		cache: FlockCache = null, player: FlockPlayerProvider = null) -> void:
+		cache: FlockCache = null, player: RefCounted = null) -> void:
 	super(http, session, events, cache)
 	_player = player
 
@@ -76,94 +82,43 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 	# queued write becomes worth retrying.
 	if _events != null:
 		_events.offline_changed.connect(_on_offline_changed)
-		_events.authenticated.connect(_on_authenticated)
+		_events.signed_in.connect(_on_signed_in)
 
 
 # ── Commands ─────────────────────────────────────────────────────────────────
 
-## Replaces the values in one player-data row.
-##
-## [codeblock]
-## var row: FlockPlayerData = (await Flock.player.get_my_data_by_template(id).completed).value
-## var fields := row.data.to_dictionary()
-## fields["Level"]["Stage"] = 7
-## await Flock.commands.update_player_data(row.id, fields).completed
-## [/codeblock]
-##
-## [b]This replaces the whole row, and every field the template declares is
-## required — nullable ones included.[/b] Measured against the running server:
-## leaving a field out answers `game_command.template_validation_failed` naming
-## it, whether or not the template says it may be null. So build [param fields]
-## from [method FlockStructuredData.to_dictionary] on the row you read, as above,
-## and change what you mean to change. Writing a partial object is not a partial
-## update — it is a rejected one. Use [method update_player_data_field] to set a
-## single field without reading first.
-##
-## Keys are the template's field names, kept exactly as authored. Values keep
-## their own shape: a nested object is a [Dictionary], and a null is the value
-## the field will hold rather than a field being left out.
-## Completes with a [FlockCommandResult] carrying the row the server stored,
-## and any leaderboard refusals the write provoked.
+## See [method FlockPlayerProvider.update_player_data], which a game calls.
 func update_player_data(player_data_id: String, fields: Dictionary) -> FlockRequest:
 	if player_data_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
 
 	return _send_queueable("update_player_data",
 		{"player_data_id": player_data_id, "data": FlockProviderBase._normalize(fields)},
 		"Update player data", player_data_id, fields)
 
 
-## Writes one field of a player-data row, leaving the rest alone.
-##
-## [param key] is a [b]top-level field name, not a path[/b]: the server stores it
-## as the literal key it is given, so "Level.Stage" would be written under that
-## exact string and then refused by template validation. Write the whole nested
-## object instead — pass a [Dictionary] as [param value].
-##
-## [param value] may be null, and that means the field is set to null rather than
-## left unwritten. Nullable fields exist to hold one.
-## Completes with a [FlockCommandResult] carrying the row the server stored,
-## and any leaderboard refusals the write provoked.
+## See [method FlockPlayerProvider.update_player_data_field], which a game calls.
 func update_player_data_field(player_data_id: String, key: String, value: Variant) -> FlockRequest:
 	if player_data_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A player data id is required.")
 	if key.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A field name is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A field name is required.")
 
 	return _send_queueable("update_player_data_key",
 		{"player_data_id": player_data_id, "key": key, "value": _normalize(value)},
 		"Update player data field", player_data_id, {key: value})
 
 
-## Credits [param amount] of [param currency] to the signed-in player's wallet.
-##
-## [codeblock]
-## await Flock.commands.add_game_funds("Gold", 100).completed
-## [/codeblock]
-##
-## The wallet is the player's row against the template tagged
-## [code]currency[/code], resolved for you — so there is no row id to pass.
-## [param currency] is a field name inside that row, as the dashboard spells it.
-##
-## [b]Never queued, and never retried.[/b] A grant that failed ambiguously may
-## already have been applied, and nothing the client can see tells it which — so
-## replaying one later risks crediting the player twice. With no reachable server
-## this fails with [constant FlockError.NETWORK_UNREACHABLE] rather than
-## promising to deliver it. The other three commands queue.
-##
-## [param currency_template_id] skips resolving the template by tag when the id
-## is already known; an empty value resolves it at runtime.
-##
-## Completes with a [FlockCommandResult] carrying the wallet afterwards.
+## See [method FlockPlayerProvider.add_game_funds], which a game calls.
 func add_game_funds(currency: String, amount: int, currency_template_id: String = "") -> FlockRequest:
 	if currency.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "A currency name is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A currency name is required.")
 	if amount <= 0:
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT,
 			"Funds must be a positive amount; the server refuses anything else.")
 	if _player == null:
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.NOT_INITIALIZED, "The player surface is unavailable; cannot resolve the wallet.")
 
 	# Checked before resolving the wallet as well as after. Resolving reads the
@@ -173,128 +128,141 @@ func add_game_funds(currency: String, amount: int, currency_template_id: String 
 	# not queued. The second check stays because the latch can arm during the
 	# resolve.
 	if _http.is_likely_offline():
-		return FlockRequest.completed_with(FlockResult.failure(_money_needs_network()))
+		return FlockRequest._completed_with(FlockResult.failure(_money_needs_network()))
 
 	var out := FlockRequest.new()
 	_resolve_row(currency_template_id, _TAG_CURRENCY, "currency wallet",
 		func(row: FlockPlayerData) -> void:
+			# Cancelled while the wallet was read: the game was told nothing was granted.
+			if out.is_done():
+				return
 			if _http.is_likely_offline():
-				out.complete(FlockResult.failure(_money_needs_network()))
+				out._complete(FlockResult.failure(_money_needs_network()))
+				return
+			# Checked once the wallet is read, so a write queued during the read counts too.
+			if pending_write_count() > 0:
+				out._complete(FlockResult.failure(_grant_behind_queued_writes()))
 				return
 			_when_done(_post("add_game_funds",
 					{"player_data_id": row.id, "currency": currency, "amount": amount},
-					"Add game funds"),
-				func(result: FlockResult) -> void: out.complete(result)),
+					"Add game funds", out, true),
+				func(result: FlockResult) -> void:
+					if not result.ok and _outcome_unknown(result.error):
+						# The wallet the fix tells the game to read must be the server's.
+						result.error.fix = _FIX_GRANT_OUTCOME_UNKNOWN
+						if _player != null:
+							_player.clear_player_data_cache()
+					out._complete(result)),
 		out)
 	return out
 
 
-## Unlocks [param achievement_name] on the signed-in player's achievements row.
-##
-## The row is the player's one against the template tagged
-## [code]achievement[/code], resolved for you. [param achievement_name] must be a
-## field that template declares; anything else answers
-## `game_command.achievement_not_found`.
-##
-## [b]Unlocking twice is not an error.[/b] Measured: a second unlock answers the
-## row unchanged, keeping the first unlock's timestamp — which is what makes this
-## safe to queue and replay.
-##
-## Completes with a [FlockCommandResult] carrying the achievements row.
+## See [method FlockPlayerProvider.unlock_achievement], which a game calls.
 func unlock_achievement(achievement_name: String) -> FlockRequest:
 	if achievement_name.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "An achievement name is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "An achievement name is required.")
 	if _player == null:
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.NOT_INITIALIZED, "The player surface is unavailable; cannot resolve the row.")
 
 	var out := FlockRequest.new()
 	_resolve_row("", _TAG_ACHIEVEMENT, "achievements row",
 		func(row: FlockPlayerData) -> void:
+			# Cancelled while the row was read: the game was told nothing was unlocked.
+			if out.is_done():
+				return
 			# Nothing is overlaid locally: the server decides what an unlock
 			# writes into the row (it stamps the time), so there is no value the
 			# SDK could show in the meantime that would turn out to be right.
 			_when_done(_send_queueable("unlock_achievement",
 					{"player_data_id": row.id, "achievement_name": achievement_name},
-					"Unlock achievement", row.id, {}),
-				func(result: FlockResult) -> void: out.complete(result)),
+					"Unlock achievement", row.id, {}, out),
+				func(result: FlockResult) -> void: out._complete(result)),
 		out)
 	return out
 
 
 # ── The offline queue ────────────────────────────────────────────────────────
 
-## Replays queued commands oldest first, completing with how many were delivered.
-##
-## Stops at the first failure the server did not answer, leaving that command and
-## everything behind it queued in order. Drops one the server rejected outright,
-## since it will never succeed and would otherwise block everything after it.
-##
-## Called for you when the transport stops believing it is offline and when a
-## player signs in, so a game rarely needs this. Single-flight: a second call
-## while one is running completes immediately with zero.
-##
-## Completes with an [int] — how many queued commands were delivered.
+## See [method FlockPlayerProvider.flush_pending_writes], which a game calls.
 func flush_pending_writes() -> FlockRequest:
-	if _flush_in_flight:
-		return FlockRequest.succeeded(0)
+	if _running_flush != null:
+		return FlockRequest._following(_running_flush)
 	_load_queue()
 	if _pending.is_empty() or _http.is_likely_offline():
-		return FlockRequest.succeeded(0)
+		return FlockRequest._succeeded(FlockFlushResult.new())
 
-	_flush_in_flight = true
+	# Held in a local: a replay that finishes at once clears _running_flush first.
 	var out := FlockRequest.new()
-	_flush_next(out, 0)
-	return out
+	_running_flush = out
+	_flush_next(out, FlockFlushResult.new())
+	# A handle of the caller's own: cancelling it must not end the replay for others.
+	return FlockRequest._following(out)
 
 
-## How many commands are waiting for the signed-in player. Reads the queue off
-## disk the first time it is asked.
+## See [method FlockPlayerProvider.pending_write_count], which a game calls.
 func pending_write_count() -> int:
 	_load_queue()
 	return _pending.size()
 
 
-## Discards the signed-in player's queued commands without sending them.
-##
-## [b]This is the only thing that drops the queue, and it is named for what it
-## does.[/b] There is deliberately no `clear_cache()` on this provider: it caches
-## nothing, and a queued write is state rather than a response that can be
-## fetched again — dropping it under a cache-shaped name would silently throw
-## away changes a player made and believes are saved.
+## See [method FlockPlayerProvider.clear_pending_writes], which a game calls.
 func clear_pending_writes() -> void:
 	_load_queue()
-	_pending.clear()
+	var discarded := _pending
+	_pending = []
 	_persist_queue()
+	if _player != null:
+		for entry in discarded:
+			_player._evict_player_cache_by_row(entry.player_data_id)
 
 
 # ── Internals: sending ───────────────────────────────────────────────────────
 
-## Sends a command, or queues it when there is no server to send it to.
+## Sends a command, or queues it when there is no server to send it to — or when
+## the player's earlier writes are still queued, so this one cannot overtake them
+## and be overwritten by an older value when they replay.
+##
+## Refused while nobody is signed in: a queue belongs to a player, and one kept for
+## no player would never be replayed. [param caller] is as [method _post] takes it.
 func _send_queueable(endpoint_key: String, body: Dictionary, context: String,
-		player_data_id: String, overlay: Dictionary) -> FlockRequest:
-	if _http.is_likely_offline():
-		return FlockRequest.succeeded(_enqueue(endpoint_key, body, context, player_data_id, overlay))
-	return _post(endpoint_key, body, context)
+		player_data_id: String, overlay: Dictionary, caller: FlockRequest = null) -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in(context)
+	_load_queue()
+	if _http.is_likely_offline() or not _pending.is_empty():
+		var queued := _enqueue(endpoint_key, body, context, player_data_id, overlay)
+		_trigger_flush()
+		return FlockRequest._succeeded(queued)
+	return _post(endpoint_key, body, context, caller)
 
 
 ## One command exchange, applying whatever the server answers to the cached row.
-func _post(endpoint_key: String, body: Dictionary, context: String) -> FlockRequest:
+##
+## [param caller] is the call a game holds for this write, when it is not the handle
+## this returns: once the game cancels it, nothing is sent again after a renewal.
+## [param moves_money] sends it as [method _send_money] does: again only after an
+## expired token was renewed.
+func _post(endpoint_key: String, body: Dictionary, context: String,
+		caller: FlockRequest = null, moves_money: bool = false) -> FlockRequest:
 	var out := FlockRequest.new()
-	_when_done(_send(endpoint_key, body, {}, {}, false),
+	var held_by_game := caller if caller != null else out
+	var sending := _send_money(endpoint_key, body, {}, held_by_game) if moves_money \
+		else _send(endpoint_key, body, {}, {}, true, 0, held_by_game)
+	_when_done(sending,
 		func(result: FlockResult) -> void:
 			if not result.ok:
-				out.complete(result)
+				out._complete(result)
 				return
 			if typeof(result.value) != TYPE_DICTIONARY:
-				out.complete(FlockResult.failure(FlockError.make(
+				out._complete(FlockResult.failure(FlockError.make(
 					FlockError.INVALID_RESPONSE,
 					"%s: the server did not answer with a player data row." % [context])))
 				return
 			var answer := FlockCommandResult.from_dict(result.value)
 			if _player != null:
 				_player._apply_server_player_data(answer.row)
-			out.complete(FlockResult.success(answer)))
+			out._complete(FlockResult.success(answer)))
 	return out
 
 
@@ -306,27 +274,44 @@ static func _money_needs_network() -> FlockError:
 		"Granting funds needs a reachable server; money is never queued offline.")
 
 
+## A grant is never queued, so sending it past waiting writes would apply it
+## before writes the game made earlier.
+func _grant_behind_queued_writes() -> FlockError:
+	return FlockError.make(
+		FlockError.INVALID_ARGUMENT,
+		"Granting funds while %d earlier writes are waiting to be sent would apply the grant before them." \
+			% [pending_write_count()]
+		).with_fix("Call Flock.player.flush_pending_writes() and grant once it reports no write left waiting.")
+
+
 ## Resolves the row a tag-addressed command targets, then hands it to
-## [param then]. Failures complete [param out] directly.
+## [param then]. Failures complete [param out] directly, and so does the player
+## signing out or changing during the read, with `flock.cancelled`.
 func _resolve_row(template_id: String, tag: String, what: String,
 		then: Callable, out: FlockRequest) -> void:
 	if not _session.is_signed_in():
 		_when_done(_require_sign_in("Writing your own player data"),
-			func(result: FlockResult) -> void: out.complete(result))
+			func(result: FlockResult) -> void: out._complete(result))
 		return
 
-	var reading := _player.get_my_data_by_template(template_id) if not template_id.is_empty() \
+	var sign_in := _session._sign_in_number()
+	var reading: FlockRequest = _player.get_my_data_by_template(template_id) if not template_id.is_empty() \
 		else _player.get_my_data_by_tag(tag)
 
 	_when_done(reading, func(result: FlockResult) -> void:
+		# Sent for the player it was asked for, never as one who signed in meanwhile.
+		if _session._sign_in_number() != sign_in:
+			out._complete(FlockResult.fail(FlockError.CANCELLED,
+				"The player signed out or changed while the %s was read, so nothing was sent." % [what]))
+			return
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		var row: FlockPlayerData = result.value
 		if row == null or row.id.is_empty():
 			# Absent rather than failed: the template exists but this player has
 			# no row against it yet, or nothing carries the tag at all.
-			out.complete(FlockResult.failure(FlockError.make(
+			out._complete(FlockResult.failure(FlockError.make(
 				FlockError.INVALID_ARGUMENT,
 				"No %s found for the signed-in player. Check a player template is tagged \"%s\"."
 					% [what, tag])))
@@ -347,9 +332,9 @@ func _enqueue(endpoint_key: String, body: Dictionary, context: String,
 	# that could not be written has to say so: the change is live in memory and
 	# will be gone if the game closes before reconnecting.
 	if _persist_queue():
-		push_warning("[Flock] %s: offline — queued for sync on reconnect." % [context])
+		push_warning("[Flock] %s: queued, and sent once the server is reachable and the writes queued before it are delivered." % [context])
 	else:
-		push_error("[Flock] %s: offline, and the queue could not be saved. This change is lost if the game closes before the server is reachable again."
+		push_error("[Flock] %s: queued, and the queue could not be saved. This change is lost if the game closes before it is sent. Keep FlockConfig.offline_cache_enabled on, and check the game can write to its user:// folder."
 			% [context])
 
 	return FlockCommandResult.queued(_overlay(player_data_id, overlay))
@@ -360,7 +345,7 @@ func _enqueue(endpoint_key: String, body: Dictionary, context: String,
 func _overlay(player_data_id: String, fields: Dictionary) -> FlockPlayerData:
 	if _player == null:
 		return null
-	var cached := _player._try_get_cached_row(player_data_id)
+	var cached: FlockPlayerData = _player._try_get_cached_row(player_data_id)
 	if cached == null or fields.is_empty():
 		return cached
 
@@ -381,13 +366,15 @@ func _overlay(player_data_id: String, fields: Dictionary) -> FlockPlayerData:
 	return updated
 
 
-## Replays the head, then recurses. [param delivered] counts what has landed.
-func _flush_next(out: FlockRequest, delivered: int) -> void:
+## Replays the head, then recurses. [param flushed] counts what has landed and
+## what was dropped.
+func _flush_next(out: FlockRequest, flushed: FlockFlushResult) -> void:
 	if _pending.is_empty():
-		_finish_flush(out, delivered)
+		_finish_flush(out, flushed)
 		return
 
 	var head := _pending[0]
+	var flush_player := _queue_player_id
 	_when_done(_post(head.endpoint_key, head.body, head.context),
 		func(result: FlockResult) -> void:
 			# The queue can be replaced while a replay is in flight, and the
@@ -401,59 +388,101 @@ func _flush_next(out: FlockRequest, delivered: int) -> void:
 			# not this hazard, and treating it as one would abandon the flush on
 			# the very failure being processed.
 			var live := _session.player_id()
-			if (not live.is_empty() and live != _queue_player_id) \
+			if (not live.is_empty() and live != flush_player) or _queue_player_id != flush_player \
 					or _pending.is_empty() or not _pending[0].matches(head):
-				_finish_flush(out, delivered)
+				if result.ok:
+					_remove_delivered_head(flush_player, head)
+					flushed.sent += 1
+				_finish_flush(out, flushed)
+				# Whoever is signed in now may have writes of their own waiting,
+				# and their sign-in's trigger found this flush still running.
+				_trigger_flush()
 				return
 
 			if result.ok:
 				_pending.remove_at(0)
 				_persist_queue()
-				_flush_next(out, delivered + 1)
+				flushed.sent += 1
+				_flush_next(out, flushed)
 				return
 
-			var answered := result.error != null and result.error.status != 0
-			if answered:
+			# Counted only when the server answered with something that will not pass on
+			# its own: a 401 clears on the next sign-in, and a 5xx, 408 or 429 once the
+			# server recovers. Every write replays the queue, so counting those would
+			# spend the budget in minutes of ordinary saving while the server is down.
+			var counted := result.error != null and result.error.status != 0 \
+				and result.error.status != 401 and not result.error.is_transient()
+			if counted:
 				_pending[0].attempts += 1
 			var attempts := _pending[0].attempts
 			var rejected := _is_permanent_failure(result.error)
-			var exhausted := answered and attempts >= MAX_REPLAY_ATTEMPTS
+			var exhausted := counted and attempts >= _MAX_REPLAY_ATTEMPTS
 
 			if not rejected and not exhausted:
 				# Not the server's verdict, and there is budget left. Keep it and
 				# stop, so the order the player made these in survives.
-				if answered:
+				if counted:
 					# Only persist when the count actually moved; a halt because
 					# nothing could be reached stays a read-only halt.
 					_persist_queue()
 				push_warning("[Flock] Pending write '%s' halted (attempt %d of %d), will retry: %s"
-					% [head.context, attempts, MAX_REPLAY_ATTEMPTS, result.error.describe()])
-				_finish_flush(out, delivered)
+					% [head.context, attempts, _MAX_REPLAY_ATTEMPTS, result.error.describe()])
+				_finish_flush(out, flushed)
 				return
 
+			var why: String
 			if rejected:
-				push_error("[Flock] Dropping rejected queued write '%s' (HTTP %d): %s"
-					% [head.context, result.error.status, result.error.describe()])
+				why = "refused by the server (HTTP %d): %s" % [result.error.status, result.error.describe()]
 			else:
 				# Nobody ever refused this one; it simply never became
 				# deliverable. Said plainly, because a change the player made is
 				# being thrown away.
-				push_error("[Flock] Dropping queued write '%s' after %d failed replays — it never became deliverable: %s"
-					% [head.context, attempts, result.error.describe()])
+				why = "given up after %d failed replays, never deliverable: %s" % [attempts, result.error.describe()]
 
+			push_error("[Flock] Dropping queued write '%s', %s" % [head.context, why])
+			flushed.refused += 1
+			if flushed.first_refusal.is_empty():
+				flushed.first_refusal = "%s: %s" % [head.context, why]
 			# Either way the server never took it, so the value shown for it
 			# locally has to go as well.
 			_pending.remove_at(0)
 			_persist_queue()
 			if _player != null:
 				_evict_unless_still_queued(head.player_data_id)
-			# Dropped, not delivered — the count reports what reached the server.
-			_flush_next(out, delivered))
+			_flush_next(out, flushed))
 
 
-func _finish_flush(out: FlockRequest, delivered: int) -> void:
-	_flush_in_flight = false
-	out.complete(FlockResult.success(delivered))
+func _finish_flush(out: FlockRequest, flushed: FlockFlushResult) -> void:
+	_running_flush = null
+	out._complete(FlockResult.success(flushed))
+
+
+## Takes a delivered [param head] off the front of [param player]'s queue when the
+## replay landed after that queue stopped being the one in memory — left there, it
+## would be sent again when that player next signs in.
+func _remove_delivered_head(player: String, head: FlockPendingCommand) -> void:
+	if player == _queue_player_id:
+		if not _pending.is_empty() and _same_write(_pending[0], head):
+			_pending.remove_at(0)
+			_persist_queue()
+		return
+	if _cache == null or not _cache.is_enabled():
+		return
+	var scope := _queue_scope_of(player)
+	var hit := _cache.store().read(scope, _PENDING_KEY)
+	if not hit.found or typeof(hit.data) != TYPE_ARRAY or (hit.data as Array).is_empty():
+		return
+	var rows: Array = hit.data
+	var first := FlockPendingCommand.from_dict(rows[0]) if typeof(rows[0]) == TYPE_DICTIONARY else null
+	if first != null and _same_write(first, head):
+		_cache.store().write(scope, _PENDING_KEY, rows.slice(1))
+
+
+## [method FlockPendingCommand.matches], made blind to a whole number read back
+## off disk as a float.
+static func _same_write(a: FlockPendingCommand, b: FlockPendingCommand) -> bool:
+	return a.endpoint_key == b.endpoint_key \
+		and JSON.stringify(_normalize(a.body)) == JSON.stringify(_normalize(b.body))
 
 
 ## Drops the optimistic copy of a rejected write, unless another queued command
@@ -478,7 +507,7 @@ func _evict_unless_still_queued(player_data_id: String) -> void:
 ##
 ## The one part that stays here because it is this surface's: an unreadable
 ## response is deliberately kept rather than dropped, and
-## [constant MAX_REPLAY_ATTEMPTS] is what bounds the stall that keeping it can
+## [constant _MAX_REPLAY_ATTEMPTS] is what bounds the stall that keeping it can
 ## cause.
 static func _is_permanent_failure(error: FlockError) -> bool:
 	return error != null and error.is_permanently_refused()
@@ -486,10 +515,10 @@ static func _is_permanent_failure(error: FlockError) -> bool:
 
 ## Loads the queue for whoever is signed in, reloading when that changes.
 ##
-## Signing out loads the empty queue kept for no player. The previous player's
-## entries are dropped from memory so they cannot be sent during this session;
-## their file stays under their own scope and is picked up again when they sign
-## back in.
+## Signed out, the queue is empty: nobody's writes may be sent then, and a write
+## needs a signed-in player. The previous player's entries are dropped from memory
+## so they cannot be sent during this session; their file stays under their own
+## scope and is picked up again when they sign back in.
 func _load_queue() -> void:
 	var player := _session.player_id() if _session != null else ""
 	if _queue_loaded and _queue_player_id == player:
@@ -498,7 +527,7 @@ func _load_queue() -> void:
 	_queue_player_id = player
 	_pending = []
 
-	if _cache == null or not _cache.is_enabled():
+	if player.is_empty() or _cache == null or not _cache.is_enabled():
 		return
 	var hit := _cache.store().read(_queue_scope(), _PENDING_KEY)
 	if not hit.found or typeof(hit.data) != TYPE_ARRAY:
@@ -511,9 +540,10 @@ func _load_queue() -> void:
 			_pending.append(entry)
 
 
-## Writes the queue back, answering false when it did not reach disk.
+## Writes the queue back, answering false when it did not reach disk. Signed out
+## there is no queue to write.
 func _persist_queue() -> bool:
-	if _cache == null or not _cache.is_enabled():
+	if _queue_player_id.is_empty() or _cache == null or not _cache.is_enabled():
 		return false
 	var rows: Array = []
 	for entry in _pending:
@@ -544,10 +574,11 @@ func _persist_queue() -> bool:
 ## [i]answered[/i] failure, which the queue drops and reports. That is a far
 ## better outcome than deleting the write unasked.
 func _queue_scope() -> String:
-	return "%s/%s/%s" % [
-		FlockSnapshotStore.STATE_SCOPE,
-		STATE_LEAF,
-		_queue_player_id if not _queue_player_id.is_empty() else "_"]
+	return _queue_scope_of(_queue_player_id)
+
+
+func _queue_scope_of(player: String) -> String:
+	return "%s/%s/%s" % [FlockSnapshotStore.STATE_SCOPE, _STATE_LEAF, player]
 
 
 # ── Internals: triggers and helpers ──────────────────────────────────────────
@@ -557,7 +588,7 @@ func _on_offline_changed(is_offline: bool) -> void:
 		_trigger_flush()
 
 
-func _on_authenticated(_info) -> void:
+func _on_signed_in(_info) -> void:
 	_trigger_flush()
 
 
@@ -570,8 +601,8 @@ func _trigger_flush() -> void:
 	if _pending.is_empty():
 		return
 	_when_done(flush_pending_writes(), func(result: FlockResult) -> void:
-		if result.ok and int(result.value) > 0:
-			_log("Replayed %d queued command(s)." % [result.value]))
+		if result.ok and (result.value as FlockFlushResult).sent > 0:
+			_log("Replayed %d queued command(s)." % [(result.value as FlockFlushResult).sent]))
 
 
 

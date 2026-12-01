@@ -106,7 +106,7 @@ func _request(t) -> void:
 	# The contract the whole async design rests on. If completion were synchronous,
 	# a caller connecting after the method returns would miss it and await forever.
 	t.test("a handle NEVER completes synchronously")
-	var fast := FlockRequest.succeeded("value")
+	var fast := FlockRequest._succeeded("value")
 	var fired := {"yes": false}
 	fast.completed.connect(func(_r: FlockResult) -> void: fired["yes"] = true)
 	t.check(not fired["yes"], "emitted before the caller could connect")
@@ -119,13 +119,13 @@ func _request(t) -> void:
 	# `t` is untyped (the harness has no class_name), so results coming back
 	# through it must be annotated rather than inferred with `:=`.
 	t.test("succeeded() resolves to a successful result")
-	var ok: FlockResult = await t.await_request(FlockRequest.succeeded({"n": 1}))
+	var ok: FlockResult = await t.await_request(FlockRequest._succeeded({"n": 1}))
 	t.check(ok.ok)
 	t.equal(ok.value["n"], 1)
 
 	t.test("failed() resolves to a failure carrying the code")
 	var bad: FlockResult = await t.await_request(
-		FlockRequest.failed(FlockError.NOT_INITIALIZED, "not configured"))
+		FlockRequest._failed(FlockError.NOT_INITIALIZED, "not configured"))
 	t.check(not bad.ok)
 	t.equal(bad.error.code, FlockError.NOT_INITIALIZED)
 
@@ -136,10 +136,10 @@ func _request(t) -> void:
 	t.check(late.ok)
 	t.equal(late.value, "arrived-later")
 
-	t.test("complete() is idempotent — a late retry cannot overwrite the result")
+	t.test("_complete() is idempotent — a late retry cannot overwrite the result")
 	var once := FlockRequest.new()
-	once.complete(FlockResult.success("first"))
-	once.complete(FlockResult.success("second"))
+	once._complete(FlockResult.success("first"))
+	once._complete(FlockResult.success("second"))
 	var settled: FlockResult = await t.await_request(once)
 	t.equal(settled.value, "first")
 
@@ -166,7 +166,7 @@ func _request(t) -> void:
 	t.equal(delivered["result"].value, "delivered")
 
 	t.test("cancel() after completion is ignored")
-	var done := FlockRequest.succeeded("kept")
+	var done := FlockRequest._succeeded("kept")
 	done.cancel()
 	var kept: FlockResult = await t.await_request(done)
 	t.check(kept.ok, "cancelling a finished request must not rewrite it")
@@ -181,7 +181,7 @@ func _request(t) -> void:
 	t.test("the result is retained, so a late reader is not stranded")
 	# The signal fires once and is never replayed, so anything connecting after
 	# completion would wait forever. The outcome stays readable on the handle.
-	var retained := FlockRequest.succeeded("kept-value")
+	var retained := FlockRequest._succeeded("kept-value")
 	await t.settle()
 	t.check(retained.result != null, "result should survive the emit")
 	t.equal(retained.result.value, "kept-value")
@@ -201,7 +201,7 @@ func _request(t) -> void:
 func _complete_after_delay(t, request: FlockRequest, value: Variant) -> void:
 	var timer: SceneTreeTimer = t.create_timer(0.05)
 	timer.timeout.connect(
-		func() -> void: request.complete(FlockResult.success(value)),
+		func() -> void: request._complete(FlockResult.success(value)),
 		CONNECT_ONE_SHOT)
 
 
@@ -214,4 +214,4 @@ func _complete_and_drop(handler: Callable) -> void:
 	var request := FlockRequest.new()
 	request.completed.connect(
 		func(result: FlockResult) -> void: handler.call(result), CONNECT_ONE_SHOT)
-	request.complete(FlockResult.success("delivered"))
+	request._complete(FlockResult.success("delivered"))

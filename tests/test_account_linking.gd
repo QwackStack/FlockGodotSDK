@@ -27,6 +27,8 @@ const LINK_OAUTH := "/v1/player/link/oauth/"
 const ACCOUNTS := "/v1/player/accounts"
 const UNLINK := "/v1/player/unlink/"
 const REFRESH := "/v1/player/token/refresh"
+const SEND_VERIFICATION := "/v1/player/email/send-verification"
+const VERIFY_EMAIL := "/v1/player/email/verify"
 
 ## Registered last, answering 500, so a call that lands on it fails loudly.
 ## `/v1/player/link` is a prefix of all three link routes and the fake matches by
@@ -55,9 +57,9 @@ static func _routes() -> Array:
 ## The providers whose sign-in field name must never leak into a link body.
 static func _providers() -> Array:
 	return [
-		{"name": "Google", "provider": FlockAuthInfo.METHOD_GOOGLE, "sign_in": "login_with_google", "field": "id_token"},
-		{"name": "Apple", "provider": FlockAuthInfo.METHOD_APPLE, "sign_in": "login_with_apple", "field": "identity_token"},
-		{"name": "Steam", "provider": FlockAuthInfo.METHOD_STEAM, "sign_in": "login_with_steam", "field": "session_ticket"},
+		{"name": "Google", "provider": FlockAuthInfo.METHOD_GOOGLE, "sign_in": "sign_in_with_google", "field": "id_token"},
+		{"name": "Apple", "provider": FlockAuthInfo.METHOD_APPLE, "sign_in": "sign_in_with_apple", "field": "identity_token"},
+		{"name": "Steam", "provider": FlockAuthInfo.METHOD_STEAM, "sign_in": "sign_in_with_steam", "field": "session_ticket"},
 	]
 
 
@@ -455,6 +457,50 @@ func _async_and_seam(t) -> void:
 	t.check(recovered.ok, "the retry should have succeeded")
 	t.equal(http2.count(REFRESH), 1)
 	t.equal(http2.count(LINK_EMAIL), 2, "original call, then the retry")
+
+	var writes := [
+		{"label": "link_device", "route": LINK_DEVICE,
+			"run": func(a: FlockAuthProvider) -> FlockRequest: return a.link_device("dev-1")},
+		{"label": "link_email", "route": LINK_EMAIL,
+			"run": func(a: FlockAuthProvider) -> FlockRequest: return a.link_email("a@b.test", "pw")},
+		{"label": "link_oauth", "route": LINK_OAUTH + "google",
+			"run": func(a: FlockAuthProvider) -> FlockRequest: return a.link_oauth("google", _jwt("tok"))},
+		{"label": "unlink", "route": UNLINK + "google",
+			"run": func(a: FlockAuthProvider) -> FlockRequest: return a.unlink("google")},
+		{"label": "send_email_verification", "route": SEND_VERIFICATION,
+			"run": func(a: FlockAuthProvider) -> FlockRequest: return a.send_email_verification()},
+		{"label": "verify_email", "route": VERIFY_EMAIL,
+			"run": func(a: FlockAuthProvider) -> FlockRequest: return a.verify_email("123456")},
+	]
+	for write in writes:
+		for cancelled in [true, false]:
+			t.test("%s %s while its renewal is held is %s" % [write["label"],
+				["not cancelled", "cancelled"][int(cancelled)],
+				["sent again once", "not sent again"][int(cancelled)]])
+			var kit_c := _sign_in(t)
+			var http_c = kit_c["http"]
+			var auth_c := FlockAuthProvider.new(http_c, kit_c["session"], kit_c["events"])
+			http_c.routes = _route_table()
+			http_c.routes[SEND_VERIFICATION] = [{"text": '{"success":true}'}]
+			http_c.routes[VERIFY_EMAIL] = [{"text": '{"success":true}'}]
+			http_c.routes[write["route"]] = [{"status": 401, "text": ""},
+				http_c.routes.get(write["route"], [{"text": _accounts_body()}])[0]]
+			http_c.routes[REFRESH] = [{"held": true, "text": _login_body()}]
+			var sending: FlockRequest = write["run"].call(auth_c)
+			for _frame in 20:
+				if http_c.count(REFRESH) > 0:
+					break
+				await t.settle()
+			t.equal(http_c.count(REFRESH), 1, "the precondition: the renewal is on its way")
+			if cancelled:
+				sending.cancel()
+			http_c.release()
+			var answered: FlockResult = await t.await_request(sending)
+			for _frame in 3:
+				await t.settle()
+			t.equal(http_c.count(write["route"]), 1 if cancelled else 2,
+				"nothing is sent for a call the game was told was cancelled")
+			t.check(answered.ok != cancelled, answered.error_code() if not answered.ok else "ok")
 
 	# The table says these writes are not retryable; this proves the transport
 	# acts on it. Asserting the flag alone would pass even if the retry policy

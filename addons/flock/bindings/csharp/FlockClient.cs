@@ -15,11 +15,12 @@ namespace Flock
     /// tool scripts are GDScript, so both languages share one process.
     /// </para>
     /// <para>
-    /// Configure and initialize from GDScript (or an autoload of your own); this side reaches whatever
-    /// is already running. The provider properties live in the generated half of this class.
+    /// The autoload initializes itself from <c>res://flock_config.tres</c>; to do it by hand, call
+    /// <c>FlockClient.Initialize()</c> or <c>FlockClient.Initialize(config)</c>. The provider properties
+    /// live in the generated half of this class.
     /// </para>
     /// <code>
-    /// FlockResult signedIn = await FlockClient.Auth.SignInWithEmailAsync(email, password);
+    /// FlockResult&lt;FlockAuthInfo&gt; signedIn = await FlockClient.Auth.SignInWithEmailAsync(email, password);
     /// if (!signedIn.Ok)
     ///     GD.PrintErr(signedIn.Error);
     /// </code>
@@ -90,7 +91,7 @@ namespace Flock
             GodotObject provider = Client().Get(name).AsGodotObject();
             return provider
                 ?? throw new System.InvalidOperationException(
-                    $"Flock.{name} does not exist yet. Call Flock.initialize() before using the SDK.");
+                    $"Flock.{name} does not exist yet. Call FlockClient.Initialize() first, or let the autoload initialize from res://flock_config.tres.");
         }
     }
 }

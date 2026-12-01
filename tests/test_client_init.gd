@@ -131,8 +131,8 @@ func _config(t) -> void:
 	# Declared ahead of their consumers on purpose, so no later ticket reopens
 	# this file and no project has to re-author its .tres mid-development.
 	var c := FlockConfig.new()
-	for field in ["enable_offline_cache", "offline_cache_directory",
-			"enable_asset_cache", "asset_cache_max_size_mb", "asset_download_retry_count",
+	for field in ["offline_cache_enabled", "offline_cache_directory",
+			"asset_cache_enabled", "asset_cache_max_size_mb", "asset_download_max_attempts",
 			"asset_max_concurrent_downloads", "analytics_enabled",
 			"analytics_require_explicit_consent", "analytics_max_cached_events",
 			"generated_code_path", "play_mode_guard_enabled",
@@ -164,14 +164,14 @@ func _client(t) -> void:
 	t.test("a fresh client is not initialized")
 	var client := _fresh_client()
 	t.check(not client.is_initialized())
-	t.check(client.http() == null, "no transport should exist before initialize")
+	t.check(client._http == null, "no transport should exist before initialize")
 
 	t.test("initialize(null) fails without creating a transport")
 	var null_result: FlockResult = client.initialize(null)
 	t.check(not null_result.ok)
 	t.equal(null_result.error.code, FlockError.INVALID_ARGUMENT)
 	t.check(not client.is_initialized())
-	t.check(client.http() == null)
+	t.check(client._http == null)
 
 	t.test("initialize() with an invalid config fails and reports why")
 	var bad_result: FlockResult = client.initialize(FlockConfig.new())
@@ -180,7 +180,7 @@ func _client(t) -> void:
 	t.check(not client.is_initialized())
 
 	t.test("initialize() with a valid config succeeds")
-	var config := FlockConfig.new()
+	var config: FlockConfig = t.client_config()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-9"
@@ -195,7 +195,7 @@ func _client(t) -> void:
 	t.test("the config's values reach the transport")
 	# client comes from a dynamic load(), so http() returns Variant --
 	# annotate explicitly rather than :=, which cannot infer through that.
-	var http: FlockHttpClient = client.http()
+	var http: FlockHttpClient = client._http
 	t.check(http != null)
 	t.equal(http.api_url, "https://api.example.test")
 	t.equal(http.api_key, "key-123")
@@ -208,12 +208,12 @@ func _client(t) -> void:
 	t.test("re-initializing reuses the same transport node")
 	# Not a new child each call -- repeated calls (an environment switch at
 	# runtime) must not accumulate orphaned FlockHttpClient nodes.
-	var config2 := FlockConfig.new()
+	var config2: FlockConfig = t.client_config()
 	config2.api_url = "https://api2.example.test"
 	config2.api_key = "key-456"
 	config2.game_version_id = "gv-1"
 	client.initialize(config2)
-	t.check(client.http() == http, "should reconfigure the existing transport, not replace it")
+	t.check(client._http == http, "should reconfigure the existing transport, not replace it")
 	t.equal(http.api_url, "https://api2.example.test")
 
 	t.test("re-initializing clears any bearer the transport was holding")
@@ -225,7 +225,7 @@ func _client(t) -> void:
 	t.test("a failed re-initialize does not disturb the last good state")
 	client.initialize(FlockConfig.new())
 	t.check(client.is_initialized(), "the earlier successful init should still stand")
-	t.equal(client.http().api_url, "https://api2.example.test")
+	t.equal(client._http.api_url, "https://api2.example.test")
 
 	t.test("neither loading nor initializing touches the network")
 	# There is no fake transport here on purpose: if this method ever performs
@@ -235,25 +235,27 @@ func _client(t) -> void:
 	t.test("swapping the token store after initialize re-points every provider at the new session")
 	# Only auth used to be rebuilt, so every other provider kept the old session and
 	# refused a player auth had just signed in, as "not signed in".
-	client.session().adopt(
+	client._session.adopt(
 		{"player_id": "p-swap", "access_token": "a-swap", "refresh_token": "r-swap"}, "email")
-	t.check(client.http().has_bearer(), "the precondition: the old session put its token on the transport")
-	var dropped: FlockSession = client.session()
+	t.check(client._http.has_bearer(), "the precondition: the old session put its token on the transport")
+	var dropped: FlockSession = client._session
 	var dropped_sign_in := dropped._sign_in_number()
 	# Kept the way a game keeps one: read off the client once and held in a
 	# variable across the call that replaces the client underneath it.
 	var kept_auth: FlockAuthProvider = client.auth
 	client.set_token_store(FlockTokenStore.new())
-	for member in ["auth", "game", "game_config", "player", "shop", "commands", "leaderboard",
+	for member in ["auth", "game", "game_config", "player", "shop", "leaderboard",
 			"assets", "analytics", "notifications"]:
 		var provider: Object = client.get(member)
-		t.check(provider != null and provider.get("_session") == client.session(),
+		t.check(provider != null and provider.get("_session") == client._session,
 			"%s is still on the previous session" % [member])
+	t.check(client.player._commands._session == client._session,
+		"the player's writes are still on the previous session")
 
 	t.test("and the transport stops carrying the old session's token")
 	# The new session starts signed out. Left in place, the old bearer rode along on
 	# every request while the SDK reported nobody signed in.
-	t.check(not client.http().has_bearer(), "the previous player's token is still on the transport")
+	t.check(not client._http.has_bearer(), "the previous player's token is still on the transport")
 
 	t.test("and the session it dropped is told its sign-in is over")
 	# A renewal still on its way for the dropped session outlives it: the closure
@@ -274,9 +276,9 @@ func _client(t) -> void:
 	# would send every signed-out game looking for a client that was never there.
 	t.check(dropped.was_replaced_by_a_new_client(),
 		"the dropped session should know the client was built again")
-	t.check(not client.session().was_replaced_by_a_new_client(),
+	t.check(not client._session.was_replaced_by_a_new_client(),
 		"a session that was never replaced must not claim it")
-	var signed_out := FlockSession.new(client.http(), client.events, FlockTokenStore.new())
+	var signed_out := FlockSession.new(client._http, client.events, FlockTokenStore.new())
 	signed_out.adopt(
 		{"player_id": "p-out", "access_token": "a-out", "refresh_token": "r-out"}, "email")
 	signed_out.clear()
@@ -288,12 +290,12 @@ func _client(t) -> void:
 	# is signed in, on the client that replaced this one, and signing in again
 	# leaves the provider the game kept exactly as refused as it was. So the
 	# refusal is pinned by what it must say and by what its fix must not.
-	var refused: FlockResult = kept_auth.auth_test().result
+	var refused: FlockResult = kept_auth.check_sign_in_with_server().result
 	t.check(refused != null and not refused.ok, "a provider from the old client must refuse")
 	t.equal(refused.error.code, FlockError.NOT_SIGNED_IN)
 	t.check(refused.error.message.contains("initialized again"),
 		"the refusal should name the re-initialize: %s" % [refused.error.message])
-	t.check(refused.error.hint().contains("try_restore_session"),
+	t.check(refused.error.hint().contains("restore_sign_in"),
 		"the fix should say how to pick the player back up: %s" % [refused.error.hint()])
 	t.check(not refused.error.hint().contains("Sign in first"),
 		"the fix must not send the developer to sign in again")
@@ -304,11 +306,11 @@ func _client(t) -> void:
 	# later call goes out as the earlier player while the SDK reports the current
 	# one. It is also the method the refusal above tells the developer to call,
 	# which is exactly why it has to be refused on the provider they kept.
-	var kept_restore: FlockResult = kept_auth.try_restore_session().result
+	var kept_restore: FlockResult = kept_auth.restore_sign_in().result
 	t.check(kept_restore != null and not kept_restore.ok, "a kept provider restores nothing")
 	t.check(kept_restore.error.message.contains("initialized again"),
 		"and says why: %s" % [kept_restore.error.message])
-	t.check(not client.http().has_bearer(),
+	t.check(not client._http.has_bearer(),
 		"and above all leaves the shared transport without the earlier player's token")
 
 	t.test("and a sign-out through it is refused, not reported as done")
@@ -319,7 +321,7 @@ func _client(t) -> void:
 	t.check(kept_sign_out.error.message.contains("initialized again"))
 
 	t.test("and a renewal through it says the same, not 'sign in before refreshing'")
-	var kept_renewal: FlockResult = kept_auth.refresh_token().result
+	var kept_renewal: FlockResult = kept_auth.renew_sign_in().result
 	t.check(kept_renewal != null and not kept_renewal.ok)
 	t.check(kept_renewal.error.message.contains("initialized again"),
 		"got: %s" % [kept_renewal.error.message])
@@ -329,7 +331,7 @@ func _client(t) -> void:
 	t.test("while a provider that is simply signed out still just says to sign in")
 	# The counter-case, and the reason the check above is not satisfied by any
 	# refusal at all: this one shares the code and must keep the plain advice.
-	var plain: FlockResult = client.auth.auth_test().result
+	var plain: FlockResult = client.auth.check_sign_in_with_server().result
 	t.check(plain != null and not plain.ok)
 	t.equal(plain.error.code, FlockError.NOT_SIGNED_IN)
 	t.check(plain.error.message.contains("Sign in first"))
@@ -398,7 +400,7 @@ func _retry_policy(t) -> void:
 
 	t.test("initialize() carries the retry policy to the transport")
 	var client := _fresh_client()
-	var config := FlockConfig.new()
+	var config: FlockConfig = t.client_config()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
@@ -406,7 +408,7 @@ func _retry_policy(t) -> void:
 	config.retry_max_delay_seconds = 12.0
 	config.retry_backoff_multiplier = 3.0
 	client.initialize(config)
-	var wired: FlockHttpClient = client.http()
+	var wired: FlockHttpClient = client._http
 	t.check(not wired.retry_use_jitter, "jitter toggle did not reach the transport")
 	t.equal(wired.retry_max_delay_seconds, 12.0)
 	t.equal(wired.retry_backoff_multiplier, 3.0)

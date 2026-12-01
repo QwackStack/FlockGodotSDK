@@ -272,7 +272,7 @@ func _credential_validation(t) -> void:
 	http.routes = {LOGIN_GOOGLE: [{"text": _login_body()}]}
 
 	t.test("a Google credential that is not a JWT is refused without a request")
-	var not_jwt: FlockResult = await t.await_request(auth.login_with_google("ya29.an-access-token"))
+	var not_jwt: FlockResult = await t.await_request(auth.sign_in_with_google("ya29.an-access-token"))
 	t.check(not not_jwt.ok)
 	t.equal(not_jwt.error_code(), FlockError.INVALID_ARGUMENT)
 	t.equal(http.calls.size(), 0, "the round trip must not be spent")
@@ -284,7 +284,7 @@ func _credential_validation(t) -> void:
 		"got: " + not_jwt.error.message)
 
 	t.test("an expired Google credential is refused without a request")
-	var expired: FlockResult = await t.await_request(auth.login_with_google(_jwt("x", -3600.0)))
+	var expired: FlockResult = await t.await_request(auth.sign_in_with_google(_jwt("x", -3600.0)))
 	t.check(not expired.ok)
 	t.equal(expired.error_code(), FlockError.INVALID_ARGUMENT)
 	t.check(expired.error.message.to_lower().contains("expired"),
@@ -292,7 +292,7 @@ func _credential_validation(t) -> void:
 	t.equal(http.calls.size(), 0)
 
 	t.test("a well-formed unexpired Google credential is sent")
-	var good: FlockResult = await t.await_request(auth.login_with_google(_jwt("ok", 3600.0)))
+	var good: FlockResult = await t.await_request(auth.sign_in_with_google(_jwt("ok", 3600.0)))
 	t.check(good.ok, "a valid-looking token must reach the server")
 	t.equal(http.count(LOGIN_GOOGLE), 1)
 
@@ -304,7 +304,7 @@ func _credential_validation(t) -> void:
 	var http2 = kit2["http"]
 	var auth2 := FlockAuthProvider.new(http2, kit2["session"], kit2["events"])
 	http2.routes = {LOGIN_GOOGLE: [{"text": _login_body()}]}
-	var opaque: FlockResult = await t.await_request(auth2.login_with_google("h.!!!not-base64!!!.s"))
+	var opaque: FlockResult = await t.await_request(auth2.sign_in_with_google("h.!!!not-base64!!!.s"))
 	t.check(opaque.ok, "three segments with an unreadable payload must still be sent")
 	t.equal(http2.count(LOGIN_GOOGLE), 1)
 
@@ -315,7 +315,7 @@ func _credential_validation(t) -> void:
 	var http3 = kit3["http"]
 	var auth3 := FlockAuthProvider.new(http3, kit3["session"], kit3["events"])
 	http3.routes = {"/v1/player/login/steam": [{"text": _login_body()}]}
-	var steam: FlockResult = await t.await_request(auth3.login_with_steam("140000deadbeef"))
+	var steam: FlockResult = await t.await_request(auth3.sign_in_with_steam("140000deadbeef"))
 	t.check(steam.ok, "an opaque Steam ticket must not be rejected as a malformed JWT")
 	t.equal(http3.count("/v1/player/login/steam"), 1)
 

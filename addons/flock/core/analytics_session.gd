@@ -11,8 +11,7 @@ extends RefCounted
 ## The same split earned its keep in the editor panel: only the pure half can be
 ## tested, so the pure half is where the rules live.
 ##
-## [b]Every rule below was a real injected bug on another engine before it was an
-## assertion here.[/b] Duration accruing while paused, the bounce comparison
+## [b]Every rule below is an assertion because breaking it is an easy mistake.[/b] Duration accruing while paused, the bounce comparison
 ## inverted, the rotation threshold inverted, a minimum seeded to zero, the
 ## screen count capped along with the list — each of those shipped somewhere and
 ## each is pinned by its own test. They read as obvious written down and none of
@@ -83,8 +82,7 @@ var _fps_samples: int = 0
 ##
 ## [b]Quit is once-only.[/b] A quit can arrive as a notification, as an
 ## explicit call, and again from the pump on teardown; reporting three times
-## triples every session in the dashboard. Removing this guard was a caught
-## mutation on another engine.
+## triples every session in the dashboard.
 var _ended: bool = false
 
 
@@ -141,7 +139,7 @@ func record_screen(screen_name: String) -> void:
 ## [b][member min_fps] is seeded from the first sample, not left at zero.[/b]
 ## Starting it at 0.0 and taking `min()` makes every session report a minimum of
 ## zero, because nothing is ever below it — a metric that is always the same
-## number reads as real data and is not. Caught as a mutation on another engine.
+## number reads as real data and is not.
 func sample_fps(fps: float) -> void:
 	if fps <= 0.0 or not is_finite(fps):
 		return
@@ -220,8 +218,6 @@ func end_body(bounce_threshold_seconds: float, ended_at_iso: String) -> Dictiona
 	}
 
 
-## What the session looks like to a game, and the payload of
-## [signal FlockEvents.session_ended].
 ## The properties of this session's `session_end` event.
 ##
 ## [b]This exists because the session ROUTE cannot carry any of it.[/b]
@@ -259,6 +255,8 @@ func end_event_properties(bounce_threshold_seconds: float) -> Dictionary:
 	return out
 
 
+## What the session looks like to a game, and the payload of
+## [signal FlockEvents.session_ended].
 func to_summary() -> Dictionary:
 	var summary := {
 		"session_id": session_id,

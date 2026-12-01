@@ -4,10 +4,10 @@ extends RefCounted
 ## The handle every SDK call returns.
 ##
 ## [codeblock]
-## var result: FlockResult = await Flock.auth.login_with_device().completed
+## var result: FlockResult = await Flock.auth.sign_in_with_device().completed
 ##
 ## # or, without awaiting:
-## Flock.auth.login_with_device().completed.connect(_on_signed_in)
+## Flock.auth.sign_in_with_device().completed.connect(_on_signed_in)
 ## [/codeblock]
 ##
 ## This is the same shape as the engine's own async APIs — `create_timer().timeout`,
@@ -27,7 +27,7 @@ extends RefCounted
 ##
 ## [b]Completion is always deferred, never synchronous.[/b] A caller connects
 ## [i]after[/i] the method returns, so emitting inline would fire before anyone is
-## listening and the await would hang forever. [method complete] defers for that
+## listening and the await would hang forever. [method _complete] defers for that
 ## reason, and it is why the fast paths work at all.
 
 ## Emitted exactly once, on a later frame. Never emitted synchronously.
@@ -44,7 +44,7 @@ var result: FlockResult = null
 var _done: bool = false
 var _cancelled: bool = false
 
-## Holds this handle alive between [method complete] and the deferred emit.
+## Holds this handle alive between [method _complete] and the deferred emit.
 ##
 ## [b]Without it, a handle nothing else references is freed before its own signal
 ## fires.[/b] A `Signal` connection stores an object id rather than a strong
@@ -65,7 +65,7 @@ var _keepalive: FlockRequest = null
 ##
 ## Ignored after the first call — a request completes once, so a late error from
 ## an abandoned retry cannot overwrite a result the caller already has.
-func complete(p_result: FlockResult) -> void:
+func _complete(p_result: FlockResult) -> void:
 	if _done:
 		return
 	_done = true
@@ -77,20 +77,34 @@ func complete(p_result: FlockResult) -> void:
 ## A handle that is already resolved. This is the fast path — guard failures,
 ## validation errors and cache hits — and it still completes on a later frame, so
 ## callers see one behaviour regardless of whether the call touched the network.
-static func completed_with(result: FlockResult) -> FlockRequest:
+static func _completed_with(result: FlockResult) -> FlockRequest:
 	var request := FlockRequest.new()
-	request.complete(result)
+	request._complete(result)
 	return request
 
 
 ## An already-resolved failure. Shorthand for the most common guard clause.
-static func failed(code: String, message: String, status: int = 0) -> FlockRequest:
-	return FlockRequest.completed_with(FlockResult.fail(code, message, status))
+static func _failed(code: String, message: String, status: int = 0) -> FlockRequest:
+	return FlockRequest._completed_with(FlockResult.fail(code, message, status))
 
 
 ## An already-resolved success.
-static func succeeded(value: Variant = null) -> FlockRequest:
-	return FlockRequest.completed_with(FlockResult.success(value))
+static func _succeeded(value: Variant = null) -> FlockRequest:
+	return FlockRequest._completed_with(FlockResult.success(value))
+
+
+## A handle of the caller's own that completes with whatever [param shared]
+## reports. For the SDK's calls that several callers share: cancelling a handle
+## affects nothing but that handle, never the exchange the others wait on.
+static func _following(shared: FlockRequest) -> FlockRequest:
+	var out := FlockRequest.new()
+	if shared.is_done() and shared.result != null:
+		out._complete(shared.result)
+		return out
+	shared.completed.connect(
+		func(shared_result: FlockResult) -> void: out._complete(shared_result),
+		CONNECT_ONE_SHOT)
+	return out
 
 
 ## Asks the SDK to abandon this request and completes it with
@@ -103,7 +117,7 @@ func cancel() -> void:
 	if _done:
 		return
 	_cancelled = true
-	complete(FlockResult.fail(FlockError.CANCELLED, "Request was cancelled by the caller"))
+	_complete(FlockResult.fail(FlockError.CANCELLED, "Request was cancelled by the caller"))
 
 
 ## True once [signal completed] has been scheduled. It may not have fired yet.

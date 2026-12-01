@@ -8,7 +8,7 @@ extends RefCounted
 ## and never have to treat a null payload as a stand-in for an error:
 ##
 ## [codeblock]
-## var result: FlockResult = await Flock.auth.login_with_device().completed
+## var result: FlockResult = await Flock.auth.sign_in_with_device().completed
 ## if not result.ok:
 ##     push_warning(result.error.describe())
 ##     return

@@ -71,8 +71,8 @@ func _rejects_missing_api_key(base_url: String) -> void:
 	_check(not result.ok, "server should refuse a keyless request")
 	_equal(result.error.status, 422)
 
-	_test("the array-shaped validation detail decodes")
-	_equal(result.error.code, FlockError.VALIDATION_FAILED)
+	_test("the validation detail decodes, keeping the server's own code")
+	_equal(result.error.code, "request.validation_failed")
 	_check(result.error.message.to_lower().contains("flock-api-key"),
 		"should name the missing header — got: " + result.error.message)
 
@@ -95,7 +95,7 @@ func _rejects_invalid_api_key(base_url: String) -> void:
 	var result: FlockResult = await _await_request(client.send("get_assets"))
 	_check(not result.ok)
 	_equal(result.error.status, 401)
-	_equal(result.error.code, FlockError.UNAUTHORIZED)
+	_equal(result.error.code, "game.invalid_api_key")
 
 	_test("the string-shaped detail becomes the message")
 	_check(not result.error.message.is_empty(), "should carry the server's text")

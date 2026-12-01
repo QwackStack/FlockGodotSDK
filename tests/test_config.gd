@@ -19,7 +19,7 @@ const AuthSuite := preload("res://tests/test_auth.gd")
 
 
 ## Counts the warnings instead of printing them.
-class WarningCounter extends FlockConfigProvider:
+class WarningCounter extends FlockGameConfigProvider:
 	var warnings: Array[String] = []
 
 	func _warn(text: String) -> void:
@@ -112,9 +112,9 @@ func _endpoint_table(t) -> void:
 	t.check(not source.contains("\"get_game_config_patches\""),
 		"the provider must call game_patch/config/{id}, never the alias")
 
-	t.test("the config methods exist on FlockConfigProvider")
+	t.test("the config methods exist on FlockGameConfigProvider")
 	var kit := _kit(t)
-	var provider := FlockConfigProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	var provider := FlockGameConfigProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 	for name in [
 		"get_configs", "get_configs_for_version", "get_config", "get_config_by_name",
 		"get_player_features", "get_patches", "get_patch", "get_patches_for_config",
@@ -139,11 +139,12 @@ func _config_data(t) -> void:
 	# `key_1` is data the dashboard author typed; `QuestModel` is a field name.
 	# Both are in this one payload, one level apart, which is exactly the case a
 	# blanket key transform would corrupt.
-	t.check((quest.get_dict("Quest")).has("key_1"), "the author's key was renamed or dropped")
-	t.equal(quest.field_names(), ["Quest"])
+	t.check((quest.get_dictionary("Quest")).has("key_1"), "the author's key was renamed or dropped")
+	t.equal(quest.field_names(), PackedStringArray(["Quest"]))
+	t.equal(typeof(quest.field_names()), TYPE_PACKED_STRING_ARRAY)
 
 	t.test("the object's own field names are not renamed either")
-	var inner := quest.get_dict("Quest.key_1")
+	var inner := quest.get_dictionary("Quest.key_1")
 	t.check(inner.has("Name"), "PascalCase field name was rewritten")
 	t.check(inner.has("Level"), "PascalCase field name was rewritten")
 
@@ -206,7 +207,7 @@ func _config_data(t) -> void:
 	t.equal(typed.get_bool("label", true), true)
 	t.equal(typed.get_string("on", "fallback"), "fallback")
 	t.equal(typed.get_array("label", ["fb"]), ["fb"])
-	t.equal(typed.get_dict("label", {"k": 1}), {"k": 1})
+	t.equal(typed.get_dictionary("label", {"k": 1}), {"k": 1})
 
 	t.test("a right-type read answers the value")
 	t.equal(typed.get_string("label"), "hello")
@@ -261,7 +262,7 @@ func _guards(t) -> void:
 
 	var kit := _kit(t)
 	var http = kit["http"]
-	var provider := FlockConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
+	var provider := FlockGameConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
 
 	t.test("an empty id or name is refused before anything is sent")
 	for call in [
@@ -303,7 +304,7 @@ func _guards(t) -> void:
 	var bare := _kit(t)
 	var bare_http = bare["http"]
 	bare_http.routes = _route_table()
-	var bare_provider := FlockConfigProvider.new(
+	var bare_provider := FlockGameConfigProvider.new(
 		bare_http, bare["session"], bare["events"], bare["cache"])
 	for call in [
 		bare_provider.get_configs(), bare_provider.get_patches(),
@@ -323,7 +324,7 @@ func _routing(t) -> void:
 
 	var kit := _kit(t)
 	var http = kit["http"]
-	var provider := FlockConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
+	var provider := FlockGameConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
 	http.routes = _route_table()
 
 	t.test("get_configs reads /v1/game_config")
@@ -340,7 +341,7 @@ func _routing(t) -> void:
 	var kit2 := _kit(t)
 	var http2 = kit2["http"]
 	http2.routes = _route_table()
-	var provider2 := FlockConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
+	var provider2 := FlockGameConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
 	await t.await_request(provider2.get_configs())
 	t.check(not http2.last_url.contains("tag="), "got: " + http2.last_url)
 
@@ -397,7 +398,7 @@ func _decoding(t) -> void:
 
 	var kit := _kit(t)
 	var http = kit["http"]
-	var provider := FlockConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
+	var provider := FlockGameConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
 	http.routes = _route_table()
 
 	var listed: Array = (await t.await_request(provider.get_configs())).value
@@ -460,7 +461,7 @@ func _decoding(t) -> void:
 	t.test("a list route answering an object is reported, not silently accepted")
 	var kit2 := _kit(t)
 	var http2 = kit2["http"]
-	var provider2 := FlockConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
+	var provider2 := FlockGameConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
 	http2.routes = {CONFIGS: [{"text": _enveloped_raw("{}")}]}
 	var wrong: FlockResult = await t.await_request(provider2.get_configs())
 	t.check(not wrong.ok)
@@ -471,7 +472,7 @@ func _decoding(t) -> void:
 	# stored null as a code is the defect P1 shipped and this pins it here too.
 	var kit3 := _kit(t)
 	var http3 = kit3["http"]
-	var provider3 := FlockConfigProvider.new(http3, kit3["session"], kit3["events"], kit3["cache"])
+	var provider3 := FlockGameConfigProvider.new(http3, kit3["session"], kit3["events"], kit3["cache"])
 	http3.routes = {CONFIGS: [{"text": _enveloped_raw("[]")}]}
 	var empty: FlockResult = await t.await_request(provider3.get_configs())
 	t.check(empty.ok, _describe(empty))
@@ -485,7 +486,7 @@ func _resolution(t) -> void:
 
 	var kit := _kit(t)
 	var http = kit["http"]
-	var provider := FlockConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
+	var provider := FlockGameConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
 	http.routes = _route_table()
 
 	t.test("a patched config resolves to the patch's values, not the base config's")
@@ -500,7 +501,7 @@ func _resolution(t) -> void:
 	t.test("an unpatched config resolves to its own values")
 	var kit2 := _kit(t)
 	var http2 = kit2["http"]
-	var provider2 := FlockConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
+	var provider2 := FlockGameConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
 	http2.routes = _route_table()
 	http2.routes[PATCHES_BY_CONFIG] = [{"text": _enveloped_raw("[]")}]
 	var base: FlockResult = await t.await_request(provider2.resolve_config_data("cfg-1"))
@@ -512,7 +513,7 @@ func _resolution(t) -> void:
 	# success, which is worse than an error it can see.
 	var kit3 := _kit(t)
 	var http3 = kit3["http"]
-	var provider3 := FlockConfigProvider.new(http3, kit3["session"], kit3["events"], kit3["cache"])
+	var provider3 := FlockGameConfigProvider.new(http3, kit3["session"], kit3["events"], kit3["cache"])
 	http3.routes = _route_table()
 	http3.routes[PATCHES_BY_CONFIG] = [{"status": 500, "text": '{"detail":{"code":"x","message":"boom"}}'}]
 	var failed: FlockResult = await t.await_request(provider3.resolve_config_data("cfg-1"))
@@ -521,7 +522,7 @@ func _resolution(t) -> void:
 	t.test("an empty config id is refused before either call")
 	var kit4 := _kit(t)
 	var http4 = kit4["http"]
-	var provider4 := FlockConfigProvider.new(http4, kit4["session"], kit4["events"], kit4["cache"])
+	var provider4 := FlockGameConfigProvider.new(http4, kit4["session"], kit4["events"], kit4["cache"])
 	var refused: FlockResult = await t.await_request(provider4.resolve_config_data(""))
 	t.check(not refused.ok)
 	t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)
@@ -538,7 +539,7 @@ func _player_kit(t, player: String, answers: Array) -> Dictionary:
 	var routes := {CONFIG_FOR_ME: answers}
 	routes.merge(_route_table())
 	kit["http"].routes = routes
-	kit["provider"] = FlockConfigProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	kit["provider"] = FlockGameConfigProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 	if not player.is_empty():
 		_sign_in(kit, player)
 	return kit
@@ -730,7 +731,7 @@ func _memory_cache(t) -> void:
 
 	var kit := _kit(t)
 	var http = kit["http"]
-	var provider := FlockConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
+	var provider := FlockGameConfigProvider.new(http, kit["session"], kit["events"], kit["cache"])
 	http.routes = _route_table()
 
 	t.test("a repeat read within a launch costs no request")
@@ -747,7 +748,7 @@ func _memory_cache(t) -> void:
 	t.test("an unfiltered list does not collide with a tagged one")
 	var kit2 := _kit(t)
 	var http2 = kit2["http"]
-	var provider2 := FlockConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
+	var provider2 := FlockGameConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
 	http2.routes = _route_table()
 	await t.await_request(provider2.get_configs())
 	await t.await_request(provider2.get_configs(FlockGameConfig.TAG_GAMEPLAY))
@@ -768,13 +769,13 @@ func _in_flight(t) -> void:
 	# answers on a later frame rather than inline.
 	var kit := _kit(t)
 	var http = kit["http"]
-	var provider := FlockConfigProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	var provider := FlockGameConfigProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 	http.routes = _route_table()
 
 	t.test("two concurrent reads of the same config send one request")
 	var first := provider.get_config("cfg-1")
 	var second := provider.get_config("cfg-1")
-	t.check(first == second, "the second caller should have joined the first's handle")
+	t.check(first != second, "each caller has a handle of its own")
 	var a: FlockResult = await t.await_request(first)
 	var b: FlockResult = await t.await_request(second)
 	t.check(a.ok, _describe(a))
@@ -787,7 +788,7 @@ func _in_flight(t) -> void:
 	t.test("different keys are not coalesced into one another")
 	var kit2 := _kit(t)
 	var http2 = kit2["http"]
-	var provider2 := FlockConfigProvider.new(kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
+	var provider2 := FlockGameConfigProvider.new(kit2["http"], kit2["session"], kit2["events"], kit2["cache"])
 	http2.routes = _route_table()
 	var configs := provider2.get_configs()
 	var patches := provider2.get_patches()
@@ -802,7 +803,7 @@ func _in_flight(t) -> void:
 	# holding an answer that never refreshes.
 	var kit3 := _kit(t, false)
 	var http3 = kit3["http"]
-	var provider3 := FlockConfigProvider.new(kit3["http"], kit3["session"], kit3["events"], kit3["cache"])
+	var provider3 := FlockGameConfigProvider.new(kit3["http"], kit3["session"], kit3["events"], kit3["cache"])
 	http3.routes = _route_table()
 	await t.await_request(provider3.get_config("cfg-1"))
 	provider3.clear_cache()
@@ -813,7 +814,7 @@ func _in_flight(t) -> void:
 	# Never snapshotted is no reason to fetch it twice.
 	var kit4 := _kit(t)
 	var http4 = kit4["http"]
-	var provider4 := FlockConfigProvider.new(kit4["http"], kit4["session"], kit4["events"], kit4["cache"])
+	var provider4 := FlockGameConfigProvider.new(kit4["http"], kit4["session"], kit4["events"], kit4["cache"])
 	http4.routes = _route_table()
 	var f1 := provider4.get_player_features("p-1")
 	var f2 := provider4.get_player_features("p-1")
@@ -833,7 +834,7 @@ func _snapshot_cache(t) -> void:
 	var kit := _kit(t)
 	var http = kit["http"]
 	var cache: FlockCache = kit["cache"]
-	var provider := FlockConfigProvider.new(http, kit["session"], kit["events"], cache)
+	var provider := FlockGameConfigProvider.new(http, kit["session"], kit["events"], cache)
 	http.routes = _route_table()
 	await t.await_request(provider.get_config("cfg-1"))
 
@@ -858,7 +859,7 @@ func _snapshot_cache(t) -> void:
 	# dashboard edit instead of going stale.
 	var kit2 := _kit(t)
 	var http2 = kit2["http"]
-	var provider2 := FlockConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
+	var provider2 := FlockGameConfigProvider.new(http2, kit2["session"], kit2["events"], kit2["cache"])
 	http2.routes = _route_table()
 	await t.await_request(provider2.get_config("cfg-1"))
 	t.equal(http2.count(CONFIG_ONE), 1, "an online read must still call")
@@ -866,7 +867,7 @@ func _snapshot_cache(t) -> void:
 	t.test("offline, the snapshot answers with no call at all")
 	var offline_kit := _kit(t, true, true)
 	var offline_http = offline_kit["http"]
-	var offline := FlockConfigProvider.new(
+	var offline := FlockGameConfigProvider.new(
 		offline_http, offline_kit["session"], offline_kit["events"], offline_kit["cache"])
 	offline_http.routes = _route_table()
 	var served: FlockResult = await t.await_request(offline.get_config("cfg-1"))
@@ -877,7 +878,7 @@ func _snapshot_cache(t) -> void:
 	t.test("offline with nothing cached fails rather than hanging on a call")
 	var cold := _kit(t, true, true)
 	var cold_http = cold["http"]
-	var cold_provider := FlockConfigProvider.new(
+	var cold_provider := FlockGameConfigProvider.new(
 		cold_http, cold["session"], cold["events"], cold["cache"])
 	cold_http.routes = _route_table()
 	var missed: FlockResult = await t.await_request(cold_provider.get_config("cfg-never-fetched"))
@@ -893,7 +894,7 @@ func _clear_cache(t) -> void:
 	var kit := _kit(t)
 	var http = kit["http"]
 	var cache: FlockCache = kit["cache"]
-	var provider := FlockConfigProvider.new(http, kit["session"], kit["events"], cache)
+	var provider := FlockGameConfigProvider.new(http, kit["session"], kit["events"], cache)
 	http.routes = _route_table()
 
 	await t.await_request(provider.get_config("cfg-1"))
@@ -941,12 +942,12 @@ func _client_wiring(t) -> void:
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
-	config.enable_offline_cache = false
+	config.offline_cache_enabled = false
 
 	t.test("initialize builds the provider")
 	var result: FlockResult = client.initialize(config)
 	t.check(result.ok, _describe(result))
-	t.check(client.game_config is FlockConfigProvider)
+	t.check(client.game_config is FlockGameConfigProvider)
 
 	t.test("it is reachable as `game_config`, not as `config`")
 	# `config` would collide with FlockConfig, the settings resource a project

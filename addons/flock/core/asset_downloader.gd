@@ -7,7 +7,8 @@ extends Node
 ## asset transfer matches an API call: it goes to object storage rather than to
 ## the API, carries none of the Flock headers, has no envelope to decode, no
 ## bearer to refresh, its own concurrency cap so a big download cannot starve
-## the API, and — by default — [b]no timeout at all[/b].
+## the API, and [b]no limit on how long a transfer takes[/b] — only on how long it
+## may go without receiving anything.
 ##
 ## [b]Downloads stream to disk rather than buffering into memory.[/b]
 ## [member HTTPRequest.download_file] writes as bytes arrive, so a 200 MB asset
@@ -40,17 +41,13 @@ const _EXPIRED_CODE := "AccessDenied"
 ## really succeeded.
 const PART_SUFFIX := ".part"
 
-## Seconds before a transfer is abandoned. `0` — the default — means no timeout.
+## Seconds a transfer may go without receiving anything before it is abandoned as
+## a timeout. `0` means no limit.
 ##
-## Deliberately different from the API client's 30s. A hung API call is broken; a
-## large asset on a slow connection that takes longer is not, and killing it
-## would make the SDK unable to fetch exactly the assets that matter most.
-##
-## Measured consequence worth knowing: against a dead host, `0` reports
-## [constant HTTPRequest.RESULT_CANT_CONNECT] after the OS gives up (~30s on
-## Windows loopback), whereas a short timeout reports
-## [constant HTTPRequest.RESULT_TIMEOUT] first. So the asset path names an
-## unreachable host honestly, where the API path cannot.
+## [b]Not a limit on the whole transfer.[/b] A large asset on a slow connection
+## keeps receiving bytes and is never cut off, however long it takes; a transfer
+## that has stopped receiving — a host that accepted the connection and went
+## quiet — is.
 var timeout_seconds: int = 0
 
 ## Total attempts per download, including the first. `1` disables retrying.
@@ -64,6 +61,23 @@ var verbose_logging: bool = false
 var _in_flight: int = 0
 var _queue: Array[Dictionary] = []
 
+## Transfers running, each with how long it has gone without receiving anything:
+## see [method _process].
+var _running: Array[Dictionary] = []
+
+## The most one frame adds to a transfer's silence. A longer gap between frames is
+## the game not running — a long load, the app in the background — and the bytes
+## that arrived meanwhile are not read yet: this node runs before its transfers.
+const _LONGEST_COUNTED_FRAME_MSEC := 250
+
+## When [method _process] last ran.
+var _last_frame_msec: int = 0
+
+
+func _init() -> void:
+	# Its HTTPRequest children inherit this: downloads keep going while the game pauses its tree.
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
 
 ## Downloads [param url] to [param dest_path], answering the path on success.
 ##
@@ -73,11 +87,11 @@ var _queue: Array[Dictionary] = []
 func download(url: String, dest_path: String) -> FlockRequest:
 	var out := FlockRequest.new()
 	if url.is_empty():
-		out.complete(FlockResult.fail(
+		out._complete(FlockResult.fail(
 			FlockError.INVALID_ARGUMENT, "An asset download URL is required."))
 		return out
 	if dest_path.is_empty():
-		out.complete(FlockResult.fail(
+		out._complete(FlockResult.fail(
 			FlockError.INVALID_ARGUMENT, "A destination path is required."))
 		return out
 
@@ -124,23 +138,51 @@ func _start(state: Dictionary) -> void:
 	FlockTemporaryFiles.delete_left_over(str(state["dest"]).get_base_dir(), false)
 
 	var http := HTTPRequest.new()
-	http.timeout = timeout_seconds
 	http.download_file = part
 	add_child(http)
+	var running := {"http": http, "state": state, "bytes": 0, "silent_msec": 0}
+	_running.append(running)
 
 	http.request_completed.connect(
 		func(result_code: int, status: int, _headers: PackedStringArray, _raw: PackedByteArray) -> void:
+			_running.erase(running)
 			http.queue_free()
 			_handle(state, result_code, status),
 		CONNECT_ONE_SHOT)
 
 	var started := http.request(state["url"])
 	if started != OK:
+		_running.erase(running)
 		http.queue_free()
 		# The request never left the client, so nothing reached the server. An
 		# HTTPRequest that returns non-OK never emits request_completed, so
 		# awaiting it here would hang forever rather than fail.
 		_handle(state, HTTPRequest.RESULT_CANT_CONNECT, 0)
+
+
+## Abandons, as a timeout, every transfer that has received nothing for
+## [member timeout_seconds]. Real time, so a paused or slowed game changes nothing,
+## but only while the game runs: see [constant _LONGEST_COUNTED_FRAME_MSEC].
+func _process(_delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	var counted := mini(now - _last_frame_msec, _LONGEST_COUNTED_FRAME_MSEC)
+	_last_frame_msec = now
+	if timeout_seconds <= 0:
+		return
+	for running in _running.duplicate():
+		var http: HTTPRequest = running["http"]
+		var received := http.get_downloaded_bytes()
+		if received != int(running["bytes"]):
+			running["bytes"] = received
+			running["silent_msec"] = 0
+			continue
+		running["silent_msec"] = int(running["silent_msec"]) + counted
+		if int(running["silent_msec"]) >= timeout_seconds * 1000:
+			_running.erase(running)
+			# Cancelling raises no request_completed, so the transfer is settled here.
+			http.cancel_request()
+			http.queue_free()
+			_handle(running["state"], HTTPRequest.RESULT_TIMEOUT, 0)
 
 
 func _handle(state: Dictionary, result_code: int, status: int) -> void:
@@ -156,7 +198,10 @@ func _handle(state: Dictionary, result_code: int, status: int) -> void:
 			HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR]
 		if timed_out:
 			_fail_or_retry(state, FlockError.make(
-				FlockError.TIMEOUT, "The asset download got no answer in time"))
+				FlockError.TIMEOUT, "The asset download received nothing for %d seconds" % [timeout_seconds]
+			).with_fix("Raise `FlockConfig.asset_download_timeout_seconds` for slow connections, or set it " \
+				+ "to 0 for no limit, and check the device can reach the asset's download address; asset " \
+				+ "files come from storage, not from the Flock server."))
 		elif not_saved:
 			# The storage answered; this device could not keep the file. Not retried:
 			# each attempt would download the asset again only to fail the same write.
@@ -258,7 +303,7 @@ func _fail_or_retry(state: Dictionary, error: FlockError) -> void:
 
 
 func _complete(state: Dictionary, result: FlockResult) -> void:
-	(state["out"] as FlockRequest).complete(result)
+	(state["out"] as FlockRequest)._complete(result)
 
 
 func _admit_next() -> void:

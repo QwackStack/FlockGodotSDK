@@ -28,6 +28,10 @@ extends FlockProviderBase
 ##
 ## The practical shape: the first live read of a launch costs a request, every later
 ## one in that launch is free, and an unreachable server costs neither.
+##
+## [b]A cached answer is shared, so treat it as read-only.[/b] The models and lists
+## a read hands back are the ones the cache holds, and the next read of the same
+## thing answers them again.
 
 ## First segment of every scope this provider writes, and the one documented
 ## constraint the snapshot store places on scopes: the game version comes first,
@@ -56,7 +60,7 @@ var _versions_by_name: Dictionary = {}
 ## initialized with.
 func get_game() -> FlockRequest:
 	if _game != null:
-		return FlockRequest.succeeded(_game)
+		return FlockRequest._succeeded(_game)
 
 	return _read(_KEY_GAME,
 		func() -> FlockRequest: return _send("get_game", null, {}, {}, false),
@@ -72,7 +76,7 @@ func get_game() -> FlockRequest:
 ## which is what a game actually branches on.
 func get_game_version() -> FlockRequest:
 	if _version != null:
-		return FlockRequest.succeeded(_version)
+		return FlockRequest._succeeded(_version)
 
 	return _read(_KEY_VERSION,
 		func() -> FlockRequest: return _send("get_game_version", null, {}, {}, false),
@@ -88,11 +92,11 @@ func get_game_version() -> FlockRequest:
 ## settings. Each name is cached separately.
 func get_game_version_by_name(name: String) -> FlockRequest:
 	if name.is_empty():
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT, "A game version name is required.")
 
 	if _versions_by_name.has(name):
-		return FlockRequest.succeeded(_versions_by_name[name])
+		return FlockRequest._succeeded(_versions_by_name[name])
 
 	return _read(_KEY_VERSION_BY_NAME + name,
 		func() -> FlockRequest:

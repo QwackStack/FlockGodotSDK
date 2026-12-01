@@ -42,6 +42,10 @@ extends FlockProviderBase
 ## the cache is consulted before the network is. Metadata for an asset never
 ## seen before is not, so a first-ever download offline fails — which is the
 ## honest answer.
+##
+## [b]A cached answer is shared, so treat it as read-only.[/b] The models and lists
+## a read hands back are the ones the cache holds, and the next read of the same
+## thing answers them again.
 
 ## First segment of every scope this provider writes into the JSON snapshot
 ## store. Only metadata goes there; bytes have their own store entirely.
@@ -50,6 +54,7 @@ const _SCOPE_LEAF := "asset"
 const _KEY_ALL := "all"
 const _KEY_ASSET := "asset:"
 const _KEY_BYTES := "bytes:"
+const _KEY_READ := "read:"
 
 ## Marks a download that is not being kept, so the read that follows knows to
 ## delete it. Part of the file name rather than tracked separately, because the
@@ -119,10 +124,10 @@ func get_all() -> FlockRequest:
 ## `flock.invalid_response`.
 func get_by_id(asset_id: String) -> FlockRequest:
 	if asset_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "An asset id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "An asset id is required.")
 
 	if _assets_by_id.has(asset_id):
-		return FlockRequest.succeeded(_assets_by_id[asset_id])
+		return FlockRequest._succeeded(_assets_by_id[asset_id])
 
 	return _read(_KEY_ASSET + asset_id, TYPE_DICTIONARY,
 		func() -> FlockRequest:
@@ -144,8 +149,14 @@ func get_by_id(asset_id: String) -> FlockRequest:
 ## downloaded before on this device. An asset never seen before needs its record
 ## first, so a cold first download offline fails.
 func get_bytes(asset_id: String) -> FlockRequest:
+	# Shared like the download: callers on one frame read the file once, so the
+	# throwaway file of an uncached transfer is not deleted under the next reader.
+	var key := _KEY_READ + asset_id
+	var joined := _joining(key)
+	if joined != null:
+		return joined
 	var path_request := get_file_path(asset_id)
-	return _map(path_request, func(path: Variant) -> FlockResult:
+	return _share(key, _map(path_request, func(path: Variant) -> FlockResult:
 		var file_path := str(path)
 		var bytes := FileAccess.get_file_as_bytes(file_path)
 		var failed := bytes.is_empty() and FileAccess.get_open_error() != OK
@@ -161,7 +172,7 @@ func get_bytes(asset_id: String) -> FlockRequest:
 			return FlockResult.fail(
 				FlockError.INVALID_RESPONSE,
 				"The asset was downloaded but could not be read back.")
-		return FlockResult.success(bytes))
+		return FlockResult.success(bytes)))
 
 
 ## Path of the asset's bytes on disk, downloading them first if needed.
@@ -175,7 +186,7 @@ func get_bytes(asset_id: String) -> FlockRequest:
 ## session; ask again to be sure.
 func get_file_path(asset_id: String) -> FlockRequest:
 	if asset_id.is_empty():
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "An asset id is required.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "An asset id is required.")
 
 	var key := _KEY_BYTES + asset_id
 	var joined := _joining(key)
@@ -186,18 +197,18 @@ func get_file_path(asset_id: String) -> FlockRequest:
 	var record := get_by_id(asset_id)
 	_when_done(record, func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		var asset: FlockAsset = result.value
 		if asset == null:
-			out.complete(FlockResult.fail(
+			out._complete(FlockResult.fail(
 				FlockError.NOT_FOUND, "No asset with id '%s'." % [asset_id]))
 			return
 
 		# Before anything touches the network: bytes already here are the answer,
 		# and this is the branch that makes a cached asset work offline.
 		if _assets != null and _assets.has(asset.id, asset.updated_at):
-			out.complete(FlockResult.success(_assets.path_of(asset.id, asset.updated_at)))
+			out._complete(FlockResult.success(_assets.path_of(asset.id, asset.updated_at)))
 			return
 
 		_download(out, asset, true))
@@ -272,7 +283,7 @@ func cache_directory() -> String:
 	return _assets.directory() if _assets != null else ""
 
 
-## Whether asset bytes are being kept at all — [member FlockConfig.enable_asset_cache].
+## Whether asset bytes are being kept at all — [member FlockConfig.asset_cache_enabled].
 func is_caching() -> bool:
 	return _assets != null and _assets.is_enabled()
 
@@ -295,11 +306,11 @@ func _byte_cache() -> FlockAssetCache:
 ## another refetch would fix.
 func _download(out: FlockRequest, asset: FlockAsset, may_refetch: bool) -> void:
 	if _downloader == null:
-		out.complete(FlockResult.fail(
+		out._complete(FlockResult.fail(
 			FlockError.NOT_INITIALIZED, "The asset downloader is not available."))
 		return
 	if asset.download_url.is_empty():
-		out.complete(FlockResult.fail(
+		out._complete(FlockResult.fail(
 			FlockError.INVALID_RESPONSE,
 			"Asset '%s' carries no download URL." % [asset.id]))
 		return
@@ -322,14 +333,14 @@ func _download(out: FlockRequest, asset: FlockAsset, may_refetch: bool) -> void:
 				# The bytes are on disk but could not be indexed — over budget,
 				# or the index is unwritable. The file is still the answer.
 				pass
-			out.complete(FlockResult.success(str(result.value)))
+			out._complete(FlockResult.success(str(result.value)))
 			return
 
 		if result.error_code() == FlockError.ASSET_URL_EXPIRED and may_refetch:
 			_refetch_and_retry(out, asset)
 			return
 
-		out.complete(result))
+		out._complete(result))
 
 
 ## Re-reads the record straight from the server, bypassing every cache, and
@@ -349,10 +360,10 @@ func _refetch_and_retry(out: FlockRequest, stale: FlockAsset) -> void:
 	var fresh := _send("get_asset", null, {"asset_id": stale.id}, {}, false)
 	_when_done(fresh, func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
 		if result.value is not Dictionary:
-			out.complete(FlockResult.fail(
+			out._complete(FlockResult.fail(
 				FlockError.INVALID_RESPONSE, "Could not re-read asset '%s'." % [stale.id]))
 			return
 		var asset := FlockAsset.from_dict(result.value)
@@ -530,7 +541,7 @@ func _map(request: FlockRequest, transform: Callable) -> FlockRequest:
 	var out := FlockRequest.new()
 	_when_done(request, func(result: FlockResult) -> void:
 		if not result.ok:
-			out.complete(result)
+			out._complete(result)
 			return
-		out.complete(transform.call(result.value)))
+		out._complete(transform.call(result.value)))
 	return out

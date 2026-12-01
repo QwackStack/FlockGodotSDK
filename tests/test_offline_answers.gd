@@ -84,7 +84,7 @@ func _rows() -> Array:
 			"name": "remote config",
 			"route": "/v1/game_config",
 			"make": func(k: Dictionary) -> FlockProviderBase:
-				return FlockConfigProvider.new(k["http"], k["session"], k["events"], k["cache"]),
+				return FlockGameConfigProvider.new(k["http"], k["session"], k["events"], k["cache"]),
 			"read": func(p) -> FlockRequest: return p.get_configs(),
 			"answer": func(n: String) -> String: return _enveloped('[{"id":"cfg-1","name":"%s"}]' % n),
 			"name_of": func(v) -> String: return v[0].name,
@@ -326,7 +326,7 @@ func _kit(t, root: String) -> Dictionary:
 	var http = AuthSuite.RouteFake.new()
 	http.configure("https://api.example.test", "key-123", "gv-1")
 	http.retry_base_delay_seconds = 0.01
-	http.offline_latch_seconds = LATCH_SECONDS
+	http.offline_grace_seconds = LATCH_SECONDS
 	t.root.add_child(http)
 	var events := FlockEvents.new()
 	return {

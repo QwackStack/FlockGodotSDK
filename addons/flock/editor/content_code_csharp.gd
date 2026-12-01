@@ -16,8 +16,8 @@ const _VARIANT := "global::Godot.Variant"
 ## How each id class is used, shown in its doc comment.
 const _ID_EXAMPLES := {
 	"FlockShopItemId": "await FlockClient.Shop.PurchaseAsync(FlockShopItemId.%s);",
-	"FlockCurrencyId": "await FlockClient.Commands.AddGameFundsAsync(FlockCurrencyId.%s, 50);",
-	"FlockAchievementId": "await FlockClient.Commands.UnlockAchievementAsync(FlockAchievementId.%s);",
+	"FlockCurrencyId": "await FlockClient.Player.AddGameFundsAsync(FlockCurrencyId.%s, 50);",
+	"FlockAchievementId": "await FlockClient.Player.UnlockAchievementAsync(FlockAchievementId.%s);",
 }
 
 ## Per declared type: the C# type, its nullable form, and the readers for each.
@@ -88,7 +88,7 @@ static func _type(made: Dictionary) -> String:
 			"            global::System.Threading.CancellationToken cancellationToken = default)",
 			"        {",
 			"            var result = await global::Flock.FlockClient.GameConfig.ResolveConfigDataAsync(SourceId, cancellationToken);",
-			"            return %s.Map(result, data => FromDictionary(data.ToDictionary));" % [_VALUES],
+			"            return %s.Map(result, data => FromDictionary(data.ToDictionary()));" % [_VALUES],
 			"        }"])
 	else:
 		lines.append_array([
@@ -99,7 +99,7 @@ static func _type(made: Dictionary) -> String:
 			"            var result = await global::Flock.FlockClient.Player.GetMyDataByTemplateAsync(SourceId, cancellationToken);",
 			"            return %s.Map(result, row =>" % [_VALUES],
 			"            {",
-			"                var value = FromDictionary(row.Data.ToDictionary);",
+			"                var value = FromDictionary(row.Data.ToDictionary());",
 			"                value.PlayerDataId = row.Id;",
 			"                return value;",
 			"            });",

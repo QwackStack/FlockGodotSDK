@@ -1,6 +1,6 @@
 # Authentication
 
-Signing in, linking credentials, account recovery, and how sessions survive a restart.
+Signing in, linking credentials, account recovery, and how a sign-in survives a restart.
 
 ← [Back to the README](../README.md)
 
@@ -10,16 +10,30 @@ Signing in, linking credentials, account recovery, and how sessions survive a re
 Email and device sign-in, plus registration for each:
 
 ```gdscript
-await Flock.auth.login_with_email(email, password).completed
+await Flock.auth.sign_in_with_email(email, password).completed
 await Flock.auth.register_with_email(email, password, display_name).completed
 
-await Flock.auth.login_with_device().completed        # anonymous, tied to the device
+await Flock.auth.sign_in_with_device().completed        # anonymous, tied to the device
 await Flock.auth.register_with_device().completed
 ```
 
 ```csharp
-await FlockClient.Auth.LoginWithEmailAsync(email, password);
-await FlockClient.Auth.LoginWithDeviceAsync();
+await FlockClient.Auth.SignInWithEmailAsync(email, password);
+await FlockClient.Auth.SignInWithDeviceAsync();
+```
+
+Every `sign_in_with_*` and `register_with_*` call completes with a `FlockAuthInfo`: the player's id,
+the way they signed in, and whether the sign-in was restored. It is the same value the `signed_in` event
+carries. The tokens stay inside the SDK and never reach your game.
+
+**Signing in does not create an account.** On a device that was never registered, `sign_in_with_device()`
+answers `player.invalid_login_credentials`; call `register_with_device()` then, which creates the player
+and signs them in too:
+
+```gdscript
+var signed_in: FlockResult = await Flock.auth.sign_in_with_device().completed
+if signed_in.error_code() == "player.invalid_login_credentials":
+    signed_in = await Flock.auth.register_with_device().completed
 ```
 
 Player names are unique per game, so check one before spending a registration on it:
@@ -29,12 +43,12 @@ var free: FlockResult = await Flock.auth.is_name_available("Ada").completed
 ```
 
 **OAuth providers** — Google, Apple and Steam. Your game obtains the credential from the platform;
-the SDK exchanges it for a session:
+the SDK exchanges it for a sign-in:
 
 ```gdscript
-await Flock.auth.login_with_google(id_token).completed          # Google ID token
-await Flock.auth.login_with_apple(identity_token).completed     # Sign in with Apple JWT
-await Flock.auth.login_with_steam(session_ticket).completed     # Steamworks session ticket
+await Flock.auth.sign_in_with_google(id_token).completed          # Google ID token
+await Flock.auth.sign_in_with_apple(identity_token).completed     # Sign in with Apple JWT
+await Flock.auth.sign_in_with_steam(session_ticket).completed     # Steamworks session ticket
 ```
 
 Each has a `register_with_*` counterpart. Google and Apple credentials are checked locally for shape
@@ -44,7 +58,8 @@ and expiry before a request is spent on them.
 in: register this device, a wrong email or password, or a provider identity not linked yet.
 
 `Flock.auth.is_signed_in()` and `Flock.auth.player_id()` answer without a call. In C# both are
-properties: `FlockClient.Auth.IsSignedIn`, `FlockClient.Auth.PlayerId`.
+properties: `FlockClient.Auth.IsSignedIn`, `FlockClient.Auth.PlayerId`. To ask the server who it sees,
+`Flock.auth.check_sign_in_with_server()` completes with the player id the server reads from the sign-in.
 
 ## Account linking
 
@@ -77,31 +92,31 @@ await Flock.auth.verify_email(code).completed
 ```
 
 The two email routes deliberately carry **no local signed-in guard** — the server decides, and
-answers 401 when there is no session.
+answers 401 when nobody is signed in.
 
 ## Local players
 
 For couch and booth games, several players can be signed in at once on one machine. Each **local player**
-has a sign-in and a connection of their own, and the same `auth`, `player`, `commands` and `leaderboard`
-surfaces `Flock` has:
+has a sign-in and a connection of their own, and the same `auth`, `player` and `leaderboard` surfaces
+`Flock` has:
 
 ```gdscript
 var sara := Flock.add_local_player()
-var signed_in: FlockResult = await sara.auth.login_with_device("typed-name:sara").completed
+var signed_in: FlockResult = await sara.auth.sign_in_with_device("typed-name:sara").completed
 if signed_in.error_code() == "player.invalid_login_credentials":
     # No player has this device id yet.
     signed_in = await sara.auth.register_with_device("typed-name:sara", "Sara").completed
 
 var template: FlockPlayerTemplate = (await sara.player.get_template_by_name("MatchScore").completed).value
 var row: FlockPlayerData = (await sara.player.get_my_data_by_template(template.id).completed).value
-await sara.commands.update_player_data_field(row.id, "Score", 1200).completed
+await sara.player.update_player_data_field(row.id, "Score", 1200).completed
 
 await Flock.remove_local_player(sara).completed
 ```
 
 ```csharp
 FlockLocalPlayer sara = FlockClient.AddLocalPlayer();
-await sara.Auth.LoginWithDeviceAsync("typed-name:sara");
+await sara.Auth.SignInWithDeviceAsync("typed-name:sara");
 await FlockClient.RemoveLocalPlayerAsync(sara);
 ```
 
@@ -123,13 +138,13 @@ await FlockClient.RemoveLocalPlayerAsync(sara);
   board's configuration already read, which is answered from memory. Removing a player twice is refused with
   `flock.invalid_argument`. `Flock.initialize()` ends every local player.
 
-## Sessions
+## Keeping a sign-in
 
 
-A signed-in session is kept in an encrypted file under `user://` and restored on the next launch:
+A sign-in is kept in an encrypted file under `user://` and restored on the next launch:
 
 ```gdscript
-var result: FlockResult = await Flock.auth.try_restore_session().completed
+var result: FlockResult = await Flock.auth.restore_sign_in().completed
 if result.value:
     start_game()
 else:
@@ -137,37 +152,46 @@ else:
 ```
 
 ```csharp
-var restored = await FlockClient.Auth.TryRestoreSessionAsync();
+var restored = await FlockClient.Auth.RestoreSignInAsync();
 if (restored.Value) StartGame(); else ShowLogin();
 ```
 
-`try_restore_session()` succeeds either way — `value` is `false` when there was no stored session,
-which is the normal state of a first launch rather than an error. An expired access token is renewed
-before the session is reported as restored.
+`restore_sign_in()` succeeds either way — `value` is `false` when there was no saved sign-in, which
+is the normal state of a first launch rather than an error. An expired access token is renewed before
+the sign-in is reported as restored.
 
 A saved sign-in belongs to the `api_key` it was made with. After the key changes, it is not restored
 (`value` is `false`, with a warning) and the player signs in again, so rotating a game's key signs its
-players in once more. A new `api_url` with the same key restores it. A `FlockTokenStore` of your own must
-save the dictionary it is given whole.
+players in once more. A new `api_url` with the same key restores it.
 
-Expired tokens are otherwise invisible: any call the server rejects triggers a single refresh and is
-retried once, so you never have to think about token lifetime. `Flock.events.auth_expired` fires when
-a session cannot be recovered and the player must sign in again.
+To keep the sign-in somewhere else, give the SDK a `FlockTokenStore` of your own before it initializes
+(set `auto_initialize = false` and call `Flock.initialize()` after it). Set after initializing, the
+SDK starts over signed out. Your store must save the dictionary it is given whole.
+
+```gdscript
+Flock.set_token_store(MyTokenStore.new())
+Flock.initialize(config)
+```
+
+Expired tokens are otherwise invisible: any call the server rejects triggers a single renewal and is
+retried once, so you never have to think about token lifetime. `Flock.events.sign_in_expired` fires
+when a sign-in cannot be recovered and the player must sign in again.
 
 A renewal belongs to the player it was sent for. If that player signs out, or is replaced by another
 player, before the server answers, the answer is discarded: it signs nobody back in, signs nobody out,
 saves nothing and raises nothing. So a game that signs one player out and the next one in on the same
 device never has the first player's tokens land on the second. The same holds for a call the server
 rejects: if the player changed while it was in flight, the call is not sent a second time as whoever
-is signed in now — you get the rejection your own call was given. If you called `refresh_token()`
+is signed in now — you get the rejection your own call was given. If you called `renew_sign_in()`
 yourself and the player changed under it, it completes with `flock.not_signed_in`, and nothing needs
-doing: whoever is signed in now is unaffected.
+doing: whoever is signed in now is unaffected. A renewal the server refused because the sign-out reached
+it first answers `flock.not_signed_in` the same way, and `sign_in_expired` is not raised.
 
 **Only the server refusing the token signs a player out**, and which answers mean that is decided by
 the error code the server sent, never by the status alone. Every route checks your API key before it
 reaches its own handler, so a missing or wrong key answers 401 with the player's token never looked
 at — reading that as a dead refresh token would sign out every player on the device over a setting in
-your build. Every other failure keeps the session too: a request that never arrived, a server that is
+your build. Every other failure keeps the sign-in too: a request that never arrived, a server that is
 busy or restarting, a rate limit, a gateway, or a captive portal answering in the server's place. A
 player whose game happens to start during a backend deploy is not signed out by it.
 
@@ -182,11 +206,11 @@ again to move between environments, and it builds the SDK over: the player it ha
 longer signed in, and a provider you kept in a variable across that call — `Flock.notifications`,
 `Flock.player`, any of them — belongs to the client that was replaced and refuses everything with
 `flock.not_signed_in`. Read providers off `Flock` where you use them rather than holding them. The
-saved session is deliberately left alone, so `Flock.auth.try_restore_session()` picks the player back
+saved sign-in is deliberately left alone, so `Flock.auth.restore_sign_in()` picks the player back
 up on the new client without asking them for anything.
 
 **What the encryption gives you.** The file is real ciphertext, and the key is derived from the device
 and the game, so a copied file is undecryptable on another machine. It is **not** platform-secure
 storage — Godot exposes no Keychain, Keystore or DPAPI binding, and anyone able to run code on the
 device can derive the same key. Treat it as protection against casual inspection and file theft. Set
-`persist_session = false` to keep the session in memory only.
+`persist_sign_in = false` to keep the sign-in in memory only.

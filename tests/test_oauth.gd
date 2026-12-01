@@ -32,7 +32,7 @@ static func _providers() -> Array:
 	return [
 		{
 			"name": "Google",
-			"sign_in": "login_with_google",
+			"sign_in": "sign_in_with_google",
 			"register": "register_with_google",
 			"login_key": "login_player_with_google_route",
 			"login_path": "/v1/player/login/google",
@@ -43,7 +43,7 @@ static func _providers() -> Array:
 		},
 		{
 			"name": "Apple",
-			"sign_in": "login_with_apple",
+			"sign_in": "sign_in_with_apple",
 			"register": "register_with_apple",
 			"login_key": "login_player_with_apple_route",
 			"login_path": "/v1/player/login/apple",
@@ -54,7 +54,7 @@ static func _providers() -> Array:
 		},
 		{
 			"name": "Steam",
-			"sign_in": "login_with_steam",
+			"sign_in": "sign_in_with_steam",
 			"register": "register_with_steam",
 			"login_key": "login_player_with_steam_route",
 			"login_path": "/v1/player/login/steam",
@@ -214,7 +214,7 @@ func _session_effects(t) -> void:
 		http.routes = _routes(p, {"text": JSON.stringify(_payload("p-oauth"))}, {})
 
 		var seen := {"info": null}
-		events.authenticated.connect(func(info) -> void: seen["info"] = info)
+		events.signed_in.connect(func(info) -> void: seen["info"] = info)
 
 		t.test("%s sign-in completes on a later frame, never inline" % p["name"])
 		var handle: FlockRequest = auth.call(p["sign_in"], _cred(p, "cred"))
@@ -230,7 +230,7 @@ func _session_effects(t) -> void:
 		t.equal(auth.player_id(), "p-oauth")
 
 		t.test("%s sign-in stamps the session with the provider" % p["name"])
-		t.check(seen["info"] != null, "authenticated should have carried a payload")
+		t.check(seen["info"] != null, "signed_in should have carried a payload")
 		t.equal(seen["info"].method, p["method"])
 		t.check(not seen["info"].restored)
 

@@ -4,7 +4,7 @@ extends RefCounted
 ## What the write-only analytics and log routes answer.
 ##
 ## [codeblock]
-## var result: FlockResult = await Flock.analytics.record_transaction(4.99).completed
+## var result: FlockResult = await Flock.analytics.record_transaction(4.99, "USD").completed
 ## if result.ok and result.value.has_transaction_id():
 ##     reconcile(result.value.transaction_id)
 ## [/codeblock]
@@ -19,30 +19,22 @@ extends RefCounted
 ##
 ## [b]An absent body is still a success.[/b] The spec's position is that these
 ## routes may answer with nothing at all, and that stays true here: a null or
-## non-object body produces [method plain], which is [member ok] with nothing
-## else claimed. So reading the body can never turn a working call into a failed
-## one — the SDK reads more when more is sent and asserts nothing when it is not.
+## non-object body produces [method plain], which claims nothing. So reading the
+## body can never turn a working call into a failed one — the SDK reads more when
+## more is sent and asserts nothing when it is not.
 ##
 ## [b][member count] is not a delivery receipt.[/b] It echoes how many entries
 ## the server accepted from the batch this call sent, which for a single-event
 ## route is always 1. It is worth surfacing for a batch drain, where it is the
-## only confirmation that every spooled entry landed rather than some prefix.
+## only confirmation that every waiting entry landed rather than some prefix.
 
-## Whether the server reported the write as accepted.
+## An [int], or null when the server did not say: how many entries it accepted.
 ##
-## Defaults to true, because the routes that answer nothing at all are declared
-## as succeeding with an empty body — see the class note. Only an explicit
-## `"ok": false` on the wire makes this false.
-var ok: bool = true
-
-## How many entries the server accepted, or -1 when it did not say.
-##
-## [b]-1 rather than 0, because those are different answers.[/b] A batch drain
-## that legitimately sent nothing reports 0, and a route that does not report a
-## count at all reports -1; collapsing them would make "the server accepted
-## none" indistinguishable from "the server does not tell us". Use
-## [method has_count] rather than testing for a sentinel at a call site.
-var count: int = -1
+## [b]Null rather than 0, because those are different answers.[/b] A batch that
+## legitimately sent nothing reports 0, and a route that does not report a count
+## at all reports null; collapsing them would make "the server accepted none"
+## indistinguishable from "the server does not tell us".
+var count: Variant = null
 
 ## The server-issued id of a recorded transaction, or empty when this was not a
 ## transaction call.
@@ -51,7 +43,7 @@ var transaction_id: String = ""
 
 ## Whether the server reported a count.
 func has_count() -> bool:
-	return count >= 0
+	return count != null
 
 
 ## Whether the server issued a transaction id.
@@ -86,11 +78,6 @@ static func from_wire(value: Variant) -> FlockAnalyticsAck:
 		return ack
 	var dict: Dictionary = value
 
-	if dict.has("ok"):
-		var raw_ok: Variant = dict["ok"]
-		if raw_ok != null:
-			ack.ok = bool(raw_ok)
-
 	if dict.has("count"):
 		var raw_count: Variant = dict["count"]
 		# Godot parses every JSON number as a float, so this arrives as 1.0.
@@ -106,9 +93,9 @@ static func from_wire(value: Variant) -> FlockAnalyticsAck:
 
 
 func _to_string() -> String:
-	var parts: Array[String] = ["ok" if ok else "not ok"]
+	var parts: Array[String] = []
 	if has_count():
 		parts.append("count %d" % [count])
 	if has_transaction_id():
 		parts.append("txn %s" % [transaction_id])
-	return "FlockAnalyticsAck(%s)" % [", ".join(parts)]
+	return "FlockAnalyticsAck(%s)" % [", ".join(parts) if not parts.is_empty() else "accepted"]

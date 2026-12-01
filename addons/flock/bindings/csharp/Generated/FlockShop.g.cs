@@ -29,7 +29,7 @@ namespace Flock
 
         public string GameId { get; }
 
-        /// <summary>Which game version this shop belongs to. Shop names are unique per version rather than per game, which is why looking one up by name needs the version header — see <c>FlockShopProvider.get_shop_by_name</c>.</summary>
+        /// <summary>Which game version this shop belongs to. Shop names are unique per version rather than per game, which is why looking one up by name needs the version header — see <c>FlockShopProvider.get_by_name</c>.</summary>
         public string GameVersionId { get; }
 
         /// <summary>Storefront settings. Never null; an empty <see cref="FlockShopData"/> when the server sent none.</summary>

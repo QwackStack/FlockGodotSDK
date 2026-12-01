@@ -20,6 +20,10 @@ namespace Flock
 
         internal FlockAssetProvider(GodotObject provider) => _provider = provider;
 
+        /// <summary>Whether this facade speaks to <paramref name="provider"/>, not one an earlier initialize built.</summary>
+        internal bool Wraps(GodotObject provider) =>
+            GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
+
         /// <summary>Extensions <c>get_texture</c> can decode on this engine.</summary>
         /// <remarks>
         /// <para>Read this to decide whether an asset is worth asking for as a texture — <c>FlockAsset.normalized_extension</c> is what to compare against. The suite pins this list against the decoders themselves in both directions, so it cannot quietly claim a format the SDK does not actually handle.</para>
@@ -133,7 +137,7 @@ namespace Flock
         public string CacheDirectory =>
             _provider.Call("cache_directory").AsString();
 
-        /// <summary>Whether asset bytes are being kept at all — <c>FlockConfig.enable_asset_cache</c>.</summary>
+        /// <summary>Whether asset bytes are being kept at all — <c>FlockConfig.asset_cache_enabled</c>.</summary>
         public bool IsCaching =>
             _provider.Call("is_caching").AsBool();
     }

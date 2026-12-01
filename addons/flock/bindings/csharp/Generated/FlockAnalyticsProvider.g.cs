@@ -20,6 +20,10 @@ namespace Flock
 
         internal FlockAnalyticsProvider(GodotObject provider) => _provider = provider;
 
+        /// <summary>Whether this facade speaks to <paramref name="provider"/>, not one an earlier initialize built.</summary>
+        internal bool Wraps(GodotObject provider) =>
+            GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
+
         /// <summary>Event name recorded on each heartbeat.</summary>
         public const string EVENT_HEARTBEAT = "sdk_heartbeat";
         /// <summary>Event name recorded by <c>record_screen</c>.</summary>
@@ -48,26 +52,19 @@ namespace Flock
         public const string LOG_EXCEPTION = "exception";
         public const string LOG_LOGIC_ERROR = "logic_error";
         public const string LOG_DEBUG = "debug";
-        /// <summary>The transaction vocabulary a purchase reports itself under.</summary>
+        /// <summary>The transaction vocabulary a purchase reports itself under, and what <c>record_transaction</c> records when its details do not say.</summary>
         /// <remarks>
         /// <para><b>The API declares no enum for either field — both are free strings with lowercase defaults — so these exist to stop the SDKs disagreeing.</b> A dashboard grouping purchases by status gets two buckets for one concept the moment one engine writes <c>Purchased</c> and another writes <c>purchased</c>, and nothing surfaces that as an error. Measured against the live server: it accepts either spelling, which is exactly why the convention has to be held by the clients.</para>
-        /// <para><b>These values are fixed by what dashboards already hold, not chosen here.</b> The shop path sends <c>Purchase</c>/<c>Started</c>/<c>Purchased</c> while the public convenience overload defaults to lowercase <c>purchase</c>/<c>completed</c>. That split is inconsistent and is kept anyway, because the PascalCase values are what is already in the dashboard and a unilateral fix would fragment the data further, not less. Filed as a cross-SDK finding instead.</para>
+        /// <para><b>These values are fixed by what dashboards already hold, not chosen here.</b> Changing them would split the data a dashboard already groups.</para>
         /// </remarks>
         public const string TRANSACTION_PURCHASE = "Purchase";
         public const string STATUS_STARTED = "Started";
         public const string STATUS_FAILED = "Failed";
         public const string STATUS_PURCHASED = "Purchased";
-        /// <summary>How many answered failures a spooled batch may take before it is dropped.</summary>
-        /// <remarks>
-        /// <para>A backstop rather than a policy, exactly as on the write queue: the classifier decides what to drop, and this only bounds how long something it cannot classify may hold up everything behind it.</para>
-        /// </remarks>
-        public const long MAX_SEND_ATTEMPTS = 50;
-        /// <summary>The longest event name the server can store. A longer one makes it fail the whole batch the event is sent in, so <c>track_event</c> refuses it.</summary>
+        /// <summary>The longest event name the server can store. A longer one makes it fail the whole batch the event is sent in, so <c>record_event</c> refuses it.</summary>
         public const long MAX_EVENT_NAME_LENGTH = 200;
         /// <summary>The longest event category the server can store; see <c>MAX_EVENT_NAME_LENGTH</c>.</summary>
         public const long MAX_EVENT_CATEGORY_LENGTH = 100;
-        /// <summary>The longest the periodic flush waits, however long the server has been failing.</summary>
-        public const double MAX_FLUSH_WAIT_SECONDS = 900.0;
 
         /// <summary>Whether anything is being collected right now.</summary>
         /// <remarks>
@@ -102,12 +99,12 @@ namespace Flock
         public bool HasSession =>
             _provider.Call("has_session").AsBool();
 
-        /// <summary>What the live session has accumulated, or an empty dictionary.</summary>
+        /// <summary>What the live session has accumulated, or null when there is no session.</summary>
         /// <remarks>
-        /// <para>Read-only diagnostics — a game showing "you have played for" wants this.</para>
+        /// <para>A game showing "you have played for" wants this.</para>
         /// </remarks>
-        public Godot.Collections.Dictionary SessionSummary =>
-            _provider.Call("session_summary").AsGodotDictionary();
+        public FlockSessionSummary SessionSummary =>
+            FlockConvert.Model(_provider.Call("session_summary"), o => new FlockSessionSummary(o));
 
         /// <summary>Starts a play session.</summary>
         /// <remarks>
@@ -141,23 +138,26 @@ namespace Flock
 
         /// <summary>Records one analytics event.</summary>
         /// <remarks>
-        /// <para><b>Never touches the network.</b> The event is spooled and drained later, so this is safe on a hot path, safe while offline, and safe before sign-in — an event recorded before anyone signs in is attributed to whoever authenticates next. Answers whether it reached disk.</para>
+        /// <para><b>Never touches the network.</b> The event is kept on disk and sent later, so this is safe on a hot path, safe while offline, and safe before sign-in — an event recorded before anyone signs in is attributed to whoever signs in next. Answers whether it reached disk.</para>
         /// <para>A name over <c>MAX_EVENT_NAME_LENGTH</c> characters or a category over <c>MAX_EVENT_CATEGORY_LENGTH</c> is refused with a warning (false): the server cannot store it and would fail every event sent with it. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
-        public bool TrackEvent(string eventName, Godot.Collections.Dictionary properties = null, string eventCategory = "") =>
-            _provider.Call("track_event", eventName, properties ?? new Godot.Collections.Dictionary(), eventCategory).AsBool();
+        public bool RecordEvent(string eventName, Godot.Collections.Dictionary properties = null, string eventCategory = "") =>
+            _provider.Call("record_event", eventName, properties ?? new Godot.Collections.Dictionary(), eventCategory).AsBool();
 
         /// <summary>Records a caught exception, with its stack trace.</summary>
         /// <remarks>
-        /// <para><b>The trace is captured here rather than left to the caller</b>, because a trace a caller has to remember to pass is a trace that arrives empty — which is exactly what shipped on another engine, where every automatically captured entry carried a blank callstack and only hand-written ones looked right.</para>
-        /// <para><b>The spool's cap is checked before the trace is walked.</b> Symbol resolution is the expensive part of capture, so an error storm must not pay for entries that will be evicted on arrival. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Errors</b>.</para>
+        /// <para><b>The trace is captured here rather than left to the caller</b>, because a trace a caller has to remember to pass is a trace that arrives empty.</para>
+        /// <para><b>The cap on kept events is checked before the trace is walked.</b> Symbol resolution is the expensive part of capture, so an error storm must not pay for entries that will be evicted on arrival. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Errors</b>.</para>
         /// </remarks>
         public bool LogException(string message, string errorMessage = "", string errorCode = "", Godot.Collections.Dictionary errorData = null, Godot.Collections.Dictionary extraData = null, string stackTrace = "") =>
             _provider.Call("log_exception", message, errorMessage, errorCode, errorData ?? new Godot.Collections.Dictionary(), extraData ?? new Godot.Collections.Dictionary(), stackTrace).AsBool();
 
         /// <summary>Records a logic error — something wrong that did not raise. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Errors</b>.</summary>
-        public bool LogLogicError(string message, string logicalExpression = "", string errorCode = "", string errorMessage = "", Godot.Collections.Dictionary errorData = null, Godot.Collections.Dictionary extraData = null) =>
-            _provider.Call("log_logic_error", message, logicalExpression, errorCode, errorMessage, errorData ?? new Godot.Collections.Dictionary(), extraData ?? new Godot.Collections.Dictionary()).AsBool();
+        /// <remarks>
+        /// <para>Takes the same leading parameters as <c>log_exception</c>: the message, then the error's own message and code.</para>
+        /// </remarks>
+        public bool LogLogicError(string message, string errorMessage = "", string errorCode = "", string logicalExpression = "", Godot.Collections.Dictionary errorData = null, Godot.Collections.Dictionary extraData = null) =>
+            _provider.Call("log_logic_error", message, errorMessage, errorCode, logicalExpression, errorData ?? new Godot.Collections.Dictionary(), extraData ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>Records a debug entry. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Events</b>.</summary>
         public bool LogDebug(string message, Godot.Collections.Dictionary extraData = null) =>
@@ -165,30 +165,31 @@ namespace Flock
 
         /// <summary>Records a real-money or in-game transaction.</summary>
         /// <remarks>
+        /// <para><paramref name="currencyCode"/> is the currency <paramref name="amount"/> is in, such as <c>"USD"</c> or a game currency's name. Every other field is optional and goes in <paramref name="details"/> under its wire name: <c>shop_item_id</c>, <c>quantity</c> (1 when left out), <c>transaction_type</c> (<c>TRANSACTION_PURCHASE</c> when left out), <c>status</c> (<c>STATUS_PURCHASED</c> when left out), <c>payment_provider</c>, <c>external_transaction_id</c> and <c>currency_id</c>. Any other key fails with <c>FlockError.INVALID_ARGUMENT</c>, naming it.</para>
         /// <para>Completes with a <see cref="FlockAnalyticsAck"/> carrying the server-issued <c>FlockAnalyticsAck.transaction_id</c>.</para>
-        /// <para><b>Sent rather than spooled.</b> Transactions are rare, and the id only exists on the response — spooling would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
+        /// <para><b>Sent at once rather than kept for later.</b> Transactions are rare, and the id only exists on the response — keeping it would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(double amount, string currencyCode = "USD", string shopItemId = "", long quantity = 1, string transactionType = "purchase", string status = "completed", string paymentProvider = "", string externalTransactionId = "", string currencyId = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(double amount, string currencyCode, Godot.Collections.Dictionary details = null, CancellationToken cancellationToken = default)
         {
-            GodotObject handle = _provider.Call("record_transaction", amount, currencyCode, shopItemId, quantity, transactionType, status, paymentProvider, externalTransactionId, currencyId).AsGodotObject();
+            GodotObject handle = _provider.Call("record_transaction", amount, currencyCode, details ?? new Godot.Collections.Dictionary()).AsGodotObject();
             return new FlockResult<FlockAnalyticsAck>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockAnalyticsAck(o)));
         }
 
-        /// <summary>How many entries are spooled, of every kind.</summary>
-        public long SpooledCount =>
-            _provider.Call("spooled_count").AsInt64();
+        /// <summary>How many events and log entries are kept on disk, waiting to be sent.</summary>
+        public long WaitingEventCount =>
+            _provider.Call("waiting_event_count").AsInt64();
 
-        /// <summary>How many entries the spool has dropped to stay under its cap this run.</summary>
+        /// <summary>How many waiting entries were dropped this run to stay under <c>FlockConfig.analytics_max_cached_events</c>.</summary>
         public long DroppedCount =>
             _provider.Call("dropped_count").AsInt64();
 
-        /// <summary>Sends everything spooled.</summary>
+        /// <summary>Sends every waiting event and log entry.</summary>
         /// <remarks>
         /// <para>Completes with a <see cref="FlockFlushResult"/>: how many queued entries the server took, and how many were dropped because it refused them for good, with why the first went. Entries the server refuses for what they hold (400, 409, 413, 422) are sent again one at a time, so only the entry it cannot take is dropped; one player's events are never sent with another's. Asked while a flush is already running, it completes with that flush's result.</para>
         /// <para>Sends nothing while <c>is_collecting</c> is false: what was collected before consent was withdrawn stays queued, unsent, until it is given again or <c>clear_local_data</c> erases it.</para>
-        /// <para>Never fails for a network reason — an undeliverable spool is a spool that stays on disk, which is the whole point of it.</para>
+        /// <para>Never fails for a network reason — what cannot be delivered stays on disk, which is the whole point of keeping it.</para>
         /// </remarks>
         public async Task<FlockResult<FlockFlushResult>> FlushAsync(CancellationToken cancellationToken = default)
         {
@@ -198,24 +199,11 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockFlushResult(o)));
         }
 
-        /// <summary>Deletes everything held locally: the spool and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
+        /// <summary>Deletes everything held locally: the waiting events and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
         /// <remarks>
         /// <para><b>Every game's, not only this one's.</b> Analytics state is kept per game (by the API URL and the API key), and a player asking for their data to be erased means all of it, whichever backend the game was pointed at when it was recorded.</para>
+        /// <para>The live session is erased with the rest and is not ended on the server, so it stays open there. With a player signed in, collection on and <c>FlockConfig.analytics_auto_start_session</c> on, a new session starts.</para>
         /// </remarks>
         public void ClearLocalData() => _provider.Call("clear_local_data");
-
-        /// <summary>The way out. Local only — see the class note.</summary>
-        /// <remarks>
-        /// <para><b>Public, and called from two places on purpose.</b> The pump raises it from <c>_exit_tree</c>, and <see cref="FlockClient"/> calls it directly from its own. Belt and braces because the two are not equally reliable: this provider is a <c>RefCounted</c> the client holds, and this engine drops a signal connection the moment either end is freed — so if the provider is released before the pump reaches its own teardown, the pump's signal is delivered to nobody and the crash marker is left armed. Measured, not feared: every sweep run was reporting a crash that had not happened, because the previous run exited with a live session still marked.</para>
-        /// <para>Idempotent, so being called twice costs nothing — [method FlockAnalyticsSession.mark_ended] is what makes the second call a no-op.</para>
-        /// <para>With <c>FlockConfig.analytics_auto_end_on_quit</c> off, a quit ends nothing (owner, 2026-12-01): a close request the game may decline, or a re-initialize, leaves the session as it is, and only <c>_shut_down_as_the_process_ends</c> clears a live session's marker, so the next launch does not report the quit as a crash. A crash before that is still reported.</para>
-        /// </remarks>
-        public void Shutdown() => _provider.Call("shutdown");
-
-        /// <summary>Reports every session that launches which have ended never got to end — one per ended launch, oldest first.</summary>
-        /// <remarks>
-        /// <para>Called by <see cref="FlockClient"/> once, before anything arms a new marker. With collection off the sessions are dropped unreported: their markers already left the disk when they were taken over, so nothing is read again every launch.</para>
-        /// </remarks>
-        public void ReportLostSession() => _provider.Call("report_lost_session");
     }
 }

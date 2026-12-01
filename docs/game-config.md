@@ -46,9 +46,27 @@ Config values are read through typed getters, each taking the fallback you want 
 missing or the wrong type. **The fallback is yours, always** — a schema saying a field is nullable
 means it may be absent, not that the SDK may invent a value for it.
 
-Getters: `get_string`, `get_int`, `get_float`, `get_bool`, `get_dict`,
+Getters: `get_string`, `get_int`, `get_float`, `get_bool`, `get_dictionary`,
 `get_array` and `get_value`. `get_int()` exists for a real reason — every JSON number
 arrives as a float, so an `integer` field would otherwise never be one.
+
+### Patches
+
+A patch overrides one config's values without a new build. `resolve_config_data()` already applies it,
+so read patches directly only to show which one is in force, or to see why a value differs from the
+config's own:
+
+```gdscript
+var all: FlockResult = await Flock.game_config.get_patches().completed            # Array of FlockGamePatch
+var one: FlockResult = await Flock.game_config.get_patch(patch_id).completed      # FlockGamePatch
+var on_config: FlockResult = await Flock.game_config.get_patches_for_config(config_id).completed
+var for_version: FlockResult = await Flock.game_config.get_configs_for_version().completed   # this game version's configs
+```
+
+`get_patches_for_config()` answers an empty array when the config's own values are in force. A patch
+carries `id`, `name`, `game_config_id` (the config it overrides) and `data`, read with the same getters.
+`get_configs_for_version(tag)` answers an Array of `FlockGameConfig` for `game_version_id`, narrowed to
+one tag when you pass it.
 
 Per-player feature flags:
 

@@ -123,7 +123,7 @@ class FakeDownloader extends FlockAssetDownloader:
 		#
 		# The handle travels as an ARGUMENT rather than as `out.complete`'s
 		# receiver, and that is not a style choice: deferring the call on the
-		# handle itself lets the RefCounted die before `complete()` ever runs, so
+		# handle itself lets the RefCounted die before `_complete()` ever runs, so
 		# its own keepalive never engages and the await hangs with no error. The
 		# MessageQueue holds a strong reference to a RefCounted passed as an
 		# argument, which is what keeps it alive across the frame.
@@ -131,7 +131,7 @@ class FakeDownloader extends FlockAssetDownloader:
 		return out
 
 	func _finish(request: FlockRequest, result: FlockResult) -> void:
-		request.complete(result)
+		request._complete(result)
 
 
 func run(t) -> void:
@@ -143,6 +143,7 @@ func run(t) -> void:
 	await _byte_cache(t)
 	await _download_file_trap(t)
 	await _downloader_queue(t)
+	await _download_idle_timeout(t)
 	await _provider_caching(t)
 	await _expiry_retry(t)
 	await _coalescing(t)
@@ -639,6 +640,132 @@ func _download_file_trap(t) -> void:
 	downloader.queue_free()
 
 
+## A host on a thread of its own that answers one download with [constant BODY_SIZE]
+## bytes, twenty every fifty milliseconds, whatever the game's main thread is doing.
+class SteadyHost extends RefCounted:
+	const BODY_SIZE := 1000
+
+	var _server := TCPServer.new()
+	var _thread := Thread.new()
+	var _stopping := false
+
+	## Starts serving and answers the port.
+	func start() -> int:
+		_server.listen(0, "127.0.0.1")
+		_thread.start(_serve)
+		return _server.get_local_port()
+
+	func finish() -> void:
+		_stopping = true
+		_thread.wait_to_finish()
+		_server.stop()
+
+	func _serve() -> void:
+		var peer: StreamPeerTCP = null
+		var sent := -1
+		while not _stopping:
+			if peer == null and _server.is_connection_available():
+				peer = _server.take_connection()
+			if peer != null:
+				peer.poll()
+				if sent < 0 and peer.get_available_bytes() > 0:
+					peer.get_data(peer.get_available_bytes())
+					peer.put_data(("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % [BODY_SIZE]).to_utf8_buffer())
+					sent = 0
+				elif sent >= 0 and sent < BODY_SIZE:
+					peer.put_data("x".repeat(20).to_utf8_buffer())
+					sent += 20
+			OS.delay_msec(50)
+		if peer != null:
+			peer.disconnect_from_host()
+
+
+## A download fails as a timeout once it has received nothing for
+## [member FlockAssetDownloader.timeout_seconds], and is never cut off while bytes
+## keep arriving, however long it takes. Served by a socket the test drives itself.
+func _download_idle_timeout(t) -> void:
+	t.section("an asset download times out on silence, not on length")
+
+	var downloader := FlockAssetDownloader.new()
+	downloader.timeout_seconds = 1
+	downloader.max_attempts = 1
+	t.root.add_child(downloader)
+	DirAccess.make_dir_recursive_absolute(BYTES_ROOT + "/idle")
+
+	t.test("a host that accepts the connection and sends nothing is a timeout")
+	var silent := TCPServer.new()
+	t.check(silent.listen(0, "127.0.0.1") == OK, "the test could not open a port")
+	var held: Array = []
+	var quiet := downloader.download("http://127.0.0.1:%d/a" % [silent.get_local_port()],
+		BYTES_ROOT + "/idle/quiet.bin")
+	var waited_msec := Time.get_ticks_msec()
+	while not quiet.is_done() and Time.get_ticks_msec() - waited_msec < 4000:
+		if silent.is_connection_available():
+			held.append(silent.take_connection())
+		await t.root.get_tree().process_frame
+	var quiet_result: FlockResult = await t.await_request(quiet, 1.0)
+	t.equal(quiet_result.error_code(), FlockError.TIMEOUT)
+	t.check(quiet_result.error.hint().contains("`FlockConfig.asset_download_timeout_seconds`"),
+		"the fix names the setting that limits it: %s" % [quiet_result.error.hint()])
+	held.clear()
+	silent.stop()
+
+	t.test("the counter-case: a download still receiving after the limit finishes")
+	var trickle := TCPServer.new()
+	t.check(trickle.listen(0, "127.0.0.1") == OK, "the test could not open a port")
+	var slow := downloader.download("http://127.0.0.1:%d/b" % [trickle.get_local_port()],
+		BYTES_ROOT + "/idle/slow.bin")
+	var body := "SLOWLY"
+	var peer: StreamPeerTCP = null
+	var sent_bytes := 0
+	var next_byte_msec := 0
+	var started_msec := Time.get_ticks_msec()
+	while not slow.is_done() and Time.get_ticks_msec() - started_msec < 6000:
+		if peer == null and trickle.is_connection_available():
+			peer = trickle.take_connection()
+		if peer != null:
+			peer.poll()
+			if sent_bytes == 0 and peer.get_available_bytes() > 0:
+				peer.get_data(peer.get_available_bytes())
+				peer.put_data(("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % [body.length()]).to_utf8_buffer())
+				next_byte_msec = Time.get_ticks_msec()
+				sent_bytes = -1
+			if sent_bytes != 0 and Time.get_ticks_msec() >= next_byte_msec and maxi(sent_bytes, 0) < body.length():
+				var index := maxi(sent_bytes, 0)
+				peer.put_data(body.substr(index, 1).to_utf8_buffer())
+				sent_bytes = index + 1
+				next_byte_msec = Time.get_ticks_msec() + 450
+		await t.root.get_tree().process_frame
+	var slow_result: FlockResult = await t.await_request(slow, 1.0)
+	t.check(slow_result.ok, "a transfer that keeps receiving is not cut off: %s" % [slow_result.error_code()])
+	t.check(Time.get_ticks_msec() - started_msec > 2000, "and it took longer than the limit")
+	if slow_result.ok:
+		t.equal(FileAccess.get_file_as_string(str(slow_result.value)), body)
+	if peer != null:
+		peer.disconnect_from_host()
+	trickle.stop()
+
+	# The game's main thread stops for longer than the limit (a long load, the app in
+	# the background) while the host keeps sending. The bytes that arrived meanwhile
+	# are read only once the game runs again, so that stretch is not silence.
+	t.test("a download still receiving is not cut off by a stretch the game did not run")
+	var host := SteadyHost.new()
+	var steady := downloader.download("http://127.0.0.1:%d/c" % [host.start()], BYTES_ROOT + "/idle/steady.bin")
+	var receiving_since := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - receiving_since < 400 and not steady.is_done():
+		await t.root.get_tree().process_frame
+	var received_before: int = downloader._running[0]["http"].get_downloaded_bytes() \
+		if not downloader._running.is_empty() else 0
+	t.check(received_before > 0 and not steady.is_done(), "the precondition: the transfer is receiving")
+	OS.delay_msec(1600)
+	var steady_result: FlockResult = await t.await_request(steady, 5.0)
+	host.finish()
+	t.check(steady_result.ok, "the transfer was cut off: %s" % [steady_result.error_code()])
+	if steady_result.ok:
+		t.equal(FileAccess.get_file_as_bytes(str(steady_result.value)).size(), SteadyHost.BODY_SIZE)
+	downloader.queue_free()
+
+
 func _downloader_queue(t) -> void:
 	t.section("C1 — the concurrency cap is a queue")
 
@@ -838,15 +965,28 @@ func _coalescing(t) -> void:
 	# fake would resolve the first handle before the second caller ran.
 	var a := provider.get_all()
 	var b := provider.get_all()
-	t.check(a == b, "the second caller should receive the same handle")
-	await t.await_request(a)
+	t.check(a != b, "each caller has a handle of its own")
+	a.cancel()
+	var b_result: FlockResult = await t.await_request(b)
+	t.check(b_result.ok, "one caller cancelling does not end the read for the other: %s" % [
+		b_result.error.code if b_result.error else ""])
 	t.equal(http.count(ALL), 1)
+
+	t.test("the caller that joined cancelling does not end the read for the first")
+	var joined_first := provider.get_all()
+	var joined_second := provider.get_all()
+	joined_second.cancel()
+	var first_result: FlockResult = await t.await_request(joined_first)
+	t.check(first_result.ok, "the first caller still gets its answer: %s" % [
+		first_result.error.code if first_result.error else ""])
+	t.equal((await t.await_request(joined_second)).error_code(), FlockError.CANCELLED, "the joiner is cancelled")
 
 	t.test("two byte reads on the same frame share one transfer")
 	var c := provider.get_file_path(ASSET_ID)
 	var d := provider.get_file_path(ASSET_ID)
-	t.check(c == d, "the second caller should receive the same handle")
-	await t.await_request(c)
+	t.check(c != d, "each caller has a handle of its own")
+	c.cancel()
+	t.check((await t.await_request(d)).ok, "one caller cancelling does not end the transfer for the other")
 	t.equal(downloader.urls.size(), 1, "one transfer, not two")
 
 	downloader.queue_free()
@@ -1037,6 +1177,21 @@ func _transient_cleanup(t) -> void:
 	# turned the cache off.
 	t.equal(_files_under(dir), 0, "a disabled cache must leave no files behind")
 
+	t.test("two byte reads of one asset on one frame both get the bytes with caching disabled")
+	downloader.outcomes = [{"bytes": PackedByteArray([4, 5])}]
+	provider.clear_cache()
+	var files_before := _files_under(dir)
+	var first := provider.get_bytes(ASSET_ID)
+	var second := provider.get_texture(ASSET_ID)
+	var third := provider.get_bytes(ASSET_ID)
+	var first_result: FlockResult = await t.await_request(first)
+	var third_result: FlockResult = await t.await_request(third)
+	await t.await_request(second)
+	t.check(first_result.ok and third_result.ok,
+		"the second reader was not handed a deleted file: %s" % [third_result.error_code()])
+	t.equal(third_result.value, PackedByteArray([4, 5]))
+	t.equal(_files_under(dir), files_before, "and the throwaway file is still deleted")
+
 	downloader.queue_free()
 
 
@@ -1069,15 +1224,15 @@ func _client_wiring(t) -> void:
 	var client := preload("res://addons/flock/core/flock_client.gd").new()
 	t.root.add_child(client)
 
-	var config := FlockConfig.new()
+	var config: FlockConfig = t.client_config()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "01KVCSB5ND68QBATA4468M0APS"
 	config.asset_cache_directory = BYTES_ROOT + "/wiring"
 	config.asset_cache_max_size_mb = 7
-	config.asset_download_retry_count = 2
+	config.asset_download_max_attempts = 2
 	config.asset_max_concurrent_downloads = 5
-	config.asset_download_timeout_seconds = 0
+	config.asset_download_timeout_seconds = 12
 
 	t.test("initialize builds the provider")
 	var result: FlockResult = client.initialize(config)
@@ -1086,7 +1241,7 @@ func _client_wiring(t) -> void:
 
 	t.test("every one of the six asset config fields reaches something")
 	# The repo's standing rule: a field whose feature exists MUST be wired.
-	t.check(client.assets.is_caching(), "enable_asset_cache")
+	t.check(client.assets.is_caching(), "asset_cache_enabled")
 	t.equal(client.assets.cache_directory(), BYTES_ROOT + "/wiring", "asset_cache_directory")
 	t.equal(client.assets.cache_budget_bytes(), 7 * 1024 * 1024, "asset_cache_max_size_mb")
 
@@ -1095,16 +1250,15 @@ func _client_wiring(t) -> void:
 		if child is FlockAssetDownloader:
 			downloader = child
 	t.check(downloader != null, "the downloader should be parented to the client")
-	t.equal(downloader.timeout_seconds, 0, "asset_download_timeout_seconds")
+	t.equal(downloader.timeout_seconds, 12, "asset_download_timeout_seconds")
 	t.equal(downloader.max_concurrent_downloads, 5, "asset_max_concurrent_downloads")
 
-	t.test("retry_count is a count of RETRIES and becomes one more attempt")
-	# The two vocabularies differ, and mapping straight through would quietly
-	# give 2 attempts where the field promises 2 retries.
-	t.equal(downloader.max_attempts, 3, "asset_download_retry_count + 1")
+	t.test("max_attempts counts every attempt, the first included, as the API's does")
+	t.equal(downloader.max_attempts, 2, "asset_download_max_attempts")
+	t.equal(FlockConfig.new().asset_download_max_attempts, 4, "one try and three more, as before")
 
 	t.test("a disabled cache is honoured end to end")
-	config.enable_asset_cache = false
+	config.asset_cache_enabled = false
 	client.initialize(config)
 	t.check(not client.assets.is_caching())
 
@@ -1114,10 +1268,8 @@ func _client_wiring(t) -> void:
 	t.equal(client.assets.cached_bytes(), 0)
 	t.equal(client.assets.cached_count(), 0)
 
-	t.test("the default download timeout is 0 — no timeout")
-	# A large asset on a slow connection must not be killed by a policy meant
-	# for API calls.
-	t.equal(FlockConfig.new().asset_download_timeout_seconds, 0)
+	t.test("the default download timeout is 30 seconds without receiving anything")
+	t.equal(FlockConfig.new().asset_download_timeout_seconds, 30)
 
 	client.free()
 

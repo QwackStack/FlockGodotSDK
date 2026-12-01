@@ -93,7 +93,7 @@ namespace Flock
 
         /// <summary>Formats <paramref name="score"/> the way this board measures.</summary>
         /// <remarks>
-        /// <para><b>This is the only place the SDK knows what a score means.</b> Every JSON number reaches GDScript as a [float], so an <c>integer</c> board's 42 arrives as <c>42.0</c> and renders as "42.0" unless something knows better; and a <c>duration</c> board's 91.5 is ninety-one and a half <i>seconds</i>, which the wire never says.</para>
+        /// <para><b>This is the only place the SDK knows what a score means.</b> Every JSON number reaches GDScript as a <c>double</c>, so an <c>integer</c> board's 42 arrives as <c>42.0</c> and renders as "42.0" unless something knows better; and a <c>duration</c> board's 91.5 is ninety-one and a half <i>seconds</i>, which the wire never says.</para>
         /// <para>Returns an empty string for a score that is not there — pass <c>FlockPlayerRank.score</c> straight in and an unranked player formats as nothing rather than as "0".</para>
         /// </remarks>
         public string FormatScore(Variant score) =>

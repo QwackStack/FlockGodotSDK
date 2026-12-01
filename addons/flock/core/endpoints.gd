@@ -23,9 +23,9 @@ extends RefCounted
 ## claimed 32 ROOT when there were 33, and nothing could see it.
 ##
 ## [b]Routes the spec gained later are added by the feature that calls them[/b],
-## never seeded as rows nothing uses: `GET /v1/notification/schedule` with the
-## scheduling ticket, `GET /v1/game_config/me/by-name/{name}` with the signed-in
-## player's configs. `generate_endpoints.py --diff` lists the rest.
+## never seeded as rows nothing uses: `GET /v1/notification/schedule` with
+## scheduled notifications, `GET /v1/game_config/me/by-name/{name}` with the
+## signed-in player's configs. `generate_endpoints.py --diff` lists the rest.
 ##
 ## [b]`shape` is the point of this table.[/b] Which response shape a route
 ## uses is a property of that route and does not follow the path prefix, so
@@ -182,12 +182,18 @@ const ALL := {
 	"player_link_oauth": {"method": "POST", "path": "/v1/player/link/oauth/{provider}", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"player_list_accounts": {"method": "GET", "path": "/v1/player/accounts", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"player_name_available": {"method": "GET", "path": "/v1/player/name-available", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"player_password_forgot": {"method": "POST", "path": "/v1/player/password/forgot", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"player_password_reset": {"method": "POST", "path": "/v1/player/password/reset", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"player_send_email_verification": {"method": "POST", "path": "/v1/player/email/send-verification", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	# The four email-code routes are not retryable. Asking for a code mails a new
+	# one that replaces the code before it, so a re-send after a lost reply leaves the
+	# player holding a code that no longer works. Using a code spends it, so a
+	# re-send answers that the code is wrong although the first send worked.
+	"player_password_forgot": {"method": "POST", "path": "/v1/player/password/forgot", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	"player_password_reset": {"method": "POST", "path": "/v1/player/password/reset", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	"player_send_email_verification": {"method": "POST", "path": "/v1/player/email/send-verification", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"player_unlink": {"method": "POST", "path": "/v1/player/unlink/{provider}", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
-	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
-	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
+	# Not retryable: every send records a transaction, so a re-send after a reply
+	# lost in transit records one purchase twice.
+	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	# Never retried: the server rotates both tokens as it answers, so a second
 	# attempt after a lost reply carries a refresh token that is already dead and
 	# is refused — which would end a sign-in that was never in trouble. This flag
@@ -195,11 +201,14 @@ const ALL := {
 	# twice by two callers is FlockSession's register of renewals on their way.
 	"refresh_player_token": {"method": "POST", "path": "/v1/player/token/refresh", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"register_device_token": {"method": "POST", "path": "/v1/device_token/register", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
-	"register_player_with_apple_route": {"method": "POST", "path": "/v1/player/register/apple", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"register_player_with_device_id": {"method": "POST", "path": "/v1/player/register/device", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"register_player_with_email_password": {"method": "POST", "path": "/v1/player/register", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"register_player_with_google_route": {"method": "POST", "path": "/v1/player/register/google", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"register_player_with_steam_route": {"method": "POST", "path": "/v1/player/register/steam", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	# Not retryable: a registration that made the account and lost its reply comes
+	# back from a re-send as already registered, reporting failure for an account
+	# that exists.
+	"register_player_with_apple_route": {"method": "POST", "path": "/v1/player/register/apple", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	"register_player_with_device_id": {"method": "POST", "path": "/v1/player/register/device", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	"register_player_with_email_password": {"method": "POST", "path": "/v1/player/register", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	"register_player_with_google_route": {"method": "POST", "path": "/v1/player/register/google", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	"register_player_with_steam_route": {"method": "POST", "path": "/v1/player/register/steam", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"revoke_player_token": {"method": "POST", "path": "/v1/player/token/revoke", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	# Not retryable: every send creates a row, so a re-send after a reply lost in
 	# transit is a second reminder — and the game only ever learns one id to cancel.

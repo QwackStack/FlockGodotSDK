@@ -4,7 +4,7 @@ extends RefCounted
 ## One page of player-data rows, plus enough to know whether there are more.
 ##
 ## [codeblock]
-## var result: FlockResult = await Flock.player.get_all_data("", 1, 100).completed
+## var result: FlockResult = await Flock.player.get_my_data(1, 100).completed
 ## if result.ok and result.value.has_more():
 ##     # ask for result.value.page + 1
 ## [/codeblock]
@@ -16,7 +16,7 @@ extends RefCounted
 ## an answer on the type instead of arithmetic at every call site.
 ##
 ## The SDK asks for a larger page than the server's default (see
-## [method FlockPlayerProvider.get_all_data]), which makes the common case one
+## [method FlockPlayerProvider.get_my_data]), which makes the common case one
 ## request without pretending paging has gone away.
 
 ## The rows on this page, in the order the server sent them.

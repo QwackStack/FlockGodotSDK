@@ -8,7 +8,7 @@ extends RefCounted
 ## how a body is built has no way to alter a command already queued.
 ##
 ## Internal to the command surface. A game reads
-## [method FlockCommandProvider.pending_write_count] rather than these.
+## [method FlockPlayerProvider.pending_write_count] rather than these.
 ##
 ## [b]Money is never queued[/b], so no entry here can be a funds grant.
 
@@ -43,7 +43,9 @@ var player_data_id: String = ""
 ## would aim the backstop at precisely the case it exists to protect: the offline
 ## latch lapses every 30 seconds, so a game left open with no network retries on
 ## its own every half-minute and a budget counting those would throw the player's
-## change away after less than half an hour of being on a plane.
+## change away after less than half an hour of being on a plane. A failure that
+## passes on its own (a 5xx, 408 or 429) is not counted either, so an outage of any
+## length keeps the write.
 var attempts: int = 0
 
 

@@ -23,7 +23,7 @@ foreach (FlockStandingEntry entry in page.Value.Items)
     GD.Print($"{entry.Rank} {entry.PlayerName} {board.Value.FormatScore(entry.Score)}");
 ```
 
-**`is_ranked()` is the only test** — an unranked player's rank and score both arrive as null, and no
+**`is_ranked()` is the only test** — an unranked player's rank and score read 0 and 0.0 (the server sends null), and no
 sentinel is safe: a score of 0 is legitimate, and so is a negative one on a lower-is-better board.
 
 **Render scores through `format_score()`.** It is the only place the SDK knows what a score means: a

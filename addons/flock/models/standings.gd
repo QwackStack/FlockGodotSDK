@@ -31,14 +31,14 @@ var window: String = ""
 ## size of [member items].
 var total: int = 0
 
-## Which page this is, 1-based, as the SDK asked for it. Zero on an
-## around-me read, which is not paged.
+## Which page this is, 1-based, as the SDK asked for it. 1 on an around-me read,
+## which is one slice rather than a page.
 ##
 ## [b]Recorded rather than echoed.[/b] The response carries only [member window],
 ## [member total] and [member items], so unlike every other paged surface on this
 ## SDK there is no server-sent page or limit to trust — the provider stamps what
 ## it requested.
-var page: int = 0
+var page: int = 1
 
 ## How many rows a full page holds, as the SDK asked for it. Zero on an
 ## around-me read.
@@ -80,8 +80,8 @@ func contains_player(player_id: String) -> bool:
 
 ## Builds a slice from the envelope's payload.
 ##
-## [param page] and [param limit] are what the caller asked for; pass 0 for both
-## on a read that does not page.
+## [param page] and [param limit] are what the caller asked for; pass 1 and 0 on
+## a read that does not page.
 ##
 ## [b]`refused_recently` and `bounds_refused_recently` are on the wire and are
 ## deliberately not read.[/b] Both are always 0 here: the server computes them
@@ -93,7 +93,7 @@ func contains_player(player_id: String) -> bool:
 ##
 ## A board's refusals do reach the game, on the write that caused them — see
 ## [FlockLeaderboardRefusal].
-static func from_dict(data: Dictionary, page: int = 0, limit: int = 0) -> FlockStandings:
+static func from_dict(data: Dictionary, page: int = 1, limit: int = 0) -> FlockStandings:
 	var standings := FlockStandings.new()
 	standings.window = str(data.get("window", ""))
 	standings.total = int(data.get("total", 0))

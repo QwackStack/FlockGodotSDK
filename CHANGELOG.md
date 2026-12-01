@@ -7,13 +7,113 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-01
+
+The public API as it will be at 1.0, and every defect a review of the whole SDK found before it.
+
+### Changed (breaking)
+
+- **One word for signing in.** `login_with_*` is `sign_in_with_*`; `refresh_token()` is `renew_sign_in()`;
+  `try_restore_session()` is `restore_sign_in()`; `auth_test()` is `check_sign_in_with_server()`, which completes with
+  the player id the server sees. The signals are `signed_in`, `signed_out`, `sign_in_expired`, `sign_in_renewed` and
+  `sign_in_restored`. `FlockConfig.persist_session` and `session_file_path` are `persist_sign_in` and
+  `sign_in_file_path`. "Session" now means only the analytics play session.
+- **Signing in or registering completes with a `FlockAuthInfo`**, the same one `signed_in` carries. No tokens reach
+  the game.
+- **Every signal is typed.** `session_ended` carries a `FlockSessionSummary`, and `session_summary()` returns one, or
+  null when there is no session.
+- **Player-data writes are on `Flock.player`** (`update_player_data`, `update_player_data_field`, `add_game_funds`,
+  `unlock_achievement`, `flush_pending_writes`, `pending_write_count`, `clear_pending_writes`); `Flock.commands` is gone.
+  `flush_pending_writes()` completes with a `FlockFlushResult`, and a call made while one runs joins it.
+- **"Me" or a named player:** `get_my_data()` and `get_player_data(player_id)`, `get_my_ban()` and
+  `get_player_ban(player_id)`, `get_my_inventory()` and `get_player_inventory(player_id)`, `purchase(item)` and
+  `purchase_for_player(item, player_id)`. No call takes an empty id to mean the signed-in player.
+- **Analytics:** `track_event()` is `record_event()`; `spooled_count()` is `waiting_event_count()`.
+  `record_transaction(amount, currency_code, details)` needs the currency, and its other fields go in `details`; a key
+  it does not know fails with `flock.invalid_argument`, naming it.
+- **`add_game_funds()` is refused while earlier writes are waiting**, with `flock.invalid_argument` and a fix that
+  says to call `flush_pending_writes()` first: sent past them, the grant would reach the server before them.
+- **An analytics provider kept from before `initialize()`** answers `flush()` and `end_session()` with the
+  `flock.not_signed_in` failure that says it belongs to an earlier client, as its other calls already did.
+  `log_logic_error()` starts with the same arguments as `log_exception()`.
+- **Settings:** `enable_offline_cache` and `enable_asset_cache` are `offline_cache_enabled` and `asset_cache_enabled`;
+  `offline_latch_seconds` is `offline_grace_seconds`; `asset_download_retry_count` is `asset_download_max_attempts`,
+  which counts every attempt (default 4). `asset_download_timeout_seconds` now defaults to 30 and is the time a
+  download may go without receiving anything; before, a stalled download never ended.
+- `FlockConfigProvider` is `FlockGameConfigProvider`. `FlockAnalyticsAck.ok` is gone; its `count`, and
+  `FlockLeaderboardRefusal.retry_after_seconds`, are null when the server did not send them. Every listing's first
+  page is 1. Lists of names are `PackedStringArray`. `get_dict()` is `get_dictionary()`, `is_apns_token()` is
+  `is_apple_push_token()`, and `FlockAuthInfo.METHOD_SESSION_RESTORE` is `METHOD_SIGN_IN_RESTORE`.
+- **Calls a game must not make are internal now:** `Flock.http()`, `cache()` and `session()` are gone, and the
+  analytics provider's shutdown, `FlockEvents.raise()`, `FlockRequest.complete()` and its siblings are no longer public.
+- C#: the error codes are constants on `FlockError`, beside `ServerMessage`, `ReachedServer`, `IsTransient`,
+  `IsPermanentlyRefused` and `Describe()`; `FlockResult<T>.ValueOr()`; `ToDictionary()` is a method.
+
+### Changed
+
+- `get_items_by_shop()` takes an optional `patch_id`.
+- **A purchase, consume or fund grant refused for an expired token renews the sign-in and is sent once more**: the
+  server refuses it before doing anything. Any other failure is still never sent again.
+- **A purchase, consume or fund grant whose outcome is unknown** (no answer, a server failure, an answer that cannot be
+  read) says so, and says to read the wallet or inventory before offering it again.
+- **A player-data write made while nobody is signed in is refused** with `flock.not_signed_in`, rather than queued
+  where nothing would ever send it.
+- Registering, recording a transaction, and the password-reset and email-verification calls are not retried after a
+  failure: a second send would change what the first did.
+- `FlockError.server_message` holds the server's own message.
+- A re-initialize ends the analytics session as `restarted`. `clear_local_data()` starts a new session for a signed-in
+  player; the erased one stays open on the server. A close request the game may decline, and an Android back press,
+  end the session only when the engine will really quit on them. `sdk_heartbeat` carries the pause count.
+
+### Fixed
+
+- **Signing out could sign out a player who signed in meanwhile**, delete their saved sign-in and revoke their token
+  on the server. A sign-out now ends only the sign-in it was asked for, and the revoke renews an expired token so it
+  reaches the server.
+- **A write made while earlier writes were queued went out first**, so an older value landed on the server last.
+- **Player-data writes, achievements and the template read never renewed an expired token**, so every save failed
+  once a sign-in was older than its token.
+- **One player's template rows were served to the next player.** `clear_pending_writes()` left the discarded values
+  showing.
+- **Requests froze while the scene tree was paused**, and retries froze at `Engine.time_scale` 0. A retry went out
+  with the sign-in of whoever had signed in since; a request waiting for a connection was sent after a re-initialize
+  to the old address with the new key; a request cancelled while waiting to retry was sent anyway, and so was a
+  purchase, fund grant or write cancelled while it waited for a free connection.
+- **Cancelling a call several callers shared ended it for all of them** (sign-out, flush, every shared read), and a
+  call that writes, cancelled while its token was renewed, was still sent. A timed cancel from C# ran off the main thread.
+- **A call sent again after its token was renewed could go out as the next player** when their sign-in answered on
+  the same frame: a sign-out's revoke ended their sign-in, and a template read kept their rows as the first player's.
+- **A write queued offline was dropped after a few minutes of the server answering 503** while the game kept saving;
+  a 5xx, 408 or 429 no longer counts toward its 50 attempts. An achievement cancelled while its row was read was still
+  unlocked, and a fund grant or achievement whose player signed out or changed during that read went out, or was
+  queued, as the next player; it completes with `flock.cancelled`.
+- **An asset download was cut off as a timeout after the game stopped running** for longer than the limit; its timeout
+  now says how to raise or remove the limit.
+- Whole numbers from 2^63 in a waiting event are sent as read, rather than 9223372036854775807 wrapping negative.
+- **Withdrawing consent did not stop a send already running**, a withdrawal in one copy of the game did not reach
+  another, and a re-initialized client's old analytics kept sending, so events went out twice.
+- **A purchase the game cancelled while its sign-in was renewed was recorded as a failed transaction.** It records
+  none now. A session end that failed after a re-initialize of the same game was dropped; the new client sends it
+  once the server is reachable.
+- **A session that failed to start was never tried again.** A session found at start-up was reported with the
+  report's time instead of the time it ended, sent once only, never counted as a bounce after a crash, and named the
+  reporting launch's SDK version.
+- **Whole numbers in events sent on a later launch arrived as decimals** (`1310.0`). They are read back whole,
+  including from files earlier versions saved.
+- **A renewal refused after its player signed out** answered with the server's refusal; it answers
+  `flock.not_signed_in`. A late renewal after a re-initialize no longer deletes the new key's saved sign-in, a sign-in
+  answered after a re-initialize says so, and a replaced notifications provider no longer writes its push-token list
+  into another backend's file.
+- With the asset cache off, a second reader of the same asset on one frame failed.
+- Five C# linked-account calls always answered null, and C# kept the old providers after a re-initialize.
+
 ## [0.28.2] - 2026-12-01
 
 Whose an analytics session is, and what happens to its end.
 
 ### Changed
 
-- **An expired sign-in ends the analytics session, as signing out does** (owner, 2026-12-01). Before, a session
+- **An expired sign-in ends the analytics session, as signing out does**. Before, a session
   whose sign-in could no longer be renewed carried on for nobody, and the next player's events joined it.
 - **Another player signing in without a sign-out ends the previous player's session** the same way, and the new
   player gets a session of their own. Before, the new player's events joined the old session.
@@ -65,8 +165,8 @@ What a quit, a consent answer and an unknown sign-in do, made to match what they
 
 ### Changed
 
-- **`analytics_persist_session` off now turns quit and crash tracking off too**, as decided for 1.0 (owner,
-  2026-11-15). Before, it only stopped the session number being kept. Off, no marker is kept, so the next launch
+- **`analytics_persist_session` off now turns quit and crash tracking off too**. Before, it only
+  stopped the session number being kept. Off, no marker is kept, so the next launch
   reports nothing, and **a session ended by a quit or a crash stays open on the server**.
 - **`player.invalid_login_credentials` names the call for the way in.** A device is told to call
   `register_with_device()` once, an email that the email or password is wrong (or to register first), and a
@@ -159,7 +259,7 @@ reach the server.
 
 ### Added
 
-- **An Android export gets the INTERNET permission without a setup step** (owner decision, 2026-11-30). Godot's
+- **An Android export gets the INTERNET permission without a setup step**. Godot's
   Android export leaves the permission off, and without it every call fails as if the player were offline. While
   the addon is enabled, its export plugin turns the permission on for every Android export; the export dialog
   shows it as set by a plugin.
@@ -182,7 +282,7 @@ reach the server.
   id, which the Web does not have, and Godot printed `ERROR: OS::get_unique_id() is not available on the Web
   platform` each time. `FlockAuthProvider.this_device_id()` now answers "" there without asking.
 - **An asset download that cannot write its file fails with its own code, `flock.asset_not_saved`, and is not
-  downloaded again** (owner decision, 2026-11-30). A full disk or a folder that cannot be written read as
+  downloaded again**. A full disk or a folder that cannot be written read as
   `flock.network_unreachable` ("could not reach the storage", with a fix about storage), so a game treated it as
   the player being offline, and the download was repeated up to three more times only to fail the same write. It
   now says "Could not save the downloaded asset", its fix names the disk and the folder, and it fails at once.
@@ -210,7 +310,7 @@ A purchase whose item cannot be read is no longer sent.
 
 ### Changed
 
-- **`Flock.shop.purchase()` stops when its item read fails** (owner decision, 2026-11-29). A purchase reads the item
+- **`Flock.shop.purchase()` stops when its item read fails**. A purchase reads the item
   first, for the price and currency its analytics records carry. When that read failed, the purchase was sent anyway.
   Now nothing is sent, no `Started` or `Failed` record is written, and the read's failure is the answer. So an id no
   item has completes with `shop_item.shop_item_not_found` (it was `shop.item_not_found`, from the purchase), and a
@@ -224,7 +324,7 @@ A purchase whose item cannot be read is no longer sent.
 - **A purchase cancelled while its item was being read is no longer sent.** The game was told the purchase was
   cancelled, yet it went out once the read answered, and could charge the player.
 - **A purchase for the signed-in player is no longer sent when that player signs out or changes while its item is
-  read** (owner decision, 2026-11-29). It went out naming the player who left, and the server bought for them. It now
+  read**. It went out naming the player who left, and the server bought for them. It now
   completes with `flock.cancelled`. A purchase that names its `player_id` is sent as named.
 - **The analytics docs say that a purchase's automatic records wait for consent.** They said every transaction record
   was exempt; only a `Flock.analytics.record_transaction()` call made by the game is.
@@ -257,7 +357,7 @@ An answer served offline no longer lasts for the rest of the launch.
 ### Changed
 
 - `Flock.assets.get_all()` and `get_by_id()` fail with `flock.invalid_response` when the server's answer is not a
-  list or an object (owner decision, 2026-11-29). Before, `get_by_id()` answered success with a null value and `get_all()`
+  list or an object. Before, `get_by_id()` answered success with a null value and `get_all()`
   an empty list.
 - Two `Flock.game` reads of the same thing started on the same frame share one request, as the other providers'
   reads already did.
@@ -836,8 +936,8 @@ Every failure says what is wrong and how to fix it.
   analytics being unavailable, refused or switched off can never make a purchase fail. The item is
   read first for its price and currency, which is what those records carry.
   `FlockAnalyticsProvider.TRANSACTION_PURCHASE` and `STATUS_STARTED`/`_PURCHASED`/`_FAILED` name the
-  values, which match what the other engines already write so a dashboard does not get two buckets
-  for one concept.
+  values, so one kind of transaction always arrives under one name and a dashboard does not show it
+  twice.
 
 - **Signing out now ends the analytics session**, so a session cannot outlive the player it belongs
   to and attribute the next player's play to them.

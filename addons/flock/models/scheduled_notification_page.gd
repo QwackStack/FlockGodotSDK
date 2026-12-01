@@ -13,7 +13,7 @@ var items: Array[FlockScheduledNotification] = []
 var total: int = 0
 
 ## Which page this is, 1-based, as the server echoed it.
-var page: int = 0
+var page: int = 1
 
 ## How many schedules a full page holds, as the server echoed it.
 var limit: int = 0
@@ -32,7 +32,7 @@ static func from_dict(data: Dictionary) -> FlockScheduledNotificationPage:
 	var listing := FlockScheduledNotificationPage.new()
 	listing.items = FlockScheduledNotification.list_from(data.get("items"))
 	listing.total = maxi(FlockEnvelope.count_in(data, "total"), 0)
-	listing.page = maxi(FlockEnvelope.count_in(data, "page"), 0)
+	listing.page = maxi(FlockEnvelope.count_in(data, "page"), 1)
 	listing.limit = maxi(FlockEnvelope.count_in(data, "limit"), 0)
 	return listing
 

@@ -16,7 +16,7 @@ extends FlockProviderBase
 ##
 ## [b]Four reads and nothing else.[/b] A game never writes a score here. Boards
 ## project over player data, so a score changes by writing the field the board
-## watches — [method FlockCommandProvider.update_player_data_field] — and a board
+## watches — [method FlockPlayerProvider.update_player_data_field] — and a board
 ## that then turns the update away says so on that write, as a
 ## [FlockLeaderboardRefusal].
 ##
@@ -40,6 +40,10 @@ extends FlockProviderBase
 ## [method clear_cache] has no player-scoped state to get wrong: one player's
 ## placement can never be served to the next on a shared device, and signing out
 ## needs no call here.
+##
+## [b]A cached answer is shared, so treat it as read-only.[/b] The models and lists
+## a read hands back are the ones the cache holds, and the next read of the same
+## thing answers them again.
 
 ## First segment of every scope this provider writes. The game version comes
 ## first, as the snapshot store requires, so a build shipping a new version drops
@@ -71,11 +75,11 @@ var _boards_by_name: Dictionary = {}
 ## the first read after that asks the server.
 func get_by_name(name: String) -> FlockRequest:
 	if name.is_empty():
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT, "A leaderboard name is required.")
 
 	if _boards_by_name.has(name):
-		return FlockRequest.succeeded(_boards_by_name[name])
+		return FlockRequest._succeeded(_boards_by_name[name])
 
 	return _read(_KEY_BOARD + name,
 		func() -> FlockRequest:
@@ -107,14 +111,14 @@ func get_standings(
 	country: String = ""
 ) -> FlockRequest:
 	if name.is_empty():
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT, "A leaderboard name is required.")
 	# Not a style guard: the server answers `page=0` with a 500, so an unchecked
 	# off-by-one at a call site would surface as a backend fault.
 	if page < 1:
-		return FlockRequest.failed(FlockError.INVALID_ARGUMENT, "Pages are numbered from 1.")
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "Pages are numbered from 1.")
 	if limit < 1:
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT, "A page must hold at least one entry.")
 
 	var query := {"page": page, "limit": limit}
@@ -138,7 +142,7 @@ func get_my_rank(
 	country: String = ""
 ) -> FlockRequest:
 	if name.is_empty():
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT, "A leaderboard name is required.")
 	if not _session.is_signed_in():
 		return _require_sign_in("Reading your rank")
@@ -171,10 +175,10 @@ func get_around_me(
 	country: String = ""
 ) -> FlockRequest:
 	if name.is_empty():
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT, "A leaderboard name is required.")
 	if neighbours < 1:
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT, "Ask for at least one neighbour.")
 	if not _session.is_signed_in():
 		return _require_sign_in("Reading the standings around you")
@@ -187,7 +191,7 @@ func get_around_me(
 			return _send("get_around_me", null, {"name": name}, query, true),
 		# Unpaged: 0/0 is what makes has_more() false, rather than a lie computed
 		# from a page size this read never had.
-		func(data: Dictionary) -> Variant: return FlockStandings.from_dict(data, 0, 0))
+		func(data: Dictionary) -> Variant: return FlockStandings.from_dict(data, 1, 0))
 
 
 # ── Cache ────────────────────────────────────────────────────────────────────

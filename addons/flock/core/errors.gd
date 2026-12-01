@@ -52,8 +52,7 @@ const ASSET_DECODE_FAILED := "flock.asset_decode_failed"
 ## the folder it is saved to cannot be written.
 ##
 ## Not [constant NETWORK_UNREACHABLE]: the storage answered, so the player is not
-## offline, and downloading again would only fail the same write (owner,
-## 2026-11-30). Not retried.
+## offline, and downloading again would only fail the same write. Not retried.
 const ASSET_NOT_SAVED := "flock.asset_not_saved"
 
 # ── Status-derived codes, for error responses carrying no coded body ─────────
@@ -76,7 +75,8 @@ var message: String = ""
 ## HTTP status, or 0 when the request never reached the server.
 var status: int = 0
 
-## The server's own message, when it sent one. Empty for client-side failures.
+## The server's own message, when it sent one with its error code. Empty for
+## client-side failures and for answers carrying no Flock error code.
 var server_message: String = ""
 
 ## How to fix it, given where the failure was made when that place knows better
@@ -253,7 +253,7 @@ func is_transient() -> bool:
 ## from a proxy or gateway that never consulted the backend at all.
 ##
 ## [b]Lives here rather than on a provider because two surfaces now need the same
-## verdict.[/b] The offline write queue and the analytics spool both have to
+## verdict.[/b] The offline write queue and the waiting analytics events both have to
 ## decide whether to drop an entry or keep retrying it, and a second copy of this
 ## reasoning is a copy that drifts — the two would disagree about a status
 ## neither author thought about, in the one code path whose bugs are silently

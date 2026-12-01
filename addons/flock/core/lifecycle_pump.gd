@@ -79,7 +79,6 @@ var _flush_elapsed: float = 0.0
 ## background-ish notification for a single backgrounding — a focus-out and an
 ## application-paused can both arrive — and a pump that believed each of them
 ## would double every pause count and restart the away-clock mid-absence.
-## Removing this guard was a caught mutation on another engine.
 var _backgrounded: bool = false
 
 ## When the current backgrounding began, in engine milliseconds.
@@ -125,8 +124,14 @@ func _notification(what: int) -> void:
 			_background()
 		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
 			_foreground()
-		NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_WM_GO_BACK_REQUEST:
-			_quit()
+		# Only when the engine quits on it: a game that turned these off may decline
+		# the request and keep running, and its session with it.
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			if get_tree().auto_accept_quit:
+				_quit()
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			if get_tree().quit_on_go_back:
+				_quit()
 		NOTIFICATION_PREDELETE:
 			_quit()
 		NOTIFICATION_CRASH:

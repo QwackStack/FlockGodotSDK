@@ -6,9 +6,8 @@ extends RefCounted
 ## [b]This base class keeps nothing.[/b] It holds tokens for the lifetime of the
 ## process and forgets them on exit, which is the correct default for an SDK that
 ## has not been told where it may write: a game that never asks for persistence
-## never gets a credential on disk. A2 supplies the encrypted-file subclass, and
-## nothing else has to change when it does — [FlockSession] only ever talks to
-## this interface.
+## never gets a credential on disk. [FlockEncryptedTokenStore] is the saved one,
+## and [FlockSession] only ever talks to this interface.
 ##
 ## [b]Methods are named `read_tokens` / `write_tokens`, not `load` / `save`.[/b]
 ## `load` is a global GDScript function and shadowing it inside a class is a

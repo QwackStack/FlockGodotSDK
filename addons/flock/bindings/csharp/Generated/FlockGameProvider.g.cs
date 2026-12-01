@@ -20,6 +20,10 @@ namespace Flock
 
         internal FlockGameProvider(GodotObject provider) => _provider = provider;
 
+        /// <summary>Whether this facade speaks to <paramref name="provider"/>, not one an earlier initialize built.</summary>
+        internal bool Wraps(GodotObject provider) =>
+            GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
+
         /// <summary>The game this build's API key belongs to.</summary>
         /// <remarks>
         /// <para>There is no game id on the wire — the key identifies the game — so this takes no argument and answers for whatever <c>FlockConfig.api_key</c> was initialized with.</para>

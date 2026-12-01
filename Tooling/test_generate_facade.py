@@ -86,6 +86,92 @@ class StrictGate(unittest.TestCase):
         self.assertIn("public static string PlatformOfThisDevice", files["FlockDeviceToken.g.cs"])
         self.assertIn("public static string ThisDeviceId", files["FlockAuthProvider.g.cs"])
 
+    def test_a_lowercase_type_in_a_doc_is_named_as_csharp_sees_it(self):
+        g = importlib.reload(generate_facade)
+        block = g.doc_block("An [int], or null when unsent. A [float] too. See [FlockAsset].")
+        self.assertIn("<c>long</c>", block)
+        self.assertIn("<c>double</c>", block)
+        self.assertNotIn("[int]", block)
+        self.assertIn('<see cref="FlockAsset"/>', block, "the counter-case: a Flock type stays a reference")
+
+    def test_the_csharp_error_codes_are_the_gdscript_ones(self):
+        import re
+        here = os.path.dirname(os.path.abspath(__file__))
+        addon = os.path.join(here, "..", "addons", "flock")
+        gd = re.findall(r'^const ([A-Z_]+) := "(flock\.[a-z_]+)"',
+                        open(os.path.join(addon, "core", "errors.gd"), encoding="utf-8").read(), re.M)
+        cs = re.findall(r'public const string ([A-Z_]+) = "(flock\.[a-z_]+)";',
+                        open(os.path.join(addon, "bindings", "csharp", "FlockResult.cs"), encoding="utf-8").read())
+        self.assertTrue(gd, "the counter-case: errors.gd's codes were found at all")
+        self.assertEqual(sorted(cs), sorted(gd), "FlockError's codes in C# drifted from core/errors.gd")
+
+    def test_a_call_that_builds_a_list_completes_with_a_list(self):
+        # A list typed as one model reached C# as a null value on every success.
+        g = importlib.reload(generate_facade)
+        body = "\treturn FlockResult.success(FlockLinkedAccount.list_from(rows))"
+        completion = g.resolve("list_things", "", body, {})
+        self.assertEqual((completion.kind, completion.element), ("Array", "FlockLinkedAccount"))
+        files, _ = g.build()
+        self.assertIn("Task<FlockResult<FlockLinkedAccount[]>> ListLinkedAccountsAsync",
+                      files["FlockAuthProvider.g.cs"])
+        self.assertEqual(g.resolve("one", "", "FlockLinkedAccount.from_dict(row)", {}).kind,
+                         "FlockLinkedAccount", "the counter-case: one row is one model")
+
+
+    def test_a_signal_payload_csharp_sees_as_variant_is_refused(self):
+        real_read = generate_facade.read
+
+        def untyped(g):
+            def read(path):
+                text = real_read(path)
+                if path.endswith("events.gd"):
+                    text = text.replace("signal signed_in(info: FlockAuthInfo)", "signal signed_in(info)")
+                return text
+            g.read = read
+        code, out = strict(untyped)
+        self.assertEqual(code, 1, out)
+        self.assertIn("signed_in(info: (untyped))", out)
+
+    def test_signals_carry_their_declared_types(self):
+        files, _ = importlib.reload(generate_facade).build()
+        events = files["FlockEvents.g.cs"]
+        self.assertIn("public event Action<FlockAuthInfo> SignedIn;", events)
+        self.assertIn("public event Action<FlockSessionSummary> SessionEnded;", events)
+        self.assertIn("public event Action<string> AccountLinked;", events)
+        self.assertNotIn("Action<Variant>", events, "the counter-case: no payload is left a bare Variant")
+
+    def test_a_number_the_server_may_leave_out_is_nullable(self):
+        g = importlib.reload(generate_facade)
+        files, _ = g.build()
+        self.assertIn("public long? Count { get; }", files["FlockAnalyticsAck.g.cs"])
+        self.assertIn('Count = FlockConvert.NullableLong(handle.Get("count"));', files["FlockAnalyticsAck.g.cs"])
+        self.assertIn("public long? RetryAfterSeconds { get; }", files["FlockLeaderboardRefusal.g.cs"])
+        self.assertIn("public double? AverageFps { get; }", files["FlockSessionSummary.g.cs"])
+        self.assertTrue(g.NULLABLE_NUMBER.match("An [int], or null when the server did not say."))
+        self.assertFalse(g.NULLABLE_NUMBER.match("The value, or null when there is none."),
+                         "the counter-case: only a doc naming the number makes it one")
+
+    def test_a_conversion_is_a_method_and_a_reader_a_property(self):
+        files, _ = importlib.reload(generate_facade).build()
+        data = files["FlockStructuredData.g.cs"]
+        self.assertIn("public Godot.Collections.Dictionary ToDictionary() =>", data)
+        self.assertIn("public bool IsEmpty =>", data, "the counter-case: a zero-argument reader stays a property")
+
+    def test_an_empty_string_list_default_reaches_gdscript_as_one(self):
+        files, _ = importlib.reload(generate_facade).build()
+        notifications = files["FlockNotificationProvider.g.cs"]
+        self.assertIn("string[] channels = null", notifications)
+        self.assertIn("channels ?? System.Array.Empty<string>()", notifications)
+
+    def test_the_command_provider_is_internal_and_its_calls_are_the_players(self):
+        g = importlib.reload(generate_facade)
+        files, _ = g.build()
+        self.assertNotIn("FlockCommandProvider.g.cs", files)
+        self.assertIn("commands.gd", g.UNLISTED_PROVIDERS)
+        self.assertIn("AddGameFundsAsync", files["FlockPlayerProvider.g.cs"])
+        self.assertIn("Task<FlockResult<FlockFlushResult>> FlushPendingWritesAsync",
+                      files["FlockPlayerProvider.g.cs"])
+
 
 if __name__ == "__main__":
     unittest.main()

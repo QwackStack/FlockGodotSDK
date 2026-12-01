@@ -60,8 +60,8 @@ namespace Flock
             _handle == null ? default : _handle.Call("is_banned").AsBool();
 
         /// <summary>The feature names this player is banned from. Empty when not banned.</summary>
-        public Godot.Collections.Array Features =>
-            _handle == null ? default : _handle.Call("features").AsGodotArray();
+        public string[] Features =>
+            _handle == null ? default : _handle.Call("features").AsStringArray();
 
         /// <summary>The ban on one feature, or null when the player is not banned from it.</summary>
         public FlockFeatureBan BanFor(string feature) =>

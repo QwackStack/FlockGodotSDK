@@ -23,9 +23,10 @@ extends RefCounted
 ##   `/v1/game_command/update_player_data` is a strict prefix of
 ##   `…/update_player_data_key`, so a general-first route table swallows every
 ##   single-field write and reports it as a bulk one.
-## - [b]A queue that replays under the wrong player.[/b] Measured against the
-##   server: these routes need no bearer at all, so nothing server-side would
-##   refuse it. The scoping here is the only thing that does.
+## - [b]A queue that replays under the wrong player.[/b] The server refuses a
+##   row that is not the token's player's, and a refused write is dropped — so a
+##   replay under another sign-in loses the first player's change. The scoping
+##   here is what keeps it for them.
 ##
 ## The queue's store is real — a throwaway directory under `user://` — because
 ## persistence is the half most likely to be wrong. The network is not.
@@ -49,8 +50,16 @@ class CommandFake extends AuthSuite.RouteFake:
 	## instead of the queue.
 	var offline_override: Variant = false
 
+	## Every [route, body] sent, in order — the base keeps only each route's last
+	## body, which cannot show two writes going out in the wrong order.
+	var sent: Array = []
+
 	func is_likely_offline() -> bool:
 		return super() if offline_override == null else bool(offline_override)
+
+	func _dispatch(state: Dictionary) -> void:
+		sent.append([_match(str(state["url"])), str(state["body"])])
+		super(state)
 
 
 # Route substrings for the fake. Order matters and is asserted below: the
@@ -63,6 +72,7 @@ const ACHIEVEMENT := "/v1/game_command/unlock_achievement"
 const TEMPLATES := "/v1/player_template"
 const ROW_ONE := "/v1/player_data/row-1"
 const ROWS := "/v1/player_data"
+const REFRESH := "/v1/player/token/refresh"
 
 
 static func _routes() -> Array:
@@ -92,6 +102,10 @@ func run(t) -> void:
 	await _queueing(t)
 	await _money_rule(t)
 	await _flushing(t)
+	await _write_order(t)
+	await _token_renewal(t)
+	await _waiting_for_a_connection(t)
+	await _player_change_during_row_read(t)
 	_classifier(t)
 	await _budget(t)
 	await _player_scoping(t)
@@ -171,7 +185,7 @@ func _models(t) -> void:
 	var no_delay := FlockLeaderboardRefusal.from_dict(_parse(_REFUSAL))
 	t.equal(no_delay.reason, FlockLeaderboardRefusal.REASON_GAIN_LIMIT)
 	t.check(not no_delay.retryable)
-	t.equal(no_delay.retry_after_seconds, -1, "the server said nothing; zero would mean 'now'")
+	t.equal(no_delay.retry_after_seconds, null, "the server said nothing; zero would mean 'now'")
 	t.check(not no_delay.has_retry_delay())
 
 	# ── the result ──
@@ -296,12 +310,31 @@ func _guards(t) -> void:
 	t.equal((await t.await_request(out_provider.unlock_achievement("YouRock"))).error_code(),
 		FlockError.NOT_SIGNED_IN)
 
-	# The row id is the whole address, and the server takes no bearer — so
-	# demanding a session here would refuse a call the API accepts.
-	t.test("a write naming its own row is sent while signed out")
+	t.test("a write naming its own row is refused while signed out, and nothing is sent")
 	var direct: FlockResult = await t.await_request(out_provider.update_player_data_field("row-1", "test", "v"))
-	t.check(direct.ok, "a row-addressed write needs no session: " + direct.error_code())
-	t.check(signed_out["http"].calls.has(KEY_WRITE))
+	t.equal(direct.error_code(), FlockError.NOT_SIGNED_IN)
+	var direct_fix: String = direct.error.hint() if direct.error != null else ""
+	t.check(direct_fix.contains("Flock.auth.restore_sign_in()"), direct_fix)
+	var whole: FlockResult = await t.await_request(out_provider.update_player_data("row-1", {"test": "v"}))
+	t.equal(whole.error_code(), FlockError.NOT_SIGNED_IN)
+	t.equal(signed_out["http"].calls.size(), 0)
+
+	# Queued, nothing would ever replay it: replays belong to a signed-in player.
+	t.test("a write made offline while signed out is refused, not queued")
+	signed_out["http"].offline_override = true
+	var offline: FlockResult = await t.await_request(out_provider.update_player_data_field("row-1", "test", "v"))
+	t.equal(offline.error_code(), FlockError.NOT_SIGNED_IN)
+	t.equal(out_provider.pending_write_count(), 0)
+	t.equal(_files_in(_queue_dir("_")).size(), 0, "nothing is written under no player")
+
+	t.test("the same write offline while signed in is queued")
+	var queued_kit := _kit(t)
+	queued_kit["http"].routes = _route_table()
+	queued_kit["http"].offline_override = true
+	var in_provider := _provider(queued_kit, null)
+	var queued: FlockResult = await t.await_request(in_provider.update_player_data_field("row-1", "test", "v"))
+	t.check(queued.ok and (queued.value as FlockCommandResult).was_queued)
+	t.equal(in_provider.pending_write_count(), 1)
 
 
 # ── Route shadowing ──────────────────────────────────────────────────────────
@@ -608,6 +641,22 @@ func _queueing(t) -> void:
 	t.equal(reborn.pending_write_count(), 0)
 	t.equal(_provider(kit, player).pending_write_count(), 0)
 
+	t.test("clearing the queue takes the discarded values off the rows that showed them")
+	var cleared := _kit(t)
+	cleared["http"].routes = _route_table()
+	var cleared_player := _player_of(cleared)
+	var cleared_provider := _provider(cleared, cleared_player)
+	await t.await_request(cleared_player.get_data_by_id("row-1"))
+	cleared["http"].offline_override = true
+	await t.await_request(cleared_provider.update_player_data_field("row-1", "test", "discarded"))
+	var shown: FlockResult = await t.await_request(cleared_player.get_data_by_id("row-1"))
+	t.equal((shown.value as FlockPlayerData).data.get_string("test"), "discarded", "precondition: the queued value shows")
+	cleared_provider.clear_pending_writes()
+	cleared["http"].offline_override = false
+	var after_clear: FlockResult = await t.await_request(cleared_player.get_data_by_id("row-1"))
+	t.equal((after_clear.value as FlockPlayerData).data.get_string("test"), "test",
+		"a write that will never be sent must not keep showing as the row's value")
+
 
 # ── Money ────────────────────────────────────────────────────────────────────
 
@@ -642,6 +691,21 @@ func _money_rule(t) -> void:
 	for entry in provider._pending:
 		t.check(entry.endpoint_key != "add_game_funds", "money reached the queue")
 
+	t.test("a grant is refused while earlier writes wait, and says to send them first")
+	kit["http"].offline_override = false
+	var behind: FlockResult = await t.await_request(provider.add_game_funds("Gold", 25))
+	t.equal(behind.error_code(), FlockError.INVALID_ARGUMENT)
+	t.check(behind.error.hint().contains("flush_pending_writes"), "the fix names the call: " + behind.error.hint())
+	t.check(not kit["http"].calls.has(FUNDS), "the grant was not sent ahead of them")
+	t.equal(provider.pending_write_count(), 3, "and the waiting writes are untouched")
+
+	t.test("the counter-case: once the waiting writes are sent, the same grant goes")
+	var sent_first: FlockResult = await t.await_request(provider.flush_pending_writes())
+	t.equal(sent_first.value.sent, 3)
+	var granted: FlockResult = await t.await_request(provider.add_game_funds("Gold", 25))
+	t.check(granted.ok, "granted (%s)" % [granted.error_code()])
+	t.check(kit["http"].calls.has(FUNDS))
+
 
 # ── Flushing ─────────────────────────────────────────────────────────────────
 
@@ -660,12 +724,13 @@ func _flushing(t) -> void:
 	t.test("a flush delivers every queued write, oldest first")
 	var flushed: FlockResult = await t.await_request(provider.flush_pending_writes())
 	t.check(flushed.ok)
-	t.equal(flushed.value, 2)
+	t.equal(flushed.value.sent, 2)
+	t.equal(flushed.value.refused, 0)
 	t.equal(provider.pending_write_count(), 0)
 	t.equal(_parse(kit["http"].bodies[KEY_WRITE])["value"], "b", "the last one sent was the newest")
 
 	t.test("a flush with an empty queue is a no-op")
-	t.equal((await t.await_request(provider.flush_pending_writes())).value, 0)
+	t.equal((await t.await_request(provider.flush_pending_writes())).value.sent, 0)
 
 	# ── halting ──
 	var halt := _kit(t)
@@ -679,7 +744,8 @@ func _flushing(t) -> void:
 
 	t.test("a flush stops at a write the server never answered, keeping the order")
 	var halted: FlockResult = await t.await_request(halt_provider.flush_pending_writes())
-	t.equal(halted.value, 0)
+	t.equal(halted.value.sent, 0)
+	t.equal(halted.value.refused, 0, "kept, not dropped")
 	t.equal(halt_provider.pending_write_count(), 2, "nothing may be dropped or reordered")
 	t.equal(halt_provider._pending[0].endpoint_key, "update_player_data_key")
 	t.check(not halt["http"].calls.has(BULK_WRITE),
@@ -700,7 +766,11 @@ func _flushing(t) -> void:
 
 	t.test("a write the server refused is dropped so it cannot block the queue")
 	var dropped: FlockResult = await t.await_request(drop_provider.flush_pending_writes())
-	t.equal(dropped.value, 1, "the refused one was not delivered; the one behind it was")
+	t.equal(dropped.value.sent, 1, "the refused one was not delivered; the one behind it was")
+	t.equal(dropped.value.refused, 1)
+	t.check(dropped.value.first_refusal.contains("Update player data field")
+		and dropped.value.first_refusal.contains("422"), "and says which write went, and why: %s"
+		% [dropped.value.first_refusal])
 	t.equal(drop_provider.pending_write_count(), 0)
 	t.check(drop["http"].calls.has(ACHIEVEMENT), "the queue kept moving past the rejection")
 
@@ -709,6 +779,351 @@ func _flushing(t) -> void:
 	await t.await_request(drop_player.get_data_by_id("row-1"))
 	t.check(drop["http"].count(ROW_ONE) > refetched,
 		"a value the server refused must not keep being served from memory")
+
+
+# ── Write order ──────────────────────────────────────────────────────────────
+
+func _write_order(t) -> void:
+	t.section("P4 — a write never overtakes the ones queued before it")
+
+	# Queued offline, then a replay the server answers 503: it stays queued.
+	var kit := _kit(t)
+	kit["http"].routes = _route_table()
+	var provider := _provider(kit, _player_of(kit))
+	kit["http"].offline_override = true
+	await t.await_request(provider.update_player_data_field("row-1", "Level", "level-5"))
+	kit["http"].offline_override = false
+	kit["http"].routes[KEY_WRITE] = [{"status": 503, "text": '{"detail":"busy"}'}]
+	await t.await_request(provider.flush_pending_writes())
+
+	t.test("a write made while an earlier one is still queued is queued behind it")
+	t.equal(provider.pending_write_count(), 1, "precondition: the 503 kept the first write")
+	kit["http"].routes[KEY_WRITE] = [{"text": _KEY_RESPONSE}]
+	kit["http"].sent.clear()
+	var later: FlockResult = await t.await_request(provider.update_player_data_field("row-1", "Level", "level-6"))
+	t.check(later.ok and (later.value as FlockCommandResult).was_queued,
+		"sent at once it lands first, and the older value replayed after it overwrites it")
+	await _until_queue_settles(t, provider)
+	t.equal(_values_sent(kit, KEY_WRITE), ["level-5", "level-6"], "both go out, oldest first")
+	t.equal(provider.pending_write_count(), 0)
+
+	t.test("a write made while a replay is in flight waits for it too")
+	var mid := _kit(t)
+	mid["http"].routes = _route_table()
+	var mid_provider := _provider(mid, _player_of(mid))
+	mid["http"].offline_override = true
+	await t.await_request(mid_provider.update_player_data_field("row-1", "test", "first"))
+	mid["http"].offline_override = false
+	mid["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}]
+	var replaying := mid_provider.flush_pending_writes()
+	await t.settle()
+	mid["http"].routes[KEY_WRITE] = [{"text": _KEY_RESPONSE}]
+	var during: FlockResult = await t.await_request(mid_provider.update_player_data_field("row-1", "test", "second"))
+	t.check(during.ok and (during.value as FlockCommandResult).was_queued)
+	t.equal(mid["http"].count(KEY_WRITE), 1, "only the replay's write may be out")
+	t.test("a flush asked for while one runs joins it, with a handle of its own")
+	var joined := mid_provider.flush_pending_writes()
+	var given_up := mid_provider.flush_pending_writes()
+	given_up.cancel()
+	mid["http"].release()
+	t.equal((await t.await_request(replaying)).value.sent, 2, "the running replay delivers the new write after its own")
+	t.equal((await t.await_request(joined)).value.sent, 2, "the one that joined reads the replay that happened")
+	t.equal((await t.await_request(given_up)).error_code(), FlockError.CANCELLED,
+		"cancelling one caller's handle ends only that handle")
+	t.equal(_values_sent(mid, KEY_WRITE), ["first", "second"])
+
+	t.test("the player provider's writes reach its command provider")
+	var through := _kit(t)
+	through["http"].routes = _route_table()
+	var through_player := _player_of(through)
+	var written: FlockResult = await t.await_request(through_player.update_player_data_field("row-1", "test", "via player"))
+	t.check(written.ok and written.value is FlockCommandResult, _describe_result(written))
+	t.equal(_parse(through["http"].bodies[KEY_WRITE])["value"], "via player")
+	t.equal(through_player.pending_write_count(), 0)
+
+	# The counter-case: nothing queued and a server to reach is a live write.
+	t.test("with nothing queued, a write is sent at once")
+	var clear := _kit(t)
+	clear["http"].routes = _route_table()
+	var clear_provider := _provider(clear, _player_of(clear))
+	var live: FlockResult = await t.await_request(clear_provider.update_player_data_field("row-1", "test", "now"))
+	t.check(live.ok and not (live.value as FlockCommandResult).was_queued)
+	t.equal(clear["http"].count(KEY_WRITE), 1)
+	t.equal(clear_provider.pending_write_count(), 0)
+
+
+# ── Token renewal ────────────────────────────────────────────────────────────
+
+func _token_renewal(t) -> void:
+	t.section("P4 — an expired token is renewed and the write sent once more")
+
+	# The routes check a token that is sent, and the transport always sends one.
+	t.test("a write refused for an expired token is renewed and sent again")
+	var kit := _kit(t)
+	kit["http"].routes = _route_table()
+	kit["http"].routes[KEY_WRITE] = [{"status": 401, "text": _EXPIRED}, {"text": _KEY_RESPONSE}]
+	kit["http"].routes[REFRESH] = [{"text": _RENEWED}]
+	var provider := _provider(kit, _player_of(kit))
+	var renewed: FlockResult = await t.await_request(provider.update_player_data_field("row-1", "test", "v"))
+	t.check(renewed.ok, "" if renewed.ok else str(renewed.error))
+	t.equal(kit["http"].count(KEY_WRITE), 2, "one refused write, one after the renewal")
+	t.equal(kit["http"].count(REFRESH), 1)
+
+	t.test("a refused renewal answers the token's refusal, and the write went out once")
+	var refused := _kit(t)
+	refused["http"].routes = _route_table()
+	refused["http"].routes[KEY_WRITE] = [{"status": 401, "text": _EXPIRED}]
+	refused["http"].routes[REFRESH] = [{"status": 401, "text": _REFRESH_REJECTED}]
+	var refused_provider := _provider(refused, _player_of(refused))
+	var answer: FlockResult = await t.await_request(refused_provider.update_player_data_field("row-1", "test", "v"))
+	t.equal(answer.error_code(), "player.expired_token")
+	t.equal(refused["http"].count(KEY_WRITE), 1)
+	t.equal(refused["http"].count(REFRESH), 1)
+
+	# The token is checked before the route does anything, so this refusal is the one
+	# a grant is known not to have been applied under.
+	t.test("a grant refused for an expired token is renewed and sent once more")
+	var money := _kit(t)
+	money["http"].routes = _route_table()
+	money["http"].routes[FUNDS] = [{"status": 401, "text": _EXPIRED}, {"text": _FUNDS_RESPONSE}]
+	money["http"].routes[REFRESH] = [{"text": _RENEWED}]
+	var money_provider := _provider(money, _player_of(money))
+	var grant: FlockResult = await t.await_request(money_provider.add_game_funds("Gold", 25))
+	t.check(grant.ok, "" if grant.ok else str(grant.error))
+	t.equal(money["http"].count(FUNDS), 2, "one refused grant, one after the renewal")
+	t.equal(money["http"].count(REFRESH), 1)
+
+	t.test("a grant whose renewal is refused answers the token's refusal, sent once")
+	var stale := _kit(t)
+	stale["http"].routes = _route_table()
+	stale["http"].routes[FUNDS] = [{"status": 401, "text": _EXPIRED}, {"text": _FUNDS_RESPONSE}]
+	stale["http"].routes[REFRESH] = [{"status": 401, "text": _REFRESH_REJECTED}]
+	var stale_provider := _provider(stale, _player_of(stale))
+	var refused_grant: FlockResult = await t.await_request(stale_provider.add_game_funds("Gold", 25))
+	t.equal(refused_grant.error_code(), "player.expired_token")
+	t.equal(stale["http"].count(FUNDS), 1)
+	t.equal(stale["http"].count(REFRESH), 1)
+
+	t.test("a grant that fails any other way is sent once and never renewed for")
+	var other_failures := [
+		["a server failure", {"status": 500, "text": "{}"}],
+		["a timeout", {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}],
+		["an unreadable token", {"status": 401, "text": _INVALID_TOKEN}],
+	]
+	for failure in other_failures:
+		var once := _kit(t)
+		once["http"].routes = _route_table()
+		once["http"].routes[FUNDS] = [failure[1], {"text": _FUNDS_RESPONSE}]
+		once["http"].routes[REFRESH] = [{"text": _RENEWED}]
+		var once_provider := _provider(once, _player_of(once))
+		var failed: FlockResult = await t.await_request(once_provider.add_game_funds("Gold", 25))
+		t.check(not failed.ok, "%s: answered as it came" % [failure[0]])
+		t.equal(once["http"].count(FUNDS), 1, "%s: a grant that may have landed is not sent again" % [failure[0]])
+		t.equal(once["http"].count(REFRESH), 0, "%s: no renewal" % [failure[0]])
+
+	for failure in [["a timeout", {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}, FlockError.TIMEOUT],
+			["a server failure", {"status": 503, "text": "{}"}, FlockError.SERVER_ERROR],
+			["an unreadable answer", {"status": 200, "text": "<html>sign in</html>"}, FlockError.INVALID_RESPONSE]]:
+		t.test("a grant meeting %s says the outcome is unknown and drops the cached wallet" % [failure[0]])
+		var unknown := _kit(t)
+		unknown["http"].routes = _route_table()
+		unknown["http"].routes[FUNDS] = [failure[1]]
+		var unknown_player := _player_of(unknown)
+		var unknown_provider := _provider(unknown, unknown_player)
+		var lost: FlockResult = await t.await_request(unknown_provider.add_game_funds("Gold", 25))
+		t.equal(lost.error_code(), failure[2])
+		t.equal(lost.error.hint(), FlockCommandProvider._FIX_GRANT_OUTCOME_UNKNOWN)
+		t.check(lost.error.hint().contains("`Flock.player.get_my_data_by_tag(\"currency\")`"),
+			"the fix names the read a game makes")
+		t.equal(unknown["http"].count(FUNDS), 1, "and it was not sent again")
+		var reads: int = unknown["http"].count(ROWS)
+		await t.await_request(unknown_player.get_my_data_by_tag("currency"))
+		t.equal(unknown["http"].count(ROWS) - reads, 1, "the wallet read next comes from the server")
+
+	t.test("the counter-case: a grant the server refused keeps its own fix and the cached wallet")
+	var no_grant := _kit(t)
+	no_grant["http"].routes = _route_table()
+	no_grant["http"].routes[FUNDS] = [{"status": 422, "text": _VALIDATION_ERROR}]
+	var no_grant_player := _player_of(no_grant)
+	var refused_funds: FlockResult = await t.await_request(
+		_provider(no_grant, no_grant_player).add_game_funds("Gold", 25))
+	t.equal(refused_funds.error.hint(), FlockErrorHints.for_failure(refused_funds.error))
+	t.check(refused_funds.error.hint() != FlockCommandProvider._FIX_GRANT_OUTCOME_UNKNOWN)
+	var kept_reads: int = no_grant["http"].count(ROWS)
+	await t.await_request(no_grant_player.get_my_data_by_tag("currency"))
+	t.equal(no_grant["http"].count(ROWS), kept_reads, "nothing moved, so the wallet stays cached")
+
+	for cancelled in [true, false]:
+		t.test("a grant %s while its renewal is held is %s" % [
+			["not cancelled", "cancelled"][int(cancelled)],
+			["sent again once", "not sent again"][int(cancelled)]])
+		var held := _kit(t)
+		held["http"].routes = _route_table()
+		held["http"].routes[FUNDS] = [{"status": 401, "text": _EXPIRED}, {"text": _FUNDS_RESPONSE}]
+		held["http"].routes[REFRESH] = [{"held": true, "text": _RENEWED}]
+		var granting := _provider(held, _player_of(held)).add_game_funds("Gold", 25)
+		for _frame in 20:
+			if held["http"].count(REFRESH) > 0:
+				break
+			await t.settle()
+		t.equal(held["http"].count(REFRESH), 1, "the precondition: the renewal is on its way")
+		if cancelled:
+			granting.cancel()
+		held["http"].release()
+		await t.await_request(granting)
+		await t.settle()
+		await t.settle()
+		t.equal(held["http"].count(FUNDS), 1 if cancelled else 2,
+			"funds are never granted for a call the game was told was cancelled")
+
+	for cancelled in [true, false]:
+		t.test("a grant %s while its wallet is read is %s" % [
+			["not cancelled", "cancelled"][int(cancelled)], ["sent", "not sent"][int(cancelled)]])
+		var reading := _kit(t)
+		reading["http"].routes = _route_table()
+		reading["http"].routes[ROWS] = [{"held": true, "text": _PAGE}]
+		var waiting := _provider(reading, _player_of(reading)).add_game_funds("Gold", 25)
+		for _frame in 20:
+			if reading["http"].count(ROWS) > 0:
+				break
+			await t.settle()
+		if cancelled:
+			waiting.cancel()
+		reading["http"].release()
+		await t.await_request(waiting)
+		for _frame in 5:
+			await t.settle()
+		t.equal(reading["http"].count(FUNDS), 0 if cancelled else 1)
+
+	for kind in ["write", "achievement"]:
+		for cancelled in [true, false]:
+			t.test("%s %s while its renewal is held is %s" % [{"write": "a write", "achievement": "an achievement"}[kind],
+				["not cancelled", "cancelled"][int(cancelled)],
+				["sent again once", "not sent again"][int(cancelled)]])
+			var renewing := _kit(t)
+			var route := KEY_WRITE if kind == "write" else ACHIEVEMENT
+			renewing["http"].routes = _route_table()
+			renewing["http"].routes[route] = [{"status": 401, "text": _EXPIRED},
+				{"text": _KEY_RESPONSE if kind == "write" else _ACH_RESPONSE}]
+			renewing["http"].routes[REFRESH] = [{"held": true, "text": _RENEWED}]
+			var renewing_provider := _provider(renewing, _player_of(renewing))
+			var sending := renewing_provider.update_player_data_field("row-1", "test", "v") if kind == "write" \
+				else renewing_provider.unlock_achievement("YouRock")
+			for _frame in 20:
+				if renewing["http"].count(REFRESH) > 0:
+					break
+				await t.settle()
+			t.equal(renewing["http"].count(REFRESH), 1, "the precondition: the renewal is on its way")
+			if cancelled:
+				sending.cancel()
+			renewing["http"].release()
+			await t.await_request(sending)
+			for _frame in 3:
+				await t.settle()
+			t.equal(renewing["http"].count(route), 1 if cancelled else 2,
+				"nothing is sent for a call the game was told was cancelled")
+
+	for cancelled in [true, false]:
+		t.test("an achievement %s while its row is read is %s" % [
+			["not cancelled", "cancelled"][int(cancelled)], ["sent", "not sent"][int(cancelled)]])
+		var row_read := _kit(t)
+		row_read["http"].routes = _route_table()
+		row_read["http"].routes[ROWS] = [{"held": true, "text": _PAGE}]
+		var unlocking := _provider(row_read, _player_of(row_read)).unlock_achievement("YouRock")
+		for _frame in 20:
+			if row_read["http"].count(ROWS) > 0:
+				break
+			await t.settle()
+		if cancelled:
+			unlocking.cancel()
+		row_read["http"].release()
+		await t.await_request(unlocking)
+		for _frame in 5:
+			await t.settle()
+		t.equal(row_read["http"].count(ACHIEVEMENT), 0 if cancelled else 1)
+
+	t.test("a queued write whose replay is refused for the token keeps its attempt count")
+	var queued := _kit(t)
+	queued["http"].routes = _route_table()
+	var queued_provider := _provider(queued, _player_of(queued))
+	queued["http"].offline_override = true
+	await t.await_request(queued_provider.update_player_data_field("row-1", "test", "v"))
+	queued["http"].offline_override = false
+	queued["http"].routes[KEY_WRITE] = [{"status": 401, "text": _EXPIRED}]
+	queued["http"].routes[REFRESH] = [{"status": 401, "text": _REFRESH_REJECTED}]
+	await t.await_request(queued_provider.flush_pending_writes())
+	queued["session"].adopt({"player_id": "p-1", "access_token": "a", "refresh_token": "r"}, "email")
+	t.equal(queued_provider.pending_write_count(), 1, "the write is kept for the next sign-in")
+	t.equal(queued_provider._pending[0].attempts, 0,
+		"a sign-in that ended is not the server refusing the write, and must not spend its budget")
+
+
+## The transport holds a call beyond its connection limit until a slot frees, and the
+## game holds a handle of its own for the call, not the transport's.
+func _waiting_for_a_connection(t) -> void:
+	t.section("P4 — a command cancelled while it waits for a connection is not sent")
+
+	for kind in ["grant", "write"]:
+		for cancelled in [true, false]:
+			t.test("a %s %s while it waits for a free connection is %s" % [kind,
+				["not cancelled", "cancelled"][int(cancelled)], ["sent", "not sent"][int(cancelled)]])
+			var kit := _kit(t)
+			kit["http"].routes = _route_table()
+			var player := _player_of(kit)
+			var provider := _provider(kit, player)
+			# The wallet is read now, so the grant needs no read of its own.
+			await t.await_request(player.get_my_data_by_tag("currency"))
+			kit["http"].max_concurrent_requests = 1
+			kit["http"].routes[ROW_ONE] = [{"held": true, "text": _ENVELOPED_ROW}]
+			var occupying: FlockRequest = kit["http"].send("get_player_data", null, {"player_data_id": "row-1"})
+			var asking := provider.add_game_funds("Gold", 25) if kind == "grant" \
+				else provider.update_player_data_field("row-1", "test", "v")
+			t.equal(kit["http"].queued_count(), 1, "the precondition: it waits for the only connection")
+			if cancelled:
+				asking.cancel()
+			kit["http"].release()
+			await t.await_request(occupying)
+			for _frame in 5:
+				await t.settle()
+			t.equal(kit["http"].count(FUNDS if kind == "grant" else KEY_WRITE), 0 if cancelled else 1,
+				"nothing is sent for a call the game was told was cancelled")
+
+
+## A grant or achievement reads the player's rows first; the player can change before
+## that read answers.
+func _player_change_during_row_read(t) -> void:
+	t.section("P4 — a command goes out for the player it was asked for")
+
+	for kind in ["a grant", "an achievement", "an achievement made offline"]:
+		for switched in [true, false]:
+			t.test("%s whose player %s while the row is read is %s" % [kind,
+				["stays", "changes"][int(switched)], ["sent for them", "not sent at all"][int(switched)]])
+			var kit := _kit(t)
+			kit["http"].routes = _route_table()
+			kit["http"].routes[ROWS] = [{"held": true, "text": _PAGE}]
+			var provider := _provider(kit, _player_of(kit))
+			var asking := provider.add_game_funds("Gold", 25) if kind == "a grant" \
+				else provider.unlock_achievement("YouRock")
+			for _frame in 20:
+				if kit["http"].count(ROWS) > 0:
+					break
+				await t.settle()
+			if switched:
+				kit["session"].adopt({"player_id": "p-2", "access_token": "access-p2", "refresh_token": "r2"}, "email")
+			if kind == "an achievement made offline":
+				kit["http"].offline_override = true
+			kit["http"].release()
+			var answer: FlockResult = await t.await_request(asking)
+			for _frame in 5:
+				await t.settle()
+			var sent_or_queued: int = kit["http"].count(FUNDS if kind == "a grant" else ACHIEVEMENT) \
+				+ provider.pending_write_count()
+			if switched:
+				t.equal(answer.error_code(), FlockError.CANCELLED)
+				t.equal(sent_or_queued, 0, "the first player's command went out, or was queued, as the second")
+			else:
+				t.check(answer.ok, _describe_result(answer))
+				t.equal(sent_or_queued, 1, "the command went out, or was queued, once for its own player")
 
 
 # ── The classifier ───────────────────────────────────────────────────────────
@@ -790,8 +1205,11 @@ func _budget(t) -> void:
 	t.equal(provider._pending[0].attempts, 0,
 		"a plane journey would otherwise discard the player's change")
 
-	t.test("a failure the server did answer does spend budget")
-	kit["http"].routes[KEY_WRITE] = [{"status": 503, "text": '{"detail":"busy"}'}]
+	t.test("a failure the server did answer, and that will not pass on its own, does spend budget")
+	# Not a refusal of the write (the game's setup), so the classifier keeps it: the
+	# budget is all that stops it holding up the queue forever.
+	kit["http"].routes[KEY_WRITE] = [{"status": 404,
+		"text": '{"detail":{"code":"game_version.game_version_not_found","message":"Game version not found"}}'}]
 	await t.await_request(provider.flush_pending_writes())
 	t.equal(provider._pending[0].attempts, 1)
 	await t.await_request(provider.flush_pending_writes())
@@ -803,10 +1221,33 @@ func _budget(t) -> void:
 	t.equal(relaunched._pending[0].attempts, 2)
 
 	t.test("a write that never becomes deliverable is eventually dropped")
-	provider._pending[0].attempts = FlockCommandProvider.MAX_REPLAY_ATTEMPTS - 1
+	provider._pending[0].attempts = FlockCommandProvider._MAX_REPLAY_ATTEMPTS - 1
 	await t.await_request(provider.flush_pending_writes())
 	t.equal(provider.pending_write_count(), 0,
 		"one verdict the classifier got wrong must not wedge the queue forever")
+
+	# Every write replays the queue, so a game saving through minutes of a server
+	# answering 503 replays the head far more often than the budget allows.
+	t.test("a server failing for minutes spends none of a queued write's budget")
+	var outage := _kit(t)
+	outage["http"].routes = _route_table()
+	outage["http"].max_attempts = 1
+	var outage_provider := _provider(outage, _player_of(outage))
+	outage["http"].offline_override = true
+	await t.await_request(outage_provider.update_player_data_field("row-1", "test", "made offline"))
+	outage["http"].offline_override = false
+	outage["http"].routes[KEY_WRITE] = [{"status": 503, "text": '{"detail":"busy"}'}]
+	var saves := FlockCommandProvider._MAX_REPLAY_ATTEMPTS + 10
+	for i in saves:
+		await t.await_request(outage_provider.update_player_data_field("row-1", "test", i))
+		for _frame in 20:
+			if outage_provider._running_flush == null:
+				break
+			await t.settle()
+	t.check(outage["http"].count(KEY_WRITE) >= saves, "the precondition: every save replayed the queue")
+	t.equal(str(outage_provider._pending[0].body["value"]), "made offline", "the write made offline is still first")
+	t.equal(outage_provider._pending[0].attempts, 0)
+	t.equal(outage_provider.pending_write_count(), saves + 1, "nothing was dropped")
 
 
 # ── Player scoping ───────────────────────────────────────────────────────────
@@ -824,7 +1265,7 @@ func _player_scoping(t) -> void:
 	t.test("signing in as someone else shows their queue, not the first player's")
 	kit["session"].adopt({"player_id": "p-2", "access_token": "a", "refresh_token": "r"}, "email")
 	t.equal(provider.pending_write_count(), 0,
-		"the server takes no bearer on these routes, so nothing else would refuse it")
+		"sent under this player's token, the first player's write would be refused and dropped")
 
 	t.test("the first player's writes are still on disk, waiting for them")
 	await t.await_request(provider.update_player_data_field("row-2", "test", "player-b"))
@@ -836,7 +1277,7 @@ func _player_scoping(t) -> void:
 	t.equal(_files_in(_queue_dir("p-1")).size(), 1)
 	t.equal(_files_in(_queue_dir("p-2")).size(), 1)
 
-	t.test("signing out shows the queue kept for no player")
+	t.test("signing out shows no queue at all")
 	kit["session"].clear()
 	t.equal(provider.pending_write_count(), 0)
 
@@ -860,6 +1301,35 @@ func _player_scoping(t) -> void:
 	t.check(not mid["http"].calls.has(BULK_WRITE),
 		"the entry behind the head must not be posted during someone else's session")
 
+	# The sign-in's own trigger finds the replay still running and does nothing,
+	# and that trigger has already loaded the new player's queue in its place.
+	t.test("a sign-in during a replay has the new player's writes replayed once it lands")
+	var swap := _kit(t)
+	swap["http"].routes = _route_table()
+	var swap_provider := _provider(swap, _player_of(swap))
+	swap["http"].offline_override = true
+	await t.await_request(swap_provider.update_player_data_field("row-1", "test", "first-player"))
+	swap["session"].adopt({"player_id": "p-2", "access_token": "a", "refresh_token": "r"}, "email")
+	await t.await_request(swap_provider.update_player_data_field("row-2", "test", "second-player"))
+	swap["session"].adopt({"player_id": "p-1", "access_token": "a", "refresh_token": "r"}, "email")
+	swap["http"].offline_override = false
+	swap["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}]
+	var replaying := swap_provider.flush_pending_writes()
+	await t.settle()
+	swap["session"].adopt({"player_id": "p-2", "access_token": "a", "refresh_token": "r"}, "email")
+	swap["events"]._raise(swap["events"].signed_in, [null])
+	swap["http"].routes[KEY_WRITE] = [{"text": _KEY_RESPONSE}]
+	swap["http"].release()
+	await t.await_request(replaying)
+	await _until_queue_settles(t, swap_provider)
+	t.equal(_values_sent(swap, KEY_WRITE), ["first-player", "second-player"])
+	t.equal(swap_provider.pending_write_count(), 0, "the second player's write waited for a trigger that never came")
+
+	t.test("and the first player's delivered write is off their disk, not sent again later")
+	swap["session"].adopt({"player_id": "p-1", "access_token": "a", "refresh_token": "r"}, "email")
+	t.equal(swap_provider.pending_write_count(), 0,
+		"left there, it is replayed over whatever the player saved since")
+
 
 # ── Triggers ─────────────────────────────────────────────────────────────────
 
@@ -874,7 +1344,7 @@ func _triggers(t) -> void:
 	kit["http"].offline_override = false
 
 	t.test("the transport reporting it is back online replays the queue")
-	kit["events"].raise(kit["events"].offline_changed, [false])
+	kit["events"]._raise(kit["events"].offline_changed, [false])
 	await t.settle()
 	await t.settle()
 	t.equal(provider.pending_write_count(), 0)
@@ -883,28 +1353,31 @@ func _triggers(t) -> void:
 	t.test("going offline does not")
 	kit["http"].offline_override = true
 	await t.await_request(provider.update_player_data_field("row-1", "test", "v2"))
-	kit["events"].raise(kit["events"].offline_changed, [true])
+	kit["events"]._raise(kit["events"].offline_changed, [true])
 	await t.settle()
 	t.equal(provider.pending_write_count(), 1)
 
 	t.test("a player signing in replays theirs")
 	kit["http"].offline_override = false
-	kit["events"].raise(kit["events"].authenticated, [null])
+	kit["events"]._raise(kit["events"].signed_in, [null])
 	await t.settle()
 	await t.settle()
 	t.equal(provider.pending_write_count(), 0)
 
 	t.test("nothing is replayed while signed out")
-	var out := _kit(t, false)
+	var out := _kit(t)
 	out["http"].routes = _route_table()
 	var out_provider := _provider(out, null)
 	out["http"].offline_override = true
 	await t.await_request(out_provider.update_player_data_field("row-1", "test", "v"))
+	out["session"].clear()
 	out["http"].offline_override = false
-	out["events"].raise(out["events"].offline_changed, [false])
+	out["events"]._raise(out["events"].offline_changed, [false])
 	await t.settle()
 	await t.settle()
-	t.equal(out_provider.pending_write_count(), 1, "replays are scoped to a player")
+	t.check(not out["http"].calls.has(KEY_WRITE), "replays are scoped to a player")
+	out["session"].adopt({"player_id": "p-1", "access_token": "a", "refresh_token": "r"}, "email")
+	t.equal(out_provider.pending_write_count(), 1, "the write waits for its player")
 
 
 # ── Not a cache ──────────────────────────────────────────────────────────────
@@ -965,7 +1438,7 @@ func _latch_arms_offline(t) -> void:
 # ── Client wiring ────────────────────────────────────────────────────────────
 
 func _client_wiring(t) -> void:
-	t.section("P4 — FlockClient -> Flock.commands")
+	t.section("P4 — FlockClient -> Flock.player's writes")
 
 	var client := preload("res://addons/flock/core/flock_client.gd").new()
 	t.root.add_child(client)
@@ -973,16 +1446,22 @@ func _client_wiring(t) -> void:
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
-	config.enable_offline_cache = false
+	config.offline_cache_enabled = false
 
-	t.test("initialize builds the command surface")
+	t.test("initialize builds the command provider, inside the player provider")
 	t.check(client.initialize(config).ok)
-	t.check(client.commands != null)
-	t.check(client.commands is FlockCommandProvider)
+	t.check(not "commands" in client, "the writes are the player provider's, with no provider of their own")
+	t.check(client.player._commands is FlockCommandProvider)
 
 	t.test("it is wired to the player surface it writes through to")
-	t.check(client.commands._player == client.player,
+	t.check(client.player._commands._player == client.player,
 		"a command that lands must update the row the player surface holds")
+
+	t.test("the player provider and its command provider are freed together")
+	var owning := FlockPlayerProvider.new(null, null, null)
+	var owned: WeakRef = weakref(owning._commands)
+	owning = null
+	t.check(owned.get_ref() == null, "the two held each other and were never freed")
 
 	client.free()
 
@@ -1010,13 +1489,34 @@ func _kit(t, signed_in: bool = true) -> Dictionary:
 	return {"http": http, "events": events, "cache": cache, "session": session}
 
 
+## The command provider [param player] owns, kept alive by the kit (it holds the
+## player only weakly), or one of its own when there is no player.
 func _provider(kit: Dictionary, player: FlockPlayerProvider) -> FlockCommandProvider:
-	return FlockCommandProvider.new(
-		kit["http"], kit["session"], kit["events"], kit["cache"], player)
+	if player == null:
+		return FlockCommandProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"], null)
+	kit["player"] = player
+	return player._commands
 
 
 func _player_of(kit: Dictionary) -> FlockPlayerProvider:
 	return FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+
+
+## Waits, a bounded number of frames, for a replay started for the test to finish.
+func _until_queue_settles(t, provider: FlockCommandProvider) -> void:
+	for i in 50:
+		if provider._running_flush == null and provider._pending.is_empty():
+			return
+		await t.settle()
+
+
+## The `value` of each body sent to [param route], in the order they went out.
+func _values_sent(kit: Dictionary, route: String) -> Array:
+	var values: Array = []
+	for entry in kit["http"].sent:
+		if entry[0] == route:
+			values.append(_parse(entry[1]).get("value"))
+	return values
 
 
 ## Specific routes before general ones — `/v1/game_command/update_player_data` is
@@ -1107,7 +1607,13 @@ const _FUNDS_RESPONSE := '{"id":"wallet-1","player_template_id":"tpl-currency","
 ## The achievements row after an unlock. Nullable fields, one still null.
 const _ACH_RESPONSE := '{"id":"ach-1","player_template_id":"tpl-achievement","game_id":"game-1","player_id":"p-1","data":[{"type":"datetime?","value":"2026-09-05T12:49:23.451978","type_name":"achievement","field_name":"YouRock"},{"type":"datetime?","value":null,"type_name":"achievement","field_name":"YouSuck"}],"created_at":"","updated_at":""}'
 
-const _VALIDATION_ERROR := '{"detail":{"code":"game_command.template_validation_failed","message":"Validation error: Additional properties are not allowed"}}'
+## The server's answers for an expired access token and a refused renewal, and a renewal.
+const _EXPIRED := '{"detail":{"code":"player.expired_token","message":"Token expired"}}'
+const _REFRESH_REJECTED := '{"detail":{"code":"player.invalid_refresh_token","message":"Invalid refresh token"}}'
+const _INVALID_TOKEN := '{"detail":{"code":"player.invalid_token","message":"Invalid token."}}'
+const _RENEWED := '{"player_id":"p-1","access_token":"access-token-2","refresh_token":"refresh-token-2"}'
+
+const _VALIDATION_ERROR :='{"detail":{"code":"game_command.template_validation_failed","message":"Validation error: Additional properties are not allowed"}}'
 
 ## The template list, enveloped, carrying the two tags the commands resolve by.
 const _TEMPLATES := '{"error":{"code":null},"response":{"message":null,"code":null},"result":[{"id":"tpl-currency","name":"currencies","game_version_id":"gv-1","tag":"currency","schema":null,"data":[]},{"id":"tpl-achievement","name":"achievement record","game_version_id":"gv-1","tag":"achievement","schema":null,"data":[]},{"id":"tpl-level","name":"PlayerLevel","game_version_id":"gv-1","tag":null,"schema":null,"data":[]}]}'
@@ -1118,3 +1624,7 @@ const _ENVELOPED_ROW := '{"error":{"code":null},"response":{"message":null,"code
 
 ## A page of the signed-in player's rows, root-level as the server sends it.
 const _PAGE := '{"items":[' + _ROW + ',{"id":"wallet-1","player_template_id":"tpl-currency","game_id":"game-1","player_id":"p-1","data":[],"created_at":"","updated_at":""},{"id":"ach-1","player_template_id":"tpl-achievement","game_id":"game-1","player_id":"p-1","data":[],"created_at":"","updated_at":""}],"limit":100,"page":1,"total":3}'
+
+
+func _describe_result(result: FlockResult) -> String:
+	return "ok" if result.ok else str(result.error)

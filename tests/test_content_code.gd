@@ -25,11 +25,11 @@ class AnsweringPlayer extends FlockPlayerProvider:
 		super(null, null, null)
 
 	func get_my_data_by_template(_template_id: String) -> FlockRequest:
-		return FlockRequest.completed_with(answer)
+		return FlockRequest._completed_with(answer)
 
 
 ## Records the write the helper hands over, without sending it.
-class RecordingCommands extends FlockCommandProvider:
+class RecordingPlayer extends FlockPlayerProvider:
 	var sent: Array = []
 
 	func _init() -> void:
@@ -37,7 +37,7 @@ class RecordingCommands extends FlockCommandProvider:
 
 	func update_player_data(player_data_id: String, fields: Dictionary) -> FlockRequest:
 		sent.append([player_data_id, fields])
-		return FlockRequest.succeeded(null)
+		return FlockRequest._succeeded(null)
 
 
 func run(t) -> void:
@@ -465,6 +465,10 @@ func _csharp_text(t) -> void:
 	t.check(level.contains("public global::Flock.Generated.PlayerLevelTemplate.LevelFields Level { get; set; }"))
 	t.check(level.contains("global::Flock.FlockClient.Player.GetMyDataByTemplateAsync"))
 
+	t.test("a row's and a config's values are read with the conversion method ToDictionary()")
+	t.check(level.contains("FromDictionary(row.Data.ToDictionary());"))
+	t.check(files["csharp/GameplayTestConfig.g.cs"].contains("FromDictionary(data.ToDictionary()));"))
+
 	t.test("whether a project builds C# is read from a .csproj beside project.godot")
 	# A folder of its own, never res://: CI's .NET jobs write a .csproj into this test host.
 	DirAccess.make_dir_recursive_absolute(FOLDER)
@@ -579,7 +583,7 @@ func _runtime(t) -> void:
 
 	t.test("a config read hands the generated class the resolved values")
 	var kit := _kit(t)
-	var provider := FlockConfigProvider.new(kit.http, kit.session, kit.events, kit.cache)
+	var provider := FlockGameConfigProvider.new(kit.http, kit.session, kit.events, kit.cache)
 	kit.http.routes = {
 		"/v1/game_patch/config/cfg-1": [{"text": _enveloped("[]")}],
 		"/v1/game_config/cfg-1": [{"text": _enveloped(JSON.stringify({"id": "cfg-1", "name": "N", "tag": "gameplay",
@@ -607,14 +611,14 @@ func _runtime(t) -> void:
 	t.check(none.ok and none.value == null)
 
 	t.test("save sends every member to the row it was read from")
-	var commands := RecordingCommands.new()
-	await t.await_request(values.save_row("row-7", row.value.to_dictionary(), commands))
-	t.equal(commands.sent, [["row-7", {"Age": 5}]])
+	var writer := RecordingPlayer.new()
+	await t.await_request(values.save_row("row-7", row.value.to_dictionary(), writer))
+	t.equal(writer.sent, [["row-7", {"Age": 5}]])
 
 	t.test("counter-case: saving something never read is refused, and nothing is sent")
-	var unread: FlockResult = await t.await_request(values.save_row("", {"Age": 1}, commands))
+	var unread: FlockResult = await t.await_request(values.save_row("", {"Age": 1}, writer))
 	t.equal(unread.error_code(), FlockError.INVALID_ARGUMENT)
-	t.equal(commands.sent.size(), 1)
+	t.equal(writer.sent.size(), 1)
 
 	t.test("before the SDK is initialized, a generated read finds the autoload and says so")
 	# The production path: no provider handed in, so the autoload is looked up.

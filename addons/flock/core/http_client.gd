@@ -55,7 +55,7 @@ var verbose_logging: bool = false
 ## without making a call while offline, so if the latch could only be cleared by
 ## a completed exchange, nothing would ever clear it — no call, no exchange, no
 ## recovery. A window that lapses lets exactly one request through to re-probe.
-var offline_latch_seconds: float = 30.0
+var offline_grace_seconds: float = 30.0
 
 var _bearer: String = ""
 
@@ -76,6 +76,11 @@ var _offline_signalled: bool = false
 ## was sent under, and an exchange from an earlier one answers for a server the
 ## SDK no longer talks to — see [method _handle_exchange].
 var _configuration: int = 0
+
+
+func _init() -> void:
+	# Its HTTPRequest children inherit this: requests keep going, and time out, while the game pauses its tree.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 
 
 func configure(p_api_url: String, p_api_key: String, p_game_version_id: String = "") -> void:
@@ -109,7 +114,7 @@ func apply_config(config: FlockConfig) -> void:
 	retry_max_delay_seconds = config.retry_max_delay_seconds
 	retry_backoff_multiplier = config.retry_backoff_multiplier
 	verbose_logging = config.verbose_logging
-	offline_latch_seconds = config.offline_latch_seconds
+	offline_grace_seconds = config.offline_grace_seconds
 
 
 ## Refuses every later send with [param reason] and [param fix]. Requests
@@ -122,7 +127,7 @@ func close(reason: String, fix: String) -> void:
 	# with no sign-in on it.
 	var failure := closed_failure()
 	for state in _queue.duplicate():
-		(state["request"] as FlockRequest).complete(failure)
+		(state["request"] as FlockRequest)._complete(failure)
 	_queue.clear()
 
 
@@ -139,7 +144,7 @@ func closed_failure() -> FlockResult:
 
 ## Whether a request is likely to fail because the server cannot be reached.
 ##
-## [b]"Likely", not "is".[/b] True only within [member offline_latch_seconds] of
+## [b]"Likely", not "is".[/b] True only within [member offline_grace_seconds] of
 ## the last transport failure, so the window lapses by itself and a caller that
 ## serves cache without calling can still recover.
 ##
@@ -159,7 +164,7 @@ func closed_failure() -> FlockResult:
 func is_likely_offline() -> bool:
 	if _offline_since_msec < 0:
 		return false
-	return (Time.get_ticks_msec() - _offline_since_msec) < int(offline_latch_seconds * 1000.0)
+	return (Time.get_ticks_msec() - _offline_since_msec) < int(offline_grace_seconds * 1000.0)
 
 
 # ── Public surface ───────────────────────────────────────────────────────────
@@ -168,24 +173,29 @@ func is_likely_offline() -> bool:
 ##
 ## [param path_params] fills `{placeholders}`; [param query] becomes the query
 ## string; [param body] is encoded as JSON with null members omitted.
+##
+## [param caller] is the handle the game holds for this call, when it is not the one
+## this returns: once the game cancels it, a request still waiting for a connection
+## slot or for its retry is not sent.
 func send(
 	endpoint_key: String,
 	body: Variant = null,
 	path_params: Dictionary = {},
 	query: Dictionary = {},
-	attempts: int = 0
+	attempts: int = 0,
+	caller: FlockRequest = null
 ) -> FlockRequest:
 	var endpoint := FlockEndpoints.get_endpoint(endpoint_key)
 	if endpoint.is_empty():
 		# A key that is not in the generated table is a programming error.
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.INVALID_ARGUMENT, "Unknown endpoint '%s'" % [endpoint_key])
 
 	if is_closed():
-		return FlockRequest.completed_with(closed_failure())
+		return FlockRequest._completed_with(closed_failure())
 
 	if api_url.is_empty() or api_key.is_empty():
-		return FlockRequest.failed(
+		return FlockRequest._failed(
 			FlockError.NOT_INITIALIZED, "SDK is not configured: api_url and api_key are required")
 
 	var request := FlockRequest.new()
@@ -197,6 +207,10 @@ func send(
 		"attempt": 0,
 		"attempts": attempts if attempts > 0 else max_attempts,
 		"configuration": _configuration,
+		# Kept for its retries: a retry is the same request, so it acts for the same player
+		# even if another has signed in since.
+		"bearer": _bearer,
+		"caller": caller,
 	}
 
 	if _in_flight >= max_concurrent_requests:
@@ -244,7 +258,7 @@ func _dispatch(state: Dictionary) -> void:
 
 	var started := http.request(
 		state["url"],
-		_build_headers(state["body"] != ""),
+		_headers_for(state),
 		_method_of(endpoint["method"]),
 		state["body"])
 
@@ -309,13 +323,17 @@ func _finish_or_retry(state: Dictionary, result: FlockResult) -> void:
 	if tree == null:
 		_complete(state, result)
 		return
-	tree.create_timer(delay).timeout.connect(func() -> void:
+	# Real time: a game paused with Engine.time_scale = 0 still gets its retry.
+	tree.create_timer(delay, true, false, true).timeout.connect(func() -> void:
 		# Checked when the retry is due, not when it was scheduled: a re-initialize
-		# in between means this would go to an address the SDK no longer uses, and
-		# a connection closed in between must send nothing more.
+		# in between means this would go to an address the SDK no longer uses, a
+		# connection closed in between must send nothing more, and a request the
+		# caller cancelled in between has nobody to answer.
 		if is_closed():
 			_complete(state, closed_failure())
-		elif _is_current(state):
+		elif _cancelled_by_game(state):
+			_complete(state, _cancelled_by_game_failure())
+		elif _is_current(state) and not (state["request"] as FlockRequest).is_done():
 			_dispatch(state)
 		else:
 			_complete(state, result), CONNECT_ONE_SHOT)
@@ -354,14 +372,27 @@ func _is_current(state: Dictionary) -> bool:
 	return int(state.get("configuration", _configuration)) == _configuration
 
 
+## Whether the game cancelled the handle it holds for [param state], given to
+## [method send] as its caller. The game was told nothing was done, so nothing more
+## is sent: a purchase sent after it was cancelled would charge the player all the same.
+static func _cancelled_by_game(state: Dictionary) -> bool:
+	var caller: FlockRequest = state.get("caller")
+	return caller != null and caller.was_cancelled()
+
+
+static func _cancelled_by_game_failure() -> FlockResult:
+	return FlockResult.fail(FlockError.CANCELLED,
+		"The game cancelled this call while it waited to be sent, so nothing more was sent.")
+
+
 func _complete(state: Dictionary, result: FlockResult) -> void:
 	_in_flight = maxi(0, _in_flight - 1)
-	(state["request"] as FlockRequest).complete(result)
+	(state["request"] as FlockRequest)._complete(result)
 	_admit_next()
 
 
 ## Starts the next queued request, discarding any that were cancelled while they
-## waited.
+## waited, and failing any made before a re-initialize.
 ##
 ## [b]Checking here is what makes cancellation actually save the call.[/b] The
 ## `completed` signal is deferred, so a request cancelled this frame is still in
@@ -371,6 +402,15 @@ func _admit_next() -> void:
 	while not _queue.is_empty():
 		var next: Dictionary = _queue.pop_front()
 		if (next["request"] as FlockRequest).is_done():
+			continue
+		if _cancelled_by_game(next):
+			(next["request"] as FlockRequest)._complete(_cancelled_by_game_failure())
+			continue
+		if not _is_current(next):
+			# Its address is the previous settings', and it would go out with the new API key.
+			(next["request"] as FlockRequest)._complete(FlockResult.failure(FlockError.make(FlockError.CANCELLED,
+				"Flock was initialized again before this request was sent, so it was not sent: it was made for the previous settings."
+			).with_fix("Make the call again: it now goes to the server and API key Flock was initialized with.")))
 			continue
 		_start(next)
 		return
@@ -393,10 +433,17 @@ func _build_headers(has_body: bool) -> PackedStringArray:
 	# server instead of the obvious empty value.
 	headers.append("X-Flock-API-Key: " + api_key)
 	headers.append("X-Game-Version-ID: " + game_version_id)
+	return headers
+
+
+## The headers [param state] goes out with, its sign-in the one it was first sent under.
+func _headers_for(state: Dictionary) -> PackedStringArray:
+	var headers := _build_headers(state["body"] != "")
 	# The bearer rides along whenever there is one; the server decides if it
 	# matters. Gating client-side would only invent rules the API does not have.
-	if not _bearer.is_empty():
-		headers.append("Authorization: Bearer " + _bearer)
+	var bearer := str(state.get("bearer", ""))
+	if not bearer.is_empty():
+		headers.append("Authorization: Bearer " + bearer)
 	return headers
 
 
@@ -483,7 +530,7 @@ func _set_offline_signalled(offline: bool) -> void:
 func _arm_lapse_check(delay_seconds: float = -1.0) -> void:
 	if not is_inside_tree():
 		return
-	var wait := delay_seconds if delay_seconds >= 0.0 else offline_latch_seconds
+	var wait := delay_seconds if delay_seconds >= 0.0 else offline_grace_seconds
 	# Real time, like is_likely_offline(): a game paused with Engine.time_scale = 0 still
 	# hears the server is back.
 	get_tree().create_timer(wait, true, false, true).timeout.connect(_on_lapse_check, CONNECT_ONE_SHOT)
@@ -492,7 +539,7 @@ func _arm_lapse_check(delay_seconds: float = -1.0) -> void:
 func _on_lapse_check() -> void:
 	if _offline_since_msec < 0:
 		return  # A completed exchange already cleared it.
-	var remaining := offline_latch_seconds - (Time.get_ticks_msec() - _offline_since_msec) / 1000.0
+	var remaining := offline_grace_seconds - (Time.get_ticks_msec() - _offline_since_msec) / 1000.0
 	if remaining > 0.0:
 		# Re-armed by a newer failure since this timer started; wait out the rest.
 		_arm_lapse_check(remaining)

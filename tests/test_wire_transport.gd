@@ -70,15 +70,40 @@ func _endpoints(t) -> void:
 	t.check(not FlockEndpoints.get_endpoint("refresh_player_token")["retryable"],
 		"a renewal must be sent once and no more")
 
-	t.test("the non-retryable set is exactly these nine and nothing else")
-	# Named rather than counted: a count would pass just as happily if nine
+	t.test("a transaction record is flagged non-retryable")
+	# Every send records one, so a re-send after a lost reply records a purchase twice.
+	t.check(not FlockEndpoints.get_endpoint("record_transaction")["retryable"])
+
+	t.test("every registration is flagged non-retryable")
+	# One that made the account and lost its reply comes back from a re-send as
+	# already registered, reporting failure for an account that exists.
+	var registrations := 0
+	for key in FlockEndpoints.ALL:
+		if str(key).begins_with("register_player_with_"):
+			registrations += 1
+			t.check(not FlockEndpoints.ALL[key]["retryable"], key + " must not be re-sent")
+	t.equal(registrations, 5, "apple, device, email, google and steam")
+
+	t.test("the email-code routes are flagged non-retryable")
+	# Asking for a code replaces the one before, and using a code spends it, so a
+	# re-send leaves a dead code or reports a wrong one after the first send worked.
+	for key in ["player_password_forgot", "player_password_reset",
+			"player_send_email_verification", "player_verify_email"]:
+		t.check(not FlockEndpoints.get_endpoint(key)["retryable"], key + " must not be re-sent")
+
+	t.test("the non-retryable set is exactly these nineteen and nothing else")
+	# Named rather than counted: a count would pass just as happily if nineteen
 	# entirely different routes had been flipped. `schedule_notification` joined in
 	# N2 — a re-send is a second reminder the game can never cancel.
 	# `refresh_player_token` joined in 0.18.0, for the rotation above.
 	var expected := [
 		"add_game_funds", "perform_transaction", "consume_inventory_entry",
 		"player_link_device", "player_link_email", "player_link_oauth", "player_unlink",
-		"schedule_notification", "refresh_player_token",
+		"schedule_notification", "refresh_player_token", "record_transaction",
+		"register_player_with_apple_route", "register_player_with_device_id",
+		"register_player_with_email_password", "register_player_with_google_route",
+		"register_player_with_steam_route", "player_password_forgot", "player_password_reset",
+		"player_send_email_verification", "player_verify_email",
 	]
 	var non_retryable: Array[String] = []
 	for key in FlockEndpoints.ALL:
@@ -269,3 +294,31 @@ func _decode_errors(t) -> void:
 	var plain := FlockEnvelope.decode({"detail": "Not authenticated"}, 401, FlockEndpoints.SHAPE_ROOT)
 	t.equal(plain.error.code, FlockError.UNAUTHORIZED)
 	t.equal(plain.error.message, "Not authenticated")
+
+	t.test("a coded error keeps the server's own message as server_message")
+	t.equal(coded.error.server_message, "Not enough Gold")
+	var enveloped_coded := FlockEnvelope.decode(
+		{"error": {"code": "shop.insufficient_funds"}, "response": {"message": "Not enough Gold"}},
+		400, FlockEndpoints.SHAPE_ENVELOPED)
+	t.equal(enveloped_coded.error.server_message, "Not enough Gold", "the error riding the envelope, on a failed status")
+	var success_shaped := FlockEnvelope.decode(
+		{"error": {"code": "shop.insufficient_funds"}, "response": {"message": "Not enough Gold"}, "result": null},
+		200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.equal(success_shaped.error.server_message, "Not enough Gold", "and on a success status")
+
+	t.test("a coded error with no message of its own leaves server_message empty")
+	var unsaid := FlockEnvelope.decode({"detail": {"code": "shop.insufficient_funds", "message": null}},
+		400, FlockEndpoints.SHAPE_ROOT)
+	t.equal(unsaid.error.server_message, "")
+	t.equal(unsaid.error.message, "shop.insufficient_funds", "the code stands in, never the text <null>")
+	var unsaid_enveloped := FlockEnvelope.decode(
+		{"error": {"code": "shop.insufficient_funds"}, "response": {"message": null}, "result": null},
+		200, FlockEndpoints.SHAPE_ENVELOPED)
+	t.equal(unsaid_enveloped.error.server_message, "")
+
+	t.test("an answer with no Flock code, or none at all, leaves server_message empty")
+	t.equal(plain.error.server_message, "", "a string detail carries no code")
+	t.equal(invalid.error.server_message, "", "nor does a validation list")
+	t.equal(bare.error.server_message, "", "nor a bare status")
+	t.equal(FlockError.make(FlockError.TIMEOUT, "No answer from the server: no answer in time").server_message, "",
+		"a transport failure never reached a server that could say anything")

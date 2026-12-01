@@ -398,8 +398,10 @@ func _standings_model(t) -> void:
 	t.test("an unpaged slice says so, and never claims there is more")
 	# around-me returns a window centred on the player, not a page — and the
 	# response carries no page size to echo, so 0/0 is what the provider stamps.
-	var around := FlockStandings.from_dict(_parse(_AROUND_EMPTY), 0, 0)
+	var around := FlockStandings.from_dict(_parse(_AROUND_EMPTY), 1, 0)
 	t.check(not around.is_paged())
+	t.equal(around.page, 1, "the first page is 1 everywhere, an around-me slice included")
+	t.equal(FlockStandings.new().page, 1)
 	t.check(not around.has_more(), "has_more has no meaning on an unpaged read")
 	t.equal(around.seen(), 0)
 
@@ -794,10 +796,10 @@ func _in_flight(t) -> void:
 	provider._share("probe", older)
 	provider.clear_cache()
 	provider._share("probe", newer)
-	older.complete(FlockResult.success(1))
+	older._complete(FlockResult.success(1))
 	await t.settle()
-	t.check(provider._joining("probe") == newer, "the late settle released the newer request")
-	newer.complete(FlockResult.success(2))
+	t.check(provider._in_flight.values().has(newer), "the late settle released the newer request")
+	newer._complete(FlockResult.success(2))
 	await t.settle()
 	t.check(provider._joining("probe") == null, "and the newer one is still released when it settles")
 
@@ -879,6 +881,8 @@ func _withheld_members(t) -> void:
 		"reason": "gain_limit", "retryable": true, "retry_after_seconds": 30})
 	t.equal(refusal.leaderboard_name, "HighScoreTest")
 	t.check(refusal.retryable)
+	t.equal(refusal.retry_after_seconds, 30)
+	t.check(refusal.has_retry_delay())
 
 
 # ── Hints ────────────────────────────────────────────────────────────────────
@@ -907,18 +911,18 @@ func _client_wiring(t) -> void:
 	t.test("leaderboard is null before initialize")
 	t.equal(client.leaderboard, null)
 
-	var config := FlockConfig.new()
+	var config: FlockConfig = t.client_config()
 	config.api_url = "https://api.example.test"
 	config.api_key = "key-123"
 	config.game_version_id = "gv-1"
-	config.persist_session = false
+	config.persist_sign_in = false
 	t.check(client.initialize(config).ok)
 
 	t.test("initialize builds the leaderboard provider")
 	t.check(client.leaderboard is FlockLeaderboardProvider)
 
 	t.test("it shares the client's transport, session and cache")
-	t.check(client.leaderboard._http == client.http())
+	t.check(client.leaderboard._http == client._http)
 	t.check(client.leaderboard._session != null)
 	t.check(client.leaderboard._cache != null)
 

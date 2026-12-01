@@ -65,6 +65,9 @@ static func decode(body: Variant, status: int, shape: String) -> FlockResult:
 ## Coded errors arrive as `{"detail": {"code", "message"}}`. Validation failures
 ## (422) arrive as `{"detail": [{loc, msg, type}, …]}` — an array, not an object —
 ## so both are handled rather than assuming the object form.
+##
+## A coded error keeps the server's own message in [member FlockError.server_message]
+## as well, empty when the server sent none.
 static func decode_error(body: Variant, status: int) -> FlockError:
 	if typeof(body) == TYPE_DICTIONARY:
 		var dict: Dictionary = body
@@ -73,9 +76,10 @@ static func decode_error(body: Variant, status: int) -> FlockError:
 		if typeof(detail) == TYPE_DICTIONARY:
 			var coded: Dictionary = detail
 			var code := str(coded.get("code", "")).strip_edges()
-			var message := str(coded.get("message", ""))
+			var raw_message: Variant = coded.get("message")
+			var message := "" if raw_message == null else str(raw_message)
 			if not code.is_empty():
-				return FlockError.make(code, message if not message.is_empty() else code, status)
+				return FlockError.make(code, message if not message.is_empty() else code, status, message)
 
 		if typeof(detail) == TYPE_ARRAY:
 			return FlockError.make(
@@ -87,7 +91,8 @@ static func decode_error(body: Variant, status: int) -> FlockError:
 		# Some errors still ride the success envelope's `error` member.
 		var embedded := _embedded_error_code(dict)
 		if not embedded.is_empty():
-			return FlockError.make(embedded, _envelope_message(dict, embedded), status)
+			return FlockError.make(embedded, _envelope_message(dict, embedded), status,
+				_envelope_message(dict, ""))
 
 	return FlockError.from_status(status)
 
@@ -144,7 +149,7 @@ static func _as_dictionary(body: Variant, status: int) -> Dictionary:
 		return {
 			"value": dict,
 			"error": FlockResult.failure(
-				FlockError.make(code, _envelope_message(dict, code), status)),
+				FlockError.make(code, _envelope_message(dict, code), status, _envelope_message(dict, ""))),
 		}
 	return {"value": dict, "error": null}
 
