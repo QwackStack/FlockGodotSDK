@@ -3315,6 +3315,9 @@ func _start_game(client: Node, api_key: String, directory: String,
 	config.analytics_heartbeat_interval_seconds = 0.0
 	config.analytics_event_buffer_flush_interval_seconds = 0.0
 	client.initialize(config)
+	# Where the engine cannot report errors (4.4), the game's own capture notice would be one more entry
+	# in every count here; it has its own tests.
+	client.analytics._capture_notice_pending = false
 	client._session.adopt({
 		"player_id": "p-1",
 		"access_token": "access-token",

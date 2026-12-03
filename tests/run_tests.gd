@@ -57,6 +57,8 @@ const AWAIT_TIMEOUT_SECONDS := 5.0
 
 var _passed: int = 0
 var _failed: int = 0
+## Every failure, printed again at the end, so a long log names them where it stops.
+var _failures: Array[String] = []
 var _current: String = ""
 var _started: bool = false
 
@@ -95,6 +97,10 @@ func _run() -> void:
 			written.append(path)
 	check(written.is_empty(), "written: %s — build the test's config with t.client_config()" % [written])
 
+	if not _failures.is_empty():
+		print("\nFailed:")
+		for failure in _failures:
+			print("  FAIL  " + failure)
 	print("\n%d passed, %d failed" % [_passed, _failed])
 	quit(1 if _failed > 0 else 0)
 
@@ -171,7 +177,8 @@ func check(condition: bool, detail: String = "") -> void:
 		_passed += 1
 	else:
 		_failed += 1
-		printerr("  FAIL  %s%s" % [_current, (" — " + detail) if detail else ""])
+		_failures.append("%s%s" % [_current, (" — " + detail) if detail else ""])
+		printerr("  FAIL  " + _failures[-1])
 
 
 ## [param detail] is optional and mirrors [method check], so passing one is never
