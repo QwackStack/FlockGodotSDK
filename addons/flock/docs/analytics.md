@@ -90,7 +90,7 @@ about itself needs an event to travel on.
 | `app_update` | `app` | the first launch after the game's version (`application/config/version`) changed | `previous_app_version` |
 | `session_end` | `session` | every session end, including a timeout rotation and a crash | `reason`, `duration_seconds` (whole seconds), `screens_viewed`, `is_bounce`, `session_number`, `is_first_session`, `pause_count`, `average_fps`, `min_fps` |
 | `screen_view` | `screen` | each `record_screen()` call | `screen_name` |
-| `performance_window` | `playtest` | every ten seconds of play, with `analytics_track_performance` on | frame times (median, 95th and 99th percentile), hitches (frames of 60 ms or more), memory, and the scene as `map` |
+| `performance_window` | `playtest` | every ten seconds of play, with `analytics_track_performance` on | frame times (median, 95th and 99th percentile), hitches (frames of `analytics_hitch_frame_time_ms` or more, 60 by default), memory, and the scene as `map` |
 | `level_loaded` | `playtest` | each change of the current scene, with `analytics_track_performance` on | `map`, `previous_map`, `load_seconds` |
 
 `first_launch` is not recorded on a device that already played the game before this version of the SDK
@@ -107,7 +107,9 @@ your value.
 
 The performance events are off by default because they cost a little every frame. Turn on
 `analytics_track_performance` for a playtest build; the map is the scene file's name (`forest` for
-`res://levels/forest.tscn`). Memory is left out of an exported release build, which does not track it.
+`res://levels/forest.tscn`). Frames while the game is paused count, as a pause menu still draws them; the
+first frame back from the background does not. Memory is the engine's own (Godot has no reading of the whole
+process's), and is left out of an exported release build, which does not track it.
 
 **A crash is reported on the next launch as a debug log entry, `app_termination`**, read on
 **Diagnostics**, not as an analytics event, whether or not a session was running: a crash on the

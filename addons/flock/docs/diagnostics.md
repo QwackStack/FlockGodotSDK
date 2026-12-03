@@ -119,8 +119,10 @@ frame sends two entries a minute rather than sixty a second. A launch reports at
 faults; past that, a debug entry `exception_reports_held_back` says how many were held back.
 
 `analytics_capture_exceptions` off, or `analytics_enabled` off, turns this off. On Godot 4.4 the engine has no way to hear its
-errors, so nothing is reported for you there, and the SDK says so once at start-up: call
-`log_exception()` where you handle a failure.
+errors, so nothing is reported for you there: call `log_exception()` where you handle a failure. The SDK
+says so in the console at start-up and, once per build, with a debug entry `exception_capture_limited` on
+**Diagnostics** (`extra_data`: `engine_version`, and `script_errors`, `engine_errors` and `crashes` saying
+what it can report), so an exported game's missing errors are explained where you read them.
 
 ## What this surface is not
 

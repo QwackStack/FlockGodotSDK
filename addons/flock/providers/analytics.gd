@@ -95,6 +95,10 @@ const EVENT_APP_TERMINATION := "app_termination"
 ## Event names recorded once per launch: every start ([code]app_open[/code]), the
 ## first start of this game on the device, and the first start after the game's
 ## version (`application/config/version`) changed, carrying `previous_app_version`.
+## Message of the debug log entry (read on [b]Diagnostics[/b]) sent once per build
+## when the engine cannot report the game's errors on its own (before Godot 4.5).
+const LOG_CAPTURE_LIMITED := "exception_capture_limited"
+
 const EVENT_APP_OPEN := "app_open"
 const EVENT_FIRST_LAUNCH := "first_launch"
 const EVENT_APP_UPDATE := "app_update"
@@ -246,6 +250,10 @@ var _launch_started_at: String = _now_iso()
 # Hears the game's script and engine errors (Godot 4.5+), with
 # FlockConfig.analytics_capture_exceptions on; null otherwise.
 var _exception_capture: FlockExceptionCapture = null
+
+## Whether `exception_capture_limited` waits to be sent: capture was asked for and the
+## engine cannot give it.
+var _capture_notice_pending: bool = false
 # The performance window being measured, and when the last tick ran (0: none yet).
 var _performance: FlockPerformanceWindow = null
 var _last_tick_usec: int = 0
@@ -277,6 +285,8 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 			print("[Flock] analytics: reporting the game's errors on its own needs Godot 4.5 or later; "
 				+ "on this version only Flock.analytics.log_exception() reports them.")
 			_exception_capture = null
+			# Said on the dashboard too, where an exported game's console is never read.
+			_capture_notice_pending = true
 
 	if _events != null:
 		_events.signed_in.connect(_on_signed_in)
@@ -1137,6 +1147,8 @@ static func _counts_against_the_wait(error: FlockError) -> bool:
 
 func _on_tick(delta: float) -> void:
 	_report_captured_errors(false)
+	if _capture_notice_pending and is_collecting():
+		_send_capture_notice()
 	_measure_performance()
 	if _session_state == null:
 		return
@@ -1195,13 +1207,44 @@ func _measure_performance() -> void:
 	if _performance == null:
 		_performance = FlockPerformanceWindow.new()
 	var player := _session.player_id() if _session != null else ""
-	var loaded := _performance.add_frame((now - since) / 1000.0, tree.current_scene, tree.paused)
+	var loaded := _performance.add_frame((now - since) / 1000.0, tree.current_scene)
 	if not loaded.is_empty():
 		_record_event_for(FlockPerformanceWindow.LEVEL_LOADED_EVENT, loaded, FlockPerformanceWindow.CATEGORY, player)
 	if _performance.has_finished_window():
+		_performance.hitch_threshold_ms = _config.analytics_hitch_frame_time_ms
 		_record_event_for(FlockPerformanceWindow.PERFORMANCE_WINDOW_EVENT, _performance.take_finished_window(
 				int(Performance.get_monitor(Performance.MEMORY_STATIC)), OS.get_static_memory_peak_usage()),
 				FlockPerformanceWindow.CATEGORY, player)
+
+
+## Sends `exception_capture_limited` once per build: the engine version, the game's
+## and the SDK's. Again only once that build changes, and while nothing is
+## collected it waits, as the entry would be dropped and then counted as sent.
+## Without the offline cache nothing remembers it, so every launch sends it.
+func _send_capture_notice() -> void:
+	_capture_notice_pending = false
+	var build := "%s|%s|%s" % [Engine.get_version_info().get("string", ""),
+			ProjectSettings.get_setting("application/config/version", ""), FlockVersion.SDK_VERSION]
+	if _cache != null and _cache.is_enabled() and not _state_scope().is_empty():
+		var hit := _cache.store().read(_state_scope(), FlockAnalyticsState.CAPTURE_NOTICE_KEY)
+		if hit.found and typeof(hit.data) == TYPE_DICTIONARY and str((hit.data as Dictionary).get("build", "")) == build:
+			return
+	if not _log_capture_notice():
+		_capture_notice_pending = true
+		return
+	if _cache != null and _cache.is_enabled() and not _state_scope().is_empty():
+		_cache.store().write(_state_scope(), FlockAnalyticsState.CAPTURE_NOTICE_KEY, {"build": build})
+
+
+## What this build reports by itself: script and engine errors are out of reach; a
+## crash is still noticed and reported on the next launch.
+func _log_capture_notice() -> bool:
+	return log_debug(LOG_CAPTURE_LIMITED, {
+		"engine_version": str(Engine.get_version_info().get("string", "")),
+		"script_errors": "false",
+		"engine_errors": "false",
+		"crashes": "true",
+	})
 
 
 ## The heartbeat: brings the crash marker up to date, so a crash loses at most one

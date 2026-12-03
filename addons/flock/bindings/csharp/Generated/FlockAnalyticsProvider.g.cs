@@ -38,7 +38,8 @@ namespace Flock
         /// <para><b>The classification is the whole point.</b> Without this the SDK computes whether the last run crashed or was reclaimed by the OS — and then has nowhere to put the answer, so a game ships with no crash rate.</para>
         /// </remarks>
         public const string EVENT_APP_TERMINATION = "app_termination";
-        /// <summary>Event names recorded once per launch: every start (<c>app_open</c>), the first start of this game on the device, and the first start after the game's version (<c>application/config/version</c>) changed, carrying <c>previous_app_version</c>.</summary>
+        /// <summary>Event names recorded once per launch: every start (<c>app_open</c>), the first start of this game on the device, and the first start after the game's version (<c>application/config/version</c>) changed, carrying <c>previous_app_version</c>. Message of the debug log entry (read on <b>Diagnostics</b>) sent once per build when the engine cannot report the game's errors on its own (before Godot 4.5).</summary>
+        public const string LOG_CAPTURE_LIMITED = "exception_capture_limited";
         public const string EVENT_APP_OPEN = "app_open";
         public const string EVENT_FIRST_LAUNCH = "first_launch";
         public const string EVENT_APP_UPDATE = "app_update";

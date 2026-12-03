@@ -4308,6 +4308,67 @@ func _analytics_parity(t) -> void:
 		t.check(seconds >= 11.0 and seconds < 12.0, "and the window lasted those eleven seconds: %s" % [seconds])
 	_teardown(timed)
 
+	t.test("analytics_hitch_frame_time_ms decides which frames are hitches")
+	for threshold in [20.0, 60.0]:
+		var hitchy := _kit(t, ROOT + "/parity-hitch-%d" % [int(threshold)])
+		hitchy["config"].analytics_track_performance = true
+		hitchy["config"].analytics_hitch_frame_time_ms = threshold
+		var p6: FlockAnalyticsProvider = hitchy["provider"]
+		p6._on_tick(0.016)
+		p6._on_tick(0.016)
+		for i in 400:
+			p6._performance.add_frame(25.0, null)
+		p6._on_tick(0.016)
+		var hitch_windows := _queued(p6, "performance_window")
+		t.equal(hitch_windows.size(), 1, "%d ms: a window" % [int(threshold)])
+		if hitch_windows.size() == 1:
+			var hitch_props := _properties_of(hitch_windows[0])
+			t.equal(float(hitch_props.get("hitch_threshold_ms", 0)), threshold, "%d ms: the threshold sent" % [int(threshold)])
+			if threshold == 20.0:
+				t.check(int(hitch_props.get("hitches", 0)) >= 400, "20 ms: every 25 ms frame is a hitch")
+			else:
+				t.equal(int(hitch_props.get("hitches", -1)), 0, "the counter-case, 60 ms: none of them is")
+		_teardown(hitchy)
+
+	t.test("frames while the game is paused are counted, as a pause menu still draws them")
+	var paused_kit := _kit(t, ROOT + "/parity-performance-paused")
+	paused_kit["config"].analytics_track_performance = true
+	var p7: FlockAnalyticsProvider = paused_kit["provider"]
+	var tree: SceneTree = t.root.get_tree()
+	tree.paused = true
+	p7._last_tick_usec = Time.get_ticks_usec() - 11_000_000
+	p7._on_tick(0.016)
+	tree.paused = false
+	t.equal(_queued(p7, "performance_window").size(), 1, "eleven paused seconds close a window")
+	_teardown(paused_kit)
+
+	t.test("where the engine cannot report the game's errors, exception_capture_limited is sent once per build")
+	var limited := _kit(t, ROOT + "/parity-capture-limited")
+	var p8: FlockAnalyticsProvider = limited["provider"]
+	p8._capture_notice_pending = true
+	p8._on_tick(0.016)
+	var notices := p8._spool.take(FlockSpooledEvent.KIND_LOG, 100).filter(
+		func(entry: FlockSpooledEvent) -> bool: return entry.body.get("message") == FlockAnalyticsProvider.LOG_CAPTURE_LIMITED)
+	t.equal(notices.size(), 1, "one debug entry")
+	if notices.size() == 1:
+		var notice_data: Dictionary = notices[0].body.get("data", {})
+		t.equal(notice_data.get("type"), FlockAnalyticsProvider.LOG_DEBUG)
+		t.equal(Dictionary(notice_data.get("extra_data", {})).get("script_errors"), "false",
+				"saying what is out of reach: %s" % [notice_data])
+	_teardown(limited)
+	var again := _kit(t, ROOT + "/parity-capture-limited")
+	again["provider"]._capture_notice_pending = true
+	again["provider"]._on_tick(0.016)
+	t.check(again["provider"]._spool.take(FlockSpooledEvent.KIND_LOG, 100).filter(
+		func(entry: FlockSpooledEvent) -> bool: return entry.body.get("message") == FlockAnalyticsProvider.LOG_CAPTURE_LIMITED).is_empty(),
+		"the counter-case: the next launch of the same build sends none")
+	_teardown(again)
+	var waiting := _kit(t, ROOT + "/parity-capture-limited-consent", true)
+	waiting["provider"]._capture_notice_pending = true
+	waiting["provider"]._on_tick(0.016)
+	t.check(waiting["provider"]._capture_notice_pending, "without consent it waits, unsent")
+	_teardown(waiting)
+
 	# ── the game's own errors ──
 	if FlockExceptionCapture.is_available():
 		t.test("an error the game raises is recorded as an exception on the next tick, and shutting down stops listening")

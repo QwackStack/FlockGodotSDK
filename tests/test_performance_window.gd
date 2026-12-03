@@ -212,11 +212,6 @@ func _scene_changes(t) -> void:
 	t.equal(FlockPerformanceWindow.level_loaded_properties("a", "b", 1000.0),
 		{"map": "a", "previous_map": "b", "load_seconds": 1.0}, "and kept when there was one")
 
-	t.test("a scene change while paused is still a load")
-	var paused := FlockPerformanceWindow.new()
-	paused.add_frame(16.0, forest, true)
-	t.equal(paused.add_frame(700.0, cave, true).get("load_seconds"), 0.7)
-
 	t.test("a map is the scene's file name, else its node name")
 	t.equal(FlockPerformanceWindow.map_of(forest), "forest", "two levels both named Level stay apart")
 	t.equal(FlockPerformanceWindow.map_of(cave), "cave", "the counter-case: the other level keeps its own name")
@@ -235,24 +230,15 @@ func _left_out_frames(t) -> void:
 	t.check(window.has_finished_window(), "the frame after it counts again")
 	t.equal(window.take_finished_window(0, 0).get("frames"), 2)
 
-	t.test("frames while the game is paused are not counted")
-	var paused := FlockPerformanceWindow.new()
-	paused.add_frame(5000.0, null)
-	paused.add_frame(5000.0, null, true)
-	t.check(not paused.has_finished_window(), "a paused frame would close the window")
-	paused.add_frame(5000.0, null)
-	t.equal(paused.take_finished_window(0, 0).get("frames"), 2, "unpaused, frames count again")
-
 	t.test("frames that are all left out never make a window")
 	var none_counted := FlockPerformanceWindow.new()
 	var forest := _scene("res://levels/forest.tscn", "Forest")
 	var cave := _scene("res://levels/cave.tscn", "Cave")
-	none_counted.add_frame(16.0, forest, true)
+	none_counted.add_frame(16.0, forest)
 	none_counted.add_frame(20000.0, cave)
 	none_counted.note_resumed()
-	none_counted.add_frame(20000.0, cave)
-	none_counted.add_frame(20000.0, cave, true)
-	t.check(not none_counted.has_finished_window(), "60 seconds of left-out time is no play")
+	none_counted.add_frame(20000.0, null)
+	t.check(not none_counted.has_finished_window(), "40 seconds of left-out time is no play")
 	t.equal(none_counted.take_finished_window(1048576, 1048576), {})
 
 

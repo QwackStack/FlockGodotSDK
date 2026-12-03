@@ -14,7 +14,7 @@ extends RefCounted
 ##
 ## The caller, once per frame:
 ## [codeblock]
-## var level_loaded := window.add_frame(frame_time_ms, get_tree().current_scene, get_tree().paused)
+## var level_loaded := window.add_frame(frame_time_ms, get_tree().current_scene)
 ## if not level_loaded.is_empty():
 ##     track(FlockPerformanceWindow.LEVEL_LOADED_EVENT, level_loaded)
 ## if window.has_finished_window():
@@ -92,14 +92,14 @@ var _map: String = ""
 ## before as `previous_map`; and a game that never sets a current scene still has
 ## its frames counted.
 ##
-## [b]Paused frames are not play[/b] ([param game_paused]): left out of the window,
-## though a scene change while paused is still a load and still reported.
+## [b]Frames while the game is paused are counted[/b]: the game still draws them, a
+## pause menu included, and a player sees every hitch in them.
 ##
 ## A frame with no time, or a time that is not a number, is not a frame.
-func add_frame(frame_time_ms: float, scene: Node, game_paused: bool = false) -> Dictionary:
+func add_frame(frame_time_ms: float, scene: Node) -> Dictionary:
 	if not (frame_time_ms > 0.0) or not is_finite(frame_time_ms):
 		return {}
-	var leave_out := _leave_out_next_frame or game_paused
+	var leave_out := _leave_out_next_frame
 	_leave_out_next_frame = false
 
 	var scene_id := scene.get_instance_id() if scene != null else 0

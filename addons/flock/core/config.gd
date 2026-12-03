@@ -249,6 +249,11 @@ extends Resource
 ## scene changes. Off by default: about 360 events per hour of play.
 @export var analytics_track_performance: bool = false
 
+## With [member analytics_track_performance] on, a frame that takes this many
+## milliseconds or longer is counted as a hitch in `performance_window`. Read when
+## each window closes; under 1 it counts as 1.
+@export_range(1.0, 1000.0, 0.5, "or_greater") var analytics_hitch_frame_time_ms: float = 60.0
+
 ## Report the game's script and engine errors as exception log events, without a
 ## call to [method FlockAnalyticsProvider.log_exception]. Needs Godot 4.5 or later;
 ## on 4.4 it reports nothing and says so once.

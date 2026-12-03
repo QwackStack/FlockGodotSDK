@@ -39,6 +39,8 @@ const SESSION_NUMBER_KEY := "session_number"
 ## Whether `first_launch` was recorded, and the game version the last launch ran.
 const LAUNCH_FACTS_KEY := "launch_facts"
 const CONSENT_KEY := "consent"
+## The build that last sent `exception_capture_limited`, so it is sent once per build.
+const CAPTURE_NOTICE_KEY := "capture_notice"
 
 ## What an earlier build kept in [method install_scope] for every game, and what
 ## now belongs to one game. Consent is not among them: it stays where it was.

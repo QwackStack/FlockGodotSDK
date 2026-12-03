@@ -328,6 +328,13 @@ namespace Flock
             set => Resource.Set("analytics_track_performance", Variant.From(value));
         }
 
+        /// <summary>With <c>analytics_track_performance</c> on, a frame that takes this many milliseconds or longer is counted as a hitch in <c>performance_window</c>. Read when each window closes; under 1 it counts as 1.</summary>
+        public double AnalyticsHitchFrameTimeMs
+        {
+            get => Resource.Get("analytics_hitch_frame_time_ms").AsDouble();
+            set => Resource.Set("analytics_hitch_frame_time_ms", Variant.From(value));
+        }
+
         /// <summary>Report the game's script and engine errors as exception log events, without a call to <c>FlockAnalyticsProvider.log_exception</c>. Needs Godot 4.5 or later; on 4.4 it reports nothing and says so once.</summary>
         public bool AnalyticsCaptureExceptions
         {

@@ -28,13 +28,14 @@ the game's own errors. **It has breaking changes**, listed under Breaking.
   `MATCH_RESULT_WIN`, `MATCH_RESULT_LOSS` and `MATCH_RESULT_DRAW`. Every argument is optional and an argument left
   out is not sent.
 - **Performance windows**: with `analytics_track_performance` on (off by default), `performance_window` every ten
-  seconds of play (frame time median, 95th and 99th percentile, hitches of 60 ms or more, memory, the scene as
-  `map`) and `level_loaded` on each scene change, both under the category `playtest`.
+  seconds of play (frame time median, 95th and 99th percentile, hitches of `analytics_hitch_frame_time_ms` or more,
+  60 by default, memory, the scene as `map`) and `level_loaded` on each scene change, both under the category
+  `playtest`. Frames while the game is paused count.
 - **The game's own errors, reported on Godot 4.5 and later**: script errors, `push_error()` and engine errors from
   any thread arrive as exception log entries with their stack trace. A repeat inside
   `analytics_exception_repeat_window_seconds` (60) is counted and sent once as a summary; a launch reports at most
   100 different faults. `analytics_capture_exceptions` (on) turns it off. On 4.4 nothing is captured, and the SDK
-  says so once.
+  says so in the console and, once per build, with a debug entry `exception_capture_limited`.
 - **A crashed session gets its `session_end`** on the next launch, with reason `unexpected_exit`, under the session
   that crashed and dated when it was last alive. Its `app_termination` now carries `app_version` and
   `unhandled_exception_count`, the errors reported for that session.
