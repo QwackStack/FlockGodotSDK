@@ -58,7 +58,9 @@ the game's own errors. **It has breaking changes**, listed under Breaking.
   event of that name itself.
 - **`app_termination` is a debug log entry, read on Diagnostics**, no longer an analytics event, and is sent only
   for a crash or an OS kill (`classification` `abnormal` or `background_kill`), never after a quit. Its details
-  are the entry's `extra_data`; it no longer carries `session_number` or the `flock_` parameters.
+  are the entry's `extra_data`; it no longer carries `session_number` or the `flock_` parameters. A launch that
+  crashes with no session running (before sign-in, or between two sessions) is now reported too, without
+  `previous_session_id`.
   `analytics_send_default_events` does not stop it, and a game may record an event of that name itself.
 - **A session start is not sent again after a lost reply**, which could open a second session on the server.
 - Every event now carries the `flock_` parameters, so an event's properties hold more keys than the game set.

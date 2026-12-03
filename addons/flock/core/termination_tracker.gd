@@ -80,6 +80,19 @@ const _SDK_VERSION_KEY := "_flock_sdk_version"
 ## session, for the same reason.
 const _APP_VERSION_KEY := "_flock_app_version"
 
+## Written on every marker since the marker starts with the launch: a marker
+## without it is from an earlier SDK, whose clean flag alone said how it ended.
+const _LAUNCH_KEY := "_flock_launch"
+
+## Set when the process ended through its own quit path. A marker without it, from a
+## launch that wrote [constant _LAUNCH_KEY], is a launch that died — whatever its
+## session did, and with no session at all.
+const _QUIT_KEY := "_flock_quit"
+
+## When the marker was last written: the last moment the launch was known alive,
+## for a marker with no session to measure it from.
+const _ALIVE_AT_KEY := "_flock_alive_at"
+
 ## The session was killed while backgrounded — routine, not a fault.
 const CLASS_BACKGROUND_KILL := "background_kill"
 
@@ -118,6 +131,13 @@ var _armed: bool = false
 ## into a new folder can write it there at once.
 var _last_written: Dictionary = {}
 
+## Whether [method begin_launch] ran: from then on the launch always has a marker,
+## with or without a session, until it quits.
+var _launch_began: bool = false
+
+## Whether the process is ending through its quit path ([method note_quit]).
+var _quitting: bool = false
+
 
 func _init(cache: FlockCache, scope: String, run_id: int = OS.get_process_id()) -> void:
 	_cache = cache
@@ -143,6 +163,36 @@ func move_to(scope: String) -> void:
 	_scope = scope
 	if not _last_written.is_empty() and is_enabled():
 		_cache.store().write(_scope, _MARKER_KEY, _last_written)
+
+
+## Starts this launch's marker, with no session, so a crash before any session
+## (or between two) is reported too. Again does nothing.
+func begin_launch() -> bool:
+	if not is_enabled() or _launch_began:
+		return false
+	_launch_began = true
+	return _write(_stamped(_last_written))
+
+
+## Rewrites the marker when no session is live, so its last-alive time stays
+## current. Does nothing while a session is armed: [method refresh] carries that.
+func refresh_launch() -> bool:
+	if not _launch_began or _armed or _quitting or not is_enabled():
+		return false
+	return _write(_stamped(_last_written))
+
+
+## The process is ending through its quit path: the marker says so, and one holding
+## no session is removed, as a launch that quit has nothing to report.
+func note_quit() -> void:
+	_quitting = true
+	if not is_enabled() or _last_written.is_empty():
+		return
+	if str(_last_written.get("session_id", "")).is_empty():
+		_last_written = {}
+		_cache.store().delete(_scope, _MARKER_KEY)
+		return
+	_write(_stamped(_last_written))
 
 
 ## Records that a session is live, so a launch that does not disarm leaves
@@ -194,6 +244,10 @@ func _stamped(session_summary: Dictionary) -> Dictionary:
 	stamped[_STATE_KEY] = _backgrounded
 	stamped[_SDK_VERSION_KEY] = FlockVersion.SDK_VERSION
 	stamped[_APP_VERSION_KEY] = str(ProjectSettings.get_setting("application/config/version", ""))
+	stamped[_LAUNCH_KEY] = true
+	stamped[_ALIVE_AT_KEY] = Time.get_datetime_string_from_system(true) + "Z"
+	if _quitting:
+		stamped[_QUIT_KEY] = true
 	return stamped
 
 
@@ -215,6 +269,21 @@ static func ended_at_of(marker: Dictionary) -> String:
 	return "" if value == null else str(value)
 
 
+## Whether the launch that wrote [param marker] died rather than quit: a crash or
+## an OS kill. A marker from before the launch kept one answers by its session.
+static func launch_died(marker: Dictionary) -> bool:
+	if marker.has(_LAUNCH_KEY):
+		return not bool(marker.get(_QUIT_KEY, false))
+	return not ended_cleanly(marker)
+
+
+## When the launch in [param marker] was last known alive, or "" for a marker
+## written before it was recorded.
+static func alive_at_of(marker: Dictionary) -> String:
+	var value: Variant = marker.get(_ALIVE_AT_KEY)
+	return "" if value == null else str(value)
+
+
 ## The SDK version that ran the session in [param marker], or "" for a marker
 ## written before it was recorded.
 static func sdk_version_of(marker: Dictionary) -> String:
@@ -229,13 +298,13 @@ static func app_version_of(marker: Dictionary) -> String:
 	return "" if value == null else str(value)
 
 
-## How the session in [param marker] ended.
+## How the launch in [param marker] ended.
 ##
 ## [constant CLASS_CLEAN], [constant CLASS_BACKGROUND_KILL] or
 ## [constant CLASS_ABNORMAL] — see [constant _STATE_KEY] for why the last two are
 ## not the same event.
 static func classify(marker: Dictionary) -> String:
-	if ended_cleanly(marker):
+	if not launch_died(marker):
 		return CLASS_CLEAN
 	return CLASS_BACKGROUND_KILL if bool(marker.get(_STATE_KEY, false)) else CLASS_ABNORMAL
 
@@ -245,7 +314,7 @@ static func classify(marker: Dictionary) -> String:
 ## of death is the one that matters.
 func note_backgrounded(is_backgrounded: bool) -> void:
 	_backgrounded = is_backgrounded
-	if _armed and is_enabled():
+	if (_armed or _launch_began) and not _quitting and is_enabled():
 		var hit := _cache.store().read(_scope, _MARKER_KEY)
 		if hit.found and typeof(hit.data) == TYPE_DICTIONARY:
 			var marker: Dictionary = hit.data
@@ -254,12 +323,17 @@ func note_backgrounded(is_backgrounded: bool) -> void:
 			_cache.store().write(_scope, _MARKER_KEY, marker)
 
 
-## Clears the marker outright. Used where there is genuinely nothing to report —
-## a consent withdrawal, or a game clearing its local data.
+## Clears the session from the marker: a session delivered, a consent withdrawal,
+## or a game clearing its local data. A launch that began its marker keeps one with
+## no session, until it quits.
 func disarm() -> void:
 	_armed = false
 	_last_written = {}
-	if is_enabled():
+	if not is_enabled():
+		return
+	if _launch_began and not _quitting:
+		_write(_stamped({}))
+	else:
 		_cache.store().delete(_scope, _MARKER_KEY)
 
 
@@ -295,6 +369,7 @@ func take_unreported() -> Dictionary:
 	var marker: Dictionary = _found_markers.pop_front()
 	if int(marker.get(_RUN_KEY, -1)) == _run_id:
 		marker[_CLEAN_KEY] = true
+		marker[_QUIT_KEY] = true
 	marker.erase(_RUN_KEY)
 	return marker
 

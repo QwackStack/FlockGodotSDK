@@ -110,8 +110,9 @@ The performance events are off by default because they cost a little every frame
 `res://levels/forest.tscn`). Memory is left out of an exported release build, which does not track it.
 
 **A crash is reported on the next launch as a debug log entry, `app_termination`**, read on
-**Diagnostics**, not as an analytics event. Its `extra_data` says which session it was
-(`previous_session_id`), roughly when it died (`last_alive_at`), the game and SDK versions that ran it
+**Diagnostics**, not as an analytics event, whether or not a session was running: a crash on the
+title screen before sign-in counts too. Its `extra_data` says which session it was
+(`previous_session_id`, left out when none was running), roughly when it died (`last_alive_at`), the game and SDK versions that ran it
 (`app_version`, `sdk_version`), `unhandled_exception_count`, and the one thing worth watching:
 `classification` is `abnormal` when the game died in the foreground and `background_kill` when the OS
 reclaimed it while backgrounded. **Only `abnormal` is a crash.** Mobile platforms reclaim backgrounded

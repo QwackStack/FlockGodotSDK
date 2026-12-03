@@ -1212,10 +1212,12 @@ func _measure_performance() -> void:
 ## keeping falsifiable is that an idle game with an empty spool makes no network
 ## call at all on a heartbeat.
 func _on_heartbeat() -> void:
-	if not is_collecting() or not has_session():
+	if _termination == null:
 		return
-	if _termination != null:
+	if is_collecting() and has_session():
 		_termination.refresh(_session_state.to_summary())
+	else:
+		_termination.refresh_launch()
 
 
 func _on_flush_due() -> void:
@@ -1363,6 +1365,9 @@ func _shut_down(process_ending: bool, reason: String = FlockAnalyticsSession.REA
 	# Everything heard so far is recorded, then the listener goes: the engine would
 	# otherwise keep calling it for a provider that has ended.
 	_report_captured_errors(true)
+	# Only the process's own end is a quit: a close request the game declines is not.
+	if process_ending and _termination != null:
+		_termination.note_quit()
 	if _exception_capture != null:
 		_exception_capture.stop()
 		_exception_capture = null
@@ -1538,14 +1543,20 @@ func _report_lost_session() -> void:
 	while true:
 		var lost := _termination.take_unreported()
 		if lost.is_empty():
-			return
+			break
 		if is_collecting():
 			_report_one_lost_session(lost)
+	# This launch's own marker, from now until it quits.
+	if _config != null and _config.analytics_enabled:
+		_termination.begin_launch()
 
 
 func _report_one_lost_session(lost: Dictionary) -> void:
 	var id := str(lost.get("session_id", ""))
 	if id.is_empty():
+		# A launch that died with no session running: only the death is reported.
+		if FlockTerminationTracker.launch_died(lost):
+			log_debug(EVENT_APP_TERMINATION, _termination_details(lost, ""))
 		return
 	var duration_value: Variant = lost.get("duration_seconds")
 	var duration := float(duration_value if duration_value != null else 0.0)
@@ -1580,18 +1591,7 @@ func _report_one_lost_session(lost: Dictionary) -> void:
 	# every heartbeat and backgrounding, so its duration is the session's age as of
 	# the last moment the process was known to be running. Adding it to
 	# `started_at` is that moment. An approximation, and named as one.
-	var termination := {
-		"previous_session_id": id,
-		"classification": FlockTerminationTracker.classify(lost),
-		"last_alive_at": _last_alive_at(lost),
-		"unhandled_exception_count": int(lost.get("unhandled_exception_count", 0)),
-	}
-	# The version that ran the session, not this launch's: a crash is the build's
-	# that crashed, not the one the player updated to. Left out when the marker does
-	# not say, as one written before the version was kept does not.
 	var version := FlockTerminationTracker.sdk_version_of(lost)
-	if not version.is_empty():
-		termination["sdk_version"] = version
 	var player := str(lost.get("player_id", ""))
 	# The parameters of the launch that ran the session, not this one's.
 	var parameters := {"flock_session_number": int(lost.get("session_number", 1))}
@@ -1599,16 +1599,40 @@ func _report_one_lost_session(lost: Dictionary) -> void:
 		parameters["flock_sdk_version"] = version
 	var app_version := FlockTerminationTracker.app_version_of(lost)
 	if not app_version.is_empty():
-		termination["app_version"] = app_version
 		parameters["flock_app_version"] = app_version
+	# The launch died, whether or not its session had ended first.
+	if FlockTerminationTracker.launch_died(lost):
+		log_debug(EVENT_APP_TERMINATION, _termination_details(lost, id))
 	# A session that ended in play recorded its session_end then; one the process
 	# never got to end records it here, so every session has exactly one.
 	if not FlockTerminationTracker.ended_cleanly(lost):
-		log_debug(EVENT_APP_TERMINATION, termination)
 		_record_default_event(EVENT_SESSION_END, FlockAnalyticsSession.end_event_properties_of(
 				lost, FlockAnalyticsSession.REASON_UNEXPECTED_EXIT, _bounce_threshold()),
 				CATEGORY_SESSION, player, parameters, id, str(body["ended_at"]))
 	_send_lost_session_end(id, body)
+
+
+## The `extra_data` of the `app_termination` entry for [param lost]; without
+## `previous_session_id` when no session was running. The versions are the ones
+## that ran it, not this launch's (a crash is the build's that crashed), and are
+## left out when the marker does not say.
+func _termination_details(lost: Dictionary, session_id: String) -> Dictionary:
+	var details := {
+		"classification": FlockTerminationTracker.classify(lost),
+		"unhandled_exception_count": int(lost.get("unhandled_exception_count", 0)),
+	}
+	if not session_id.is_empty():
+		details["previous_session_id"] = session_id
+	var alive_at := _last_alive_at(lost)
+	if not alive_at.is_empty():
+		details["last_alive_at"] = alive_at
+	var version := FlockTerminationTracker.sdk_version_of(lost)
+	if not version.is_empty():
+		details["sdk_version"] = version
+	var app_version := FlockTerminationTracker.app_version_of(lost)
+	if not app_version.is_empty():
+		details["app_version"] = app_version
+	return details
 
 
 ## Sends the end of a session an earlier launch left. Its marker is gone, so a
@@ -1749,7 +1773,7 @@ func _session_timeout() -> float:
 func _last_alive_at(marker: Dictionary) -> String:
 	var started := str(marker.get("started_at", ""))
 	if started.is_empty():
-		return ""
+		return FlockTerminationTracker.alive_at_of(marker)
 	var duration: Variant = marker.get("duration_seconds")
 	if duration == null:
 		return started

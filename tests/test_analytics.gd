@@ -1612,6 +1612,7 @@ func _heartbeat_makes_no_call(t) -> void:
 		func() -> bool: return false)
 	var tidy := _launch(clean_cache, 8005)
 	tidy["tracker"].arm({"session_id": "s-cl"})
+	tidy["tracker"].note_quit()
 	tidy["tracker"].mark_ended({"session_id": "s-cl"})
 	tidy["launches"].release()
 	t.equal(FlockTerminationTracker.classify(_next_launch_marker(clean_cache, 8006)),
@@ -3797,6 +3798,7 @@ func _session_events(t) -> void:
 	# launch delivers its end and logs nothing.
 	var quitter := _launch(_cache_at(ROOT + "/term_clean"), 2002,
 			FlockConfig.game_key_of(API_URL, API_KEY))
+	quitter["tracker"].note_quit()
 	quitter["tracker"].mark_ended({"session_id": "quit-1", "started_at": "2026-09-12T10:00:00Z",
 			"duration_seconds": 30.0})
 	_crash(quitter)
@@ -3807,6 +3809,100 @@ func _session_events(t) -> void:
 			"a clean quit: no app_termination log entry")
 	_teardown(clean_kit)
 
+	# ── the marker starts with the launch, so a death with no session is reported ──
+	var game_key := FlockConfig.game_key_of(API_URL, API_KEY)
+	for case in [["before any session", false], ["after its session was delivered", true]]:
+		t.test("a launch that dies %s is reported, with no session id" % [case[0]])
+		var root: String = ROOT + "/term_no_session_%s" % [case[1]]
+		var bare := _launch(_cache_at(root), 2003, game_key)
+		t.check(bare["tracker"].begin_launch(), "the marker starts with the launch")
+		if case[1]:
+			bare["tracker"].arm({"session_id": "s-delivered", "started_at": "2026-09-12T10:00:00Z"})
+			bare["tracker"].disarm_for_session("s-delivered")
+		_crash(bare)
+		var bare_kit := _kit(t, root)
+		bare_kit["provider"]._report_lost_session()
+		var died := _spooled_termination(bare_kit["cache"], bare_kit["config"])
+		t.equal(str(died.get("classification", "")), FlockTerminationTracker.CLASS_ABNORMAL,
+				"reported as abnormal: %s" % [died])
+		t.check(not died.has("previous_session_id"), "with no previous_session_id")
+		t.check(str(died.get("last_alive_at", "")).ends_with("Z"), "with when it was last alive")
+		t.equal(str(died.get("sdk_version", "")), FlockVersion.SDK_VERSION, "and the version that ran it")
+		t.equal(_spooled_event(bare_kit["cache"], bare_kit["config"], FlockAnalyticsProvider.EVENT_SESSION_END), {},
+				"and no session_end: there was no session to end")
+		_teardown(bare_kit)
+
+	# Through the provider, as a game runs it: the launch's start begins the marker,
+	# the heartbeat keeps it current, the process's own end is the quit.
+	for ending in ["dies", "quits"]:
+		t.test("a provider whose launch %s before any session" % [ending])
+		var root: String = ROOT + "/term_provider_%s" % [ending]
+		var first := _kit(t, root)
+		# Another process than the launch after it, as an ended one is.
+		first["provider"]._termination._run_id = 9561
+		first["provider"]._report_lost_session()
+		var began: Dictionary = first["provider"]._termination._last_written
+		first["provider"]._on_heartbeat()
+		t.check(not is_same(first["provider"]._termination._last_written, began),
+				"%s: the heartbeat rewrites the marker with no session live" % [ending])
+		if ending == "quits":
+			first["provider"]._shut_down_as_the_process_ends()
+		_crash(first)
+		_teardown(first)
+		var second := _kit(t, root)
+		second["provider"]._report_lost_session()
+		var reported := _spooled_terminations(second["cache"], second["config"])
+		if ending == "dies":
+			t.equal(reported.size(), 1, "dies: one app_termination: %s" % [reported])
+		else:
+			t.equal(reported, [], "quits: nothing reported")
+		_teardown(second)
+
+	t.test("a launch that quits with no session leaves nothing to report")
+	var quit_bare := _launch(_cache_at(ROOT + "/term_no_session_quit"), 2004, game_key)
+	quit_bare["tracker"].begin_launch()
+	quit_bare["tracker"].note_quit()
+	quit_bare["launches"].release()
+	var quit_bare_kit := _kit(t, ROOT + "/term_no_session_quit")
+	quit_bare_kit["provider"]._report_lost_session()
+	t.equal(_spooled_termination(quit_bare_kit["cache"], quit_bare_kit["config"]), {},
+			"a quit: no app_termination log entry")
+	_teardown(quit_bare_kit)
+
+	t.test("a launch that dies after its session ended, the end unsent, reports both")
+	var unsent := _launch(_cache_at(ROOT + "/term_ended_unsent"), 2005, game_key)
+	unsent["tracker"].begin_launch()
+	var ended_session := {"session_id": "s-unsent", "started_at": "2026-09-12T10:00:00Z", "duration_seconds": 20.0}
+	unsent["tracker"].arm(ended_session)
+	unsent["tracker"].mark_ended(ended_session, "2026-09-12T10:00:20Z")
+	_crash(unsent)
+	var unsent_kit := _kit(t, ROOT + "/term_ended_unsent")
+	unsent_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
+	unsent_kit["provider"]._report_lost_session()
+	await t.settle()
+	var after_end := _spooled_termination(unsent_kit["cache"], unsent_kit["config"])
+	t.equal(str(after_end.get("classification", "")), FlockTerminationTracker.CLASS_ABNORMAL,
+			"the launch died: %s" % [after_end])
+	t.equal(str(after_end.get("previous_session_id", "")), "s-unsent", "naming the session it last ran")
+	t.check(_patches_for(unsent_kit["http"], "s-unsent") >= 1, "and the session's end is delivered")
+	t.equal(_spooled_event(unsent_kit["cache"], unsent_kit["config"], FlockAnalyticsProvider.EVENT_SESSION_END), {},
+			"with no second session_end: it recorded its own when it ended")
+	_teardown(unsent_kit)
+
+	t.test("a marker from before the launch kept one answers by its session")
+	var old_kit := _kit(t, ROOT + "/term_old_marker")
+	old_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
+	var old_markers: Array[Dictionary] = [
+		{"session_id": "s-old-quit", "started_at": "2026-09-12T10:00:00Z", "_flock_clean": true},
+		{"session_id": "s-old-crash", "started_at": "2026-09-12T10:00:00Z"}]
+	old_kit["provider"]._termination.receive_markers(old_markers)
+	old_kit["provider"]._report_lost_session()
+	await t.settle()
+	var old_reports := _spooled_terminations(old_kit["cache"], old_kit["config"])
+	t.equal(old_reports.map(func(d): return d.get("previous_session_id")), ["s-old-crash"],
+			"the crashed one only, not the quit one: %s" % [old_reports])
+	_teardown(old_kit)
+
 
 ## The first spooled ANALYTICS event with this name, or {} — read back off a
 ## second spool over the same cache, so it is the bytes on disk being asserted
@@ -3814,6 +3910,13 @@ func _session_events(t) -> void:
 ## The `extra_data` of the first spooled `app_termination` debug log entry, or {},
 ## read off the disk like [method _spooled_event].
 func _spooled_termination(cache: FlockCache, config: FlockConfig) -> Dictionary:
+	var all := _spooled_terminations(cache, config)
+	return all[0] if not all.is_empty() else {}
+
+
+## The `extra_data` of every spooled `app_termination` debug log entry, oldest first.
+func _spooled_terminations(cache: FlockCache, config: FlockConfig) -> Array:
+	var found: Array = []
 	for scope in cache.store().child_scopes(FlockAnalyticsLaunches.launches_scope(config.game_key())):
 		var spool := FlockEventSpool.new(cache, scope, config.analytics_max_cached_events)
 		for entry in spool.take(FlockSpooledEvent.KIND_LOG, 100):
@@ -3821,8 +3924,8 @@ func _spooled_termination(cache: FlockCache, config: FlockConfig) -> Dictionary:
 			var data: Dictionary = body.get("data", {})
 			if str(body.get("message", "")) == FlockAnalyticsProvider.EVENT_APP_TERMINATION:
 				assert(str(data.get("type", "")) == FlockAnalyticsProvider.LOG_DEBUG)
-				return data.get("extra_data", {})
-	return {}
+				found.append(data.get("extra_data", {}))
+	return found
 
 
 func _spooled_event(cache: FlockCache, config: FlockConfig, event_name: String) -> Dictionary:
