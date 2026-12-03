@@ -33,11 +33,21 @@ const MAX_SCREEN_NAMES := 100
 ## other vocabulary in this SDK follows. A game branches on these to tell an
 ## ordinary sign-out from a timeout, which are very different things to see in a
 ## funnel: one is the player leaving, the other is the player coming back.
-const REASON_MANUAL := "manual"
-const REASON_LOGOUT := "logout"
-const REASON_TIMEOUT := "timeout"
+##
+## These are the words every Flock client sends as `session_end`'s `reason`, so
+## one dashboard query reads every game's sessions.
 const REASON_QUIT := "quit"
+const REASON_TIMEOUT := "timeout"
+const REASON_SIGN_OUT := "sign_out"
+const REASON_PLAYER_CHANGED := "player_changed"
 const REASON_RESTARTED := "restarted"
+const REASON_ENDED_BY_THE_GAME := "ended_by_the_game"
+## A session the process never got to end (a crash, or the OS ending it in the
+## background), reported by the next launch.
+const REASON_UNEXPECTED_EXIT := "unexpected_exit"
+## Kept so code written for 1.0 still compiles; they hold the words above.
+const REASON_MANUAL := "ended_by_the_game"
+const REASON_LOGOUT := "sign_out"
 
 ## Why this session ended, or empty while it is still running.
 var end_reason: String = ""
@@ -69,6 +79,9 @@ var screen_names: Array[String] = []
 
 ## How many times the game was backgrounded during this session.
 var pause_count: int = 0
+## Errors the game raised and did not handle during the session, repeats included:
+## sent on `app_termination` as context for a crash, never as proof of one.
+var unhandled_exception_count: int = 0
 
 ## Whether the session is currently paused.
 var is_paused: bool = false
@@ -196,7 +209,7 @@ func is_ended() -> bool:
 ##
 ## The caller uses the answer to decide whether to send anything, which is what
 ## makes quit once-only rather than merely idempotent-looking.
-func mark_ended(reason: String = REASON_MANUAL) -> bool:
+func mark_ended(reason: String = REASON_ENDED_BY_THE_GAME) -> bool:
 	if _ended:
 		return false
 	_ended = true
@@ -235,24 +248,40 @@ func end_body(bounce_threshold_seconds: float, ended_at_iso: String) -> Dictiona
 ## Pure, like everything else on this class: the bounce threshold is passed in
 ## rather than read from a config this object cannot see.
 func end_event_properties(bounce_threshold_seconds: float) -> Dictionary:
+	return end_event_properties_of(to_summary(), end_reason, bounce_threshold_seconds)
+
+
+## The `session_end` properties of a session as [method to_summary] wrote it, ended
+## for [param reason] — the live session's, or one a crash marker kept. One builder,
+## so a recovered session's end reads exactly like one ended in play.
+static func end_event_properties_of(summary: Dictionary, reason: String,
+		bounce_threshold_seconds: float) -> Dictionary:
+	var duration := _number_in(summary, "duration_seconds", 0.0)
+	var number := int(_number_in(summary, "session_number", 1.0))
 	var out := {
-		"session_id": session_id,
-		"session_number": session_number,
-		"is_first_session": session_number <= 1,
-		"end_reason": end_reason,
-		"duration_seconds": int(round(duration_seconds)),
-		"screens_viewed": screens_viewed,
-		"is_bounce": is_bounce(bounce_threshold_seconds),
-		"pause_count": pause_count,
+		"reason": reason,
+		"duration_seconds": int(round(maxf(0.0, duration))),
+		"screens_viewed": int(_number_in(summary, "screens_viewed", 0.0)),
+		"is_bounce": bounce_threshold_seconds > 0.0 and duration < bounce_threshold_seconds,
+		"session_number": number,
+		"is_first_session": number <= 1,
+		"pause_count": int(_number_in(summary, "pause_count", 0.0)),
 	}
 	# Absent rather than zero when nothing was sampled. A reported 0 fps and a
 	# session that never sampled are different facts, and a dashboard averaging
 	# the first would be reading a number no frame ever produced.
-	if has_fps_samples():
-		out["min_fps"] = min_fps
-		out["max_fps"] = max_fps
-		out["average_fps"] = average_fps()
+	var average := _number_in(summary, "average_fps", 0.0)
+	if average > 0.0:
+		out["average_fps"] = snappedf(average, 0.1)
+		out["min_fps"] = snappedf(_number_in(summary, "min_fps", average), 0.1)
 	return out
+
+
+## A number a summary holds, or [param fallback] when it holds none: a marker
+## written by an older build may lack a key or hold null.
+static func _number_in(summary: Dictionary, key: String, fallback: float) -> float:
+	var value: Variant = summary.get(key)
+	return float(value) if value is float or value is int else fallback
 
 
 ## What the session looks like to a game, and the payload of
@@ -267,6 +296,7 @@ func to_summary() -> Dictionary:
 		"screens_viewed": screens_viewed,
 		"screen_names": screen_names.duplicate(),
 		"pause_count": pause_count,
+		"unhandled_exception_count": unhandled_exception_count,
 		"end_reason": end_reason,
 	}
 	if has_fps_samples():

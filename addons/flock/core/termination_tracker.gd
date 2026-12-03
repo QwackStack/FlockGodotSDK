@@ -76,6 +76,10 @@ const _ENDED_AT_KEY := "_flock_ended_at"
 ## crashed.
 const _SDK_VERSION_KEY := "_flock_sdk_version"
 
+## The game's own version (the project's `application/config/version`) that ran the
+## session, for the same reason.
+const _APP_VERSION_KEY := "_flock_app_version"
+
 ## The session was killed while backgrounded — routine, not a fault.
 const CLASS_BACKGROUND_KILL := "background_kill"
 
@@ -151,12 +155,7 @@ func arm(session_summary: Dictionary) -> bool:
 	if not is_enabled():
 		return false
 	_armed = true
-	var stamped := session_summary.duplicate()
-	stamped[_RUN_KEY] = _run_id
-	stamped[_STATE_KEY] = _backgrounded
-	stamped[_SDK_VERSION_KEY] = FlockVersion.SDK_VERSION
-	_last_written = stamped
-	return _cache.store().write(_scope, _MARKER_KEY, stamped)
+	return _write(_stamped(session_summary))
 
 
 ## Refreshes the armed marker with the session's current state.
@@ -169,12 +168,7 @@ func arm(session_summary: Dictionary) -> bool:
 func refresh(session_summary: Dictionary) -> bool:
 	if not _armed or not is_enabled():
 		return false
-	var stamped := session_summary.duplicate()
-	stamped[_RUN_KEY] = _run_id
-	stamped[_STATE_KEY] = _backgrounded
-	stamped[_SDK_VERSION_KEY] = FlockVersion.SDK_VERSION
-	_last_written = stamped
-	return _cache.store().write(_scope, _MARKER_KEY, stamped)
+	return _write(_stamped(session_summary))
 
 
 ## Records a session that ended properly but could not be sent before the process
@@ -185,13 +179,27 @@ func mark_ended(session_summary: Dictionary, ended_at: String = "") -> bool:
 	if not is_enabled():
 		return false
 	_armed = false
-	var stamped := session_summary.duplicate()
-	stamped[_RUN_KEY] = _run_id
+	var stamped := _stamped(session_summary)
 	stamped[_CLEAN_KEY] = true
-	stamped[_STATE_KEY] = _backgrounded
-	stamped[_SDK_VERSION_KEY] = FlockVersion.SDK_VERSION
 	if not ended_at.is_empty():
 		stamped[_ENDED_AT_KEY] = ended_at
+	return _write(stamped)
+
+
+## [param session_summary] with what every marker carries: this run, whether it is
+## backgrounded, and the versions that ran it.
+func _stamped(session_summary: Dictionary) -> Dictionary:
+	var stamped := session_summary.duplicate()
+	stamped[_RUN_KEY] = _run_id
+	stamped[_STATE_KEY] = _backgrounded
+	stamped[_SDK_VERSION_KEY] = FlockVersion.SDK_VERSION
+	stamped[_APP_VERSION_KEY] = str(ProjectSettings.get_setting("application/config/version", ""))
+	return stamped
+
+
+func _write(stamped: Dictionary) -> bool:
+	if not is_enabled():
+		return false
 	_last_written = stamped
 	return _cache.store().write(_scope, _MARKER_KEY, stamped)
 
@@ -211,6 +219,13 @@ static func ended_at_of(marker: Dictionary) -> String:
 ## written before it was recorded.
 static func sdk_version_of(marker: Dictionary) -> String:
 	var value: Variant = marker.get(_SDK_VERSION_KEY)
+	return "" if value == null else str(value)
+
+
+## The game's version that ran the session in [param marker], or "" when the
+## project names none or the marker was written before it was recorded.
+static func app_version_of(marker: Dictionary) -> String:
+	var value: Variant = marker.get(_APP_VERSION_KEY)
 	return "" if value == null else str(value)
 
 

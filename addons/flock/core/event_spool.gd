@@ -155,6 +155,22 @@ func count(kind: String = "") -> int:
 	return total
 
 
+## The entries recorded before [param recorded_before] (an ISO time, as the entries
+## carry it): how many events and log entries, and when the oldest of them was ("" for
+## none).
+func waiting_from_before(recorded_before: String) -> Dictionary:
+	_load()
+	var out := {"events": 0, "log_events": 0, "oldest_at": ""}
+	for entry in _entries:
+		var at := str(entry.body.get("timestamp", ""))
+		if at.is_empty() or at >= recorded_before:
+			continue
+		out["events" if entry.kind == FlockSpooledEvent.KIND_EVENT else "log_events"] += 1
+		if out["oldest_at"].is_empty() or at < out["oldest_at"]:
+			out["oldest_at"] = at
+	return out
+
+
 ## Spools one entry, evicting the oldest when the cap is reached.
 ##
 ## Returns false when it did not reach disk, so a caller holding data that exists

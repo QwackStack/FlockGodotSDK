@@ -220,7 +220,8 @@ extends Resource
 ## rather than resuming the old one.
 @export_range(0.0, 3600.0, 1.0) var analytics_session_timeout_seconds: float = 30.0
 
-## Interval between session heartbeats. `0` disables heartbeats.
+## How often a live session's crash marker is brought up to date, so a crash loses
+## at most this much play. `0` keeps it only at start, backgrounding and end.
 @export_range(0.0, 3600.0, 1.0) var analytics_heartbeat_interval_seconds: float = 60.0
 
 ## Sessions shorter than this are flagged as bounces.
@@ -236,6 +237,26 @@ extends Resource
 
 ## How often FPS is sampled while tracking is on.
 @export_range(0.1, 60.0, 0.1) var analytics_fps_sample_interval_seconds: float = 1.0
+
+## Record the SDK's own events: `session_end`, `app_open`, `first_launch`,
+## `app_update` and `screen_view`. Off, it
+## records none of them (sessions are still started and ended, and screens still
+## counted); the game's own events still carry the `flock_` parameters.
+@export var analytics_send_default_events: bool = true
+
+## Record how the game runs: a `performance_window` event for every 10 seconds of
+## play (frame times, hitches, memory) and a `level_loaded` event when the current
+## scene changes. Off by default: about 360 events per hour of play.
+@export var analytics_track_performance: bool = false
+
+## Report the game's script and engine errors as exception log events, without a
+## call to [method FlockAnalyticsProvider.log_exception]. Needs Godot 4.5 or later;
+## on 4.4 it reports nothing and says so once.
+@export var analytics_capture_exceptions: bool = true
+
+## How long repeats of one error are counted before they are reported as one
+## summary; the first is reported at once. `0` reports every occurrence.
+@export_range(0.0, 3600.0, 1.0) var analytics_exception_repeat_window_seconds: float = 60.0
 
 ## Require the game to grant consent explicitly before anything is collected —
 ## not even locally.

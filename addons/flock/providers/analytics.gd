@@ -70,7 +70,8 @@ extends FlockProviderBase
 ## sometimes silently did not. Keeping it on disk is guaranteed, and the next
 ## launch sends it.
 
-## Event name recorded on each heartbeat.
+## The heartbeat's event name up to 1.0. Since 1.1 the heartbeat records no event
+## (it only keeps the crash marker current); a game may record this name itself.
 const EVENT_HEARTBEAT := "sdk_heartbeat"
 
 ## Event name recorded by [method record_screen].
@@ -83,12 +84,36 @@ const EVENT_SCREEN_VIEW := "screen_view"
 ## all accounted for during play and have nowhere on `SessionEndRequest` to go.
 const EVENT_SESSION_END := "session_end"
 
-## Event name recorded on the launch AFTER a session that never ended cleanly.
+## Message of the debug log entry (read on [b]Diagnostics[/b]) recorded on the launch
+## AFTER a session that crashed or was ended by the OS: never after a clean quit.
 ##
 ## [b]The classification is the whole point.[/b] Without this the SDK computes
-## whether the last run crashed, was reclaimed by the OS, or quit properly — and
-## then has nowhere to put the answer, so a game ships with no crash rate.
+## whether the last run crashed or was reclaimed by the OS — and then has nowhere
+## to put the answer, so a game ships with no crash rate.
 const EVENT_APP_TERMINATION := "app_termination"
+
+## Event names recorded once per launch: every start ([code]app_open[/code]), the
+## first start of this game on the device, and the first start after the game's
+## version (`application/config/version`) changed, carrying `previous_app_version`.
+const EVENT_APP_OPEN := "app_open"
+const EVENT_FIRST_LAUNCH := "first_launch"
+const EVENT_APP_UPDATE := "app_update"
+
+## Event names of the tracking plan's calls ([method record_level_start] and the rest).
+const EVENT_LEVEL_START := "level_start"
+const EVENT_LEVEL_COMPLETE := "level_complete"
+const EVENT_LEVEL_FAIL := "level_fail"
+const EVENT_CHECKPOINT := "checkpoint_start"
+const EVENT_TUTORIAL_STEP := "tutorial_step"
+const EVENT_SETTINGS_CHANGE := "settings_change"
+const EVENT_MATCH_START := "match_start"
+const EVENT_MATCH_COMPLETE := "match_complete"
+
+## Results for [method record_match_complete]. The server takes any word, so a game
+## may send its own; these are the ones dashboards group by.
+const MATCH_RESULT_WIN := "win"
+const MATCH_RESULT_LOSS := "loss"
+const MATCH_RESULT_DRAW := "draw"
 
 ## Categories the auto-fired events are grouped under on the dashboard.
 ##
@@ -97,7 +122,22 @@ const EVENT_APP_TERMINATION := "app_termination"
 ## is not.
 const CATEGORY_SYSTEM := "system"
 const CATEGORY_SESSION := "session"
-const CATEGORY_NAVIGATION := "navigation"
+const CATEGORY_SCREEN := "screen"
+const CATEGORY_APP := "app"
+const CATEGORY_GAMEPLAY := "gameplay"
+const CATEGORY_UI := "ui"
+## Kept so code written for 1.0 still compiles; `screen_view` is now sent under [constant CATEGORY_SCREEN].
+const CATEGORY_NAVIGATION := "screen"
+
+## Names [method record_event] refuses, because the SDK or the server records them
+## itself: a game's own event under one of them would be counted as the SDK's.
+## Exact letter case. Refused even with
+## [member FlockConfig.analytics_send_default_events] off.
+const RESERVED_EVENT_NAMES: Array[String] = [
+	"session_started", EVENT_SESSION_END, EVENT_APP_OPEN, EVENT_FIRST_LAUNCH, EVENT_APP_UPDATE,
+	"store_purchase", EVENT_SCREEN_VIEW,
+	"performance_window", "level_loaded",
+]
 
 ## Log entry kinds, mirroring the API's own `LogEventType` vocabulary.
 ##
@@ -192,6 +232,23 @@ var _flush_wait_seconds: float = 0.0
 var _next_interval_flush_at_msec: int = 0
 # Whether the drain under way stopped on a failure the server answered.
 var _send_stopped_on_an_answer: bool = false
+# The `flock_` parameters that do not change during a launch, worked out once.
+var _device_parameters: Dictionary = {}
+# Whether app_open, first_launch and app_update were recorded for this launch.
+var _launch_events_recorded: bool = false
+# Whether the device had played this game before this launch: read when the
+# provider is made, since granting consent or starting a session saves the very
+# facts that mark it.
+var _played_before_this_launch: bool = false
+# When this provider started: what was recorded before it is what an earlier
+# launch, or the provider a re-initialize replaced, left unsent.
+var _launch_started_at: String = _now_iso()
+# Hears the game's script and engine errors (Godot 4.5+), with
+# FlockConfig.analytics_capture_exceptions on; null otherwise.
+var _exception_capture: FlockExceptionCapture = null
+# The performance window being measured, and when the last tick ran (0: none yet).
+var _performance: FlockPerformanceWindow = null
+var _last_tick_usec: int = 0
 
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
@@ -214,12 +271,24 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 		_pump.quitting.connect(_shutdown)
 		_pump.crashed.connect(_on_crashed)
 
+	if _config != null and _config.analytics_enabled and _config.analytics_capture_exceptions:
+		_exception_capture = FlockExceptionCapture.new(_config.analytics_exception_repeat_window_seconds)
+		if not _exception_capture.start():
+			print("[Flock] analytics: reporting the game's errors on its own needs Godot 4.5 or later; "
+				+ "on this version only Flock.analytics.log_exception() reports them.")
+			_exception_capture = null
+
 	if _events != null:
 		_events.signed_in.connect(_on_signed_in)
 		_events.signed_out.connect(_on_signed_out)
 		# An expired sign-in ends it the same way.
 		_events.sign_in_expired.connect(_on_signed_out)
 		_events.offline_changed.connect(_on_offline_changed)
+
+	_played_before_this_launch = has_consent_answer()
+	if _cache != null and _cache.is_enabled() and _spool != null and not _state_scope().is_empty():
+		_played_before_this_launch = (_played_before_this_launch
+				or _cache.store().has(_state_scope(), FlockAnalyticsState.SESSION_NUMBER_KEY))
 
 
 # ── Consent ──────────────────────────────────────────────────────────────────
@@ -246,6 +315,8 @@ func grant_consent() -> void:
 	if _consent == null or not _consent.grant():
 		return
 	_events._raise(_events.consent_changed, [true])
+	# Skipped at start-up while consent was missing.
+	_record_launch_events()
 	# The sign-in's auto-start was skipped while consent was missing.
 	_start_session_if_auto_start_would()
 
@@ -295,6 +366,7 @@ func _read_consent_again() -> void:
 		_drop_what_a_withdrawal_drops()
 	elif not was_collecting and is_collecting():
 		_events._raise(_events.consent_changed, [true])
+		_record_launch_events()
 		_start_session_if_auto_start_would()
 
 
@@ -349,7 +421,11 @@ func start_session() -> FlockRequest:
 		"platform": OS.get_name(),
 		"device_type": _device_type(),
 		"started_at": _session_state.started_at,
+		"sdk_version": FlockVersion.SDK_VERSION,
 	}
+	var pending := _pending_records()
+	if not pending.is_empty():
+		body["pending"] = pending
 	if _config != null and not _config.game_version_id.is_empty():
 		body["game_version_id"] = _config.game_version_id
 
@@ -369,11 +445,12 @@ func start_session() -> FlockRequest:
 		if not result.ok:
 			_session_state = null
 			# Tried again later unless the server refused it for good; one it answered
-			# makes the next try wait longer, as a failed send of events does, and so does
-			# an answer that cannot be read, which may have opened a session all the same.
+			# makes the next try wait longer, as a failed send of events does, and so do
+			# an answer that cannot be read and one that never came in time, either of
+			# which may have opened a session all the same.
 			_start_failed = not (result.error != null and result.error.is_permanently_refused())
-			if _counts_against_the_wait(result.error) \
-					or (result.error != null and result.error.code == FlockError.INVALID_RESPONSE):
+			if _counts_against_the_wait(result.error) or (result.error != null
+					and result.error.code in [FlockError.INVALID_RESPONSE, FlockError.TIMEOUT]):
 				_wait_longer_before_the_next_send()
 			out._complete(result)
 			return
@@ -410,7 +487,7 @@ func _start_session_if_auto_start_would() -> void:
 ## success carrying [method FlockAnalyticsAck.plain] rather than a failure —
 ## quitting a game that never started a session is ordinary, not an error.
 ## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
-func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockRequest:
+func end_session(reason: String = FlockAnalyticsSession.REASON_ENDED_BY_THE_GAME) -> FlockRequest:
 	if _retired:
 		return FlockRequest._completed_with(FlockSession.belongs_to_an_earlier_client("Ending a session"))
 	if _session_state != null and not has_session():
@@ -427,7 +504,7 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 	# Recorded BEFORE the state is dropped and before the send, for the same
 	# reason the marker is: this is kept on disk only, so it survives a failed PATCH
 	# and is delivered by whichever flush comes next.
-	_record_event_for(EVENT_SESSION_END, state.end_event_properties(_bounce_threshold()),
+	_record_default_event(EVENT_SESSION_END, state.end_event_properties(_bounce_threshold()),
 			CATEGORY_SESSION, state.player_id)
 	_session_state = null
 
@@ -471,11 +548,15 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_MANUAL) -> FlockR
 ## `screen_view` event.
 ## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func record_screen(screen_name: String) -> void:
-	if not is_collecting() or screen_name.is_empty():
+	if not is_collecting():
+		return
+	if screen_name.strip_edges().is_empty():
+		push_warning("[Flock] analytics: record_screen() needs a screen name; nothing was recorded.")
 		return
 	if _session_state != null:
 		_session_state.record_screen(screen_name)
-	record_event(EVENT_SCREEN_VIEW, {"screen": screen_name}, CATEGORY_NAVIGATION)
+	_record_default_event(EVENT_SCREEN_VIEW, {"screen_name": screen_name}, CATEGORY_SCREEN,
+			_session.player_id() if _session != null else "")
 
 
 # ── Events ───────────────────────────────────────────────────────────────────
@@ -489,7 +570,11 @@ func record_screen(screen_name: String) -> void:
 ##
 ## A name over [constant MAX_EVENT_NAME_LENGTH] characters or a category over
 ## [constant MAX_EVENT_CATEGORY_LENGTH] is refused with a warning (false): the
-## server cannot store it and would fail every event sent with it.
+## server cannot store it and would fail every event sent with it. So is a name in
+## [constant RESERVED_EVENT_NAMES], which the SDK or the server records itself.
+##
+## Every event carries the `flock_` parameters (see [method _default_parameters]);
+## a key the game sets itself wins. [param properties] is copied, never changed.
 ## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func record_event(event_name: String, properties: Dictionary = {},
 		event_category: String = "") -> bool:
@@ -501,28 +586,134 @@ func record_event(event_name: String, properties: Dictionary = {},
 			% [event_name.left(MAX_EVENT_NAME_LENGTH), event_name.length(), event_category.length(),
 				MAX_EVENT_NAME_LENGTH, MAX_EVENT_CATEGORY_LENGTH])
 		return false
+	if RESERVED_EVENT_NAMES.has(event_name):
+		push_warning(("[Flock] analytics: event '%s' not recorded: the SDK or the server records it itself. "
+			+ "Give the game's own event another name.") % [event_name])
+		return false
 	return _record_event_for(event_name, properties, event_category,
 			_session.player_id() if _session != null else "")
 
 
-## Keeps one event on disk for [param player_id].
+## Keeps one of the SDK's own events, unless
+## [member FlockConfig.analytics_send_default_events] is off.
+func _record_default_event(event_name: String, properties: Dictionary, event_category: String,
+		player_id: String, parameters: Dictionary = {}, session_id: String = "", at: String = "") -> bool:
+	if _config != null and not _config.analytics_send_default_events:
+		return false
+	return _record_event_for(event_name, properties, event_category, player_id, parameters, session_id, at)
+
+
+## Keeps one event on disk for [param player_id], with the `flock_` parameters;
+## [param parameters] replaces some of them (a recovered session's are the versions
+## its own launch ran). Credited to [param session_id], or to the live session.
 func _record_event_for(event_name: String, properties: Dictionary, event_category: String,
-		player_id: String) -> bool:
+		player_id: String, parameters: Dictionary = {}, session_id: String = "", at: String = "") -> bool:
 	if not is_collecting() or event_name.is_empty():
 		return false
+	var with_parameters := properties.duplicate()
+	var defaults := _default_parameters()
+	defaults.merge(parameters, true)
+	with_parameters.merge(defaults)
 	var body := {
 		"player_id": player_id,
 		"event_name": event_name,
-		"timestamp": _now_iso(),
+		"timestamp": at if not at.is_empty() else _now_iso(),
 		# Godot parses every JSON number as a float, so an authored `{"level": 3}`
 		# would otherwise reach the server as 3.0 and change the column's type.
-		"properties": FlockProviderBase._normalize(properties),
+		"properties": FlockProviderBase._normalize(with_parameters),
 	}
 	if not event_category.is_empty():
 		body["event_category"] = event_category
-	if has_session():
+	if not session_id.is_empty():
+		body["session_id"] = session_id
+	elif has_session():
 		body["session_id"] = current_session_id()
 	return _spool.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, body))
+
+
+# ── Tracking plan events ─────────────────────────────────────────────────────
+#
+# The events a game's tracking plan suggests, under the names and properties its
+# dashboards read. Every argument is optional: one left null is not sent (0 and ""
+# are values). [param extra_properties] is copied, never changed, and a named
+# argument wins over the same key in it. Each is a [method record_event]: the same
+# consent, queue and `flock_` parameters, and it answers whether the event reached
+# disk. [member FlockConfig.analytics_send_default_events] does not turn them off.
+
+## A level started. [param level] an [int], [param difficulty] a [String].
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
+func record_level_start(level: Variant = null, difficulty: Variant = null,
+		extra_properties: Dictionary = {}) -> bool:
+	return _record_plan_event(EVENT_LEVEL_START, CATEGORY_GAMEPLAY, extra_properties,
+			{"level": level, "difficulty": difficulty})
+
+
+## A level completed. Each argument an [int].
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
+func record_level_complete(level: Variant = null, score: Variant = null,
+		duration_seconds: Variant = null, stars: Variant = null, extra_properties: Dictionary = {}) -> bool:
+	return _record_plan_event(EVENT_LEVEL_COMPLETE, CATEGORY_GAMEPLAY, extra_properties,
+			{"level": level, "score": score, "duration_seconds": duration_seconds, "stars": stars})
+
+
+## A level failed. [param level] and [param duration_seconds] an [int], [param reason] a [String].
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
+func record_level_fail(level: Variant = null, reason: Variant = null,
+		duration_seconds: Variant = null, extra_properties: Dictionary = {}) -> bool:
+	return _record_plan_event(EVENT_LEVEL_FAIL, CATEGORY_GAMEPLAY, extra_properties,
+			{"level": level, "reason": reason, "duration_seconds": duration_seconds})
+
+
+## A checkpoint reached, sent as `checkpoint_start`. [param level] an [int], [param checkpoint] a [String].
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
+func record_checkpoint(level: Variant = null, checkpoint: Variant = null,
+		extra_properties: Dictionary = {}) -> bool:
+	return _record_plan_event(EVENT_CHECKPOINT, CATEGORY_GAMEPLAY, extra_properties,
+			{"level": level, "checkpoint": checkpoint})
+
+
+## A tutorial step done. [param step] an [int], [param step_name] a [String].
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
+func record_tutorial_step(step: Variant = null, step_name: Variant = null,
+		extra_properties: Dictionary = {}) -> bool:
+	return _record_plan_event(EVENT_TUTORIAL_STEP, CATEGORY_UI, extra_properties,
+			{"step": step, "step_name": step_name})
+
+
+## A setting changed. Both a [String].
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
+func record_settings_change(setting: Variant = null, value: Variant = null,
+		extra_properties: Dictionary = {}) -> bool:
+	return _record_plan_event(EVENT_SETTINGS_CHANGE, CATEGORY_UI, extra_properties,
+			{"setting": setting, "value": value})
+
+
+## A match started. [param mode] and [param map] a [String], [param team_size] an [int].
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
+func record_match_start(mode: Variant = null, map: Variant = null, team_size: Variant = null,
+		extra_properties: Dictionary = {}) -> bool:
+	return _record_plan_event(EVENT_MATCH_START, CATEGORY_GAMEPLAY, extra_properties,
+			{"mode": mode, "map": map, "team_size": team_size})
+
+
+## A match finished. [param mode] and [param result] a [String] ([constant MATCH_RESULT_WIN],
+## [constant MATCH_RESULT_LOSS], [constant MATCH_RESULT_DRAW] or the game's own word);
+## [param score], [param duration_seconds] and [param kills] an [int].
+## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
+func record_match_complete(mode: Variant = null, result: Variant = null, score: Variant = null,
+		duration_seconds: Variant = null, kills: Variant = null, extra_properties: Dictionary = {}) -> bool:
+	return _record_plan_event(EVENT_MATCH_COMPLETE, CATEGORY_GAMEPLAY, extra_properties,
+			{"mode": mode, "result": result, "score": score, "duration_seconds": duration_seconds, "kills": kills})
+
+
+func _record_plan_event(event_name: String, event_category: String, extra_properties: Dictionary,
+		named: Dictionary) -> bool:
+	var properties := extra_properties.duplicate()
+	for key in named:
+		if named[key] != null:
+			properties[key] = named[key]
+	return _record_event_for(event_name, properties, event_category,
+			_session.player_id() if _session != null else "")
 
 
 ## Records a caught exception, with its stack trace.
@@ -537,6 +728,13 @@ func _record_event_for(event_name: String, properties: Dictionary, event_categor
 func log_exception(message: String, error_message: String = "",
 		error_code: String = "", error_data: Dictionary = {},
 		extra_data: Dictionary = {}, stack_trace: String = "") -> bool:
+	return _record_exception(message, error_message, error_code, error_data, extra_data, stack_trace, true)
+
+
+## [param trace_from_here] false for an error caught elsewhere (the engine's), whose
+## trace this call site would only misdescribe.
+func _record_exception(message: String, error_message: String, error_code: String,
+		error_data: Dictionary, extra_data: Dictionary, stack_trace: String, trace_from_here: bool) -> bool:
 	if not is_collecting():
 		return false
 
@@ -562,7 +760,7 @@ func log_exception(message: String, error_message: String = "",
 	if not stack_trace.is_empty():
 		data["error_traceback"] = stack_trace
 		data["error_traceback_lines"] = stack_trace.split("\n", false)
-	elif not _spool.is_full():
+	elif trace_from_here and not _spool.is_full():
 		var trace := _capture_stack()
 		if not trace.is_empty():
 			data["error_traceback_lines"] = trace
@@ -938,6 +1136,8 @@ static func _counts_against_the_wait(error: FlockError) -> bool:
 # ── Internals: lifecycle ─────────────────────────────────────────────────────
 
 func _on_tick(delta: float) -> void:
+	_report_captured_errors(false)
+	_measure_performance()
 	if _session_state == null:
 		return
 	var was_a_bounce := _session_state.is_bounce(_bounce_threshold())
@@ -957,7 +1157,55 @@ func _on_tick(delta: float) -> void:
 		_session_state.sample_fps(Engine.get_frames_per_second())
 
 
-## The heartbeat: samples, refreshes the crash marker, records a local event.
+## Records the errors [FlockExceptionCapture] heard since the last tick as exception
+## log entries, and how many it held back past its per-launch limit. With
+## [param quitting], every repeat it was still counting is reported now.
+func _report_captured_errors(quitting: bool) -> void:
+	if _exception_capture == null:
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	for report in _exception_capture.take_reports(now, quitting):
+		if _session_state != null:
+			_session_state.unhandled_exception_count += int(report["extra_data"].get("repeat_count", 1))
+		_record_exception(str(report["message"]), str(report["error_message"]), "", {},
+				report["extra_data"], str(report["stack_trace"]), false)
+	var held_back := _exception_capture.take_held_back_count(now, quitting)
+	if held_back > 0:
+		log_debug("exception_reports_held_back", {"held_back_count": held_back,
+			"most_different_faults_per_launch": FlockExceptionCapture.MOST_DIFFERENT_FAULTS_PER_LAUNCH})
+
+
+## Counts this frame toward the performance window, with
+## [member FlockConfig.analytics_track_performance] on, and records `level_loaded`
+## and each finished `performance_window`.
+##
+## [b]The frame time is the real time since the last tick[/b], not the engine's
+## delta: that one is smoothed when the project asks for it and capped by the
+## physics settings, which would hide the very hitch being measured.
+func _measure_performance() -> void:
+	if _config == null or not _config.analytics_track_performance or not is_collecting():
+		_last_tick_usec = 0
+		return
+	var now := Time.get_ticks_usec()
+	var since := _last_tick_usec
+	_last_tick_usec = now
+	var tree := Engine.get_main_loop() as SceneTree
+	if since == 0 or tree == null:
+		return
+	if _performance == null:
+		_performance = FlockPerformanceWindow.new()
+	var player := _session.player_id() if _session != null else ""
+	var loaded := _performance.add_frame((now - since) / 1000.0, tree.current_scene, tree.paused)
+	if not loaded.is_empty():
+		_record_event_for(FlockPerformanceWindow.LEVEL_LOADED_EVENT, loaded, FlockPerformanceWindow.CATEGORY, player)
+	if _performance.has_finished_window():
+		_record_event_for(FlockPerformanceWindow.PERFORMANCE_WINDOW_EVENT, _performance.take_finished_window(
+				int(Performance.get_monitor(Performance.MEMORY_STATIC)), OS.get_static_memory_peak_usage()),
+				FlockPerformanceWindow.CATEGORY, player)
+
+
+## The heartbeat: brings the crash marker up to date, so a crash loses at most one
+## interval of play. It records no event.
 ##
 ## [b]No request is issued here.[/b] Everything this does is memory or disk, and
 ## draining is [signal FlockLifecyclePump.flush_due]'s job. The claim worth
@@ -966,17 +1214,8 @@ func _on_tick(delta: float) -> void:
 func _on_heartbeat() -> void:
 	if not is_collecting() or not has_session():
 		return
-	var summary := _session_state.to_summary()
 	if _termination != null:
-		_termination.refresh(summary)
-	var properties := {
-		"duration_seconds": int(round(_session_state.duration_seconds)),
-		"screens_viewed": _session_state.screens_viewed,
-		"pause_count": _session_state.pause_count,
-	}
-	if _session_state.has_fps_samples():
-		properties["average_fps"] = _session_state.average_fps()
-	record_event(EVENT_HEARTBEAT, properties, CATEGORY_SYSTEM)
+		_termination.refresh(_session_state.to_summary())
 
 
 func _on_flush_due() -> void:
@@ -1023,6 +1262,9 @@ func _on_paused() -> void:
 
 
 func _on_resumed(away_seconds: float) -> void:
+	# The first frame back carries the time away: not a frame anyone played.
+	if _performance != null:
+		_performance.note_resumed()
 	if _termination != null:
 		_termination.note_backgrounded(false)
 	if _session_state == null:
@@ -1118,6 +1360,12 @@ func _retire() -> void:
 
 
 func _shut_down(process_ending: bool, reason: String = FlockAnalyticsSession.REASON_QUIT) -> void:
+	# Everything heard so far is recorded, then the listener goes: the engine would
+	# otherwise keep calling it for a provider that has ended.
+	_report_captured_errors(true)
+	if _exception_capture != null:
+		_exception_capture.stop()
+		_exception_capture = null
 	if _config != null and not _config.analytics_auto_end_on_quit:
 		# Only a live session's marker: an earlier session's undelivered end stays.
 		if process_ending and _termination != null and _termination.is_armed():
@@ -1145,7 +1393,7 @@ func _shut_down(process_ending: bool, reason: String = FlockAnalyticsSession.REA
 	var summary := _session_state.to_summary()
 	# Spooled, not sent — the quit path deliberately issues no request, and this
 	# is the one record of WHY the session ended. The next launch drains it.
-	_record_event_for(EVENT_SESSION_END, _session_state.end_event_properties(_bounce_threshold()),
+	_record_default_event(EVENT_SESSION_END, _session_state.end_event_properties(_bounce_threshold()),
 			CATEGORY_SESSION, _session_state.player_id)
 	if _termination != null:
 		_termination.mark_ended(summary, _now_iso())
@@ -1158,6 +1406,8 @@ func _shut_down(process_ending: bool, reason: String = FlockAnalyticsSession.REA
 ## nothing that could itself fail is attempted, because this runs on the way
 ## down and a handler that raises makes the crash worse than it already is.
 func _on_crashed() -> void:
+	# The error that led to the crash is still waiting for a tick that will not come.
+	_report_captured_errors(true)
 	if not is_collecting() or not has_session():
 		return
 	log_logic_error("The game crashed.", "", "", "engine reported NOTIFICATION_CRASH", {
@@ -1193,17 +1443,21 @@ func _send_end_again(session_id: String, body: Dictionary) -> void:
 ##
 ## [b]Left running, it would attribute the next player's play to the previous
 ## one[/b] — the same cross-player hazard the write queue is scoped against, which
-## is why signing out ends the session with reason `logout`. The
+## is why signing out ends the session with reason `sign_out`. The
 ## end is delivered if it can be; if not, the marker keeps it for the next launch
 ## like any other undelivered end.
 func _on_signed_out() -> void:
+	_end_the_players_session(FlockAnalyticsSession.REASON_SIGN_OUT)
+
+
+func _end_the_players_session(reason: String) -> void:
 	if _session_state == null:
 		return
 	if not has_session():
 		# A start still in flight: its reply must not make a session for nobody.
 		_session_state = null
 		return
-	end_session(FlockAnalyticsSession.REASON_LOGOUT)
+	end_session(reason)
 
 
 func _on_signed_in(_info) -> void:
@@ -1217,7 +1471,7 @@ func _on_signed_in(_info) -> void:
 			print("[Flock] analytics: attributed %d event(s) recorded before sign-in." % [tagged])
 	if _session_state != null and _session_state.player_id != _session.player_id():
 		# Another player signed in without a sign-out: the session was the last one's.
-		_on_signed_out()
+		_end_the_players_session(FlockAnalyticsSession.REASON_PLAYER_CHANGED)
 	if _config != null and _config.analytics_auto_start_session and not has_session():
 		start_session()
 	flush()
@@ -1237,6 +1491,40 @@ func _on_offline_changed(is_offline: bool) -> void:
 
 
 # ── Internals: startup recovery ──────────────────────────────────────────────
+
+## Records `app_open` once per launch, and `first_launch` or `app_update` when they
+## apply. Called by [FlockClient] at start-up, and again when consent arrives later
+## in the launch; does nothing once done, without consent or with
+## [member FlockConfig.analytics_send_default_events] off.
+##
+## `first_launch` and the last version are remembered per game; with nowhere to
+## remember them (the cache off) neither is recorded, rather than every launch
+## counting as a first. A device that already played this game before it was
+## remembered (a session number or a consent answer saved before this launch) is
+## not a first launch.
+func _record_launch_events() -> void:
+	if (_launch_events_recorded or not is_collecting()
+			or (_config != null and not _config.analytics_send_default_events)):
+		return
+	_launch_events_recorded = true
+	var player := _session.player_id() if _session != null else ""
+	_record_default_event(EVENT_APP_OPEN, {}, CATEGORY_APP, player)
+	if _cache == null or not _cache.is_enabled() or _spool == null or _state_scope().is_empty():
+		return
+	var store := _cache.store()
+	var hit := store.read(_state_scope(), FlockAnalyticsState.LAUNCH_FACTS_KEY)
+	var facts: Dictionary = hit.data.duplicate() if hit.found and typeof(hit.data) == TYPE_DICTIONARY else {}
+	if not bool(facts.get("first_launch_recorded", false)):
+		if _played_before_this_launch or _record_default_event(EVENT_FIRST_LAUNCH, {}, CATEGORY_APP, player):
+			facts["first_launch_recorded"] = true
+	var app_version := str(device_parameters().get("flock_app_version", ""))
+	var previous := str(facts.get("last_app_version", ""))
+	if (previous.is_empty() or previous == app_version or app_version.is_empty()
+			or _record_default_event(EVENT_APP_UPDATE, {"previous_app_version": previous}, CATEGORY_APP, player)):
+		if not app_version.is_empty():
+			facts["last_app_version"] = app_version
+	store.write(_state_scope(), FlockAnalyticsState.LAUNCH_FACTS_KEY, facts)
+
 
 ## Reports every session that launches which have ended never got to end — one
 ## per ended launch, oldest first.
@@ -1283,11 +1571,10 @@ func _report_one_lost_session(lost: Dictionary) -> void:
 			print("[Flock] analytics: a session an earlier launch left was ended by the OS while backgrounded; reporting it now.")
 		_:
 			push_warning("[Flock] analytics: a session an earlier launch left ended abnormally while in the foreground; reporting it now.")
-	# [b]The classification is reported, not merely printed.[/b] Until this event
-	# existed the SDK worked out whether the previous run crashed, was reclaimed
-	# by the OS while backgrounded, or quit cleanly — and then wrote the answer to
-	# the console and discarded it, so a game had no crash rate anywhere. The PATCH
-	# below is byte-identical in all three cases; only this carries the difference.
+	# [b]The classification is reported, not merely printed[/b], as a debug log entry
+	# under Diagnostics, for a crash or an OS kill only: a clean quit is no fault.
+	# The PATCH below is byte-identical in all three cases; only this carries the
+	# difference.
 	#
 	# `last_alive_at` is DERIVED rather than stored: the marker is refreshed on
 	# every heartbeat and backgrounding, so its duration is the session's age as of
@@ -1297,7 +1584,7 @@ func _report_one_lost_session(lost: Dictionary) -> void:
 		"previous_session_id": id,
 		"classification": FlockTerminationTracker.classify(lost),
 		"last_alive_at": _last_alive_at(lost),
-		"session_number": int(lost.get("session_number", 0)),
+		"unhandled_exception_count": int(lost.get("unhandled_exception_count", 0)),
 	}
 	# The version that ran the session, not this launch's: a crash is the build's
 	# that crashed, not the one the player updated to. Left out when the marker does
@@ -1305,7 +1592,22 @@ func _report_one_lost_session(lost: Dictionary) -> void:
 	var version := FlockTerminationTracker.sdk_version_of(lost)
 	if not version.is_empty():
 		termination["sdk_version"] = version
-	_record_event_for(EVENT_APP_TERMINATION, termination, CATEGORY_SESSION, str(lost.get("player_id", "")))
+	var player := str(lost.get("player_id", ""))
+	# The parameters of the launch that ran the session, not this one's.
+	var parameters := {"flock_session_number": int(lost.get("session_number", 1))}
+	if not version.is_empty():
+		parameters["flock_sdk_version"] = version
+	var app_version := FlockTerminationTracker.app_version_of(lost)
+	if not app_version.is_empty():
+		termination["app_version"] = app_version
+		parameters["flock_app_version"] = app_version
+	# A session that ended in play recorded its session_end then; one the process
+	# never got to end records it here, so every session has exactly one.
+	if not FlockTerminationTracker.ended_cleanly(lost):
+		log_debug(EVENT_APP_TERMINATION, termination)
+		_record_default_event(EVENT_SESSION_END, FlockAnalyticsSession.end_event_properties_of(
+				lost, FlockAnalyticsSession.REASON_UNEXPECTED_EXIT, _bounce_threshold()),
+				CATEGORY_SESSION, player, parameters, id, str(body["ended_at"]))
 	_send_lost_session_end(id, body)
 
 
@@ -1460,6 +1762,21 @@ func _last_alive_at(marker: Dictionary) -> String:
 			int(start_unix + float(duration)), false) + "Z"
 
 
+## What this device still holds from before this launch and has not delivered, for
+## the server's tracking health check: events, log entries and session ends, and when
+## the oldest was recorded. Empty when nothing waits, so the start leaves it out.
+## This launch's own new records are not counted: they are not late.
+func _pending_records() -> Dictionary:
+	var none := {"events": 0, "log_events": 0, "oldest_at": ""}
+	var out := _spool.waiting_from_before(_launch_started_at) if _spool != null else none
+	out["session_ends"] = _unsent_ends.size() + _lost_session_ends.size()
+	if out["events"] + out["log_events"] + out["session_ends"] == 0:
+		return {}
+	if out["oldest_at"].is_empty():
+		out.erase("oldest_at")
+	return out
+
+
 ## Which session number this is for this game on this device.
 ##
 ## Persisted, so it survives a relaunch and a crash — a counter reset each launch
@@ -1495,6 +1812,45 @@ func _persist_session_number(number: int) -> void:
 ## the number is the game's, shared by every launch.
 func _state_scope() -> String:
 	return FlockAnalyticsLaunches.game_scope_of(_spool.scope())
+
+
+## The `flock_` parameters every event carries, so every chart can be broken down
+## by platform, device, version and language without the game sending them.
+##
+## The values are the vocabulary every Flock client uses, not the engine's own
+## words: `flock_platform` in lower case (`windows`, `macos`, `linux`, `android`,
+## `ios`, `web`) and `flock_language` as a language tag (`en-US`), so one dashboard
+## groups every game's players the same way. A value the device does not know is
+## left out, never sent empty. `flock_session_number` only while a session runs.
+func _default_parameters() -> Dictionary:
+	if _device_parameters.is_empty():
+		_device_parameters = device_parameters()
+	var out := _device_parameters.duplicate()
+	if _session_state != null:
+		out["flock_session_number"] = _session_state.session_number
+	return out
+
+
+## The parameters that do not change during a launch. Static, so a test reads what
+## this device reports.
+static func device_parameters() -> Dictionary:
+	var out := {
+		"flock_platform": OS.get_name().to_lower(),
+		"flock_os": ("%s %s" % [OS.get_distribution_name(), OS.get_version()]).strip_edges(),
+		"flock_sdk_version": FlockVersion.SDK_VERSION,
+		"flock_language": OS.get_locale().replace("_", "-"),
+	}
+	var model := OS.get_model_name()
+	# What desktop platforms answer when they cannot say: not a model.
+	if model != "GenericDevice":
+		out["flock_device_model"] = model
+	var app_version := str(ProjectSettings.get_setting("application/config/version", ""))
+	if not app_version.is_empty():
+		out["flock_app_version"] = app_version
+	for key in out.keys():
+		if str(out[key]).is_empty():
+			out.erase(key)
+	return out
 
 
 static func _device_type() -> String:

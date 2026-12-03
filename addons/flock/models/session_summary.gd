@@ -37,7 +37,7 @@ var screen_names: PackedStringArray = PackedStringArray()
 var pause_count: int = 0
 
 ## Why the session ended, one of the [code]REASON_*[/code] values such as
-## [code]"quit"[/code] or [code]"logout"[/code]; empty while it is live.
+## [code]"quit"[/code] or [code]"sign_out"[/code]; empty while it is live.
 var end_reason: String = ""
 
 ## A [float], or null when the frame rate was not sampled: the lowest sampled frame rate.

@@ -40,7 +40,7 @@ namespace Flock
         /// <summary>How many times the game went to the background during the session.</summary>
         public long PauseCount { get; }
 
-        /// <summary>Why the session ended, one of the <c>REASON_*</c> values such as <c>"quit"</c> or <c>"logout"</c>; empty while it is live.</summary>
+        /// <summary>Why the session ended, one of the <c>REASON_*</c> values such as <c>"quit"</c> or <c>"sign_out"</c>; empty while it is live.</summary>
         public string EndReason { get; }
 
         /// <summary>A <c>double</c>, or null when the frame rate was not sampled: the lowest sampled frame rate.</summary>

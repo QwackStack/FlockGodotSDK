@@ -277,6 +277,8 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Notification templates, scheduling, push token registration | ✅ | ✅ |
 | Push token acquisition from the platform | not yet | not yet |
 | Analytics — sessions, events, transactions, crash reports, logs | ✅ | ✅ |
+| Analytics defaults — launch events, standard parameters, tracking-plan calls, performance windows | ✅ | ✅ |
+| Errors the game did not handle, reported automatically (Godot 4.5 and later) | ✅ | ✅ |
 | Editor setup window — config editing, version resolution, checklist, play guard | ✅ | — |
 | Content code — typed classes and ids from the dashboard, drift check | ✅ | ✅ |
 
@@ -289,10 +291,6 @@ Not in this release, and planned for the ones that follow:
 
 - **Multiplayer**: matchmaking, sessions, parties and the Flock relay.
 - **Payment validation**: store receipts checked by the server, real-money shop items, web checkout.
-- **More analytics defaults**: the standard parameters on every event, a switch that turns the
-  automatic events off, and typed calls for a tracking plan (level start, checkpoint, tutorial step
-  and the like).
-- **Automatic exception capture**: today a game reports exceptions with `log_exception`.
 - **Push tokens from the platform**: today the game passes the token its push plugin gives it.
 - **Assets**: lookup by name, preloading and download progress.
 - **Facebook and Discord sign-in.**

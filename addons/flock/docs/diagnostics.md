@@ -102,13 +102,33 @@ always have the trace.
 Trace capture is skipped when the events waiting to be sent are already at that limit, because symbol resolution is the expensive
 part and an error storm must not pay for entries that will be evicted the moment they arrive.
 
+### Errors your game did not handle
+
+On Godot 4.5 and later the SDK also reports, as exceptions, the errors your game raised and did not
+handle: a script's runtime error and every `push_error()`, engine or shader error, from any thread. Each
+arrives with its own stack trace when the build keeps one (above), and `extra_data` saying where:
+`exception_source` (`script_error` or `engine_error`), `file`, `line` and `function`. Warnings are
+not reported, nor the SDK's own errors (a `[Flock]` message, or one raised inside the addon's
+folder). They are still printed to the console as before. The count of errors heard during a session
+travels on the `app_termination` the next launch reports for it as `unhandled_exception_count`.
+
+An error that repeats is reported once, then once more as a summary with `repeat_count` when
+`analytics_exception_repeat_window_seconds` (60 by default) has passed (its `extra_data` carries
+`repeat_window_seconds` too), so an error raised every
+frame sends two entries a minute rather than sixty a second. A launch reports at most 100 different
+faults; past that, a debug entry `exception_reports_held_back` says how many were held back.
+
+`analytics_capture_exceptions` off, or `analytics_enabled` off, turns this off. On Godot 4.4 the engine has no way to hear its
+errors, so nothing is reported for you there, and the SDK says so once at start-up: call
+`log_exception()` where you handle a failure.
+
 ## What this surface is not
 
 **Not the engine console.** `print()` and `push_error()` stay local. These calls send to the backend.
 
-**Not automatic.** The SDK does not install a global handler — GDScript has no exceptions to catch,
-and a handler that swallowed engine errors would hide them from you locally. Call `log_exception()`
-where you handle the failure.
+**Not a handler.** Reporting an error your game did not handle (above) changes nothing about it: it
+is still printed, and the game carries on as the engine decides. A failure your game handles itself
+is yours to report with `log_exception()`.
 
 **Not free of the consent gate.** All three are gated by
 [`is_collecting()`](analytics.md#consent), so a player who opts out of analytics stops generating
