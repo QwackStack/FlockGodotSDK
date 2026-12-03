@@ -279,7 +279,7 @@ namespace Flock
             set => Resource.Set("analytics_session_timeout_seconds", Variant.From(value));
         }
 
-        /// <summary>Interval between session heartbeats. <c>0</c> disables heartbeats.</summary>
+        /// <summary>How often a live session's crash marker is brought up to date, so a crash loses at most this much play. <c>0</c> keeps it only at start, backgrounding and end.</summary>
         public double AnalyticsHeartbeatIntervalSeconds
         {
             get => Resource.Get("analytics_heartbeat_interval_seconds").AsDouble();
@@ -312,6 +312,41 @@ namespace Flock
         {
             get => Resource.Get("analytics_fps_sample_interval_seconds").AsDouble();
             set => Resource.Set("analytics_fps_sample_interval_seconds", Variant.From(value));
+        }
+
+        /// <summary>Record the SDK's own events: <c>session_end</c>, <c>app_open</c>, <c>first_launch</c>, <c>app_update</c> and <c>screen_view</c>. Off, it records none of them (sessions are still started and ended, and screens still counted); the game's own events still carry the <c>flock_</c> parameters.</summary>
+        public bool AnalyticsSendDefaultEvents
+        {
+            get => Resource.Get("analytics_send_default_events").AsBool();
+            set => Resource.Set("analytics_send_default_events", Variant.From(value));
+        }
+
+        /// <summary>Record how the game runs: a <c>performance_window</c> event for every 10 seconds of play (frame times, hitches, memory) and a <c>level_loaded</c> event when the current scene changes. Off by default: about 360 events per hour of play.</summary>
+        public bool AnalyticsTrackPerformance
+        {
+            get => Resource.Get("analytics_track_performance").AsBool();
+            set => Resource.Set("analytics_track_performance", Variant.From(value));
+        }
+
+        /// <summary>With <c>analytics_track_performance</c> on, a frame that takes this many milliseconds or longer is counted as a hitch in <c>performance_window</c>. Read when each window closes; under 1 it counts as 1.</summary>
+        public double AnalyticsHitchFrameTimeMs
+        {
+            get => Resource.Get("analytics_hitch_frame_time_ms").AsDouble();
+            set => Resource.Set("analytics_hitch_frame_time_ms", Variant.From(value));
+        }
+
+        /// <summary>Report the game's script and engine errors as exception log events, without a call to <c>FlockAnalyticsProvider.log_exception</c>. Needs Godot 4.5 or later; on 4.4 it reports nothing and says so once.</summary>
+        public bool AnalyticsCaptureExceptions
+        {
+            get => Resource.Get("analytics_capture_exceptions").AsBool();
+            set => Resource.Set("analytics_capture_exceptions", Variant.From(value));
+        }
+
+        /// <summary>How long repeats of one error are counted before they are reported as one summary; the first is reported at once. <c>0</c> reports every occurrence.</summary>
+        public double AnalyticsExceptionRepeatWindowSeconds
+        {
+            get => Resource.Get("analytics_exception_repeat_window_seconds").AsDouble();
+            set => Resource.Set("analytics_exception_repeat_window_seconds", Variant.From(value));
         }
 
         /// <summary>Require the game to grant consent explicitly before anything is collected — not even locally.</summary>

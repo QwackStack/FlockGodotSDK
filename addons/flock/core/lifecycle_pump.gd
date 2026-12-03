@@ -59,7 +59,7 @@ signal crashed
 ## Seconds between heartbeats. Zero disables them.
 ##
 ## [b]A heartbeat makes no network call.[/b] It samples the frame rate, refreshes
-## the crash marker and records a local event — all of which are disk or memory.
+## the crash marker — disk or memory only.
 ## Draining what has been recorded is [signal flush_due]'s job, on its own
 ## interval. Keeping the two apart is what makes "an idle game with an empty
 ## spool issues no requests" a claim a test can actually falsify; folded

@@ -107,6 +107,7 @@ func run(t) -> void:
 	await _client_wiring(t)
 	_game_key(t)
 	await _kept_per_game(t)
+	await _analytics_parity(t)
 	_cleanup()
 
 
@@ -142,13 +143,15 @@ func _endpoint_table(t) -> void:
 			stray += 1
 	t.equal(stray, 0, "a non-/v1 analytics route reached the endpoint table")
 
-	t.test("C2 — every analytics route but record_transaction is retryable")
+	t.test("C2 — every analytics route but record_transaction and start_session is retryable")
 	# Re-sending a batch the server already took records the events twice, but the
 	# failure being defended against is the opposite one — dropping telemetry nobody
 	# can recover. A transaction is the exception: every row counts as revenue, so a
-	# lost reply sent again would count the money twice.
+	# lost reply sent again would count the money twice. So is a session start: each
+	# one the server takes is one more play on the dashboard.
 	for key in EXPECTED:
-		t.equal(FlockEndpoints.ALL[key]["retryable"], key != "record_transaction", "%s retryable" % [key])
+		t.equal(FlockEndpoints.ALL[key]["retryable"], key != "record_transaction" and key != "start_session",
+			"%s retryable" % [key])
 
 
 ## The header's shape census has to match the table it describes.
@@ -883,7 +886,7 @@ func _consent_and_quit_settings(t) -> void:
 		_crash(crashed)
 		var later := _client_with_fake_transport(t)
 		_start_game(later, API_KEY, earlier_dir, false, persist)
-		var reported: int = later.analytics.waiting_event_count()
+		var reported: int = _waiting_apart_from_launch_events(later.analytics)
 		await _free_client(t, later)
 		if persist:
 			t.check(reported > 0, "the control: on, the next launch reports the crash")
@@ -1067,7 +1070,7 @@ func _session_ownership(t) -> void:
 	t.test("Godot-56 — the end sent again is the same request, with the time the session really ended")
 	var again_bodies := _patch_bodies_for(failed["http"], "s-a")
 	t.check(again_bodies.size() >= 2 and again_bodies[-1] == again_bodies[0], "the same ended_at and duration")
-	t.equal(_spooled_event(failed["cache"], failed["config"], "app_termination"), {},
+	t.equal(_spooled_termination(failed["cache"], failed["config"]), {},
 		"and no app_termination is recorded mid-run")
 
 	t.test("Godot-56 — an end that fails after a newer session armed is sent again then")
@@ -1103,7 +1106,7 @@ func _session_ownership(t) -> void:
 	t.equal(_patches_for(erased["http"], "s-a"), 1, "the counter-case: nothing is sent for erased data")
 	_teardown(erased)
 
-	t.test("Godot-54 — the expired sign-in's end is sent, with reason logout")
+	t.test("Godot-54 — the expired sign-in's end is sent, with reason sign_out")
 	var expiring := _kit(t, ROOT + "/expired-end")
 	expiring["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-exp"}'}, {"status": 200, "text": '{"ok":true}'}]}
 	await t.await_request(expiring["provider"].start_session())
@@ -1112,7 +1115,7 @@ func _session_ownership(t) -> void:
 	await t.settle()
 	t.equal(_patches_for(expiring["http"], "s-exp"), 1, "the end goes to the server")
 	var expired_end := _spooled_event(expiring["cache"], expiring["config"], "session_end")
-	t.equal(str((expired_end.get("properties", {}) as Dictionary).get("end_reason", "")), "logout", "as a sign-out's")
+	t.equal(str((expired_end.get("properties", {}) as Dictionary).get("reason", "")), "sign_out", "as a sign-out's")
 	_teardown(expiring)
 
 	t.test("Godot-56 — an end that fails after a later end cleared the marker is sent again")
@@ -1161,7 +1164,7 @@ func _session_ownership(t) -> void:
 	await t.settle()
 	var reinit_end := _spooled_event(_cache_at(reinit_dir), reinit_config, "session_end")
 	t.equal(str(reinit_end.get("player_id", "")), "p-1", "not left for whoever signs in next")
-	t.equal(str((reinit_end.get("properties", {}) as Dictionary).get("end_reason", "")),
+	t.equal(str((reinit_end.get("properties", {}) as Dictionary).get("reason", "")),
 		FlockAnalyticsSession.REASON_RESTARTED, "and it ended as restarted, not as a quit")
 	await _free_client(t, client)
 
@@ -1173,7 +1176,7 @@ func _session_ownership(t) -> void:
 	await t.await_request(quitting.analytics.start_session())
 	await _free_client(t, quitting)
 	var quit_end := _spooled_event(_cache_at(quit_dir), quit_config, "session_end")
-	t.equal(str((quit_end.get("properties", {}) as Dictionary).get("end_reason", "")),
+	t.equal(str((quit_end.get("properties", {}) as Dictionary).get("reason", "")),
 		FlockAnalyticsSession.REASON_QUIT)
 
 	t.test("Godot-57 — pause and resume are announced as a pair, and counted during a start")
@@ -1255,18 +1258,20 @@ func _session_ownership(t) -> void:
 	t.check(not stopped["provider"].has_session(), "the late start makes nothing live")
 	_teardown(stopped)
 
-	t.test("Godot-57 — a heartbeat during a start records nothing")
+	t.test("Godot-57 — a heartbeat during a start writes no crash marker")
 	var beat := _kit(t, ROOT + "/beat-in-flight")
 	beat["http"].routes = {SESSIONS: [{"status": 200, "held": true, "text": '{"session_id":"s-slow"}'}]}
 	beat["provider"].start_session()
 	await t.settle()
-	var spooled: int = beat["provider"].waiting_event_count()
+	var tracker: FlockTerminationTracker = beat["provider"]._termination
+	var written_before: Dictionary = tracker._last_written
 	beat["pump"].heartbeat.emit()
-	t.equal(beat["provider"].waiting_event_count(), spooled, "no heartbeat without a live session")
+	t.check(is_same(tracker._last_written, written_before), "no marker without a live session")
 	beat["http"].release_oldest()
 	await t.settle()
+	written_before = tracker._last_written
 	beat["pump"].heartbeat.emit()
-	t.equal(beat["provider"].waiting_event_count(), spooled + 1, "the control: once live, a heartbeat is recorded")
+	t.check(not is_same(tracker._last_written, written_before), "the control: once live, the heartbeat refreshes it")
 	_teardown(beat)
 
 	t.test("Godot-57 — coming back after a long absence during a start starts afresh")
@@ -1607,6 +1612,7 @@ func _heartbeat_makes_no_call(t) -> void:
 		func() -> bool: return false)
 	var tidy := _launch(clean_cache, 8005)
 	tidy["tracker"].arm({"session_id": "s-cl"})
+	tidy["tracker"].note_quit()
 	tidy["tracker"].mark_ended({"session_id": "s-cl"})
 	tidy["launches"].release()
 	t.equal(FlockTerminationTracker.classify(_next_launch_marker(clean_cache, 8006)),
@@ -2103,7 +2109,8 @@ func _queue_correctness(t) -> void:
 	t.equal(withdrawn["provider"].waiting_event_count(), 1, "and the entry stays queued")
 	withdrawn["provider"].grant_consent()
 	var resent: FlockFlushResult = (await t.await_request(withdrawn["provider"].flush())).value
-	t.equal(resent.sent, 1, "sent once consent is given again (the counter-case)")
+	t.equal(resent.sent, 3,
+		"sent once consent is given again, with the launch's app_open and first_launch that waited for it (the counter-case)")
 	_teardown(withdrawn)
 	_cleanup()
 
@@ -2482,6 +2489,15 @@ func _lost_sessions_and_failed_starts(t) -> void:
 	await t.settle()
 	t.equal(unanswered["provider"].current_session_id(), "s-reached", "and is tried again on the next periodic send")
 	_teardown(unanswered)
+	var timed_out := _kit(t, ROOT + "/start-timed-out")
+	timed_out["config"].analytics_event_buffer_flush_interval_seconds = 10.0
+	timed_out["http"].max_attempts = 1
+	timed_out["http"].routes = {SESSIONS: [{"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}]}
+	var late: FlockResult = await t.await_request(timed_out["provider"].start_session())
+	t.equal(late.error_code(), FlockError.TIMEOUT, "a start whose answer never came in time")
+	t.equal(timed_out["provider"]._flush_wait_seconds, 20.0,
+		"waits longer, as the server may have opened a session for it")
+	_teardown(timed_out)
 
 	t.test("a session's end is kept in its marker with the time it ended")
 	var ending := _kit(t, ROOT + "/end-time")
@@ -2804,7 +2820,7 @@ func _lost_sessions_and_failed_starts(t) -> void:
 	updated["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
 	updated["provider"]._report_lost_session()
 	await t.settle()
-	var term: Dictionary = _spooled_event(updated["cache"], updated["config"], "app_termination").get("properties", {})
+	var term := _spooled_termination(updated["cache"], updated["config"])
 	t.equal(str(term.get("sdk_version", "")), "0.9.0", "the version that crashed, not the one reporting it")
 	_teardown(updated)
 
@@ -2823,25 +2839,19 @@ func _lost_sessions_and_failed_starts(t) -> void:
 	reporting["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
 	reporting["provider"]._report_lost_session()
 	await t.settle()
-	var bare_term: Dictionary = _spooled_event(reporting["cache"], reporting["config"],
-		"app_termination").get("properties", {})
+	var bare_term := _spooled_termination(reporting["cache"], reporting["config"])
 	t.check(not bare_term.is_empty(), "the termination is reported")
 	t.check(not bare_term.has("sdk_version"), "with no sdk_version rather than an empty one: %s" % [bare_term])
 	_teardown(reporting)
 
-	t.test("sdk_heartbeat carries the pause count")
+	t.test("the heartbeat records no event, and a game may record sdk_heartbeat itself")
 	var beat := _kit(t, ROOT + "/heartbeat-pauses")
 	beat["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-beat"}'}]}
 	await t.await_request(beat["provider"].start_session())
-	beat["provider"]._on_paused()
-	beat["provider"]._on_resumed(1.0)
+	var waiting_before: int = beat["provider"].waiting_event_count()
 	beat["pump"].heartbeat.emit()
-	var props: Dictionary = _spooled_event(beat["cache"], beat["config"], "sdk_heartbeat").get("properties", {})
-	t.equal(int(props.get("pause_count", -1)), 1, "one backgrounding, counted")
-	var keys := props.keys()
-	keys.sort()
-	t.equal(keys, ["duration_seconds", "pause_count", "screens_viewed"],
-		"the counter-case: exactly the standard's properties, average_fps absent with nothing sampled")
+	t.equal(beat["provider"].waiting_event_count(), waiting_before, "nothing recorded on the heartbeat")
+	t.check(beat["provider"].record_event("sdk_heartbeat"), "the counter-case: the game's own event of that name")
 	_teardown(beat)
 
 	await t.settle()
@@ -3026,20 +3036,21 @@ func _kept_per_game(t) -> void:
 		SESSIONS: [{"status": 200, "text": '{"session_id":"s-of-game-b"}'}],
 		EVENTS_BATCH: [{"status": 200, "text": '{"ok":true,"count":1}'}],
 	}
-	t.equal(client.analytics.waiting_event_count(), 0, "game B holds none of game A's entries")
+	t.equal(_waiting_apart_from_launch_events(client.analytics), 0, "game B holds none of game A's entries")
 	# The real sign-in path: attributes waiting entries, starts a session and drains.
 	client.events._raise(client.events.signed_in, [FlockAuthInfo.make("p-1", "email")])
 	await t.settle()
 	await t.settle()
 	t.equal(fake.count(SESSIONS), 1, "signing in to game B started its session (the control)")
-	t.equal(fake.count(EVENTS_BATCH), 0, "but its drain sent nothing of game A's to game B's backend")
+	t.check(not str(fake.bodies.get(EVENTS_BATCH, "")).contains("recorded_for_game_a"),
+		"but its drain sent nothing of game A's to game B's backend")
 	var sent_to_b: FlockResult = await t.await_request(client.analytics.flush())
 	t.equal(sent_to_b.value.sent, 0, "and a flush by hand delivers nothing either")
-	t.equal(fake.count(EVENTS_BATCH), 0, "and sends nothing")
+	t.check(not str(fake.bodies.get(EVENTS_BATCH, "")).contains("recorded_for_game_a"), "and sends none of it")
 
 	t.test("C3 — and is sent when its own game starts again")
 	_start_game(client, API_KEY, dir)
-	t.equal(client.analytics.waiting_event_count(), 1, "game A's entry waited for game A")
+	t.equal(_waiting_apart_from_launch_events(client.analytics), 1, "game A's entry waited for game A")
 	var sent_to_a: FlockResult = await t.await_request(client.analytics.flush())
 	t.equal(sent_to_a.value.sent, 1, "and is delivered once game A starts again")
 	t.check(str(fake.bodies.get(EVENTS_BATCH, "")).contains("recorded_for_game_a"),
@@ -3058,7 +3069,7 @@ func _kept_per_game(t) -> void:
 	_start_game(client, OTHER_API_KEY, dir)
 	await t.settle()
 	t.equal(fake.count(SESSIONS), 0, "game B must not report game A's lost session")
-	t.equal(client.analytics.waiting_event_count(), 0, "nor record an app_termination for it")
+	t.equal(_waiting_apart_from_launch_events(client.analytics), 0, "nor record an app_termination for it")
 	_start_game(client, API_KEY, dir)
 	await t.settle()
 	t.equal(fake.count(SESSIONS), 1, "game A reports it when it starts")
@@ -3114,7 +3125,7 @@ func _kept_per_game(t) -> void:
 	_start_game(client, OTHER_API_KEY, dir)
 	await t.settle()
 	t.equal(fake.count(SESSIONS), reported, "game B reports no lost session")
-	t.equal(client.analytics.waiting_event_count(), 0, "and holds no earlier entry")
+	t.equal(_waiting_apart_from_launch_events(client.analytics), 0, "and holds no earlier entry")
 	var opened_b: FlockResult = await t.await_request(client.analytics.start_session())
 	t.check(opened_b.ok, "a session to number")
 	t.equal(client.analytics.session_summary().session_number, 1,
@@ -3163,7 +3174,7 @@ func _kept_per_game(t) -> void:
 	fake.routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-other"}'}]}
 	_start_game(client, OTHER_API_KEY, dir)
 	await t.settle()
-	t.equal(client.analytics.waiting_event_count(), 0, "so a second game cannot take what game A kept out")
+	t.equal(_waiting_apart_from_launch_events(client.analytics), 0, "so a second game cannot take what game A kept out")
 	await _free_client(t, client)
 	_cleanup()
 
@@ -3212,7 +3223,10 @@ func _kept_per_game(t) -> void:
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
 
-func _kit(t, root: String = ROOT, require_consent: bool = false) -> Dictionary:
+## [param capture_exceptions] is off unless a test asks: a listener left on would
+## hear every later test's errors.
+func _kit(t, root: String = ROOT, require_consent: bool = false,
+		capture_exceptions: bool = false, analytics_enabled: bool = true) -> Dictionary:
 	var http = AnalyticsFake.new()
 	http.configure(API_URL, API_KEY, "gv-1")
 	http.retry_base_delay_seconds = 0.01
@@ -3230,6 +3244,8 @@ func _kit(t, root: String = ROOT, require_consent: bool = false) -> Dictionary:
 	config.api_key = API_KEY
 	config.analytics_heartbeat_interval_seconds = 0.0
 	config.analytics_event_buffer_flush_interval_seconds = 0.0
+	config.analytics_capture_exceptions = capture_exceptions
+	config.analytics_enabled = analytics_enabled
 	var pump := FlockLifecyclePump.new()
 	t.root.add_child(pump)
 	# A launch of its own, as the client gives one, with whatever launches that
@@ -3268,6 +3284,18 @@ func _client_with_fake_transport(t) -> Node:
 	return client
 
 
+## The entries waiting apart from app_open, first_launch and app_update, which
+## every start of a game records: what a test about something else counts.
+static func _waiting_apart_from_launch_events(provider: FlockAnalyticsProvider) -> int:
+	var count := 0
+	for kind in [FlockSpooledEvent.KIND_EVENT, FlockSpooledEvent.KIND_LOG]:
+		for entry in provider._spool.take(kind, 1000000):
+			if not [FlockAnalyticsProvider.EVENT_APP_OPEN, FlockAnalyticsProvider.EVENT_FIRST_LAUNCH,
+					FlockAnalyticsProvider.EVENT_APP_UPDATE].has(str(entry.body.get("event_name", ""))):
+				count += 1
+	return count
+
+
 ## One launch of the game at [constant API_URL] with [param api_key], over the
 ## install at [param directory], with a player signed in. Answers the config.
 ##
@@ -3287,6 +3315,9 @@ func _start_game(client: Node, api_key: String, directory: String,
 	config.analytics_heartbeat_interval_seconds = 0.0
 	config.analytics_event_buffer_flush_interval_seconds = 0.0
 	client.initialize(config)
+	# Where the engine cannot report errors (4.4), the game's own capture notice would be one more entry
+	# in every count here; it has its own tests.
+	client.analytics._capture_notice_pending = false
 	client._session.adopt({
 		"player_id": "p-1",
 		"access_token": "access-token",
@@ -3432,7 +3463,9 @@ func _surface_classification(t) -> void:
 	# The five analytics recording calls. The log_event side is NOT listed: it is
 	# derived below from the `log_` prefix, so a new one cannot slip past.
 	const ANALYTICS_METHODS := ["start_session", "end_session", "record_screen",
-			"record_event", "record_transaction"]
+			"record_event", "record_transaction", "record_level_start", "record_level_complete",
+			"record_level_fail", "record_checkpoint", "record_tutorial_step", "record_settings_change",
+			"record_match_start", "record_match_complete"]
 	# Methods that reach the server or read state but record nothing — the
 	# control. These must carry no surface tag at all.
 	const UNTAGGED_METHODS := ["is_collecting", "requires_consent", "grant_consent",
@@ -3663,8 +3696,9 @@ func _session_events(t) -> void:
 	s.mark_ended(FlockAnalyticsSession.REASON_TIMEOUT)
 	var props := s.end_event_properties(10.0)
 
-	t.equal(str(props.get("end_reason", "")), FlockAnalyticsSession.REASON_TIMEOUT,
-			"the end reason reaches the event — the route has no field for it")
+	t.equal(str(props.get("reason", "")), "timeout",
+			"the end reason reaches the event as `reason` — the route has no field for it")
+	t.check(not props.has("end_reason"), "under that one name only")
 	t.equal(int(props.get("session_number", 0)), 3, "session number travels")
 	t.check(not bool(props.get("is_first_session", true)),
 			"session 3 is not the player's first")
@@ -3687,7 +3721,7 @@ func _session_events(t) -> void:
 	sampled.sample_fps(90.0)
 	var with_fps := sampled.end_event_properties(10.0)
 	t.equal(float(with_fps.get("min_fps", 0.0)), 30.0, "min fps travels — the route has no field")
-	t.equal(float(with_fps.get("max_fps", 0.0)), 90.0, "max fps travels")
+	t.check(not with_fps.has("max_fps"), "the maximum stays on the device: every client sends the average and minimum")
 	t.equal(float(with_fps.get("average_fps", 0.0)), 60.0, "average fps travels")
 
 	# A short session IS a bounce, so the predicate is not stuck on one answer.
@@ -3712,7 +3746,7 @@ func _session_events(t) -> void:
 		t.equal(str(ended.get("event_category", "")), FlockAnalyticsProvider.CATEGORY_SESSION,
 				"session_end is categorised so a game can filter it out as a group")
 		var body: Dictionary = ended.get("properties", {})
-		t.equal(str(body.get("end_reason", "")), FlockAnalyticsSession.REASON_LOGOUT,
+		t.equal(str(body.get("reason", "")), "sign_out",
 				"the reason the caller gave is the reason reported")
 	_teardown(kit)
 
@@ -3727,7 +3761,7 @@ func _session_events(t) -> void:
 	t.check(not on_quit.is_empty(),
 			"the quit path spools session_end too — it issues no request, so this is the only record")
 	if not on_quit.is_empty():
-		t.equal(str(Dictionary(on_quit.get("properties", {})).get("end_reason", "")),
+		t.equal(str(Dictionary(on_quit.get("properties", {})).get("reason", "")),
 				FlockAnalyticsSession.REASON_QUIT, "a quit reports as a quit")
 	_teardown(quit_kit)
 
@@ -3749,11 +3783,12 @@ func _session_events(t) -> void:
 		var crash_kit := _kit(t, ROOT + "/term_" + expected)
 		crash_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
 		crash_kit["provider"]._report_lost_session()
-		var term := _spooled_event(crash_kit["cache"], crash_kit["config"],
-				FlockAnalyticsProvider.EVENT_APP_TERMINATION)
-		t.check(not term.is_empty(), "%s: an app_termination event is spooled" % [label])
-		if not term.is_empty():
-			var p: Dictionary = term.get("properties", {})
+		t.equal(_spooled_event(crash_kit["cache"], crash_kit["config"],
+				FlockAnalyticsProvider.EVENT_APP_TERMINATION), {},
+				"%s: app_termination is no analytics event" % [label])
+		var p := _spooled_termination(crash_kit["cache"], crash_kit["config"])
+		t.check(not p.is_empty(), "%s: an app_termination debug log entry is spooled" % [label])
+		if not p.is_empty():
 			t.equal(str(p.get("classification", "")), expected,
 					"%s: the classification reaches the event, not just the console" % [label])
 			t.equal(str(p.get("previous_session_id", "")), "dead-1",
@@ -3762,10 +3797,140 @@ func _session_events(t) -> void:
 					"%s: last_alive_at is started_at + the duration the marker last recorded" % [label])
 		_teardown(crash_kit)
 
+	# The counter-case: a quit that ended its session cleanly is no fault, so the next
+	# launch delivers its end and logs nothing.
+	var quitter := _launch(_cache_at(ROOT + "/term_clean"), 2002,
+			FlockConfig.game_key_of(API_URL, API_KEY))
+	quitter["tracker"].note_quit()
+	quitter["tracker"].mark_ended({"session_id": "quit-1", "started_at": "2026-09-12T10:00:00Z",
+			"duration_seconds": 30.0})
+	_crash(quitter)
+	var clean_kit := _kit(t, ROOT + "/term_clean")
+	clean_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
+	clean_kit["provider"]._report_lost_session()
+	t.equal(_spooled_termination(clean_kit["cache"], clean_kit["config"]), {},
+			"a clean quit: no app_termination log entry")
+	_teardown(clean_kit)
+
+	# ── the marker starts with the launch, so a death with no session is reported ──
+	var game_key := FlockConfig.game_key_of(API_URL, API_KEY)
+	for case in [["before any session", false], ["after its session was delivered", true]]:
+		t.test("a launch that dies %s is reported, with no session id" % [case[0]])
+		var root: String = ROOT + "/term_no_session_%s" % [case[1]]
+		var bare := _launch(_cache_at(root), 2003, game_key)
+		t.check(bare["tracker"].begin_launch(), "the marker starts with the launch")
+		if case[1]:
+			bare["tracker"].arm({"session_id": "s-delivered", "started_at": "2026-09-12T10:00:00Z"})
+			bare["tracker"].disarm_for_session("s-delivered")
+		_crash(bare)
+		var bare_kit := _kit(t, root)
+		bare_kit["provider"]._report_lost_session()
+		var died := _spooled_termination(bare_kit["cache"], bare_kit["config"])
+		t.equal(str(died.get("classification", "")), FlockTerminationTracker.CLASS_ABNORMAL,
+				"reported as abnormal: %s" % [died])
+		t.check(not died.has("previous_session_id"), "with no previous_session_id")
+		t.check(str(died.get("last_alive_at", "")).ends_with("Z"), "with when it was last alive")
+		t.equal(str(died.get("sdk_version", "")), FlockVersion.SDK_VERSION, "and the version that ran it")
+		t.equal(_spooled_event(bare_kit["cache"], bare_kit["config"], FlockAnalyticsProvider.EVENT_SESSION_END), {},
+				"and no session_end: there was no session to end")
+		_teardown(bare_kit)
+
+	# Through the provider, as a game runs it: the launch's start begins the marker,
+	# the heartbeat keeps it current, the process's own end is the quit.
+	for ending in ["dies", "quits"]:
+		t.test("a provider whose launch %s before any session" % [ending])
+		var root: String = ROOT + "/term_provider_%s" % [ending]
+		var first := _kit(t, root)
+		# Another process than the launch after it, as an ended one is.
+		first["provider"]._termination._run_id = 9561
+		first["provider"]._report_lost_session()
+		var began: Dictionary = first["provider"]._termination._last_written
+		first["provider"]._on_heartbeat()
+		t.check(not is_same(first["provider"]._termination._last_written, began),
+				"%s: the heartbeat rewrites the marker with no session live" % [ending])
+		if ending == "quits":
+			first["provider"]._shut_down_as_the_process_ends()
+		_crash(first)
+		_teardown(first)
+		var second := _kit(t, root)
+		second["provider"]._report_lost_session()
+		var reported := _spooled_terminations(second["cache"], second["config"])
+		if ending == "dies":
+			t.equal(reported.size(), 1, "dies: one app_termination: %s" % [reported])
+		else:
+			t.equal(reported, [], "quits: nothing reported")
+		_teardown(second)
+
+	t.test("a launch that quits with no session leaves nothing to report")
+	var quit_bare := _launch(_cache_at(ROOT + "/term_no_session_quit"), 2004, game_key)
+	quit_bare["tracker"].begin_launch()
+	quit_bare["tracker"].note_quit()
+	quit_bare["launches"].release()
+	var quit_bare_kit := _kit(t, ROOT + "/term_no_session_quit")
+	quit_bare_kit["provider"]._report_lost_session()
+	t.equal(_spooled_termination(quit_bare_kit["cache"], quit_bare_kit["config"]), {},
+			"a quit: no app_termination log entry")
+	_teardown(quit_bare_kit)
+
+	t.test("a launch that dies after its session ended, the end unsent, reports both")
+	var unsent := _launch(_cache_at(ROOT + "/term_ended_unsent"), 2005, game_key)
+	unsent["tracker"].begin_launch()
+	var ended_session := {"session_id": "s-unsent", "started_at": "2026-09-12T10:00:00Z", "duration_seconds": 20.0}
+	unsent["tracker"].arm(ended_session)
+	unsent["tracker"].mark_ended(ended_session, "2026-09-12T10:00:20Z")
+	_crash(unsent)
+	var unsent_kit := _kit(t, ROOT + "/term_ended_unsent")
+	unsent_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
+	unsent_kit["provider"]._report_lost_session()
+	await t.settle()
+	var after_end := _spooled_termination(unsent_kit["cache"], unsent_kit["config"])
+	t.equal(str(after_end.get("classification", "")), FlockTerminationTracker.CLASS_ABNORMAL,
+			"the launch died: %s" % [after_end])
+	t.equal(str(after_end.get("previous_session_id", "")), "s-unsent", "naming the session it last ran")
+	t.check(_patches_for(unsent_kit["http"], "s-unsent") >= 1, "and the session's end is delivered")
+	t.equal(_spooled_event(unsent_kit["cache"], unsent_kit["config"], FlockAnalyticsProvider.EVENT_SESSION_END), {},
+			"with no second session_end: it recorded its own when it ended")
+	_teardown(unsent_kit)
+
+	t.test("a marker from before the launch kept one answers by its session")
+	var old_kit := _kit(t, ROOT + "/term_old_marker")
+	old_kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
+	var old_markers: Array[Dictionary] = [
+		{"session_id": "s-old-quit", "started_at": "2026-09-12T10:00:00Z", "_flock_clean": true},
+		{"session_id": "s-old-crash", "started_at": "2026-09-12T10:00:00Z"}]
+	old_kit["provider"]._termination.receive_markers(old_markers)
+	old_kit["provider"]._report_lost_session()
+	await t.settle()
+	var old_reports := _spooled_terminations(old_kit["cache"], old_kit["config"])
+	t.equal(old_reports.map(func(d): return d.get("previous_session_id")), ["s-old-crash"],
+			"the crashed one only, not the quit one: %s" % [old_reports])
+	_teardown(old_kit)
+
 
 ## The first spooled ANALYTICS event with this name, or {} — read back off a
 ## second spool over the same cache, so it is the bytes on disk being asserted
 ## rather than anything still in memory.
+## The `extra_data` of the first spooled `app_termination` debug log entry, or {},
+## read off the disk like [method _spooled_event].
+func _spooled_termination(cache: FlockCache, config: FlockConfig) -> Dictionary:
+	var all := _spooled_terminations(cache, config)
+	return all[0] if not all.is_empty() else {}
+
+
+## The `extra_data` of every spooled `app_termination` debug log entry, oldest first.
+func _spooled_terminations(cache: FlockCache, config: FlockConfig) -> Array:
+	var found: Array = []
+	for scope in cache.store().child_scopes(FlockAnalyticsLaunches.launches_scope(config.game_key())):
+		var spool := FlockEventSpool.new(cache, scope, config.analytics_max_cached_events)
+		for entry in spool.take(FlockSpooledEvent.KIND_LOG, 100):
+			var body: Dictionary = entry.body
+			var data: Dictionary = body.get("data", {})
+			if str(body.get("message", "")) == FlockAnalyticsProvider.EVENT_APP_TERMINATION:
+				assert(str(data.get("type", "")) == FlockAnalyticsProvider.LOG_DEBUG)
+				found.append(data.get("extra_data", {}))
+	return found
+
+
 func _spooled_event(cache: FlockCache, config: FlockConfig, event_name: String) -> Dictionary:
 	for scope in cache.store().child_scopes(FlockAnalyticsLaunches.launches_scope(config.game_key())):
 		var spool := FlockEventSpool.new(cache, scope, config.analytics_max_cached_events)
@@ -3774,3 +3939,465 @@ func _spooled_event(cache: FlockCache, config: FlockConfig, event_name: String) 
 			if str(body.get("event_name", "")) == event_name:
 				return body
 	return {}
+
+
+# ── The analytics every Flock client sends alike ─────────────────────────────
+
+## The events in [param provider]'s queue named [param event_name], oldest first.
+static func _queued(provider: FlockAnalyticsProvider, event_name: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for entry in provider._spool.take(FlockSpooledEvent.KIND_EVENT, 1000000):
+		if str(entry.body.get("event_name", "")) == event_name:
+			out.append(entry.body)
+	return out
+
+
+static func _properties_of(body: Dictionary) -> Dictionary:
+	return body.get("properties", {}) if body.get("properties") is Dictionary else {}
+
+
+func _analytics_parity(t) -> void:
+	t.section("Analytics parity — the session record, default events and parameters, the tracking plan")
+
+	t.test("the end reasons are the words every client sends, and the 1.0 names still compile")
+	t.equal([FlockAnalyticsSession.REASON_QUIT, FlockAnalyticsSession.REASON_TIMEOUT,
+			FlockAnalyticsSession.REASON_SIGN_OUT, FlockAnalyticsSession.REASON_PLAYER_CHANGED,
+			FlockAnalyticsSession.REASON_RESTARTED, FlockAnalyticsSession.REASON_ENDED_BY_THE_GAME,
+			FlockAnalyticsSession.REASON_UNEXPECTED_EXIT],
+		["quit", "timeout", "sign_out", "player_changed", "restarted", "ended_by_the_game", "unexpected_exit"])
+	t.equal(FlockAnalyticsSession.REASON_MANUAL, "ended_by_the_game", "the old name holds the new word")
+	t.equal(FlockAnalyticsSession.REASON_LOGOUT, "sign_out")
+
+	t.test("session_end's properties: rounded, a bounce judged on what was played, fps to one decimal")
+	var props := FlockAnalyticsSession.end_event_properties_of(
+		{"duration_seconds": 9.5, "session_number": 1, "screens_viewed": 2, "pause_count": 1,
+			"average_fps": 59.96, "min_fps": 30.04}, "quit", 10.0)
+	t.equal(props, {"reason": "quit", "duration_seconds": 10, "screens_viewed": 2, "is_bounce": true,
+		"session_number": 1, "is_first_session": true, "pause_count": 1, "average_fps": 60.0, "min_fps": 30.0},
+		"9.5 s rounds to 10 but is judged a bounce on what was played")
+	var empty_marker := FlockAnalyticsSession.end_event_properties_of({"session_number": null}, "quit", 0.0)
+	t.equal(empty_marker["session_number"], 1, "a marker with nothing in it reads as a first session")
+	t.check(not empty_marker["is_bounce"], "the counter-case: a threshold of 0 never marks a bounce")
+
+	# ── the flock_ parameters ──
+	t.test("every event carries the flock_ parameters, and the game's own value wins")
+	var kit := _kit(t, ROOT + "/parity-parameters")
+	kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-par"}'}]}
+	var provider: FlockAnalyticsProvider = kit["provider"]
+	var game_properties := {"flock_platform": "the-game-s-own", "level": 3}
+	t.check(provider.record_event("before_a_session", game_properties), "recorded")
+	t.equal(game_properties.size(), 2, "the game's dictionary is copied, never changed")
+	var before := _properties_of(_queued(provider, "before_a_session")[0])
+	t.equal(before.get("flock_platform"), "the-game-s-own", "the game's own key wins")
+	t.equal(before.get("flock_sdk_version"), FlockVersion.SDK_VERSION)
+	t.check(not before.has("flock_session_number"), "no session number before a session")
+	var device := FlockAnalyticsProvider.device_parameters()
+	t.equal(device.get("flock_platform"), OS.get_name().to_lower(), "the platform in lower case")
+	t.check(not str(device.get("flock_language", "")).contains("_"), "a language tag (en-US), not the engine's en_US")
+	for key in device:
+		t.check(not str(device[key]).is_empty(), "%s is left out rather than sent empty" % [key])
+	await t.await_request(provider.start_session())
+	provider.record_event("during_a_session")
+	t.equal(_properties_of(_queued(provider, "during_a_session")[0]).get("flock_session_number"),
+		provider._session_state.session_number, "the session's number while one runs")
+	_teardown(kit)
+
+	# ── reserved names ──
+	t.test("record_event refuses the names the SDK or the server records, in that letter case only")
+	var reserved := _kit(t, ROOT + "/parity-reserved")
+	for name in FlockAnalyticsProvider.RESERVED_EVENT_NAMES:
+		t.check(not reserved["provider"].record_event(name), "%s refused" % [name])
+	for name in ["session_end", "app_open", "first_launch", "app_update", "screen_view", "store_purchase",
+			"session_started", "performance_window", "level_loaded"]:
+		t.check(FlockAnalyticsProvider.RESERVED_EVENT_NAMES.has(name), "%s is among them" % [name])
+	t.check(reserved["provider"].record_event("Session_End"), "the counter-case: another letter case is the game's own")
+	reserved["config"].analytics_send_default_events = false
+	t.check(not reserved["provider"].record_event("app_open"), "still refused with the SDK's own events off")
+	reserved["config"].analytics_send_default_events = true
+	reserved["provider"].record_screen("   ")
+	t.equal(_queued(reserved["provider"], "screen_view").size(), 0, "a screen name of only spaces records nothing")
+	reserved["provider"].record_screen("shop")
+	t.equal(_queued(reserved["provider"], "screen_view").size(), 1, "the counter-case: a real name does")
+	_teardown(reserved)
+
+	# ── Send Default Events ──
+	t.test("with analytics_send_default_events off, the SDK records none of its own events")
+	for on in [true, false]:
+		var quiet := _kit(t, ROOT + "/parity-quiet-%s" % [on])
+		quiet["config"].analytics_send_default_events = on
+		quiet["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-q"}'}, {"status": 200, "text": '{"ok":true}'}]}
+		var p: FlockAnalyticsProvider = quiet["provider"]
+		p._record_launch_events()
+		await t.await_request(p.start_session())
+		p.record_screen("shop")
+		t.equal(p.session_summary().screens_viewed, 1, "the screen is still counted (%s)" % [on])
+		quiet["pump"].heartbeat.emit()
+		await t.await_request(p.end_session())
+		var recorded := 0
+		for name in ["app_open", "screen_view", "session_end"]:
+			recorded += _queued(p, name).size()
+		if on:
+			t.equal(recorded, 3, "the control: on, each is recorded once")
+		else:
+			t.equal(recorded, 0, "off, none of them")
+			t.check(p.record_level_start(1), "and the tracking plan's calls still record")
+			t.check(_properties_of(_queued(p, "level_start")[0]).has("flock_platform"), "with the parameters")
+		_teardown(quiet)
+
+	t.test("screen_view names the screen as screen_name, under the screen category")
+	var screens := _kit(t, ROOT + "/parity-screens")
+	screens["provider"].record_screen("shop")
+	var viewed := _queued(screens["provider"], "screen_view")[0]
+	t.equal(viewed.get("event_category"), "screen")
+	t.equal(_properties_of(viewed).get("screen_name"), "shop")
+	t.check(not _properties_of(viewed).has("screen"), "under that one name only")
+	_teardown(screens)
+
+	# ── reasons on the live paths ──
+	t.test("another player signing in without a sign-out ends the session as player_changed")
+	var changed := _kit(t, ROOT + "/parity-player-changed")
+	changed["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-a"}'},
+		{"status": 200, "text": '{"ok":true}'}, {"status": 200, "text": '{"session_id":"s-b"}'}],
+		# The sign-in sends what waits; refused, so the end stays to be read here.
+		EVENTS_BATCH: [{"status": 503, "text": ""}, {"status": 503, "text": ""}, {"status": 503, "text": ""},
+			{"status": 503, "text": ""}, {"status": 503, "text": ""}]}
+	await t.await_request(changed["provider"].start_session())
+	changed["session"].adopt({"player_id": "p-2", "access_token": "a2", "refresh_token": "r2"}, "email")
+	changed["events"]._raise(changed["events"].signed_in, [FlockAuthInfo.make("p-2", "email")])
+	await t.settle()
+	var ended := _queued(changed["provider"], "session_end")
+	t.equal(ended.size(), 1, "one end")
+	if ended.size() == 1:
+		t.equal(_properties_of(ended[0]).get("reason"), "player_changed")
+		t.equal(ended[0].get("player_id"), "p-1", "credited to the player whose session it was")
+	_teardown(changed)
+
+	t.test("a session the game ends itself ends as ended_by_the_game")
+	var by_game := _kit(t, ROOT + "/parity-by-game")
+	by_game["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-g"}'}, {"status": 200, "text": '{"ok":true}'}]}
+	await t.await_request(by_game["provider"].start_session())
+	await t.await_request(by_game["provider"].end_session())
+	t.equal(_properties_of(_queued(by_game["provider"], "session_end")[0]).get("reason"), "ended_by_the_game")
+	_teardown(by_game)
+
+	# ── the session start ──
+	t.test("the session start carries the SDK version and what earlier launches left unsent")
+	var starting := _kit(t, ROOT + "/parity-start")
+	starting["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-st"}'}]}
+	var spool: FlockEventSpool = starting["provider"]._spool
+	spool.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT,
+		{"event_name": "left_by_an_earlier_launch", "player_id": "p-1", "timestamp": "2026-01-02T00:00:00Z"}))
+	spool.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_LOG,
+		{"message": "an earlier launch's log", "data": {}, "timestamp": "2026-01-01T00:00:00Z"}))
+	starting["provider"].record_event("recorded_this_launch")
+	await t.await_request(starting["provider"].start_session())
+	var start_body: Dictionary = JSON.parse_string(str(starting["http"].bodies.get(SESSIONS, "{}")))
+	t.equal(start_body.get("sdk_version"), FlockVersion.SDK_VERSION)
+	t.equal(start_body.get("pending"), {"events": 1.0, "log_events": 1.0, "session_ends": 0.0,
+		"oldest_at": "2026-01-01T00:00:00Z"}, "only what earlier launches left, and when the oldest was recorded")
+	_teardown(starting)
+	var nothing_waiting := _kit(t, ROOT + "/parity-start-empty")
+	nothing_waiting["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-e"}'}]}
+	nothing_waiting["provider"].record_event("recorded_this_launch")
+	await t.await_request(nothing_waiting["provider"].start_session())
+	var empty_body: Dictionary = JSON.parse_string(str(nothing_waiting["http"].bodies.get(SESSIONS, "{}")))
+	t.check(not empty_body.has("pending"), "the counter-case: only this launch's own records, and pending is left out")
+	_teardown(nothing_waiting)
+
+	t.test("a session start that timed out is not sent again by the transport")
+	var lost := _kit(t, ROOT + "/parity-start-lost")
+	lost["http"].routes = {SESSIONS: [{"status": 504, "text": ""}, {"status": 200, "text": '{"session_id":"s-l"}'}]}
+	await t.await_request(lost["provider"].start_session())
+	t.equal(lost["http"].count(SESSIONS), 1, "one start, so a lost reply cannot count one play twice")
+	_teardown(lost)
+
+	# ── recovery ──
+	t.test("a crashed session gets its session_end as unexpected_exit, with the versions that ran it")
+	var crash_dir := ROOT + "/parity-crash"
+	var version_before: Variant = ProjectSettings.get_setting("application/config/version", "")
+	ProjectSettings.set_setting("application/config/version", "2.0.0")
+	var crashed := _launch(_cache_at(crash_dir), 4401, FlockConfig.game_key_of(API_URL, API_KEY))
+	crashed["tracker"].arm({"session_id": "s-crashed", "player_id": "p-1", "duration_seconds": 4.0,
+		"session_number": 7, "screens_viewed": 2, "pause_count": 1, "started_at": "2026-12-01T10:00:00Z"})
+	_crash(crashed)
+	ProjectSettings.set_setting("application/config/version", "2.1.0")
+	var after_crash := _client_with_fake_transport(t)
+	_start_game(after_crash, API_KEY, crash_dir)
+	var recovered := _queued(after_crash.analytics, "session_end")
+	t.equal(recovered.size(), 1, "one session_end for the crashed session")
+	if recovered.size() == 1:
+		var recovered_properties := _properties_of(recovered[0])
+		t.equal(recovered_properties.get("reason"), "unexpected_exit")
+		t.equal(recovered_properties.get("session_number"), 7)
+		t.check(recovered_properties.get("is_bounce"), "4 s is a bounce, judged on the marker's length")
+		t.equal(recovered_properties.get("flock_app_version"), "2.0.0", "the version that crashed, not the update")
+		t.equal(recovered_properties.get("flock_session_number"), 7)
+		t.equal(recovered[0].get("session_id"), "s-crashed", "credited to the session that crashed")
+		t.equal(recovered[0].get("timestamp"), "2026-12-01T10:00:04Z",
+			"dated when the session was last alive, not when this launch found it")
+	await _free_client(t, after_crash)
+	_cleanup()
+
+	t.test("the counter-case: a session that quit has the one session_end it recorded then")
+	var quit_dir := ROOT + "/parity-quit"
+	var quitting := _client_with_fake_transport(t)
+	_start_game(quitting, API_KEY, quit_dir)
+	quitting._http.routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-quit"}'}]}
+	await t.await_request(quitting.analytics.start_session())
+	await _free_client(t, quitting)
+	var next := _client_with_fake_transport(t)
+	_start_game(next, API_KEY, quit_dir)
+	var quit_ends := _queued(next.analytics, "session_end")
+	t.equal(quit_ends.size(), 1, "one session_end, not a second at the next launch")
+	if quit_ends.size() == 1:
+		t.equal(_properties_of(quit_ends[0]).get("reason"), "quit")
+	await _free_client(t, next)
+	_cleanup()
+
+	# ── launch events ──
+	t.test("app_open every start, first_launch once, app_update when the game's version changes")
+	var launch_dir := ROOT + "/parity-launches"
+	var counts := []
+	for version in ["1.0.0", "1.0.0", "1.1.0", "1.1.0"]:
+		ProjectSettings.set_setting("application/config/version", version)
+		var launched := _client_with_fake_transport(t)
+		_start_game(launched, API_KEY, launch_dir)
+		counts.append([_queued(launched.analytics, "app_open").size(),
+			_queued(launched.analytics, "first_launch").size(), _queued(launched.analytics, "app_update").size()])
+		if counts.size() == 3:
+			var updated := _queued(launched.analytics, "app_update")
+			t.equal(_properties_of(updated[0]).get("previous_app_version") if updated.size() > 0 else null, "1.0.0",
+				"app_update names the version before")
+		await _free_client(t, launched)
+	# Each launch hands what it kept to the next, so the counts add up.
+	t.equal(counts, [[1, 1, 0], [2, 1, 0], [3, 1, 1], [4, 1, 1]])
+	_cleanup()
+
+	t.test("initialize() again in the same launch records no second app_open")
+	var reinit_dir := ROOT + "/parity-reinitialize"
+	var reinit := _client_with_fake_transport(t)
+	_start_game(reinit, API_KEY, reinit_dir)
+	t.equal(_queued(reinit.analytics, "app_open").size(), 1, "the launch's app_open")
+	_start_game(reinit, API_KEY, reinit_dir)
+	t.equal(_queued(reinit.analytics, "app_open").size(), 1, "still one after initialize() ran again")
+	await _free_client(t, reinit)
+	var other_game := _client_with_fake_transport(t)
+	_start_game(other_game, API_KEY, reinit_dir)
+	_start_game(other_game, "another-key", reinit_dir)
+	t.equal(_queued(other_game.analytics, "app_open").size(), 1,
+		"the counter-case: another game's key opens that game, so it records its own")
+	await _free_client(t, other_game)
+	_cleanup()
+
+	t.test("a device that already played this game records no first_launch (Owner-48)")
+	for played in [true, false]:
+		var played_dir := ROOT + "/parity-played-%s" % [played]
+		if played:
+			_cache_at(played_dir).store().write(FlockAnalyticsState.game_scope(FlockConfig.game_key_of(API_URL, API_KEY)),
+				FlockAnalyticsState.SESSION_NUMBER_KEY, {"value": 3})
+		var player := _client_with_fake_transport(t)
+		_start_game(player, API_KEY, played_dir)
+		t.equal(_queued(player.analytics, "first_launch").size(), 0 if played else 1,
+			"played before: none" if played else "the counter-case: a new device records it")
+		t.equal(_queued(player.analytics, "app_open").size(), 1, "app_open either way")
+		await _free_client(t, player)
+		if played:
+			var again := _client_with_fake_transport(t)
+			_start_game(again, API_KEY, played_dir)
+			t.equal(_queued(again.analytics, "first_launch").size(), 0, "and remembered, so never later either")
+			await _free_client(t, again)
+	ProjectSettings.set_setting("application/config/version", version_before)
+	_cleanup()
+
+	t.test("launch events wait for consent, and are recorded once it is given")
+	var asking := _kit(t, ROOT + "/parity-consent", true)
+	asking["provider"]._record_launch_events()
+	t.equal(_queued(asking["provider"], "app_open").size(), 0, "nothing before the answer")
+	asking["provider"].grant_consent()
+	asking["provider"]._record_launch_events()
+	t.equal(_queued(asking["provider"], "app_open").size(), 1, "once given, once only")
+	t.equal(_queued(asking["provider"], "first_launch").size(), 1,
+		"and a new device's first_launch, though the answer it just gave is now saved")
+	_teardown(asking)
+	var answered := _kit(t, ROOT + "/parity-consent-answered", true)
+	answered["provider"]._consent.grant()
+	_teardown(answered)
+	var answered_before := _kit(t, ROOT + "/parity-consent-answered", true)
+	answered_before["provider"]._record_launch_events()
+	t.equal(_queued(answered_before["provider"], "first_launch").size(), 0,
+		"the counter-case: an answer saved before this launch means the device played before")
+	_teardown(answered_before)
+
+	# ── tracking plan ──
+	t.test("the tracking plan's calls: names, categories, properties")
+	var plan := _kit(t, ROOT + "/parity-plan")
+	var p2: FlockAnalyticsProvider = plan["provider"]
+	var extra := {"score": 99, "zone": "north"}
+	t.check(p2.record_level_complete(3, 0, null, 2, extra), "recorded")
+	var complete := _queued(p2, "level_complete")[0]
+	var complete_properties := _properties_of(complete)
+	t.equal(complete.get("event_category"), "gameplay")
+	t.equal(complete_properties.get("level"), 3)
+	t.equal(complete_properties.get("score"), 0, "a named argument wins over the extra key, and 0 is a value")
+	t.check(not complete_properties.has("duration_seconds"), "one left null is not sent")
+	t.equal(complete_properties.get("zone"), "north", "the extra properties travel")
+	t.equal(extra, {"score": 99, "zone": "north"}, "and are copied, never changed")
+	p2.record_level_start(1, "hard")
+	p2.record_level_fail(1, "fell", 30)
+	p2.record_checkpoint(1, "bridge")
+	p2.record_tutorial_step(2, "jump")
+	p2.record_settings_change("volume", "70")
+	p2.record_match_start("duel", "arena", 2)
+	p2.record_match_complete("duel", FlockAnalyticsProvider.MATCH_RESULT_WIN, 5, 120, 3)
+	var expected := {
+		"level_start": ["gameplay", {"level": 1, "difficulty": "hard"}],
+		"level_fail": ["gameplay", {"level": 1, "reason": "fell", "duration_seconds": 30}],
+		"checkpoint_start": ["gameplay", {"level": 1, "checkpoint": "bridge"}],
+		"tutorial_step": ["ui", {"step": 2, "step_name": "jump"}],
+		"settings_change": ["ui", {"setting": "volume", "value": "70"}],
+		"match_start": ["gameplay", {"mode": "duel", "map": "arena", "team_size": 2}],
+		"match_complete": ["gameplay", {"mode": "duel", "result": "win", "score": 5, "duration_seconds": 120, "kills": 3}],
+	}
+	for name in expected:
+		var found := _queued(p2, name)
+		t.equal(found.size(), 1, "%s recorded" % [name])
+		if found.size() != 1:
+			continue
+		t.equal(found[0].get("event_category"), expected[name][0], "%s category" % [name])
+		var own := _properties_of(found[0]).duplicate()
+		for key in own.keys():
+			if str(key).begins_with("flock_"):
+				own.erase(key)
+		t.equal(own, expected[name][1], "%s properties" % [name])
+	_teardown(plan)
+	var refused := _kit(t, ROOT + "/parity-plan-consent", true)
+	t.check(not refused["provider"].record_match_start("duel"), "the counter-case: without consent, nothing")
+	_teardown(refused)
+
+	# ── performance ──
+	t.test("with analytics_track_performance on, a finished window is recorded under playtest")
+	for on in [true, false]:
+		var measured := _kit(t, ROOT + "/parity-performance-%s" % [on])
+		measured["config"].analytics_track_performance = on
+		var p3: FlockAnalyticsProvider = measured["provider"]
+		p3._on_tick(0.016)
+		if on:
+			t.check(p3._performance == null, "nothing measured on the first tick: there is no frame before it")
+		p3._on_tick(0.016)
+		if on and p3._performance != null:
+			for i in 626:
+				p3._performance.add_frame(16.0, null)
+		p3._on_tick(0.016)
+		var windows := _queued(p3, "performance_window")
+		if on:
+			t.equal(windows.size(), 1, "the finished window is recorded")
+			if windows.size() == 1:
+				t.equal(windows[0].get("event_category"), "playtest")
+				t.check(_properties_of(windows[0]).has("frame_time_95th_percentile_ms"))
+		else:
+			t.check(p3._performance == null and windows.is_empty(), "the counter-case: off, nothing is measured")
+		_teardown(measured)
+
+	t.test("a frame is measured in real time, in milliseconds")
+	var timed := _kit(t, ROOT + "/parity-performance-time")
+	timed["config"].analytics_track_performance = true
+	var p5: FlockAnalyticsProvider = timed["provider"]
+	p5._last_tick_usec = Time.get_ticks_usec() - 11_000_000
+	p5._on_tick(0.016)
+	var timed_windows := _queued(p5, "performance_window")
+	t.equal(timed_windows.size(), 1, "eleven seconds since the last tick close a window, though the tick says 16 ms")
+	if timed_windows.size() == 1:
+		var seconds := float(_properties_of(timed_windows[0]).get("window_seconds", 0.0))
+		t.check(seconds >= 11.0 and seconds < 12.0, "and the window lasted those eleven seconds: %s" % [seconds])
+	_teardown(timed)
+
+	t.test("analytics_hitch_frame_time_ms decides which frames are hitches")
+	for threshold in [20.0, 60.0]:
+		var hitchy := _kit(t, ROOT + "/parity-hitch-%d" % [int(threshold)])
+		hitchy["config"].analytics_track_performance = true
+		hitchy["config"].analytics_hitch_frame_time_ms = threshold
+		var p6: FlockAnalyticsProvider = hitchy["provider"]
+		p6._on_tick(0.016)
+		p6._on_tick(0.016)
+		for i in 400:
+			p6._performance.add_frame(25.0, null)
+		p6._on_tick(0.016)
+		var hitch_windows := _queued(p6, "performance_window")
+		t.equal(hitch_windows.size(), 1, "%d ms: a window" % [int(threshold)])
+		if hitch_windows.size() == 1:
+			var hitch_props := _properties_of(hitch_windows[0])
+			t.equal(float(hitch_props.get("hitch_threshold_ms", 0)), threshold, "%d ms: the threshold sent" % [int(threshold)])
+			if threshold == 20.0:
+				t.check(int(hitch_props.get("hitches", 0)) >= 400, "20 ms: every 25 ms frame is a hitch")
+			else:
+				t.equal(int(hitch_props.get("hitches", -1)), 0, "the counter-case, 60 ms: none of them is")
+		_teardown(hitchy)
+
+	t.test("frames while the game is paused are counted, as a pause menu still draws them")
+	var paused_kit := _kit(t, ROOT + "/parity-performance-paused")
+	paused_kit["config"].analytics_track_performance = true
+	var p7: FlockAnalyticsProvider = paused_kit["provider"]
+	var tree: SceneTree = t.root.get_tree()
+	tree.paused = true
+	p7._last_tick_usec = Time.get_ticks_usec() - 11_000_000
+	p7._on_tick(0.016)
+	tree.paused = false
+	t.equal(_queued(p7, "performance_window").size(), 1, "eleven paused seconds close a window")
+	_teardown(paused_kit)
+
+	t.test("where the engine cannot report the game's errors, exception_capture_limited is sent once per build")
+	var limited := _kit(t, ROOT + "/parity-capture-limited")
+	var p8: FlockAnalyticsProvider = limited["provider"]
+	p8._capture_notice_pending = true
+	p8._on_tick(0.016)
+	var notices := p8._spool.take(FlockSpooledEvent.KIND_LOG, 100).filter(
+		func(entry: FlockSpooledEvent) -> bool: return entry.body.get("message") == FlockAnalyticsProvider.LOG_CAPTURE_LIMITED)
+	t.equal(notices.size(), 1, "one debug entry")
+	if notices.size() == 1:
+		var notice_data: Dictionary = notices[0].body.get("data", {})
+		t.equal(notice_data.get("type"), FlockAnalyticsProvider.LOG_DEBUG)
+		t.equal(Dictionary(notice_data.get("extra_data", {})).get("script_errors"), "false",
+				"saying what is out of reach: %s" % [notice_data])
+	_teardown(limited)
+	var again := _kit(t, ROOT + "/parity-capture-limited")
+	again["provider"]._capture_notice_pending = true
+	again["provider"]._on_tick(0.016)
+	t.check(again["provider"]._spool.take(FlockSpooledEvent.KIND_LOG, 100).filter(
+		func(entry: FlockSpooledEvent) -> bool: return entry.body.get("message") == FlockAnalyticsProvider.LOG_CAPTURE_LIMITED).is_empty(),
+		"the counter-case: the next launch of the same build sends none")
+	_teardown(again)
+	var waiting := _kit(t, ROOT + "/parity-capture-limited-consent", true)
+	waiting["provider"]._capture_notice_pending = true
+	waiting["provider"]._on_tick(0.016)
+	t.check(waiting["provider"]._capture_notice_pending, "without consent it waits, unsent")
+	_teardown(waiting)
+
+	# ── the game's own errors ──
+	if FlockExceptionCapture.is_available():
+		t.test("an error the game raises is recorded as an exception on the next tick, and shutting down stops listening")
+		for on in [true, false]:
+			var hearing := _kit(t, ROOT + "/parity-errors-%s" % [on], false, on)
+			var p4: FlockAnalyticsProvider = hearing["provider"]
+			push_error("Analytics parity test: a game error")
+			p4._on_tick(0.016)
+			var heard := p4._spool.take(FlockSpooledEvent.KIND_LOG, 100).filter(
+				func(entry: FlockSpooledEvent) -> bool:
+					return entry.body.get("message") == "Analytics parity test: a game error")
+			if on:
+				t.equal(heard.size(), 1, "recorded once")
+				if heard.size() == 1:
+					var data: Dictionary = heard[0].body.get("data", {})
+					t.equal(data.get("type"), "exception", "as an exception log entry")
+					t.check(not str(data.get("error_traceback", "")).contains("providers/analytics.gd"),
+						"with the error's own frames, never the tick's: %s" % [data.get("error_traceback", "")])
+				p4._shutdown()
+				t.check(p4._exception_capture == null, "shutting down lets the listener go")
+			else:
+				t.check(heard.is_empty() and p4._exception_capture == null,
+					"the counter-case: with analytics_capture_exceptions off, nothing listens")
+			_teardown(hearing)
+		var analytics_off := _kit(t, ROOT + "/parity-errors-analytics-off", false, true, false)
+		t.check(analytics_off["provider"]._exception_capture == null,
+			"with analytics_enabled off, nothing listens either")
+		_teardown(analytics_off)
+	_cleanup()

@@ -213,7 +213,12 @@ const ALL := {
 	# Not retryable: every send creates a row, so a re-send after a reply lost in
 	# transit is a second reminder — and the game only ever learns one id to cancel.
 	"schedule_notification": {"method": "POST", "path": "/v1/notification/schedule", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
-	"start_session": {"method": "POST", "path": "/v1/analytics/sessions", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	# Not retryable: each start the server takes opens a session, so a re-send after a
+	# lost reply counts one play twice. The analytics provider tries a failed start
+	# again on its send interval, waiting longer after each one that may have reached
+	# the server. shortcut: such a later try can still open a second session after a
+	# lost reply; a start the server can recognise when sent again would end it.
+	"start_session": {"method": "POST", "path": "/v1/analytics/sessions", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"track_event": {"method": "POST", "path": "/v1/analytics/events/single", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"track_events": {"method": "POST", "path": "/v1/analytics/events", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"transfer_party_leadership": {"method": "POST", "path": "/v1/party/{party_id}/transfer", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},

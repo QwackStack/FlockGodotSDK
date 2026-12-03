@@ -304,8 +304,11 @@ func initialize(config: FlockConfig) -> FlockResult:
 	analytics._report_lost_session()
 	# The ends of earlier launches' sessions the replaced provider could not send are
 	# on no disk: the same game's new provider sends them when the server is back.
+	# And this is still the same launch, so its app_open is not recorded twice.
 	if replaced_analytics != null and previous_game_key == game_key:
 		analytics._take_lost_session_ends_from(replaced_analytics)
+		analytics._launch_events_recorded = replaced_analytics._launch_events_recorded
+	analytics._record_launch_events()
 	# Built after the player provider because it writes through to it: the wallet
 	# a purchase reports updates a row that provider may be holding an older copy of.
 	shop = FlockShopProvider.new(_http, _session, events, _cache, player, analytics)

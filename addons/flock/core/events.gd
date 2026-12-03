@@ -170,7 +170,7 @@ var _initialization_error: FlockError = null
 ## the call site instead of an emission nobody receives.
 func _raise(sig: Signal, args: Array = []) -> void:
 	if sig.get_object() != self:
-		push_error(("Flock: FlockEvents._raise() was given `%s`, which belongs to another object. " % [sig.get_name()])
+		push_error(("[Flock] FlockEvents._raise() was given `%s`, which belongs to another object. " % [sig.get_name()])
 			+ "It would have emitted where no hub subscriber is listening.")
 		return
 	_raise_deferred.call_deferred(sig, args)

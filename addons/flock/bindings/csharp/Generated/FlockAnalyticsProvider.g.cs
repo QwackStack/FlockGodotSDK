@@ -24,7 +24,7 @@ namespace Flock
         internal bool Wraps(GodotObject provider) =>
             GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
 
-        /// <summary>Event name recorded on each heartbeat.</summary>
+        /// <summary>The heartbeat's event name up to 1.0. Since 1.1 the heartbeat records no event (it only keeps the crash marker current); a game may record this name itself.</summary>
         public const string EVENT_HEARTBEAT = "sdk_heartbeat";
         /// <summary>Event name recorded by <c>record_screen</c>.</summary>
         public const string EVENT_SCREEN_VIEW = "screen_view";
@@ -33,18 +33,41 @@ namespace Flock
         /// <para><b>The session route carries four fields and this carries the rest.</b> The end reason, the pause count, the frame-rate range and the session number are all accounted for during play and have nowhere on <c>SessionEndRequest</c> to go.</para>
         /// </remarks>
         public const string EVENT_SESSION_END = "session_end";
-        /// <summary>Event name recorded on the launch AFTER a session that never ended cleanly.</summary>
+        /// <summary>Message of the debug log entry (read on <b>Diagnostics</b>) recorded on the launch AFTER a session that crashed or was ended by the OS: never after a clean quit.</summary>
         /// <remarks>
-        /// <para><b>The classification is the whole point.</b> Without this the SDK computes whether the last run crashed, was reclaimed by the OS, or quit properly — and then has nowhere to put the answer, so a game ships with no crash rate.</para>
+        /// <para><b>The classification is the whole point.</b> Without this the SDK computes whether the last run crashed or was reclaimed by the OS — and then has nowhere to put the answer, so a game ships with no crash rate.</para>
         /// </remarks>
         public const string EVENT_APP_TERMINATION = "app_termination";
+        /// <summary>Event names recorded once per launch: every start (<c>app_open</c>), the first start of this game on the device, and the first start after the game's version (<c>application/config/version</c>) changed, carrying <c>previous_app_version</c>. Message of the debug log entry (read on <b>Diagnostics</b>) sent once per build when the engine cannot report the game's errors on its own (before Godot 4.5).</summary>
+        public const string LOG_CAPTURE_LIMITED = "exception_capture_limited";
+        public const string EVENT_APP_OPEN = "app_open";
+        public const string EVENT_FIRST_LAUNCH = "first_launch";
+        public const string EVENT_APP_UPDATE = "app_update";
+        /// <summary>Event names of the tracking plan's calls (<c>record_level_start</c> and the rest).</summary>
+        public const string EVENT_LEVEL_START = "level_start";
+        public const string EVENT_LEVEL_COMPLETE = "level_complete";
+        public const string EVENT_LEVEL_FAIL = "level_fail";
+        public const string EVENT_CHECKPOINT = "checkpoint_start";
+        public const string EVENT_TUTORIAL_STEP = "tutorial_step";
+        public const string EVENT_SETTINGS_CHANGE = "settings_change";
+        public const string EVENT_MATCH_START = "match_start";
+        public const string EVENT_MATCH_COMPLETE = "match_complete";
+        /// <summary>Results for <c>record_match_complete</c>. The server takes any word, so a game may send its own; these are the ones dashboards group by.</summary>
+        public const string MATCH_RESULT_WIN = "win";
+        public const string MATCH_RESULT_LOSS = "loss";
+        public const string MATCH_RESULT_DRAW = "draw";
         /// <summary>Categories the auto-fired events are grouped under on the dashboard.</summary>
         /// <remarks>
         /// <para><b>Fixed by the SDK, not by the game.</b> An event a game did not ask for should be filterable away as a group, which a category is and a name prefix is not.</para>
         /// </remarks>
         public const string CATEGORY_SYSTEM = "system";
         public const string CATEGORY_SESSION = "session";
-        public const string CATEGORY_NAVIGATION = "navigation";
+        public const string CATEGORY_SCREEN = "screen";
+        public const string CATEGORY_APP = "app";
+        public const string CATEGORY_GAMEPLAY = "gameplay";
+        public const string CATEGORY_UI = "ui";
+        /// <summary>Kept so code written for 1.0 still compiles; <c>screen_view</c> is now sent under <c>CATEGORY_SCREEN</c>.</summary>
+        public const string CATEGORY_NAVIGATION = "screen";
         /// <summary>Log entry kinds, mirroring the API's own <c>LogEventType</c> vocabulary.</summary>
         /// <remarks>
         /// <para><b>String constants over a closed-looking set.</b> The spec declares exactly these three today, and the same reasoning as every other open set here applies: a value the server learns to accept later passes through rather than being rejected by an enum that predates it.</para>
@@ -122,7 +145,7 @@ namespace Flock
         /// <remarks>
         /// <para>Completes with a <see cref="FlockAnalyticsAck"/>. Ending a session that is not live is a success carrying <c>FlockAnalyticsAck.plain</c> rather than a failure — quitting a game that never started a session is ordinary, not an error. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockAnalyticsAck>> EndSessionAsync(string reason = "manual", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockAnalyticsAck>> EndSessionAsync(string reason = "ended_by_the_game", CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("end_session", reason).AsGodotObject();
             return new FlockResult<FlockAnalyticsAck>(
@@ -139,10 +162,43 @@ namespace Flock
         /// <summary>Records one analytics event.</summary>
         /// <remarks>
         /// <para><b>Never touches the network.</b> The event is kept on disk and sent later, so this is safe on a hot path, safe while offline, and safe before sign-in — an event recorded before anyone signs in is attributed to whoever signs in next. Answers whether it reached disk.</para>
-        /// <para>A name over <c>MAX_EVENT_NAME_LENGTH</c> characters or a category over <c>MAX_EVENT_CATEGORY_LENGTH</c> is refused with a warning (false): the server cannot store it and would fail every event sent with it. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
+        /// <para>A name over <c>MAX_EVENT_NAME_LENGTH</c> characters or a category over <c>MAX_EVENT_CATEGORY_LENGTH</c> is refused with a warning (false): the server cannot store it and would fail every event sent with it. So is a name in <c>RESERVED_EVENT_NAMES</c>, which the SDK or the server records itself.</para>
+        /// <para>Every event carries the <c>flock_</c> parameters (see <c>_default_parameters</c>); a key the game sets itself wins. <paramref name="properties"/> is copied, never changed. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public bool RecordEvent(string eventName, Godot.Collections.Dictionary properties = null, string eventCategory = "") =>
             _provider.Call("record_event", eventName, properties ?? new Godot.Collections.Dictionary(), eventCategory).AsBool();
+
+        /// <summary>A level started. <paramref name="level"/> an <c>long</c>, <paramref name="difficulty"/> a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
+        public bool RecordLevelStart(Variant level = default, Variant difficulty = default, Godot.Collections.Dictionary extraProperties = null) =>
+            _provider.Call("record_level_start", level, difficulty, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
+
+        /// <summary>A level completed. Each argument an <c>long</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
+        public bool RecordLevelComplete(Variant level = default, Variant score = default, Variant durationSeconds = default, Variant stars = default, Godot.Collections.Dictionary extraProperties = null) =>
+            _provider.Call("record_level_complete", level, score, durationSeconds, stars, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
+
+        /// <summary>A level failed. <paramref name="level"/> and <paramref name="durationSeconds"/> an <c>long</c>, <paramref name="reason"/> a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
+        public bool RecordLevelFail(Variant level = default, Variant reason = default, Variant durationSeconds = default, Godot.Collections.Dictionary extraProperties = null) =>
+            _provider.Call("record_level_fail", level, reason, durationSeconds, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
+
+        /// <summary>A checkpoint reached, sent as <c>checkpoint_start</c>. <paramref name="level"/> an <c>long</c>, <paramref name="checkpoint"/> a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
+        public bool RecordCheckpoint(Variant level = default, Variant checkpoint = default, Godot.Collections.Dictionary extraProperties = null) =>
+            _provider.Call("record_checkpoint", level, checkpoint, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
+
+        /// <summary>A tutorial step done. <paramref name="step"/> an <c>long</c>, <paramref name="stepName"/> a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
+        public bool RecordTutorialStep(Variant step = default, Variant stepName = default, Godot.Collections.Dictionary extraProperties = null) =>
+            _provider.Call("record_tutorial_step", step, stepName, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
+
+        /// <summary>A setting changed. Both a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
+        public bool RecordSettingsChange(Variant setting = default, Variant value = default, Godot.Collections.Dictionary extraProperties = null) =>
+            _provider.Call("record_settings_change", setting, value, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
+
+        /// <summary>A match started. <paramref name="mode"/> and <paramref name="map"/> a <c>String</c>, <paramref name="teamSize"/> an <c>long</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
+        public bool RecordMatchStart(Variant mode = default, Variant map = default, Variant teamSize = default, Godot.Collections.Dictionary extraProperties = null) =>
+            _provider.Call("record_match_start", mode, map, teamSize, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
+
+        /// <summary>A match finished. <paramref name="mode"/> and <paramref name="result"/> a <c>String</c> (<c>MATCH_RESULT_WIN</c>, <c>MATCH_RESULT_LOSS</c>, <c>MATCH_RESULT_DRAW</c> or the game's own word); <paramref name="score"/>, <paramref name="durationSeconds"/> and <paramref name="kills"/> an <c>long</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
+        public bool RecordMatchComplete(Variant mode = default, Variant result = default, Variant score = default, Variant durationSeconds = default, Variant kills = default, Godot.Collections.Dictionary extraProperties = null) =>
+            _provider.Call("record_match_complete", mode, result, score, durationSeconds, kills, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>Records a caught exception, with its stack trace.</summary>
         /// <remarks>
@@ -205,5 +261,10 @@ namespace Flock
         /// <para>The live session is erased with the rest and is not ended on the server, so it stays open there. With a player signed in, collection on and <c>FlockConfig.analytics_auto_start_session</c> on, a new session starts.</para>
         /// </remarks>
         public void ClearLocalData() => _provider.Call("clear_local_data");
+
+        /// <summary>The parameters that do not change during a launch. Static, so a test reads what this device reports.</summary>
+        public static Godot.Collections.Dictionary DeviceParameters =>
+            ResourceLoader.Load<Script>("res://addons/flock/providers/analytics.gd").Call("device_parameters").AsGodotDictionary();
+
     }
 }

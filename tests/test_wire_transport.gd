@@ -91,11 +91,13 @@ func _endpoints(t) -> void:
 			"player_send_email_verification", "player_verify_email"]:
 		t.check(not FlockEndpoints.get_endpoint(key)["retryable"], key + " must not be re-sent")
 
-	t.test("the non-retryable set is exactly these nineteen and nothing else")
+	t.test("the non-retryable set is exactly these twenty and nothing else")
 	# Named rather than counted: a count would pass just as happily if nineteen
 	# entirely different routes had been flipped. `schedule_notification` joined in
 	# N2 — a re-send is a second reminder the game can never cancel.
 	# `refresh_player_token` joined in 0.18.0, for the rotation above.
+	# `start_session` joined in 1.1.0: a start sent again after a lost reply opens a
+	# second session on the server.
 	var expected := [
 		"add_game_funds", "perform_transaction", "consume_inventory_entry",
 		"player_link_device", "player_link_email", "player_link_oauth", "player_unlink",
@@ -103,7 +105,7 @@ func _endpoints(t) -> void:
 		"register_player_with_apple_route", "register_player_with_device_id",
 		"register_player_with_email_password", "register_player_with_google_route",
 		"register_player_with_steam_route", "player_password_forgot", "player_password_reset",
-		"player_send_email_verification", "player_verify_email",
+		"player_send_email_verification", "player_verify_email", "start_session",
 	]
 	var non_retryable: Array[String] = []
 	for key in FlockEndpoints.ALL:

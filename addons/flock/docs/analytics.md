@@ -14,7 +14,7 @@ different thing.
 | Read by | Design, product, LiveOps | Engineering |
 | Routes | `/v1/analytics/*` | `/v1/log_event` |
 | Dashboard | **Dashboards → Game Metrics** | **Diagnostics → Events** / **Diagnostics → Errors** |
-| Calls | `start_session`, `end_session`, `record_screen`, `record_event`, `record_transaction` | `log_debug`, `log_logic_error`, `log_exception` |
+| Calls | `start_session`, `end_session`, `record_screen`, `record_event`, the tracking plan's `record_level_start` and its siblings, `record_transaction` | `log_debug`, `log_logic_error`, `log_exception` |
 
 A crash is not a funnel step. Recording a level-complete as a debug entry puts your game's telemetry
 in the engineering diagnostics stream, where nobody building a retention chart will find it — and the
@@ -41,14 +41,24 @@ var result = await FlockClient.Analytics.StartSessionAsync();
 await FlockClient.Analytics.EndSessionAsync();
 ```
 
-`end_session()` takes a reason — `manual`, `logout`, `timeout`, `quit` or `restarted`. It matters: a
-player leaving and a player timing out are opposite signals, and a funnel that cannot tell them apart
-reads both as churn. The reason reaches your dashboard on the `session_end` event described below,
-because the session route itself has no field for it.
+`end_session()` takes a reason, `ended_by_the_game` unless you pass another. It matters: a player
+leaving and a player timing out are opposite signals, and a funnel that cannot tell them apart reads
+both as churn. The reason reaches your dashboard on the `session_end` event described below, because
+the session route itself has no field for it. The reasons are constants on `FlockAnalyticsSession`:
+
+| Reason | When |
+|---|---|
+| `ended_by_the_game` | your game called `end_session()` |
+| `quit` | the game quit |
+| `sign_out` | the player signed out, or the sign-in expired |
+| `player_changed` | another player signed in without a sign-out first |
+| `timeout` | the player came back after being away too long (below) |
+| `restarted` | `initialize()` ran again |
+| `unexpected_exit` | the game crashed or was killed; sent on the next launch |
 
 Most ends are not yours to call. The SDK ends a session on sign-out, on quit, when `initialize()` runs
-again (reason `restarted`), and when the player
-comes back after being away longer than `FlockConfig.analytics_session_timeout_seconds` — that last
+again, and when the player
+comes back after being away for `FlockConfig.analytics_session_timeout_seconds` or longer — that last
 one ends the old session with reason `timeout` and starts a fresh one, so a player returning the next
 morning does not report a fourteen-hour session.
 
@@ -69,22 +79,48 @@ the session stays open on the server and no crash is reported; a crash before th
 
 ## What the SDK records by itself
 
-Four events are recorded without you calling anything. They exist because the session routes carry
+These events are recorded without you calling anything. Most exist because the session routes carry
 only four fields — duration, screens viewed, bounce and end time — so everything else a session knows
 about itself needs an event to travel on.
 
 | Event | Category | When | Carries |
 |---|---|---|---|
-| `sdk_heartbeat` | `system` | every `analytics_heartbeat_interval_seconds` | duration so far, screens viewed, pause count, average FPS |
-| `session_end` | `session` | every session end, including a timeout rotation | the end reason, session number, duration, screens viewed, bounce, pause count, min/max/average FPS |
-| `app_termination` | `session` | the launch after a run whose session end was not sent: a quit or a crash | which session it was, the classification, and roughly when |
-| `screen_view` | `navigation` | each `record_screen()` call | the screen name |
+| `app_open` | `app` | every launch | the `flock_` parameters below |
+| `first_launch` | `app` | the first launch on a device that never played this game | |
+| `app_update` | `app` | the first launch after the game's version (`application/config/version`) changed | `previous_app_version` |
+| `session_end` | `session` | every session end, including a timeout rotation and a crash | `reason`, `duration_seconds` (whole seconds), `screens_viewed`, `is_bounce`, `session_number`, `is_first_session`, `pause_count`, `average_fps`, `min_fps` |
+| `screen_view` | `screen` | each `record_screen()` call | `screen_name` |
+| `performance_window` | `playtest` | every ten seconds of play, with `analytics_track_performance` on | frame times (median, 95th and 99th percentile), hitches (frames of `analytics_hitch_frame_time_ms` or more, 60 by default), memory, and the scene as `map` |
+| `level_loaded` | `playtest` | each change of the current scene, with `analytics_track_performance` on | `map`, `previous_map`, `load_seconds` |
 
-`app_termination` carries the one thing worth watching: `classification` is `abnormal` when the game
-died in the foreground, `background_kill` when the OS reclaimed it while backgrounded, and `clean`
-when it quit properly but the end never reached the server. **Only `abnormal` is a crash.** Mobile
-platforms reclaim backgrounded games as routine memory management, and counting that as a fault gives
-you a crash rate nobody can act on.
+`first_launch` is not recorded on a device that already played the game before this version of the SDK
+remembered it: one with a session number or a consent answer saved by an earlier launch. A crashed
+session's `session_end` arrives with the next launch, under the crashed session, with reason
+`unexpected_exit`. A session is a bounce when it lasted less than `analytics_bounce_threshold_seconds`.
+
+**Every event carries the `flock_` parameters**, yours included, so any chart can be broken down without
+your game sending them: `flock_platform` (`windows`, `macos`, `linux`, `android`, `ios`, `web`),
+`flock_os`, `flock_device_model`, `flock_language` (a language tag such as `en-US`),
+`flock_app_version`, `flock_sdk_version` and, during a session, `flock_session_number`. A value the
+device cannot give is left out rather than sent empty, and a key your own properties already hold keeps
+your value.
+
+The performance events are off by default because they cost a little every frame. Turn on
+`analytics_track_performance` for a playtest build; the map is the scene file's name (`forest` for
+`res://levels/forest.tscn`). Frames while the game is paused count, as a pause menu still draws them; the
+first frame back from the background does not. Memory is the engine's own (Godot has no reading of the whole
+process's), and is left out of an exported release build, which does not track it.
+
+**A crash is reported on the next launch as a debug log entry, `app_termination`**, read on
+**Diagnostics**, not as an analytics event, whether or not a session was running: a crash on the
+title screen before sign-in counts too. Its `extra_data` says which session it was
+(`previous_session_id`, left out when none was running), roughly when it died (`last_alive_at`), the game and SDK versions that ran it
+(`app_version`, `sdk_version`), `unhandled_exception_count`, and the one thing worth watching:
+`classification` is `abnormal` when the game died in the foreground and `background_kill` when the OS
+reclaimed it while backgrounded. **Only `abnormal` is a crash.** Mobile platforms reclaim backgrounded
+games as routine memory management, and counting that as a fault gives you a crash rate nobody can act
+on. A quit sends no `app_termination`: when its session end could not be sent before the game closed,
+the next launch just delivers it.
 
 Frame-rate keys are **absent** rather than zero when nothing was sampled — a reported 0 FPS and a
 session that never sampled are different facts.
@@ -98,8 +134,8 @@ Flock.events.session_paused.connect(...)
 Flock.events.session_resumed.connect(...)
 ```
 
-`session_ended` hands you the full local summary as a `FlockSessionSummary` — including `screen_names`
-and `session_number`, which the SDK keeps on the device and does not send. While a session is live,
+`session_ended` hands you the full local summary as a `FlockSessionSummary` — including `screen_names`,
+which the SDK keeps on the device and does not send. While a session is live,
 `Flock.analytics.session_summary()` returns the same model with the figures so far, and `null` when
 there is no session.
 
@@ -109,12 +145,15 @@ there is no session.
 |---|---|
 | `record_screen(name)` | Only your game knows what a screen is. Nothing is inferred from scene changes. |
 | `record_event(name, props)` | Your own funnel steps. |
-| `log_exception(...)` | GDScript has no exceptions to catch, so there is no global handler to install — see [Diagnostics](diagnostics.md). |
+| `log_exception(...)` | A failure your game handled itself. Errors it did not handle are reported for you on Godot 4.5 and later — see [Diagnostics](diagnostics.md). |
 
 ### Turning them off
 
-`analytics_enabled` off, or consent withheld, stops all four. `analytics_heartbeat_interval_seconds`
-at `0` stops the heartbeat alone. `analytics_persist_session` off stops `app_termination`, because
+`analytics_enabled` off, or consent withheld, stops all of them and `app_termination`.
+`analytics_send_default_events` off stops all of them too, but not `app_termination`, which is a log
+entry, nor the performance events, which you asked for by turning
+`analytics_track_performance` on; `record_screen()` still counts the screen in the session's
+`screens_viewed`, and the session itself still starts and ends on the server. `analytics_persist_session` off stops `app_termination`, because
 there is no marker to find: a session ended by a quit or a crash then stays open on the server, and
 the session number is not kept between launches. `screen_view` stops when you stop calling `record_screen()`.
 
@@ -124,7 +163,7 @@ the session number is not kept between launches. `screen_view` stops when you st
 Both are recorded locally and delivered later. Neither touches the network, neither can fail because
 the server is down, and both are safe to call before anyone has signed in. They need somewhere to wait:
 with `offline_cache_enabled` or `analytics_cache_failed_events` off, or `analytics_max_cached_events` at
-`0`, nothing is recorded, and that includes the four events the SDK records by itself.
+`0`, nothing is recorded, and that includes the events the SDK records by itself.
 
 ```gdscript
 Flock.analytics.record_screen("shop")
@@ -141,11 +180,46 @@ FlockClient.Analytics.RecordEvent("level_complete", new Godot.Collections.Dictio
 ```
 
 Neither returns a request handle, because there is no exchange to hand you: `record_event()` returns
-a `bool`, whether the entry was saved to be sent, and `record_screen()` returns nothing. `record_screen()` is `record_event()` with the event name
-`screen_view`.
+a `bool`, whether the entry was saved to be sent, and `record_screen()` returns nothing. `record_screen()`
+counts the screen in the session and records `screen_view`, one of the SDK's own events: it stops with
+`analytics_send_default_events` off, and a blank name records nothing.
 
 The optional third argument on `record_event()` is an event category, which is how the dashboard groups
 related events.
+
+A name the SDK sends itself (`session_end`, `app_open`, `screen_view` and the rest in
+`FlockAnalyticsProvider.RESERVED_EVENT_NAMES`) is refused: `record_event()` returns `false` and logs a
+warning, because your event would be counted as the SDK's.
+
+### The tracking plan
+
+Eight calls record the events most games need, under names and properties every Flock dashboard
+already understands. Every argument is optional; leave one out with `null` and it is not sent. The last
+argument is a dictionary of your own properties, sent beside them.
+
+```gdscript
+Flock.analytics.record_level_start(3, "hard")
+Flock.analytics.record_level_complete(3, 1200, 45, 2)
+Flock.analytics.record_match_complete("duel", FlockAnalyticsProvider.MATCH_RESULT_WIN, 12, 300, 4)
+```
+
+```csharp
+FlockClient.Analytics.RecordLevelComplete(3, 1200, durationSeconds: 45);
+```
+
+| Call | Event | Category |
+|---|---|---|
+| `record_level_start(level, difficulty)` | `level_start` | `gameplay` |
+| `record_level_complete(level, score, duration_seconds, stars)` | `level_complete` | `gameplay` |
+| `record_level_fail(level, reason, duration_seconds)` | `level_fail` | `gameplay` |
+| `record_checkpoint(level, checkpoint)` | `checkpoint_start` | `gameplay` |
+| `record_tutorial_step(step, step_name)` | `tutorial_step` | `ui` |
+| `record_settings_change(setting, value)` | `settings_change` | `ui` |
+| `record_match_start(mode, map, team_size)` | `match_start` | `gameplay` |
+| `record_match_complete(mode, result, score, duration_seconds, kills)` | `match_complete` | `gameplay` |
+
+Each argument is sent under its own name. `result` is `win`, `loss` or `draw`
+(`FlockAnalyticsProvider.MATCH_RESULT_WIN` and its siblings).
 
 A name longer than 200 characters (`FlockAnalyticsProvider.MAX_EVENT_NAME_LENGTH`) or a category longer
 than 100 (`MAX_EVENT_CATEGORY_LENGTH`) is refused: `record_event()` returns `false` and logs a warning
@@ -294,7 +368,7 @@ because the alternative is discarding data a player legitimately generated.
 
 ## Configuration
 
-Fourteen settings under **Analytics** on the Advanced tab of `Project > Tools > Flock > Open Flock setup`,
+Eighteen settings under **Analytics** on the Advanced tab of `Project > Tools > Flock > Open Flock setup`,
 all prefixed `analytics_`.
 
 **`analytics_session_timeout_seconds` deserves a second look before you change it.** It measures time

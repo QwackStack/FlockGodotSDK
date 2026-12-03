@@ -681,7 +681,9 @@ func _client(t) -> void:
 	var after := FlockLaunchFolder.list(launches_dir)
 	t.equal(after.size(), 1, "still one folder: the first was taken over and deleted")
 	t.check(after.size() == 1 and after[0] != folders[0], "and it is a new one")
-	t.equal(client.analytics.waiting_event_count(), 1, "the first launch's event came with it")
+	var carried: Array = client._analytics_spool.take(FlockSpooledEvent.KIND_EVENT, 100).filter(
+		func(entry: FlockSpooledEvent) -> bool: return entry.body.get("event_name") == "in_the_first_launch")
+	t.equal(carried.size(), 1, "the first launch's event came with it")
 	first_spool.add(_event("a late write from the provider initialize() replaced"))
 	t.check(not DirAccess.dir_exists_absolute(store.directory_of(first_scope)),
 		"the replaced launch's spool writes nothing more into the folder taken over")

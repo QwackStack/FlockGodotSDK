@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-02
+
+Analytics: the session record, the default events and their parameters, the tracking plan, performance windows and
+the game's own errors. **It has breaking changes**, listed under Breaking.
+
+### Added
+
+- **Launch events**: `app_open` on every launch, `first_launch` on a device that never played the game (not on one
+  with a session number or consent answer saved by an earlier launch), and `app_update` with `previous_app_version`
+  when `application/config/version` changed. All three wait for consent.
+- **The `flock_` parameters on every event**: `flock_platform` (`windows`, `macos`, `linux`, `android`, `ios`, `web`),
+  `flock_os`, `flock_device_model`, `flock_language` (a tag such as `en-US`), `flock_app_version`, `flock_sdk_version`
+  and, during a session, `flock_session_number`. A value the device cannot give is left out; a key the game sets
+  itself keeps the game's value.
+- **`analytics_send_default_events`** (on): off, the SDK records none of its own events (the performance events
+  excepted, which have their own setting), while the session still starts and ends on the server.
+- **The tracking plan**: `record_level_start`, `record_level_complete`, `record_level_fail`, `record_checkpoint`,
+  `record_tutorial_step`, `record_settings_change`, `record_match_start` and `record_match_complete`, with
+  `MATCH_RESULT_WIN`, `MATCH_RESULT_LOSS` and `MATCH_RESULT_DRAW`. Every argument is optional and an argument left
+  out is not sent.
+- **Performance windows**: with `analytics_track_performance` on (off by default), `performance_window` every ten
+  seconds of play (frame time median, 95th and 99th percentile, hitches of `analytics_hitch_frame_time_ms` or more,
+  60 by default, memory, the scene as `map`) and `level_loaded` on each scene change, both under the category
+  `playtest`. Frames while the game is paused count.
+- **The game's own errors, reported on Godot 4.5 and later**: script errors, `push_error()` and engine errors from
+  any thread arrive as exception log entries with their stack trace. A repeat inside
+  `analytics_exception_repeat_window_seconds` (60) is counted and sent once as a summary; a launch reports at most
+  100 different faults. `analytics_capture_exceptions` (on) turns it off. On 4.4 nothing is captured, and the SDK
+  says so in the console and, once per build, with a debug entry `exception_capture_limited`.
+- **A crashed session gets its `session_end`** on the next launch, with reason `unexpected_exit`, under the session
+  that crashed and dated when it was last alive. Its `app_termination` now carries `app_version` and
+  `unhandled_exception_count`, the errors reported for that session.
+- The session start tells the server the SDK version and what earlier launches left unsent (left out when nothing
+  waits). A start whose answer timed out waits longer before it is tried again, as it may have opened a session.
+- `record_event()` refuses the names the SDK sends itself (`FlockAnalyticsProvider.RESERVED_EVENT_NAMES`), with a
+  warning.
+
+### Breaking
+
+- **The session-end reasons are the words every Flock client sends**: `ended_by_the_game`, `quit`, `sign_out`,
+  `player_changed`, `timeout`, `restarted` and `unexpected_exit`, sent as `reason` (was `end_reason`). An end the
+  game asks for defaults to `ended_by_the_game`; another player signing in ends the session as `player_changed`.
+  The constants `REASON_MANUAL` and `REASON_LOGOUT` still compile and now hold `ended_by_the_game` and `sign_out`;
+  a dashboard filter on the old words needs the new ones.
+- **`screen_view`** carries `screen_name` (was `screen`) under the category `screen` (was `navigation`).
+  `CATEGORY_NAVIGATION` still compiles and holds `screen`. A screen name of only spaces records nothing.
+- **`session_end`** no longer carries `max_fps` or a `session_id` property: the event's own session says which.
+  `average_fps` and `min_fps` are rounded to one decimal.
+- **The heartbeat records no `sdk_heartbeat` event**; it only keeps the crash marker current. A game may record an
+  event of that name itself.
+- **`app_termination` is a debug log entry, read on Diagnostics**, no longer an analytics event, and is sent only
+  for a crash or an OS kill (`classification` `abnormal` or `background_kill`), never after a quit. Its details
+  are the entry's `extra_data`; it no longer carries `session_number` or the `flock_` parameters. A launch that
+  crashes with no session running (before sign-in, or between two sessions) is now reported too, without
+  `previous_session_id`.
+  `analytics_send_default_events` does not stop it, and a game may record an event of that name itself.
+- **A session start is not sent again after a lost reply**, which could open a second session on the server.
+- Every event now carries the `flock_` parameters, so an event's properties hold more keys than the game set.
+
 ## [1.0.0] - 2026-12-01
 
 The first release. The public API is now stable: from here on, a change that breaks a caller waits for 2.0.

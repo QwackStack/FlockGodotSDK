@@ -77,8 +77,17 @@ jobs:
         # The suite fails only on a failed assertion, so a script error that ends a test early
         # (a call an older engine lacks) is caught here instead. A clean run prints none.
         shell: bash
+        # Each failed test becomes an annotation, so the checks page names it without opening the log.
         run: |
+          set +e
           ./godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          set -e
+          grep "^  FAIL  " test.log | sort -u | sed 's/^  FAIL  /::error title=Test failed::/' || true
+          if [ "$status" -ne 0 ]; then
+            echo "::error::$(tail -n 1 test.log) on Godot ${{ matrix.godot }} (${{ matrix.build }}); the failures are listed at the end of the log"
+            exit "$status"
+          fi
           if grep -q "SCRIPT ERROR" test.log; then
             echo "::error::Script errors while the tests ran"
             grep -A1 "SCRIPT ERROR" test.log

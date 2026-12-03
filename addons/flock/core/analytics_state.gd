@@ -7,6 +7,7 @@ extends RefCounted
 ## [codeblock]
 ## _state/analytics/consent                                         the player's decision, for the whole install
 ## _state/analytics/<game key>/session_number                       the last session number used
+## _state/analytics/<game key>/launch_facts                         first launch recorded, and the last game version
 ## _state/analytics/<game key>/launches/<launch>/spooled_events     events and log entries not yet sent
 ## _state/analytics/<game key>/launches/<launch>/termination_marker the session a later launch reports
 ## [/codeblock]
@@ -35,7 +36,11 @@ const LEAF := "analytics"
 const SPOOLED_EVENTS_KEY := "spooled_events"
 const TERMINATION_MARKER_KEY := "termination_marker"
 const SESSION_NUMBER_KEY := "session_number"
+## Whether `first_launch` was recorded, and the game version the last launch ran.
+const LAUNCH_FACTS_KEY := "launch_facts"
 const CONSENT_KEY := "consent"
+## The build that last sent `exception_capture_limited`, so it is sent once per build.
+const CAPTURE_NOTICE_KEY := "capture_notice"
 
 ## What an earlier build kept in [method install_scope] for every game, and what
 ## now belongs to one game. Consent is not among them: it stays where it was.
@@ -96,7 +101,7 @@ static func take_over_earlier_state(store: FlockSnapshotStore, game_key: String)
 ## asking for their local data to be erased is asking for: the data is theirs
 ## whichever backend the game was pointed at when it was recorded. Consent and the
 ## session numbers are kept — the first is the player's decision rather than data
-## collected about them, the second a counter.
+## collected about them, the second (with the launch facts) a counter.
 static func erase_every_game(store: FlockSnapshotStore) -> void:
 	if store == null:
 		return
