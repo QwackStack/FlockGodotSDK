@@ -98,11 +98,14 @@ class StrictGate(unittest.TestCase):
         import re
         here = os.path.dirname(os.path.abspath(__file__))
         addon = os.path.join(here, "..", "addons", "flock")
-        gd = re.findall(r'^const ([A-Z_]+) := "(flock\.[a-z_]+)"',
+        # The SDK's own codes and the server's, every string constant FlockError has.
+        gd = re.findall(r'^const ([A-Z][A-Z0-9_]*) := "([A-Za-z0-9_.]+)"',
                         open(os.path.join(addon, "core", "errors.gd"), encoding="utf-8").read(), re.M)
-        cs = re.findall(r'public const string ([A-Z_]+) = "(flock\.[a-z_]+)";',
+        cs = re.findall(r'public const string ([A-Z][A-Z0-9_]*) = "([A-Za-z0-9_.]+)";',
                         open(os.path.join(addon, "bindings", "csharp", "FlockResult.cs"), encoding="utf-8").read())
         self.assertTrue(gd, "the counter-case: errors.gd's codes were found at all")
+        self.assertIn(("MULTIPLAYER_SESSION_FULL", "multiplayer.session_full"), gd,
+                      "the counter-case: the server's codes were found, not only the SDK's")
         self.assertEqual(sorted(cs), sorted(gd), "FlockError's codes in C# drifted from core/errors.gd")
 
     def test_a_call_that_builds_a_list_completes_with_a_list(self):

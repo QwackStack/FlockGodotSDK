@@ -906,7 +906,7 @@ func _send_schedule(out: FlockRequest, player: String, template_name: String, lo
 	var sending := body.duplicate()
 	sending["template_id"] = template.id
 	_when_done(_send("schedule_notification", sending, {}, {}, true, 0, out), func(sent: FlockResult) -> void:
-		if not sent.ok and sent.error_code() == "request.not_found" and may_reresolve:
+		if not sent.ok and sent.error_code() == FlockError.REQUEST_NOT_FOUND and may_reresolve:
 			_forget_template(template_name, locale)
 			_when_done(get_template_by_name(template_name, locale), func(again: FlockResult) -> void:
 				if again.ok and (again.value as FlockNotificationTemplate).id == template.id:

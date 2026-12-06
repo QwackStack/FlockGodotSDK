@@ -5,6 +5,23 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-06
+
+Error codes as named constants, and the fixes for the multiplayer, party and matchmaking codes ahead of those features.
+
+### Added
+
+- **Every feature code the server sends that this SDK knows is a constant on `FlockError`**, in GDScript and C#, named after the code:
+  `multiplayer.session_full` is `FlockError.MULTIPLAYER_SESSION_FULL`, `player.invalid_login_credentials` is
+  `FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS`. Compare `error_code()` (`ErrorCode`) with these instead of a typed
+  string. Comparing strings still works; a code newer than the SDK has no constant and arrives as the server's string.
+- **A fix for each code the session, party, matchmaking and background-update routes can send**: 19 session codes
+  (among them `multiplayer.kicked`, `multiplayer.session_closed`, `multiplayer.cannot_kick_host`,
+  `multiplayer.max_players_below_seated` and the three requests for replacement players), 8 party codes, 11
+  matchmaking codes and `live_updates.disabled`, plus `conflict`, the server's code for two requests racing on one thing. `conflict` has no constant: compare it as
+  `"conflict"`, since `FlockError.CONFLICT` is the SDK's own code for a 409 that carried no code.
+  No call in this version reaches these routes yet.
+
 ## [1.1.0] - 2026-12-02
 
 Analytics: the session record, the default events and their parameters, the tracking plan, performance windows and

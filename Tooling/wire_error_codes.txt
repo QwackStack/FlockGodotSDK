@@ -180,6 +180,16 @@ player.invalid_link_request POST /v1/player/unlink/{provider}
 # X-Game-Version-ID names a version of another game than the key's (an unknown id passes it, and the
 # routes that look the version up answer it instead).
 game_version.game_version_not_found *
+# flock/main_fastapi.py (integrity errors): two writes racing on a unique index. A join code two new
+# sessions drew at once (otherwise a 500 from multiplayer/services/_common.py), a player seated twice.
+multiplayer.join_code_unavailable POST /v1/multiplayer/sessions, POST /v1/multiplayer/sessions/{session_id}/join-code
+multiplayer.already_in_session POST /v1/multiplayer/sessions, POST /v1/multiplayer/sessions/join, POST /v1/multiplayer/sessions/{session_id}/join
+# flock/packages/party/services/update_party.py: a size below the members (400, the spec lists 409 on join
+# only); party/services/_common.py: no free invite code on creating a party (a 500).
+party.full PATCH /v1/party/{party_id}
+party.not_found POST /v1/party
+# flock/main_fastapi.py: a queue deleted in the dashboard between a search's queue lookup and its insert.
+matchmaking.queue_has_open_tickets POST /v1/matchmaking/ticket
 
 [not received by this SDK]
 # flock/packages/shop/services/perform_transaction.py: raised only for a request carrying an

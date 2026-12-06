@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Every error code a route this SDK calls can send has a hint in FlockErrorHints.
+"""Every error code a route this SDK calls can send has a hint in FlockErrorHints, and every server code
+with a hint has its named constant on FlockError (`multiplayer.session_full` is MULTIPLAYER_SESSION_FULL).
 
 A code with no hint is not an error anywhere: the failure still carries its code, and the hint falls
 back to "this version has no advice for the code", so a game that meets a new code reads a shrug and
@@ -34,6 +35,7 @@ from generate_endpoints import HTTP_METHODS  # noqa: E402  (one list of what cou
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CODES_FILE = REPO_ROOT / "Tooling" / "wire_error_codes.txt"
 HINTS_FILE = REPO_ROOT / "addons" / "flock" / "core" / "error_hints.gd"
+ERRORS_FILE = REPO_ROOT / "addons" / "flock" / "core" / "errors.gd"
 ENDPOINTS_FILE = REPO_ROOT / "addons" / "flock" / "core" / "endpoints.gd"
 SOURCE_DIR = REPO_ROOT / "addons" / "flock"
 
@@ -148,6 +150,37 @@ def check(codes_text: str, hints_text: str, endpoints_text: str, sources: dict[s
     return failures
 
 
+def constant_name(code: str) -> str:
+    """The FlockError constant a server code is named by: `multiplayer.session_full` is MULTIPLAYER_SESSION_FULL."""
+    return code.upper().replace(".", "_")
+
+
+def constant_failures(hints_text: str, errors_text: str) -> list[str]:
+    """Every server code with a hint has its FlockError constant, and every constant names a code with a hint.
+
+    The SDK's own `flock.` codes keep their shorter names (NETWORK_UNREACHABLE) and are not checked here.
+    """
+    hinted = {code for code in read_hinted(hints_text) if not code.startswith("flock.")}
+    constants = {value: name for name, value in
+                 re.findall(rf'^const ([A-Z][A-Z0-9_]*) := "({CODE_TEXT})"', errors_text, re.M)
+                 if not value.startswith("flock.")}
+    if not constants:
+        return [f"No server code constant read from {ERRORS_FILE.name}. They are written "
+                '`const NAME := "feature.code"`, one per line; if that changed, update this check with it.']
+    failures = []
+    for code in sorted(hinted - constants.keys()):
+        failures.append(f'{code} has a hint but no constant. Add `const {constant_name(code)} := "{code}"` to '
+                        f"{ERRORS_FILE.name}, and the same line to bindings/csharp/FlockResult.cs.")
+    for code in sorted(constants.keys() - hinted):
+        failures.append(f"FlockError.{constants[code]} names {code}, which has no hint. Add its hint to "
+                        f"FlockErrorHints.HINTS, or delete the constant if the server no longer sends it.")
+    for code, name in sorted(constants.items()):
+        if code in hinted and name != constant_name(code):
+            failures.append(f"FlockError.{name} names {code}; rename it {constant_name(code)}, so the name "
+                            f"can be read off the code in a log.")
+    return failures
+
+
 def documented_from_spec(spec: dict) -> dict[str, str]:
     """Code -> the `/v1` routes whose documented responses carry it."""
     found: dict[str, set[str]] = {}
@@ -206,13 +239,14 @@ def main() -> int:
                 return 1
 
     sources = {str(p): p.read_text(encoding="utf-8") for p in SOURCE_DIR.rglob("*.gd")}
-    failures = check(codes_text, HINTS_FILE.read_text(encoding="utf-8"),
-                     ENDPOINTS_FILE.read_text(encoding="utf-8"), sources)
+    hints_text = HINTS_FILE.read_text(encoding="utf-8")
+    failures = check(codes_text, hints_text, ENDPOINTS_FILE.read_text(encoding="utf-8"), sources)
+    failures += constant_failures(hints_text, ERRORS_FILE.read_text(encoding="utf-8"))
     for f in failures:
         print(f"ERROR: {f}")
     if failures:
         return 1
-    print("Every error code a called route can send has a hint.")
+    print("Every error code a called route can send has a hint, and every hinted code its FlockError constant.")
     return 0
 
 

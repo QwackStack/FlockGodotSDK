@@ -156,9 +156,6 @@ static func _was_cancelled(out: FlockRequest, caller: FlockRequest) -> bool:
 	return out.is_done() or (caller != null and caller.was_cancelled())
 
 
-## The refusal of the player's expired token, which the server makes before a route does anything.
-const _CODE_EXPIRED_TOKEN := "player.expired_token"
-
 
 ## Sends a call that moves currency, and sends it once more only when the server
 ## refused the player's token as expired and the sign-in was renewed.
@@ -174,7 +171,7 @@ func _send_money(endpoint_key: String, body: Variant, path_params: Dictionary = 
 	var token_change_count := _session._token_change_count()
 	var sign_in_number := _session._sign_in_number()
 	_when_done(_send(endpoint_key, body, path_params, {}, false, 0, caller), func(result: FlockResult) -> void:
-		if result.error_code() != _CODE_EXPIRED_TOKEN:
+		if result.error_code() != FlockError.PLAYER_EXPIRED_TOKEN:  # refused before the route does anything
 			out._complete(result)
 			return
 		_on_attempt_done(out, endpoint_key, body, path_params, {}, true,

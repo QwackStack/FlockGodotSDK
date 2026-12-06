@@ -133,7 +133,7 @@ func _on_ready() -> void:
     if restored.value:
         return
     var signed_in: FlockResult = await Flock.auth.sign_in_with_device().completed
-    if signed_in.error_code() == "player.invalid_login_credentials":
+    if signed_in.error_code() == FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS:
         signed_in = await Flock.auth.register_with_device().completed
     if signed_in.ok:
         print("signed in as ", Flock.auth.player_id())
@@ -156,7 +156,7 @@ private async void OnFlockReady()
     if (restored.Value)
         return;
     var signedIn = await FlockClient.Auth.SignInWithDeviceAsync();
-    if (signedIn.ErrorCode == "player.invalid_login_credentials")
+    if (signedIn.ErrorCode == FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS)
         signedIn = await FlockClient.Auth.RegisterWithDeviceAsync();
     if (signedIn.Ok)
         GD.Print($"signed in as {FlockClient.Auth.PlayerId}");
