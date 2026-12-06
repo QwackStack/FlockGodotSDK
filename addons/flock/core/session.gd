@@ -555,7 +555,7 @@ static func _sign_in_ended() -> FlockResult:
 
 ## The one code `/v1/player/token/refresh` answers when it refuses the token. Read
 ## off the backend on 2026-11-15: three raise paths, every one of them this.
-const REFRESH_TOKEN_REFUSED_CODE := "player.invalid_refresh_token"
+const REFRESH_TOKEN_REFUSED_CODE := FlockError.PLAYER_INVALID_REFRESH_TOKEN
 
 ## Every code that means this refresh token will never work again.
 ##
@@ -566,8 +566,8 @@ const REFRESH_TOKEN_REFUSED_CODE := "player.invalid_refresh_token"
 ## what this SDK falls back to when an auth status carried no code at all.
 const CODES_THAT_RETIRE_A_REFRESH_TOKEN := [
 	REFRESH_TOKEN_REFUSED_CODE,
-	"request.unauthorized",
-	"request.forbidden",
+	FlockError.REQUEST_UNAUTHORIZED,
+	FlockError.REQUEST_FORBIDDEN,
 	FlockError.UNAUTHORIZED,
 	FlockError.FORBIDDEN,
 ]
@@ -575,7 +575,7 @@ const CODES_THAT_RETIRE_A_REFRESH_TOKEN := [
 ## The 401s the backend raises before any handler runs — about the game's own API
 ## key, with the player's token never read. A renewal cannot help with either, and
 ## neither says anything about the player's sign-in.
-const CODES_THAT_ARE_THE_GAMES_OWN_SETUP := ["game.missing_api_key", "game.invalid_api_key"]
+const CODES_THAT_ARE_THE_GAMES_OWN_SETUP := [FlockError.GAME_MISSING_API_KEY, FlockError.GAME_INVALID_API_KEY]
 
 
 ## True when the server itself refused the refresh token — the one answer that

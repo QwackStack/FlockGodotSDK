@@ -32,7 +32,7 @@ and signs them in too:
 
 ```gdscript
 var signed_in: FlockResult = await Flock.auth.sign_in_with_device().completed
-if signed_in.error_code() == "player.invalid_login_credentials":
+if signed_in.error_code() == FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS:
     signed_in = await Flock.auth.register_with_device().completed
 ```
 
@@ -103,7 +103,7 @@ has a sign-in and a connection of their own, and the same `auth`, `player` and `
 ```gdscript
 var sara := Flock.add_local_player()
 var signed_in: FlockResult = await sara.auth.sign_in_with_device("typed-name:sara").completed
-if signed_in.error_code() == "player.invalid_login_credentials":
+if signed_in.error_code() == FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS:
     # No player has this device id yet.
     signed_in = await sara.auth.register_with_device("typed-name:sara", "Sara").completed
 

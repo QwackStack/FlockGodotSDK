@@ -685,8 +685,6 @@ func _revoke(out: FlockRequest, signing_out_sign_in: int) -> void:
 		out._complete(result))
 
 
-const _INVALID_LOGIN_CREDENTIALS := "player.invalid_login_credentials"
-
 
 ## Turns a sign-in or register answer into a sign-in, or passes the failure through.
 func _authenticate(request: FlockRequest, method: String) -> FlockRequest:
@@ -695,7 +693,7 @@ func _authenticate(request: FlockRequest, method: String) -> FlockRequest:
 	var on_done := func(result: FlockResult) -> void:
 		if not result.ok:
 			# The code means something else for each way in (register this device, a wrong password).
-			if result.error_code() == _INVALID_LOGIN_CREDENTIALS and result.error.fix.is_empty():
+			if result.error_code() == FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS and result.error.fix.is_empty():
 				result.error.fix = FlockErrorHints.for_sign_in(method)
 			out._complete(result)
 			return

@@ -500,6 +500,159 @@ const HINTS := {
 	"player_inventory.player_not_found":
 		"No player has that id in this game. Call `Flock.shop.get_my_inventory()` to read the "
 		+ "signed-in player's; a player id from another game or another backend is not found.",
+
+	# ── Multiplayer sessions ────────────────────────────────────────────────
+	# A 404 here usually means "not yours, or no longer live", not "never existed".
+	"multiplayer.session_not_found":
+		"The session is not there for this player: the id is wrong, the player never held a seat "
+		+ "in it, or, on a call made from a seat, the session ended or the seat was lost. A seat is "
+		+ "kept by heartbeats while the game runs, so a game paused in the background past the "
+		+ "session's timeout loses it. A player whose seat was lost joins the same session again by "
+		+ "its id; a player who never held a seat needs the join code from the host.",
+	"multiplayer.not_a_participant":
+		"The signed-in player holds no seat in this session, so there is nothing to leave. "
+		+ "Nothing more to do.",
+	"multiplayer.not_host":
+		"Only the session's current host can do this, and hosting may have moved to another player. "
+		+ "Read the session again to see who hosts now, and make the call from the host's game.",
+	"multiplayer.kicked":
+		"The host removed this player from the session, and a removed player cannot rejoin it. Host "
+		+ "or join another session.",
+	"multiplayer.session_full":
+		"The session has no free seats, or a session hosted for a party has fewer seats than the "
+		+ "party has players. The host can raise a live session's seat count (16 at most), or host "
+		+ "one with more seats; a party of more than 16 cannot share one session. A matched session "
+		+ "takes its seat count from the game's multiplayer settings in the Flock dashboard.",
+	"multiplayer.session_closed":
+		"The host has closed this session to new players. Join another session, or have the host "
+		+ "open it to new players again; a backfill request also needs the session open first.",
+	"multiplayer.version_mismatch":
+		"The session is kept to the game version it was hosted on, and this player, or a member of "
+		+ "this player's party, runs another (`FlockConfig.game_version_id`) or has not reported one "
+		+ "yet (a member's game reports it on signing in). Put every player on the same build and "
+		+ "signed in, or host the session without keeping it to one version.",
+	"multiplayer.invalid_join_code":
+		"No open session has that join code. Codes are 6 characters, not case sensitive, and stop "
+		+ "working once the session ends; ask the host for the current one.",
+	"multiplayer.invalid_join_token":
+		"The join token is wrong, expired (tokens last 60 seconds), meant for another session, or "
+		+ "its player no longer holds a seat. The joining player asks for a new token and connects "
+		+ "again; a player who lost the seat joins the session again first.",
+	"multiplayer.target_not_a_participant":
+		"That player holds no seat in this session, so they cannot be removed or made host. Read the "
+		+ "session again for the players seated now.",
+	"multiplayer.cannot_kick_host":
+		"The host cannot remove themselves. Hand hosting to another player and then leave, or end the "
+		+ "session.",
+	"multiplayer.max_players_below_seated":
+		"A session's seat count cannot go below the number of players already seated in it (the "
+		+ "message says how many). Remove players first, or keep the seat count at least that high.",
+	"multiplayer.backfill_unavailable":
+		"Only a session formed by a matchmaking queue that still exists can ask for replacement "
+		+ "players; the message says which is missing. Invite players to any other session with its "
+		+ "join code. When two requests for the same session raced, the first is open and nothing "
+		+ "more is needed.",
+	"multiplayer.no_open_seats":
+		"The session already holds as many players as its matchmaking queue matches (the message "
+		+ "says how many), so there is no seat to fill. No request is needed.",
+	"multiplayer.backfill_not_found":
+		"No request for replacement players is open for this session: it was filled, cancelled, "
+		+ "ran out of time, ended with its session, or was never opened. Nothing needs cancelling.",
+	"multiplayer.mint_rate_limited":
+		"Relay credentials were asked for too often (by default at most 12 a minute per player). Ask "
+		+ "once per session and reuse them until they expire.",
+	"multiplayer.seat_mint_limit":
+		"This player's seat has drawn the most relay credentials one seat may (the message says how "
+		+ "many), usually from "
+		+ "starting the game's networking again and again in one session. Nothing more is given for "
+		+ "this seat, even after leaving and rejoining it; another session gives a seat of its own.",
+	"multiplayer.join_code_unavailable":
+		"The server found no free join code at that moment. It passes: make the same call again "
+		+ "(hosting a session, or asking for a new code for the live one).",
+	"multiplayer.already_in_session":
+		"Two requests tried to seat this player, or a member of the party, at the same moment, "
+		+ "and a player holds one seat per game. Nothing from this call was kept: make the call "
+		+ "again.",
+
+	# ── Parties ─────────────────────────────────────────────────────────────
+	"party.not_found":
+		"No party by that id has the signed-in player in it: it was disbanded, or the player was "
+		+ "removed. Read the player's current party again. On creating a party (a 500), the server "
+		+ "found no free invite code at that moment: create it again.",
+	"party.not_party_leader":
+		"Only the party leader can do this, and leadership may have moved to another member. Read the "
+		+ "party again to see who leads now, and make the call from the leader's game.",
+	"party.already_in_party":
+		"The signed-in player is already in a party in this game, and a player is in one at a time. "
+		+ "Leave the current party before creating or joining another.",
+	"party.invalid_invite_code":
+		"No open party has that invite code. Codes are not case sensitive; ask the party leader for "
+		+ "the current one.",
+	"party.full":
+		"The party has no free places, or its size was set below the number of players already in "
+		+ "it. Join another party, or remove members before making it smaller.",
+	"party.not_a_member":
+		"The signed-in player is not in that party, so there is nothing to leave. Nothing more to "
+		+ "do.",
+	"party.cannot_kick_leader":
+		"The leader cannot remove themselves. Hand leadership to another member and then leave, or "
+		+ "disband the party.",
+	"party.target_not_a_member":
+		"That player is not in the party, so they cannot be removed or made leader. Read the party "
+		+ "again for its members now.",
+
+	# ── Matchmaking ─────────────────────────────────────────────────────────
+	"matchmaking.queue_not_found":
+		"No matchmaking queue by that name or id in this game. Queues are made in the Flock "
+		+ "dashboard; check the name there, letter case included, and `FlockConfig.api_key`.",
+	"matchmaking.ticket_not_found":
+		"No search by that id for the signed-in player: a player reads or cancels only their own "
+		+ "searches. Asking for the current search, it means the player has not searched in this "
+		+ "game yet.",
+	"matchmaking.match_not_found":
+		"No match by that id has the signed-in player in it; only the players in a match can read "
+		+ "it.",
+	"matchmaking.already_queued":
+		"A player in this search is already searching, and a player searches once at a time per "
+		+ "game. Cancel that search first; if it is the party's search, wait for it instead.",
+	"matchmaking.not_party_leader":
+		"Only the party leader can put the party in a queue, and leadership may have moved. Read the "
+		+ "party again, and start the search from the leader's game.",
+	"matchmaking.player_not_eligible":
+		"A player in this search is outside the player segments the queue allows. Check the queue's "
+		+ "allowed segments in the Flock dashboard.",
+	"matchmaking.party_too_large":
+		"The party has more players than the queue matches, or than one of its teams holds. Raise "
+		+ "the queue's player count or team size in the Flock dashboard, or search with a smaller "
+		+ "party.",
+	"matchmaking.search_input_required":
+		"This queue matches players by region or skill, and the search did not carry the value "
+		+ "the message names. Send it, or remove the queue's region and skill rules in the Flock "
+		+ "dashboard.",
+	"matchmaking.version_mismatch":
+		"A party member runs another game version than the leader, or has not reported one yet (a "
+		+ "member's game reports it on signing in, or on reading the party), and this queue matches "
+		+ "one build at a time. Put every member on the same build (`FlockConfig.game_version_id`), "
+		+ "signed in, or turn off "
+		+ "\"Same game version only\" on the queue in the Flock dashboard.",
+	"matchmaking.queue_has_open_tickets":
+		"The matchmaking queue was deleted in the Flock dashboard while this search was being made. "
+		+ "Search in a queue that exists.",
+	"matchmaking.ticket_not_cancelable":
+		"That search has already ended: matched, cancelled or out of time. Read it again to see "
+		+ "which; a matched one has a game waiting.",
+
+	# ── Background updates ──────────────────────────────────────────────────
+	"live_updates.disabled":
+		"The server has background updates switched off for a while (300 seconds by default). "
+		+ "Until then, read parties, searches and sessions again at intervals.",
+
+	# ── Write races ─────────────────────────────────────────────────────────
+	# The server's code for two writes it could not tell apart (no feature prefix).
+	"conflict":
+		"Two requests raced on something the server keeps one of: the same player creating or "
+		+ "joining two parties at once, or two new parties drawing the same invite code. Read the "
+		+ "player's party again, then make the call again if it is still needed.",
 }
 
 
