@@ -576,30 +576,32 @@ const HINTS := {
 
 	# ── Parties ─────────────────────────────────────────────────────────────
 	"party.not_found":
-		"No party by that id has the signed-in player in it: it was disbanded, or the player was "
-		+ "removed. Read the player's current party again. On creating a party (a 500), the server "
-		+ "found no free invite code at that moment: create it again.",
+		"No open party has that id: it was disbanded. Read the player's current party again with "
+		+ "`get_my_party()`. On `create_party()` "
+		+ "(a 500), the server found no free invite code at that moment: create it again.",
 	"party.not_party_leader":
-		"Only the party leader can do this, and leadership may have moved to another member. Read the "
-		+ "party again to see who leads now, and make the call from the leader's game.",
+		"Only the party leader can do this, and leadership may have moved to another member. Check "
+		+ "`FlockParty.is_leader()` (or `leader_player_id`) and make the call from the leader's game.",
 	"party.already_in_party":
 		"The signed-in player is already in a party in this game, and a player is in one at a time. "
-		+ "Leave the current party before creating or joining another.",
+		+ "Call `leave()` on the party `get_my_party()` returns before `create_party()` or "
+		+ "`join_party()`.",
 	"party.invalid_invite_code":
 		"No open party has that invite code. Codes are not case sensitive; ask the party leader for "
-		+ "the current one.",
+		+ "the current one (`FlockParty.invite_code`).",
 	"party.full":
-		"The party has no free places, or its size was set below the number of players already in "
-		+ "it. Join another party, or remove members before making it smaller.",
+		"The party has no free places, or `FlockParty.update()` set its size below the number of "
+		+ "players already in it. Join another party, or remove members with `kick()` before making "
+		+ "it smaller.",
 	"party.not_a_member":
 		"The signed-in player is not in that party, so there is nothing to leave. Nothing more to "
-		+ "do.",
+		+ "do: `FlockParty.leave()` counts this, and a party that is gone, as left.",
 	"party.cannot_kick_leader":
-		"The leader cannot remove themselves. Hand leadership to another member and then leave, or "
-		+ "disband the party.",
+		"The leader cannot remove themselves. Hand leadership to another member with "
+		+ "`FlockParty.make_leader()` and then `leave()`, or `disband()` the party.",
 	"party.target_not_a_member":
-		"That player is not in the party, so they cannot be removed or made leader. Read the party "
-		+ "again for its members now.",
+		"That player is not in the party, so `kick()` and `make_leader()` cannot act on them. Use a "
+		+ "player_id from `FlockParty.members`, which the SDK keeps up to date.",
 
 	# ── Matchmaking ─────────────────────────────────────────────────────────
 	"matchmaking.queue_not_found":

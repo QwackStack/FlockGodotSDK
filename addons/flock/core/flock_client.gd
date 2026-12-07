@@ -326,13 +326,18 @@ func initialize(config: FlockConfig) -> FlockResult:
 	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
 	# The old loop listens for the session just replaced: stopped, so no answer to
 	# its hold raises anything for the new configuration, then freed.
+	# The old provider's party ends first, and stops listening on the loop before
+	# it is freed: a game that kept that provider or party is not left pointing at it.
+	if multiplayer_service != null:
+		multiplayer_service._stop()
 	if _live_updates != null:
 		_live_updates._stop()
 		_live_updates.queue_free()
 	_live_updates = FlockLiveUpdates.new(_http, _session, events)
 	_live_updates.verbose_logging = config.verbose_logging
 	add_child(_live_updates)
-	multiplayer_service = FlockMultiplayerProvider.new(_http, _session, events, _cache, _live_updates)
+	multiplayer_service = FlockMultiplayerProvider.new(_http, _session, events, _cache, _live_updates,
+		config.multiplayer_read_again_seconds)
 	_wire_auth()
 
 	# Asset bytes get their own store and their own transport, both rebuilt per
@@ -486,6 +491,9 @@ func set_token_store(store: FlockTokenStore) -> void:
 		if _live_updates != null:
 			_live_updates._stop()
 			_live_updates._session = _session
+		# Its party belonged to the old session's player.
+		if multiplayer_service != null:
+			multiplayer_service._end_party_of_an_ended_sign_in()
 		if player != null:
 			player._commands._session = _session
 		# A rebuilt auth starts with no sign-out steps, and a sign-out that forgot

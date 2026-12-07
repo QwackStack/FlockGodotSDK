@@ -65,7 +65,17 @@ var _was_replaced_by_a_new_client: bool = false
 ## "has the token changed since I sent this"; this one answers "is the player I
 ## sent it for still the one signed in". A sign-in, a sign-out, a restored session
 ## that is somebody else's, and this session being replaced each move it on.
-var _times_signed_in: int = 0
+## [b]Never the same in two sessions of one process[/b]: a party made under one
+## session must not pass for a sign-in of the session a token store swap or a
+## re-initialize put in its place.
+var _times_signed_in: int = _next_sign_in_number()
+
+static var _sign_ins_in_this_process: int = 0
+
+
+static func _next_sign_in_number() -> int:
+	_sign_ins_in_this_process += 1
+	return _sign_ins_in_this_process
 
 ## The renewal currently in flight, or null. A second caller attaches to this
 ## handle instead of starting another exchange.
@@ -158,7 +168,7 @@ func adopt(response: Variant, method: String = "") -> bool:
 		return false
 	if not _take_tokens(response, method):
 		return false
-	_times_signed_in += 1
+	_times_signed_in = _next_sign_in_number()
 	return true
 
 
@@ -232,7 +242,7 @@ func forget_tokens_in_memory(replaced_by_a_new_client: bool = false) -> void:
 	_refresh_token = ""
 	_auth_method = ""
 	_times_token_changed += 1
-	_times_signed_in += 1
+	_times_signed_in = _next_sign_in_number()
 	_http.clear_bearer()
 
 
@@ -305,7 +315,7 @@ func restore_from_store() -> bool:
 	_auth_method = str(stored.get(FlockTokenStore.KEY_AUTH_METHOD, ""))
 	_times_token_changed += 1
 	if not same_sign_in:
-		_times_signed_in += 1
+		_times_signed_in = _next_sign_in_number()
 	_http.set_bearer(_access_token)
 	return true
 

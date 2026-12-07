@@ -112,7 +112,7 @@ func _free(kit: Dictionary) -> void:
 
 
 func _listen(loop: FlockLiveUpdates, heard: Heard, every: float = 10.0) -> int:
-	return loop._listen(heard.on_update, heard.on_read_again, every)
+	return loop._listen(loop._session._sign_in_number(), heard.on_update, heard.on_read_again, every)
 
 
 # ── Who holds, and when ──────────────────────────────────────────────────────
@@ -248,7 +248,7 @@ func _cursor_and_resync(t) -> void:
 	kit = _kit(t)
 	loop = kit["loop"]
 	var stopping_loop := loop
-	loop._listen(func(_u: Dictionary) -> void: stopping_loop._stop(), func() -> void: pass, 10.0)
+	loop._listen(loop._session._sign_in_number(), func(_u: Dictionary) -> void: stopping_loop._stop(), func() -> void: pass, 10.0)
 	var later := Heard.new()
 	_listen(loop, later)
 	loop.answer(200, _ONE_UPDATE)
@@ -365,6 +365,34 @@ func _when_the_server_cannot_hold(t) -> void:
 	t.equal(loop.sent.size(), 3)
 	t.check(str(loop.sent[2]["url"]).ends_with("after=1796295865914-0"), str(loop.sent[2]["url"]))
 	t.check(not (kit["http"] as FlockHttpClient).is_likely_offline(), "never marks the game offline")
+	_free(kit)
+
+	t.test("an interval of 0 never reads at intervals, and still reads on a resync")
+	kit = _kit(t)
+	loop = kit["loop"]
+	var never := Heard.new()
+	var counted := Heard.new()
+	_listen(loop, never, 0.0)
+	_listen(loop, counted, 1.0)
+	loop.answer(200, _FIRST)
+	t.equal(never.read_again, 1, "the resync")
+	never.read_again = 0
+	counted.read_again = 0
+	loop.answer(503, _DISABLED, PackedStringArray(["Retry-After: 3"]))
+	await t.create_timer(2.5).timeout
+	t.check(counted.read_again >= 1, "the control reads at its interval")
+	t.equal(never.read_again, 0)
+	_free(kit)
+
+	t.test("a listener for a sign-in that ended is refused, and nothing is held")
+	kit = _kit(t)
+	loop = kit["loop"]
+	var earlier: int = (kit["session"] as FlockSession)._sign_in_number()
+	(kit["session"] as FlockSession).adopt(kit["auth"]._login_payload(OTHER_PLAYER, 3600.0), FlockAuthInfo.METHOD_DEVICE)
+	t.equal(loop._listen(earlier, never.on_update, never.on_read_again, 10.0), 0)
+	t.equal(loop._listener_count(), 0)
+	t.equal(loop.sent.size(), 0)
+	t.check(_listen(loop, never) != 0, "the sign-in in force is taken")
 	_free(kit)
 
 	t.test("429 does the same, by its own Retry-After")
@@ -514,10 +542,10 @@ func _listeners_changing_during_an_answer(t) -> void:
 	var b := Heard.new()
 	var c := Heard.new()
 	var listening_loop := loop
-	loop._listen(func(update: Dictionary) -> void:
+	loop._listen(loop._session._sign_in_number(), func(update: Dictionary) -> void:
 			a.on_update(update)
 			if a.updates.size() == 1:
-				listening_loop._listen(c.on_update, c.on_read_again, 10.0),
+				listening_loop._listen(listening_loop._session._sign_in_number(), c.on_update, c.on_read_again, 10.0),
 		a.on_read_again, 10.0)
 	_listen(loop, b)
 	var two := _ONE_UPDATE.replace('"events":[', '"events":[' + _update_text("1796295905361-0") + ",")
@@ -551,7 +579,7 @@ func _the_client(t) -> void:
 
 	t.test("the real held call waits longer than the server holds")
 	first._session.adopt(AuthSuite.new()._login_payload(PLAYER, 3600.0), FlockAuthInfo.METHOD_DEVICE)
-	first._listen(func(_u: Dictionary) -> void: pass, func() -> void: pass, 10.0)
+	first._listen(first._session._sign_in_number(), func(_u: Dictionary) -> void: pass, func() -> void: pass, 10.0)
 	t.check(first._is_holding())
 	t.check(first._request != null and first._request.timeout > FlockLiveUpdates.WAIT_SECONDS,
 		"a timeout at or under the wait times out every quiet hold")
@@ -568,14 +596,14 @@ func _the_client(t) -> void:
 	t.test("a token store swapped in points the loop at the new session, stopped")
 	var loop: FlockLiveUpdates = client._live_updates
 	client._session.adopt(AuthSuite.new()._login_payload(PLAYER, 3600.0), FlockAuthInfo.METHOD_DEVICE)
-	loop._listen(func(_u: Dictionary) -> void: pass, func() -> void: pass, 10.0)
+	loop._listen(loop._session._sign_in_number(), func(_u: Dictionary) -> void: pass, func() -> void: pass, 10.0)
 	client.set_token_store(FlockTokenStore.new())
 	t.check(not loop._is_holding())
 	t.check(loop._session == client._session)
 
 	t.test("the client's teardown stops the loop")
 	client._session.adopt(AuthSuite.new()._login_payload(PLAYER, 3600.0), FlockAuthInfo.METHOD_DEVICE)
-	loop._listen(func(_u: Dictionary) -> void: pass, func() -> void: pass, 10.0)
+	loop._listen(loop._session._sign_in_number(), func(_u: Dictionary) -> void: pass, func() -> void: pass, 10.0)
 	t.check(loop._is_holding())
 	t.root.remove_child(client)
 	t.check(not loop._is_holding())
