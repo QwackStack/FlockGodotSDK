@@ -45,7 +45,7 @@ VAR = re.compile(r"^var ([a-z_][a-z0-9_]*)\s*:\s*([\w\[\]]+)", re.M)
 CONST = re.compile(r"^const (\w+)\s*:?=\s*(.+)$", re.M)
 
 DOC_COMPLETES = re.compile(
-    r"[Cc]ompletes with (?:an?\s+)?\[?([A-Za-z]\w*)\]?(?:\s+of\s+\[?([A-Za-z]\w*)\]?)?")
+    r"[Cc]ompletes with (?:(?:an?|this)\s+)?\[?([A-Za-z]\w*)\]?(?:\s+of\s+\[?([A-Za-z]\w*)\]?)?")
 BODY_MODEL = re.compile(r"\b(Flock[A-Z]\w+)\.(from_dict|from_wire|list_from|make|queued)\s*\(")
 DELEGATES = re.compile(r"^\treturn ([a-z_][a-z0-9_]*)\(", re.M)
 
@@ -656,6 +656,29 @@ def emit_model(path):
         sig, args = params_of(raw, {})
         call_args = "".join(f", {a}" for a in args)
 
+        if ret == "FlockRequest":
+            # A call on a long-lived object the SDK hands out (FlockParty.leave()): awaited like a
+            # provider's, never wrapped as a model -- C# has no FlockRequest type. An unresolved one
+            # is ledgered so --strict fails instead of emitting an untyped Task.
+            done = resolve(mname, doc_above(src, m.start()), "", {})
+            if not done.kind and done.source == "default":
+                DROPPED.append((os.path.basename(path), f"func {mname}", "FlockRequest without 'Completes with'"))
+                continue
+            if done.kind.startswith("Flock") and not done.is_array:
+                EDGES[name].add(done.kind)
+            typed = cs_type(done)
+            token_sig = (sig + ", " if sig else "") + "CancellationToken cancellationToken = default"
+            out.append("\n")
+            out.append(doc_block(doc_above(src, m.start())))
+            result = f"FlockResult<{typed}>" if typed else "FlockResult"
+            out.append(f"        public async Task<{result}> {pascal(mname)}Async({token_sig})\n")
+            out.append("        {\n")
+            out.append(f"            GodotObject handle = _handle.Call(\"{mname}\"{call_args}).AsGodotObject();\n")
+            out.append(f"            return new {result}(\n")
+            out.append("                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken)"
+                       + (f",\n                {converter(done)});\n" if typed else ");\n"))
+            out.append("        }\n")
+            continue
         if ret in SCALARS:
             cs, reader = SCALARS[ret]
             suffix = f".{reader}" if reader else ""

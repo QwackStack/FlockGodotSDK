@@ -110,19 +110,19 @@ func end_reason() -> String:
 
 ## Leaves the party. A server that says the player is already out of it, or that
 ## the party is gone, counts as leaving. When the leader leaves, the first of the others leads; the last one
-## out disbands it. Completes with this party, ended.
+## out disbands it. Completes with this [FlockParty], ended.
 func leave() -> FlockRequest:
 	return _call("leave", [])
 
 
 ## Removes [param player_id] from the party. Leader only; the leader cannot
-## remove themselves. Completes with this party, read again.
+## remove themselves. Completes with this [FlockParty], read again.
 func kick(player_id: String) -> FlockRequest:
 	return _call("kick", [player_id])
 
 
 ## Hands leadership to [param player_id], who must be in the party. Leader
-## only. Completes with this party, read again.
+## only. Completes with this [FlockParty], read again.
 func make_leader(player_id: String) -> FlockRequest:
 	return _call("make_leader", [player_id])
 
@@ -130,13 +130,13 @@ func make_leader(player_id: String) -> FlockRequest:
 ## Changes the party's size, its settings or both: a [param max_size] of 0 and
 ## a [param settings] of null keep the current value. New settings replace all
 ## of the old ones; settings JSON cannot carry (a [Vector2]) are refused before
-## sending. Leader only. Completes with this party, read again.
+## sending. Leader only. Completes with this [FlockParty], read again.
 func update(max_size: int = 0, settings: Variant = null) -> FlockRequest:
 	return _call("update", [max_size, settings])
 
 
 ## Disbands the party, so every player in it is free to make or join another.
-## Leader only. Completes with this party, ended.
+## Leader only. Completes with this [FlockParty], ended.
 func disband() -> FlockRequest:
 	return _call("disband", [])
 

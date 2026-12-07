@@ -154,6 +154,22 @@ class StrictGate(unittest.TestCase):
         self.assertFalse(g.NULLABLE_NUMBER.match("The value, or null when there is none."),
                          "the counter-case: only a doc naming the number makes it one")
 
+    def test_a_call_on_a_model_is_awaited_like_a_providers(self):
+        files, _ = importlib.reload(generate_facade).build()
+        party = files["FlockParty.g.cs"]
+        self.assertIn("public async Task<FlockResult<FlockParty>> LeaveAsync(CancellationToken cancellationToken = default)", party)
+        self.assertIn("public async Task<FlockResult<FlockParty>> KickAsync(string playerId, CancellationToken", party)
+        for name, text in files.items():
+            self.assertNotIn("new FlockRequest(", text, f"{name}: C# has no FlockRequest type")
+
+    def test_a_call_on_a_model_with_no_completion_type_is_refused(self):
+        def strip_completion(g):
+            read = g.read
+            g.read = lambda path: read(path).replace("Completes with this [FlockParty]", "Then done")                 if path.endswith("party.gd") else read(path)
+        code, out = strict(strip_completion)
+        self.assertEqual(code, 1)
+        self.assertIn("func leave", out)
+
     def test_a_conversion_is_a_method_and_a_reader_a_property(self):
         files, _ = importlib.reload(generate_facade).build()
         data = files["FlockStructuredData.g.cs"]

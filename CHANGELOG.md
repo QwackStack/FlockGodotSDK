@@ -26,6 +26,8 @@ Parties: players group up by invite code, and every player's game hears each cha
 - **`FlockConfig.multiplayer_read_again_seconds`** (10 by default): how often the party is read again while the server
   cannot send its changes. `0` never reads at intervals.
 - A guide, [Multiplayer: parties](addons/flock/docs/multiplayer.md).
+- In C#, the party's calls are awaitable like every other call: `LeaveAsync()`, `KickAsync()`, `MakeLeaderAsync()`,
+  `UpdateAsync()` and `DisbandAsync()`, each completing with the `FlockParty`.
 
 ### Changed
 

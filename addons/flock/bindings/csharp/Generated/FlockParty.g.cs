@@ -72,24 +72,49 @@ namespace Flock
         public string EndReason =>
             _handle == null ? default : _handle.Call("end_reason").AsString();
 
-        /// <summary>Leaves the party. A server that says the player is already out of it, or that the party is gone, counts as leaving. When the leader leaves, the first of the others leads; the last one out disbands it. Completes with this party, ended.</summary>
-        public FlockRequest Leave =>
-            _handle == null ? null : FlockConvert.Model(_handle.Call("leave"), o => new FlockRequest(o));
+        /// <summary>Leaves the party. A server that says the player is already out of it, or that the party is gone, counts as leaving. When the leader leaves, the first of the others leads; the last one out disbands it. Completes with this <see cref="FlockParty"/>, ended.</summary>
+        public async Task<FlockResult<FlockParty>> LeaveAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("leave").AsGodotObject();
+            return new FlockResult<FlockParty>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
 
-        /// <summary>Removes <paramref name="playerId"/> from the party. Leader only; the leader cannot remove themselves. Completes with this party, read again.</summary>
-        public FlockRequest Kick(string playerId) =>
-            _handle == null ? null : FlockConvert.Model(_handle.Call("kick", playerId), o => new FlockRequest(o));
+        /// <summary>Removes <paramref name="playerId"/> from the party. Leader only; the leader cannot remove themselves. Completes with this <see cref="FlockParty"/>, read again.</summary>
+        public async Task<FlockResult<FlockParty>> KickAsync(string playerId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("kick", playerId).AsGodotObject();
+            return new FlockResult<FlockParty>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
 
-        /// <summary>Hands leadership to <paramref name="playerId"/>, who must be in the party. Leader only. Completes with this party, read again.</summary>
-        public FlockRequest MakeLeader(string playerId) =>
-            _handle == null ? null : FlockConvert.Model(_handle.Call("make_leader", playerId), o => new FlockRequest(o));
+        /// <summary>Hands leadership to <paramref name="playerId"/>, who must be in the party. Leader only. Completes with this <see cref="FlockParty"/>, read again.</summary>
+        public async Task<FlockResult<FlockParty>> MakeLeaderAsync(string playerId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("make_leader", playerId).AsGodotObject();
+            return new FlockResult<FlockParty>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
 
-        /// <summary>Changes the party's size, its settings or both: a <paramref name="maxSize"/> of 0 and a <paramref name="settings"/> of null keep the current value. New settings replace all of the old ones; settings JSON cannot carry (a <c>Vector2</c>) are refused before sending. Leader only. Completes with this party, read again.</summary>
-        public FlockRequest Update(long maxSize = 0, Variant settings = default) =>
-            _handle == null ? null : FlockConvert.Model(_handle.Call("update", maxSize, settings), o => new FlockRequest(o));
+        /// <summary>Changes the party's size, its settings or both: a <paramref name="maxSize"/> of 0 and a <paramref name="settings"/> of null keep the current value. New settings replace all of the old ones; settings JSON cannot carry (a <c>Vector2</c>) are refused before sending. Leader only. Completes with this <see cref="FlockParty"/>, read again.</summary>
+        public async Task<FlockResult<FlockParty>> UpdateAsync(long maxSize = 0, Variant settings = default, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("update", maxSize, settings).AsGodotObject();
+            return new FlockResult<FlockParty>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
 
-        /// <summary>Disbands the party, so every player in it is free to make or join another. Leader only. Completes with this party, ended.</summary>
-        public FlockRequest Disband =>
-            _handle == null ? null : FlockConvert.Model(_handle.Call("disband"), o => new FlockRequest(o));
+        /// <summary>Disbands the party, so every player in it is free to make or join another. Leader only. Completes with this <see cref="FlockParty"/>, ended.</summary>
+        public async Task<FlockResult<FlockParty>> DisbandAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("disband").AsGodotObject();
+            return new FlockResult<FlockParty>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
     }
 }
