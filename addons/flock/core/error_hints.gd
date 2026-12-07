@@ -645,7 +645,8 @@ const HINTS := {
 	# ── Background updates ──────────────────────────────────────────────────
 	"live_updates.disabled":
 		"The server has background updates switched off for a while (300 seconds by default). "
-		+ "Until then, read parties, searches and sessions again at intervals.",
+		+ "Nothing needs doing: until then Flock reads the party, search and session again at "
+		+ "intervals by itself, then goes back to background updates.",
 
 	# ── Write races ─────────────────────────────────────────────────────────
 	# The server's code for two writes it could not tell apart (no feature prefix).

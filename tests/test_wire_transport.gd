@@ -19,7 +19,7 @@ func _endpoints(t) -> void:
 	t.section("FlockEndpoints")
 
 	t.test("the table covers the whole /v1 surface")
-	t.equal(FlockEndpoints.ALL.size(), 95)
+	t.equal(FlockEndpoints.ALL.size(), 96)
 
 	t.test("every entry is complete and well-formed")
 	var valid_shapes := [

@@ -138,6 +138,7 @@ PROVIDERS = [
     ("assets", "FlockAssetProvider", "assets.gd", "The game's asset library, its bytes, and the cache behind them."),
     ("analytics", "FlockAnalyticsProvider", "analytics.gd", "Sessions, events, transactions and crash reports."),
     ("notifications", "FlockNotificationProvider", "notifications.gd", "The signed-in player's notification inbox."),
+    ("multiplayer_service", "FlockMultiplayerProvider", "multiplayer_service.gd", "Parties, sessions and matchmaking."),
 ]
 
 # Provider files deliberately absent from PROVIDERS, and the check in `_unlisted_providers` exists so
