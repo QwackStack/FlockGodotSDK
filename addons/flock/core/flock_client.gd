@@ -491,9 +491,9 @@ func set_token_store(store: FlockTokenStore) -> void:
 		if _live_updates != null:
 			_live_updates._stop()
 			_live_updates._session = _session
-		# Its party belonged to the old session's player.
+		# Its party and session belonged to the old session's player.
 		if multiplayer_service != null:
-			multiplayer_service._end_party_of_an_ended_sign_in()
+			multiplayer_service._end_what_an_ended_sign_in_held()
 		if player != null:
 			player._commands._session = _session
 		# A rebuilt auth starts with no sign-out steps, and a sign-out that forgot

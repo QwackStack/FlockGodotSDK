@@ -33,7 +33,7 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockParty(o)));
         }
 
-        /// <summary>Joins the party whose invite code is <paramref name="inviteCode"/>, in any letter case. Completes with a <see cref="FlockParty"/>, read with its members. Joining the party the player is already in answers it again; another party is refused with <c>party.already_in_party</c>, a full one with <c>party.full</c>, and a code no open party has with <c>party.invalid_invite_code</c>.</summary>
+        /// <summary>Joins the party whose invite code is <paramref name="inviteCode"/>, in any letter case (spaces and line breaks around it are dropped). Completes with a <see cref="FlockParty"/>, read with its members. Joining the party the player is already in answers it again; another party is refused with <c>party.already_in_party</c>, a full one with <c>party.full</c>, and a code no open party has with <c>party.invalid_invite_code</c>.</summary>
         public async Task<FlockResult<FlockParty>> JoinPartyAsync(string inviteCode, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("join_party", inviteCode).AsGodotObject();
@@ -49,6 +49,33 @@ namespace Flock
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
+
+        /// <summary>Hosts a session the signed-in player is the only one seated in, with <paramref name="maxPlayers"/> seats (2 to 16; 0 takes the game's default from its multiplayer settings in the Flock dashboard) and <paramref name="data"/>, the game's own (comfortably under 4 KB as JSON). With <paramref name="sameVersionOnly"/>, players on another game version cannot join. Completes with a <see cref="FlockMultiplayerSession"/>. <b>Sessions are private:</b> other players join with its <c>FlockMultiplayerSession.join_code</c>, which only the host reads. Hosting while seated in another session gives that seat up.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> HostSessionAsync(long maxPlayers = 0, Godot.Collections.Dictionary data = null, bool sameVersionOnly = true, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("host_session", maxPlayers, data ?? new Godot.Collections.Dictionary(), sameVersionOnly).AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+        }
+
+        /// <summary>Takes a seat in the session whose join code is <paramref name="joinCode"/>, in any letter case (spaces and line breaks around it are dropped); the host shares it. Completes with a <see cref="FlockMultiplayerSession"/>. Joining while seated in another session gives that seat up. Refused with <c>multiplayer.invalid_join_code</c> (no live session has the code), <c>multiplayer.session_full</c>, <c>multiplayer.version_mismatch</c> (the session keeps to the host's game version), <c>multiplayer.session_closed</c> and <c>multiplayer.kicked</c> (the host removed this player before).</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> JoinSessionAsync(string joinCode, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("join_session", joinCode).AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+        }
+
+        /// <summary>The session the signed-in player holds a seat in, read now. Completes with a <see cref="FlockMultiplayerSession"/>, or null when the player is seated nowhere. After a restart, this is how the game finds the seat again (the server keeps it until the game's timeout, 90 seconds by default). The same object as long as the seat is the player's.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> GetMySessionAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("get_my_session").AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
         }
     }
 }

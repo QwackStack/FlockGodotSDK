@@ -1,6 +1,7 @@
-# Multiplayer: parties
+# Multiplayer: parties and sessions
 
-Group players before they play together: a party, joined by an invite code.
+Group players before they play together (a party, joined by an invite code), and seat them in a session to play in
+(joined by a join code, which only the host reads).
 
 ← [Back to the README](../README.md)
 
@@ -102,3 +103,119 @@ New settings replace all of the old ones. A leave the server answers "not a memb
 
 An ended party refuses its calls with `flock.invalid_argument`; read the player's party again with `get_my_party()`.
 
+## Sessions
+
+A session is where players sit to play together: up to 16 seats, a host, and the game's own data. Sessions are
+**private**: a player joins with the session's join code, and **only the host reads the code** — the other players read
+an empty `join_code`. The host hands it out (a lobby screen, a party's chat).
+
+```gdscript
+# The host
+var hosted: FlockResult = await Flock.multiplayer_service.host_session(4, {"map": "dunes"}).completed
+if hosted.ok:
+    var session: FlockMultiplayerSession = hosted.value
+    show_code(session.join_code)   # six letters and digits; empty for everyone but the host
+
+# A player, typing the code in any letter case
+var joined: FlockResult = await Flock.multiplayer_service.join_session("k7q2xm").completed
+if joined.ok:
+    var session: FlockMultiplayerSession = joined.value
+    for player in session.players:
+        print(player.player_id)
+```
+
+`host_session(max_players = 0, data = {}, same_version_only = true)`: `max_players` is 2 to 16, and `0` takes the
+game's default from its multiplayer settings in the Flock dashboard. `data` is the game's own (comfortably under 4 KB as JSON; what
+JSON cannot carry, such as a `Vector2`, is refused before sending). With `same_version_only`, players on another game
+version (`FlockConfig.game_version_id`) cannot join.
+
+A player holds **one seat at a time** per game: hosting or joining another session gives the old seat up, and the old
+session ends here as `END_MOVED_TO_ANOTHER_SESSION`. Joining the session the player already sits in answers it again.
+
+**After a restart**, `get_my_session()` finds the seat, or answers `null` when the player is seated nowhere:
+
+```gdscript
+var mine: FlockResult = await Flock.multiplayer_service.get_my_session().completed
+if mine.ok and mine.value != null:
+    back_to_the_game(mine.value)
+```
+
+## Keeping the seat
+
+The SDK keeps the seat with **heartbeats**: the first as soon as the session is held (a restart included, since reading
+the session does not keep the seat), then one per interval the server sets (a third of the game's shorter timeout: 20
+seconds with the defaults), each sent once and never held back by a slow answer. A heartbeat that fails (offline, a server error) logs one warning for the run of failures and
+the heartbeats carry on; once one gets through again, a line says the seat is kept.
+
+**Quitting does not leave the session**, so a restart finds the seat. Once heartbeats stop (the game quit, crashed or was
+suspended), the server gives the seat up after the game's participant timeout (90 seconds by default), and after the host
+timeout (60 seconds) moves a silent host's session to another seated player, or ends it when no one else is seated. Call `leave()` when the player chooses to
+go, so the others see it at once.
+
+## The session object
+
+`FlockMultiplayerSession` stays up to date while the seat is the player's, and the SDK keeps it: `host_session()`,
+`join_session()` and `get_my_session()` hand back **the same object** for as long as the player sits in that session.
+
+| Member | What it is |
+|---|---|
+| `id`, `join_code` | The session, and the code others join with — **empty unless this player hosts** |
+| `players` | `Array[FlockMultiplayerSessionPlayer]` (each a `player_id`), seated now, longest seated first |
+| `host_player_id`, `is_host()` | Who hosts; only the host can end the session or hand hosting over |
+| `max_players`, `data` | The seats, and the game's own data as the host set it |
+| `has_ended()`, `end_reason()` | Whether the seat is still the player's, and why not |
+
+| Signal | When |
+|---|---|
+| `players_changed` | A player took a seat, left, was dropped or removed |
+| `host_changed` | Another player hosts now: the host handed over, left or went silent (the player seated longest hosts). A player who becomes the host reads the join code from then on |
+| `ended(reason)` | The session stopped being the player's; raised once |
+
+As for a party, signals arrive on a later frame with the session already up to date, every process seated hears every
+change through the background updates, and while those are down the session is read again every
+`FlockConfig.multiplayer_read_again_seconds`; heartbeat answers bring changes too.
+
+## The host's calls, and leaving
+
+```gdscript
+await session.make_host(player_id).completed   # host only: hand hosting to a seated player
+await session.end().completed                  # host only: ends it for everyone, frees every seat
+await session.leave().completed                # anyone; when the host leaves, the player seated longest hosts
+```
+
+Each completes with the session: up to date after `make_host`, ended after `end` and `leave`. A leave the server
+answers "not a participant", "session not found" or "kicked" counts as leaving.
+
+| Refused with | Because |
+|---|---|
+| `multiplayer.invalid_join_code` | No live session has that code: ask the host for the current one |
+| `multiplayer.session_full` | Every seat is taken |
+| `multiplayer.version_mismatch` | The session keeps to the host's game version, and this player runs another |
+| `multiplayer.session_closed` | The host closed the session to new players |
+| `multiplayer.kicked` | The host removed this player, who cannot rejoin this session |
+| `multiplayer.not_host` | Only the host can do this, and hosting may have moved: check `is_host()` |
+| `multiplayer.target_not_a_participant` | `make_host()` named a player who is not seated: use a `player_id` from `players` |
+| `multiplayer.session_not_found` | The session ended or the seat was lost: the session ends here too, with its reason |
+| `multiplayer.already_in_session` | Two calls tried to seat the player at once: make the call again |
+| `multiplayer.join_code_unavailable` | The server found no free code at that moment: host again |
+| `flock.invalid_argument` | Refused before sending: seats outside 2 to 16, an empty code or player id, data JSON cannot carry, or a session that has ended |
+
+## How a session ends
+
+`ended(reason)` carries one of these, and `end_reason()` reads it afterwards. The set is open: the server can add
+reasons, so keep a default.
+
+| Reason | What happened |
+|---|---|
+| `FlockMultiplayerSession.END_LEFT` | The player left with `leave()`, or from another device |
+| `END_ENDED_BY_HOST` | The host ended it with `end()` |
+| `END_HOST_LEFT` | The host left and nobody was left to take over |
+| `END_EMPTY` | Every player left |
+| `END_EXPIRED` | It reached the longest a session may last (the game's multiplayer settings) |
+| `END_DROPPED` | The server stopped hearing the player's heartbeats and gave the seat up |
+| `END_KICKED` | The host removed the player |
+| `END_MOVED_TO_ANOTHER_SESSION` | The player hosted or joined another session |
+| `END_SIGNED_OUT` | The sign-in ended: a sign-out, another player signing in, the sign-in expiring, or `Flock.initialize()` again. The seat stays on the server until it times out; `get_my_session()` after signing in finds it |
+
+An ended session refuses its calls with `flock.invalid_argument`; read the player's session again with
+`get_my_session()`.

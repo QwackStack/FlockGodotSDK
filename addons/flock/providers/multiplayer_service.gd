@@ -17,6 +17,20 @@ extends FlockProviderBase
 ## restart. Each hands back the same [FlockParty] for as long as it is the
 ## player's; its own calls leave, remove players, hand over leadership, update
 ## and disband it.
+##
+## [b]Sessions.[/b] A player holds one seat at a time per game:
+## [method host_session] opens one with 2 to 16 seats, [method join_session]
+## takes a seat by its join code, and [method get_my_session] finds the seat
+## after a restart. Each hands back the same [FlockMultiplayerSession] for as long
+## as the seat is the player's; the SDK keeps the seat with heartbeats at the
+## interval the server sets. [b]Sessions are private:[/b] only the host reads the
+## join code, and hands it out.
+## [codeblock]
+## var result: FlockResult = await Flock.multiplayer_service.join_session("k7q2xm").completed
+## if result.ok:
+##     var session: FlockMultiplayerSession = result.value
+##     print(session.players.size(), " players, hosted by ", session.host_player_id)
+## [/codeblock]
 ## [codeblock]
 ## var result: FlockResult = await Flock.multiplayer_service.join_party("k7q2xm").completed
 ## if result.ok:
@@ -24,9 +38,9 @@ extends FlockProviderBase
 ##     print(party.members.size(), " players, led by ", party.leader_player_id)
 ## [/codeblock]
 
-## A reading overtaken this many times in a row means the party is changing
+## A reading overtaken this many times in a row means the party or session is changing
 ## faster than it can be read.
-const _MOST_READS_WHILE_THE_PARTY_CHANGES := 5
+const _MOST_READS_WHILE_IT_CHANGES := 5
 
 ## The background updates the party, session and search objects listen to.
 var _live_updates: FlockLiveUpdates
@@ -54,6 +68,21 @@ var _read_again_wanted: bool = false
 ## [method FlockClient.initialize] built a new provider: nothing more is held here.
 var _stopped: bool = false
 
+## The session the player holds a seat in, or null. The one owner of it: at most
+## one per sign-in. Its readings are numbered as the party's are.
+var _multiplayer_session: FlockMultiplayerSession
+var _session_reads_sent: int = 0
+var _session_reads_settled_through: int = 0
+## A leave on its way, and the session it is for: a reading that finds the player
+## out of that session is its doing.
+var _leaving_session_id: String = ""
+## One reading of the session in flight at a time; another asked for meanwhile is
+## sent once it lands.
+var _session_reading_again: bool = false
+var _session_read_again_wanted: bool = false
+## A heartbeat failed and none has worked since: warned once.
+var _heartbeat_failing: bool = false
+
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 		cache: FlockCache, live_updates: FlockLiveUpdates, read_again_every_seconds: float = 10.0) -> void:
@@ -61,9 +90,15 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 	_live_updates = live_updates
 	_read_again_every_seconds = read_again_every_seconds
 	if events != null:
-		events.signed_in.connect(_end_party_of_an_ended_sign_in.unbind(1))
-		events.signed_out.connect(_end_party_of_an_ended_sign_in)
-		events.sign_in_expired.connect(_end_party_of_an_ended_sign_in)
+		events.signed_in.connect(_end_what_an_ended_sign_in_held.unbind(1))
+		events.signed_out.connect(_end_what_an_ended_sign_in_held)
+		events.sign_in_expired.connect(_end_what_an_ended_sign_in_held)
+
+
+## A party or session from a sign-in that ended is over.
+func _end_what_an_ended_sign_in_held() -> void:
+	_end_party_of_an_ended_sign_in()
+	_end_session_of_an_ended_sign_in()
 
 
 # ── Parties ──────────────────────────────────────────────────────────────────
@@ -94,7 +129,7 @@ func create_party(max_size: int = 4, settings: Dictionary = {}) -> FlockRequest:
 		if _is_over(session, sign_in_number):
 			out._complete(_ended_while_on_its_way("create_party()"))
 			return
-		if not _names_a_party(result.value):
+		if not _has_an_id(result.value):
 			out._complete(_misread())
 			return
 		# Newer than every reading on its way; its only member is the player who made it.
@@ -109,7 +144,8 @@ func create_party(max_size: int = 4, settings: Dictionary = {}) -> FlockRequest:
 	return out
 
 
-## Joins the party whose invite code is [param invite_code], in any letter case.
+## Joins the party whose invite code is [param invite_code], in any letter case
+## (spaces and line breaks around it are dropped).
 ## Completes with a [FlockParty], read with its members. Joining the party the
 ## player is already in answers it again; another party is refused with
 ## `party.already_in_party`, a full one with `party.full`, and a code no open
@@ -123,7 +159,7 @@ func join_party(invite_code: String) -> FlockRequest:
 	var session := _session
 	var sign_in_number := _session._sign_in_number()
 	var out := FlockRequest.new()
-	_when_done(_send("join_party", {"invite_code": invite_code}, {}, {}, true, 0, out), func(result: FlockResult) -> void:
+	_when_done(_send("join_party", {"invite_code": invite_code.strip_edges()}, {}, {}, true, 0, out), func(result: FlockResult) -> void:
 		if not result.ok:
 			out._complete(result)
 			return
@@ -171,7 +207,7 @@ func _party_leave(party: FlockParty) -> FlockRequest:
 				and result.error_code() != FlockError.PARTY_NOT_FOUND:
 			out._complete(result)
 			return
-		_settle_reads_sent_so_far(party._sign_in_number)
+		_settle_reads_sent_so_far(party._sign_in_number, party)
 		_end_party(party, FlockParty.END_LEFT)
 		out._complete(FlockResult.success(party)))
 	return out
@@ -217,13 +253,13 @@ func _party_disband(party: FlockParty) -> FlockRequest:
 	_when_done(_send("disband_party", null, {"party_id": party.id}, {}, true, 0, out), func(result: FlockResult) -> void:
 		if not result.ok:
 			if result.error_code() == FlockError.PARTY_NOT_FOUND:
-				_settle_reads_sent_so_far(party._sign_in_number)
+				_settle_reads_sent_so_far(party._sign_in_number, party)
 				_end_party(party, _ending_of(party))
 			_forget_ending_of(party.id)
 			out._complete(result)
 			return
 		_forget_ending_of(party.id)
-		_settle_reads_sent_so_far(party._sign_in_number)
+		_settle_reads_sent_so_far(party._sign_in_number, party)
 		_end_party(party, FlockParty.END_DISBANDED)
 		out._complete(FlockResult.success(party)))
 	return out
@@ -240,7 +276,7 @@ func _change(party: FlockParty, endpoint: String, body: Dictionary) -> FlockRequ
 	_when_done(_send(endpoint, body, {"party_id": party.id}, {}, true, 0, out), func(result: FlockResult) -> void:
 		if not result.ok:
 			if result.error_code() == FlockError.PARTY_NOT_FOUND:
-				_settle_reads_sent_so_far(party._sign_in_number)
+				_settle_reads_sent_so_far(party._sign_in_number, party)
 				_end_party(party, _ending_of(party))
 			out._complete(result)
 			return
@@ -248,7 +284,7 @@ func _change(party: FlockParty, endpoint: String, body: Dictionary) -> FlockRequ
 		if _is_over(party._session, party._sign_in_number):
 			out._complete(FlockResult.success(party))
 			return
-		_settle_reads_sent_so_far(party._sign_in_number)
+		_settle_reads_sent_so_far(party._sign_in_number, party)
 		_read_numbered(func(number: int, read: FlockResult) -> void:
 			if read.ok and not _is_over(party._session, party._sign_in_number):
 				_take(number, read.value, false)
@@ -329,7 +365,7 @@ func _read_until_newest(session: FlockSession, sign_in_number: int, attempt: int
 			out._complete(_ended_while_on_its_way("Reading the party"))
 			return
 		if number <= _reads_settled_through:
-			if attempt >= _MOST_READS_WHILE_THE_PARTY_CHANGES:
+			if attempt >= _MOST_READS_WHILE_IT_CHANGES:
 				var error := FlockError.make(FlockError.UNKNOWN, "The party kept changing while it was being read.")
 				error.fix = "Read it again in a moment with get_my_party(): it changes while players join and leave and while leadership moves."
 				out._complete(FlockResult.failure(error))
@@ -347,7 +383,7 @@ func _read_numbered(done: Callable) -> void:
 	_reads_sent += 1
 	var number := _reads_sent
 	_when_done(_send("get_my_party"), func(result: FlockResult) -> void:
-		if result.ok and result.value != null and not _names_a_party(result.value):
+		if result.ok and result.value != null and not _has_an_id(result.value):
 			result = _misread()
 		done.call(number, result))
 
@@ -393,11 +429,14 @@ func _end_party_of_an_ended_sign_in() -> void:
 		_end_party(_party, FlockParty.END_SIGNED_OUT)
 
 
-## [method FlockClient.initialize] is building a new provider: the party held here
-## ends as signed out, and stops listening before the loop it listens on is freed.
+## [method FlockClient.initialize] is building a new provider: the party and
+## session held here end as signed out, and stop listening before the loop they
+## listen on is freed.
 func _stop() -> void:
 	if _party != null:
 		_end_party(_party, FlockParty.END_SIGNED_OUT)
+	if _multiplayer_session != null:
+		_end_session(_multiplayer_session, FlockMultiplayerSession.END_SIGNED_OUT)
 	_stopped = true
 
 
@@ -425,9 +464,9 @@ func _ending_of(party: FlockParty) -> String:
 
 
 ## A finished write is newer than every reading sent before it; one answered for
-## a sign-in that ended settles nothing.
-func _settle_reads_sent_so_far(sign_in_number: int) -> void:
-	if sign_in_number == _session._sign_in_number():
+## a sign-in that ended, or [param about] a party no longer held, settles nothing.
+func _settle_reads_sent_so_far(sign_in_number: int, about: FlockParty = null) -> void:
+	if sign_in_number == _session._sign_in_number() and (about == null or about == _party):
 		_reads_settled_through = _reads_sent
 
 
@@ -442,7 +481,7 @@ func _refuse_if_ended(party: FlockParty) -> FlockRequest:
 		"Read the player's party with get_my_party(), or create or join another.")
 
 
-static func _names_a_party(value: Variant) -> bool:
+static func _has_an_id(value: Variant) -> bool:
 	return value is Dictionary and not str((value as Dictionary).get("id", "")).is_empty()
 
 
@@ -454,8 +493,8 @@ static func _refuse(message: String, fix: String) -> FlockRequest:
 
 ## Settings JSON cannot carry (a Vector2, a Node, a number that is not finite) would
 ## reach the server as text: refused instead.
-static func _refuse_settings_not_json(call: String) -> FlockRequest:
-	return _refuse("%s was given settings JSON cannot carry." % call,
+static func _refuse_settings_not_json(call: String, what: String = "settings") -> FlockRequest:
+	return _refuse("%s was given %s JSON cannot carry." % [call, what],
 		"Use strings, finite numbers, booleans and null, in arrays and string-keyed dictionaries: "
 		+ "a Vector2 as {\"x\": 1, \"y\": 2}, for example.")
 
@@ -465,10 +504,405 @@ static func _misread() -> FlockResult:
 		"The server's party answer is missing the party it is about."))
 
 
-func _ended_while_on_its_way(action: String) -> FlockResult:
+func _ended_while_on_its_way(action: String, finder: String = "get_my_party()") -> FlockResult:
 	if _stopped or _session.was_replaced_by_a_new_client():
 		return FlockSession.belongs_to_an_earlier_client(action)
 	var error := FlockError.make(FlockError.NOT_SIGNED_IN,
 		"The player signed out or another player signed in while %s was on its way." % action)
-	error.fix = "Call get_my_party() once the player who made the call is signed in: it finds their party."
+	error.fix = "Call %s once the player who made the call is signed in: it finds what they hold." % finder
 	return FlockResult.failure(error)
+
+
+# ── Sessions ─────────────────────────────────────────────────────────────────
+
+## Hosts a session the signed-in player is the only one seated in, with
+## [param max_players] seats (2 to 16; 0 takes the game's default from its
+## multiplayer settings in the Flock dashboard) and [param data], the game's own
+## (comfortably under 4 KB as JSON). With [param same_version_only], players on another game
+## version cannot join. Completes with a [FlockMultiplayerSession].
+## [b]Sessions are private:[/b] other players join with its
+## [member FlockMultiplayerSession.join_code], which only the host reads. Hosting
+## while seated in another session gives that seat up.
+func host_session(max_players: int = 0, data: Dictionary = {}, same_version_only: bool = true) -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Hosting a session")
+	if max_players != 0 and (max_players < 2 or max_players > 16):
+		return _refuse("A session seats 2 to 16 players; max_players was %d." % max_players,
+			"Pass a max_players from 2 to 16 to host_session(), or 0 for the game's default.")
+	if not _json_safe(data):
+		return _refuse_settings_not_json("host_session()", "data")
+	var body := {}
+	if max_players != 0:
+		body["max_players"] = max_players
+	if not data.is_empty():
+		body["data"] = _normalize(data)
+	if not same_version_only:
+		body["same_version_only"] = false
+	return _hold_answer_of("create_multiplayer_session", body, "host_session()")
+
+
+## Takes a seat in the session whose join code is [param join_code], in any
+## letter case (spaces and line breaks around it are dropped); the host shares it. Completes with a
+## [FlockMultiplayerSession]. Joining while seated in another session gives that
+## seat up. Refused with `multiplayer.invalid_join_code` (no live session has the
+## code), `multiplayer.session_full`, `multiplayer.version_mismatch` (the session
+## keeps to the host's game version), `multiplayer.session_closed` and
+## `multiplayer.kicked` (the host removed this player before).
+func join_session(join_code: String) -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Joining a session")
+	if join_code.strip_edges().is_empty():
+		return _refuse("join_session() was given no join code.",
+			"Pass the code the session's host shared (FlockMultiplayerSession.join_code, which only the host reads).")
+	return _hold_answer_of("join_multiplayer_session", {"join_code": join_code.strip_edges()}, "join_session()")
+
+
+## The session the signed-in player holds a seat in, read now. Completes with a
+## [FlockMultiplayerSession], or null when the player is seated nowhere. After a
+## restart, this is how the game finds the seat again (the server keeps it until
+## the game's timeout, 90 seconds by default). The same object as long as the
+## seat is the player's.
+func get_my_session() -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Reading the player's session")
+	return _read_session_until_newest(_session, _session._sign_in_number())
+
+
+# ── The session's own calls (FlockMultiplayerSession forwards here) ──────────
+
+func _session_leave(held: FlockMultiplayerSession) -> FlockRequest:
+	var refused := _refuse_if_session_ended(held)
+	if refused != null:
+		return refused
+	_leaving_session_id = held.id
+	var out := FlockRequest.new()
+	_when_done(_send("leave_multiplayer_session", null, {"session_id": held.id}, {}, true, 0, out), func(result: FlockResult) -> void:
+		if _leaving_session_id == held.id:
+			_leaving_session_id = ""
+		# Out of the session already is what leaving asks for; a resent leave whose
+		# first answer was lost lands here too.
+		if not result.ok and not _is_out_of_the_session(result):
+			out._complete(result)
+			return
+		if held == _multiplayer_session:
+			_settle_session_reads_sent_so_far(held._sign_in_number)
+		_end_session(held, FlockMultiplayerSession.END_LEFT)
+		out._complete(FlockResult.success(held)))
+	return out
+
+
+func _session_end(held: FlockMultiplayerSession) -> FlockRequest:
+	return _change_session(held, "end_multiplayer_session", null)
+
+
+func _session_make_host(held: FlockMultiplayerSession, player_id: String) -> FlockRequest:
+	if player_id.is_empty():
+		return _refuse("make_host() was given no player id.",
+			"Pass the player_id of a player in FlockMultiplayerSession.players.")
+	return _change_session(held, "transfer_session_host", {"player_id": player_id})
+
+
+## A change answers the session as it now is: newer than every reading sent
+## before it. A seat the server no longer has ends the session, read once to
+## learn why.
+func _change_session(held: FlockMultiplayerSession, endpoint: String, body: Variant) -> FlockRequest:
+	var refused := _refuse_if_session_ended(held)
+	if refused != null:
+		return refused
+	var out := FlockRequest.new()
+	_when_done(_send(endpoint, body, {"session_id": held.id}, {}, true, 0, out), func(result: FlockResult) -> void:
+		if not result.ok:
+			if _is_out_of_the_session(result):
+				_learn_why_the_session_ended(held, result)
+			out._complete(result)
+			return
+		if not _has_an_id(result.value):
+			out._complete(_session_misread())
+			return
+		# An answer about a session no longer held settles nothing of the one that is.
+		if held == _multiplayer_session and not _is_over(held._session, held._sign_in_number):
+			_take_session(_number_answer_of_change(held._sign_in_number), result.value, false)
+		out._complete(FlockResult.success(held)))
+	return out
+
+
+# ── Holding, reading, heartbeats and ending ──────────────────────────────────
+
+## Sends a host or join and holds the session it answers.
+func _hold_answer_of(endpoint: String, body: Dictionary, call: String) -> FlockRequest:
+	var session := _session
+	var sign_in_number := _session._sign_in_number()
+	var out := FlockRequest.new()
+	_when_done(_send(endpoint, body, {}, {}, true, 0, out), func(result: FlockResult) -> void:
+		if not result.ok:
+			out._complete(result)
+			return
+		if _is_over(session, sign_in_number):
+			out._complete(_ended_while_on_its_way(call, "get_my_session()"))
+			return
+		if not _has_an_id(result.value):
+			out._complete(_session_misread())
+			return
+		var held := _take_session(_number_answer_of_change(sign_in_number), result.value, true)
+		if held == null:
+			var error := FlockError.make(FlockError.MULTIPLAYER_SESSION_NOT_FOUND,
+				"The session ended, or the player lost the seat, as %s was answered." % call)
+			error.fix = "Host a session, or ask the host for the join code of a live one."
+			out._complete(FlockResult.failure(error))
+			return
+		out._complete(FlockResult.success(held)))
+	return out
+
+
+## Holds a session just hosted, joined or found, ending any other one held as
+## moved, and starts its heartbeats and hearing its changes.
+func _hold_session(answer: Dictionary) -> FlockMultiplayerSession:
+	if _multiplayer_session != null:
+		_end_session(_multiplayer_session, FlockMultiplayerSession.END_MOVED_TO_ANOTHER_SESSION)
+	var held := FlockMultiplayerSession._from_answer(self, _session, answer)
+	_multiplayer_session = held
+	if is_instance_valid(_live_updates):
+		held._listener_id = _live_updates._listen(held._sign_in_number,
+			_on_session_update, _read_session_again, _read_again_every_seconds)
+	_heartbeat_failing = false
+	_heartbeat(held)
+	return held
+
+
+## Heartbeats keep the seat; a reading does not. The first goes out as soon as a
+## session is held (after a restart little of the timeout may be left), then one
+## every interval the latest reading gives, counted from when the last one was
+## sent, so a slow answer never holds the next one back. Each is sent once: the
+## next heartbeat replaces a retry. A heartbeat's answer is a reading like any
+## other. A seat the server no longer has ends the session; any other failure
+## warns once per run of failures and the heartbeats carry on. They stop once
+## [param held] is not the session held any more.
+func _heartbeat(held: FlockMultiplayerSession) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null:
+		tree.create_timer(held._heartbeat_seconds, true, false, true).timeout.connect(func() -> void:
+			if held == _multiplayer_session and not held.has_ended() and not _stopped:
+				_heartbeat(held))
+	_send_numbered_session_reading("heartbeat_multiplayer_session", held.id, func(number: int, result: FlockResult) -> void:
+		if held != _multiplayer_session or _is_over(held._session, held._sign_in_number):
+			return
+		if result.ok and _has_an_id(result.value):
+			if _heartbeat_failing:
+				_heartbeat_failing = false
+				print("[Flock] The session's heartbeats reach the server again; the seat is kept.")
+			_take_session(number, result.value, false)
+		elif not result.ok and _is_out_of_the_session(result):
+			_learn_why_the_session_ended(held, result)
+		elif not _heartbeat_failing:
+			_heartbeat_failing = true
+			var reason := result.error.message if not result.ok else "the answer had no session in it"
+			push_warning("[Flock] A session heartbeat failed: %s. Heartbeats carry on every %d s; if none reaches the server for the game's timeout (90 s by default), the server gives the seat up." % [reason, int(held._heartbeat_seconds)]), 1)
+
+
+## Numbers a reading of the session as it goes out, so an answer older than one
+## already taken changes nothing.
+func _send_numbered_session_reading(endpoint: String, session_id: String, done: Callable, attempts: int = 0) -> void:
+	_session_reads_sent += 1
+	var number := _session_reads_sent
+	var path := {"session_id": session_id} if not session_id.is_empty() else {}
+	_when_done(_send(endpoint, null, path, {}, true, attempts), func(result: FlockResult) -> void: done.call(number, result))
+
+
+## An update from the background loop: the held session's are read again.
+func _on_session_update(update: Dictionary) -> void:
+	if _multiplayer_session != null and str(update.get("session_id", "")) == _multiplayer_session.id:
+		_read_session_again()
+
+
+## Reads the held session again by its id: after an update, a resync, and at
+## intervals while the loop is paused. One reading at a time; another asked for
+## meanwhile is sent when it lands. A seat the server no longer has ends it.
+func _read_session_again() -> void:
+	_end_session_of_an_ended_sign_in()
+	var held := _multiplayer_session
+	if held == null or _stopped:
+		return
+	if _session_reading_again:
+		_session_read_again_wanted = true
+		return
+	_session_reading_again = true
+	_send_numbered_session_reading("get_multiplayer_session", held.id, func(number: int, read: FlockResult) -> void:
+		_session_reading_again = false
+		if _is_over(held._session, held._sign_in_number):
+			pass
+		elif read.ok and _has_an_id(read.value):
+			_take_session(number, read.value, false)
+		elif not read.ok and _is_out_of_the_session(read):
+			# Not even readable: the seat was given up without a word.
+			if held == _multiplayer_session:
+				_end_session(held, _session_ending_of(held, FlockMultiplayerSession.END_DROPPED))
+		elif _http != null and _http.verbose_logging:
+			print("[Flock] reading the session again failed: %s" % (read.error.message if not read.ok else "no session in the answer"))
+		if _session_read_again_wanted:
+			_session_read_again_wanted = false
+			_read_session_again())
+
+
+## A call found the seat gone: the session is read once by its id to learn why,
+## and ends with that reason ([constant FlockMultiplayerSession.END_KICKED] for a
+## removed player, [constant FlockMultiplayerSession.END_DROPPED] when it cannot
+## be read either).
+func _learn_why_the_session_ended(held: FlockMultiplayerSession, refusal: FlockResult) -> void:
+	if held != _multiplayer_session:
+		return
+	var otherwise := FlockMultiplayerSession.END_KICKED \
+		if refusal.error_code() == FlockError.MULTIPLAYER_KICKED else FlockMultiplayerSession.END_DROPPED
+	_send_numbered_session_reading("get_multiplayer_session", held.id, func(number: int, read: FlockResult) -> void:
+		if held != _multiplayer_session or _is_over(held._session, held._sign_in_number):
+			return
+		var readable := read.ok and _has_an_id(read.value)
+		if readable:
+			_take_session(number, read.value, false)
+		# A reading that still seats the player, or one a newer answer overtook, keeps the session.
+		if held == _multiplayer_session and not readable:
+			_end_session(held, _session_ending_of(held, otherwise)))
+
+
+## Reads the player's session until the reading is newer than every change this
+## game finished meanwhile, then holds what it found.
+func _read_session_until_newest(session: FlockSession, sign_in_number: int, attempt: int = 1,
+		out: FlockRequest = null) -> FlockRequest:
+	if out == null:
+		out = FlockRequest.new()
+	_send_numbered_session_reading("get_current_multiplayer_session", "", func(number: int, read: FlockResult) -> void:
+		# Seated nowhere is an answer here, not a failure.
+		if not read.ok and read.error_code() == FlockError.MULTIPLAYER_SESSION_NOT_FOUND:
+			read = FlockResult.success(null)
+		if read.ok and read.value != null and not _has_an_id(read.value):
+			read = _session_misread()
+		if not read.ok:
+			out._complete(read)
+			return
+		if _is_over(session, sign_in_number):
+			out._complete(_ended_while_on_its_way("Reading the session", "get_my_session()"))
+			return
+		if number <= _session_reads_settled_through:
+			if attempt >= _MOST_READS_WHILE_IT_CHANGES:
+				var error := FlockError.make(FlockError.UNKNOWN, "The session kept changing while it was being read.")
+				error.fix = "Read it again in a moment with get_my_session(): it changes while players join and leave and while hosting moves."
+				out._complete(FlockResult.failure(error))
+			else:
+				_read_session_until_newest(session, sign_in_number, attempt + 1, out)
+			return
+		if read.value == null:
+			_session_reads_settled_through = number
+			# Seated nowhere: the session held until now is over, and a reading of it says why.
+			if _multiplayer_session != null:
+				_learn_why_the_session_ended(_multiplayer_session, read)
+			out._complete(FlockResult.success(null))
+			return
+		out._complete(FlockResult.success(_take_session(number, read.value, true))))
+	return out
+
+
+## The one place a reading changes what is held. A reading of the held session
+## updates it or ends it; a reading of another session the player is seated in
+## holds that one with [param hold], which ends the held one as moved. Returns the
+## session held afterwards, or null. A reading numbered below the last one taken
+## changes nothing.
+func _take_session(number: int, answer: Dictionary, hold: bool) -> FlockMultiplayerSession:
+	_end_session_of_an_ended_sign_in()
+	if number <= _session_reads_settled_through:
+		return _multiplayer_session
+	_session_reads_settled_through = number
+	var held := _multiplayer_session
+	var ending := _session_ending_in(answer, _session.player_id())
+	if held != null and str(answer["id"]) == held.id:
+		if held._is_older(answer):
+			return held
+		# The reading that ends it raises nothing but ended.
+		held._take(answer, ending.is_empty())
+		if not ending.is_empty():
+			_end_session(held, _session_ending_of(held, ending))
+			return null
+		return held
+	if not hold or not ending.is_empty():
+		return null
+	return _hold_session(answer)
+
+
+## Why [param answer] says the session is no longer [param player_id]'s, or
+## empty while they hold a seat in it. The player's own seat speaks first when it
+## says removed or dropped; then a session that is over gives its own reason
+## (closing marks every seat left at once, so a left seat cannot say who left first).
+static func _session_ending_in(answer: Dictionary, player_id: String) -> String:
+	var seat_status := ""
+	if answer.get("participants") is Array:
+		for seat in answer["participants"]:
+			if seat is Dictionary and str(seat.get("player_id", "")) == player_id:
+				seat_status = str(seat.get("status", ""))
+	if seat_status == "kicked":
+		return FlockMultiplayerSession.END_KICKED
+	if seat_status == "dropped":
+		return FlockMultiplayerSession.END_DROPPED
+	if str(answer.get("status", "")) == "ended":
+		var reason: Variant = answer.get("ended_reason")
+		return str(reason) if reason is String and not str(reason).is_empty() else FlockMultiplayerSession.END_LEFT
+	# An answer without its seats says nothing about the player's.
+	if seat_status == "joined" or not answer.get("participants") is Array:
+		return ""
+	return FlockMultiplayerSession.END_LEFT
+
+
+## Why a session the player is found out of ended: this game's own leave of it,
+## else what was found.
+func _session_ending_of(held: FlockMultiplayerSession, found: String) -> String:
+	return FlockMultiplayerSession.END_LEFT if _leaving_session_id == held.id else found
+
+
+## Ends [param held] with [param reason], letting go of it, its heartbeats and
+## its listener when it is the one held. Everything is settled before its signal
+## goes out.
+func _end_session(held: FlockMultiplayerSession, reason: String) -> void:
+	if held == _multiplayer_session:
+		_multiplayer_session = null
+		_session_read_again_wanted = false
+		if held._listener_id != 0 and is_instance_valid(_live_updates):
+			_live_updates._stop_listening(held._listener_id)
+	held._listener_id = 0
+	held._end(reason)
+
+
+func _end_session_of_an_ended_sign_in() -> void:
+	if _multiplayer_session != null and _multiplayer_session.end_reason() == FlockMultiplayerSession.END_SIGNED_OUT:
+		_end_session(_multiplayer_session, FlockMultiplayerSession.END_SIGNED_OUT)
+
+
+## A finished write is newer than every reading sent before it; one answered for
+## a sign-in that ended settles nothing.
+func _settle_session_reads_sent_so_far(sign_in_number: int) -> void:
+	if sign_in_number == _session._sign_in_number():
+		_session_reads_settled_through = _session_reads_sent
+
+
+## A write's answer is newer than every reading sent before it: those are
+## settled, and the answer gets the next number, so it is taken.
+func _number_answer_of_change(sign_in_number: int) -> int:
+	_settle_session_reads_sent_so_far(sign_in_number)
+	_session_reads_sent += 1
+	return _session_reads_sent
+
+
+## The server no longer seats the player: the session is gone or over, the seat
+## was given up, or the host removed them.
+static func _is_out_of_the_session(result: FlockResult) -> bool:
+	var code := result.error_code()
+	return code == FlockError.MULTIPLAYER_SESSION_NOT_FOUND or code == FlockError.MULTIPLAYER_NOT_A_PARTICIPANT \
+		or code == FlockError.MULTIPLAYER_KICKED
+
+
+func _refuse_if_session_ended(held: FlockMultiplayerSession) -> FlockRequest:
+	if not held.has_ended():
+		return null
+	return _refuse("This session has ended (%s)." % held.end_reason(),
+		"Read the player's session with get_my_session(), or host or join another.")
+
+
+static func _session_misread() -> FlockResult:
+	return FlockResult.failure(FlockError.make(FlockError.INVALID_RESPONSE,
+		"The server's session answer is missing the session it is about."))

@@ -1,0 +1,241 @@
+class_name FlockMultiplayerSession
+extends RefCounted
+
+## The session the signed-in player holds a seat in: who is seated, who hosts,
+## its seats and the game's own data, kept up to date while the seat is the
+## player's.
+##
+## [codeblock]
+## var result: FlockResult = await Flock.multiplayer_service.host_session(4, {"map": "dunes"}).completed
+## if result.ok:
+##     var session: FlockMultiplayerSession = result.value
+##     session.players_changed.connect(_show_lobby)
+##     session.ended.connect(func(reason: String) -> void: print("session over: ", reason))
+##     print("share this code with your friends: ", session.join_code)
+## [/codeblock]
+##
+## [b]Private by default.[/b] A session is joined with its
+## [member join_code] alone, and only the host reads the code: the other players
+## read an empty one. The host hands it out (a lobby screen, a party's chat).
+##
+## [b]The SDK keeps it.[/b] A player holds one seat at a time per game, and
+## [method FlockMultiplayerProvider.host_session], [method FlockMultiplayerProvider.join_session]
+## and [method FlockMultiplayerProvider.get_my_session] hand back this same object
+## for as long as the seat is the player's. The SDK keeps the seat with
+## heartbeats at the interval the server sets (20 seconds with the server's
+## default timeouts), and hears every change in the background: a player joining,
+## leaving or being dropped, hosting moving. While the server cannot send changes
+## (busy, or out of reach) it is read again every
+## [member FlockConfig.multiplayer_read_again_seconds].
+##
+## [b]A seat outlives the game.[/b] Quitting does not leave the session: a
+## restart finds the seat again with
+## [method FlockMultiplayerProvider.get_my_session]. Once heartbeats stop, the
+## server gives the seat up after the game's timeout (90 seconds by default), and
+## a silent host's session moves to another player after 60. Call [method leave]
+## when the player chooses to go, so the others see it at once.
+##
+## [b]Signals arrive on a later frame[/b], with the session already up to date.
+
+## Why a session stopped being the player's: [member end_reason] and
+## [signal ended]. An open set: the server can add reasons, so compare with
+## these constants and keep a default.
+## The player left it, with [method leave] or from another device.
+const END_LEFT := "left"
+## The host ended it, with [method end].
+const END_ENDED_BY_HOST := "ended_by_host"
+## The host left and nobody was left to take over.
+const END_HOST_LEFT := "host_left"
+## Every player left.
+const END_EMPTY := "empty"
+## It reached the longest a session may last, set in the game's multiplayer
+## settings in the Flock dashboard.
+const END_EXPIRED := "expired"
+## The server stopped hearing from the player's heartbeats and gave the seat up.
+const END_DROPPED := "dropped"
+## The host removed the player, who cannot rejoin this session.
+const END_KICKED := "kicked"
+## The player hosted or joined another session, which gives this seat up.
+const END_MOVED_TO_ANOTHER_SESSION := "moved_to_another_session"
+## The sign-in the session belonged to ended: a sign-out, another player signing
+## in, the sign-in expiring, or [method FlockClient.initialize] running again.
+## The player still holds the seat on the server until it times out;
+## [method FlockMultiplayerProvider.get_my_session] after signing in finds it.
+const END_SIGNED_OUT := "signed_out"
+
+## The seated players changed: [member players] is up to date.
+signal players_changed
+## Another player hosts the session now: [member host_player_id] is up to date.
+signal host_changed
+## The session stopped being the player's, raised once, with [param reason] one
+## of the `END_` constants or a reason the server added. Its calls are refused
+## from then on.
+signal ended(reason: String)
+
+## The session's id.
+var id: String = ""
+## The code other players join with, through
+## [method FlockMultiplayerProvider.join_session]; letter case does not matter.
+## [b]Empty unless the signed-in player hosts[/b]: sessions are private, so only
+## the host reads the code. When hosting moves to this player, the code arrives
+## with that change, before [signal host_changed].
+var join_code: String = ""
+## The player who hosts the session. Only the host can end it or hand hosting
+## over; when the host leaves or goes silent, the player seated longest hosts.
+var host_player_id: String = ""
+## The players seated now, longest seated first. A new array on every change.
+var players: Array[FlockMultiplayerSessionPlayer] = []
+## How many players the session seats, 2 to 16.
+var max_players: int = 0
+## The game's own data on the session, as the host set it.
+var data: Dictionary = {}
+
+var _owner: WeakRef
+## The signed-in player when the seat became theirs, and that sign-in.
+var _player_id: String = ""
+var _session: FlockSession
+var _sign_in_number: int = 0
+## Set once, when the session ends.
+var _end_reason: String = ""
+## The loop's id for this session's listener, or 0.
+var _listener_id: int = 0
+## How often to heartbeat, as the server says for the game's timeouts.
+var _heartbeat_seconds: float = 20.0
+## Grows each time hosting moves: a reading with a lower one is older than what is held.
+var _host_epoch: int = 0
+## Holds this session until the signals raised for a later frame have gone out,
+## so the SDK letting go of an ended session does not free it before
+## [signal ended] fires.
+var _keep_alive_until_raised: FlockMultiplayerSession
+var _raises_waiting: int = 0
+
+
+## True when the signed-in player hosts the session.
+func is_host() -> bool:
+	return host_player_id == _player_id
+
+
+## True once the session is no longer the player's here: its calls are then
+## refused and it hears nothing more.
+func has_ended() -> bool:
+	return not end_reason().is_empty()
+
+
+## Empty while the seat is the player's; one of the `END_` constants (or a
+## reason the server added) once it has ended. A session whose sign-in ended
+## reads [constant END_SIGNED_OUT] at once, before [signal ended] reaches the game.
+func end_reason() -> String:
+	if not _end_reason.is_empty():
+		return _end_reason
+	if _session == null or _session._sign_in_number() != _sign_in_number \
+			or _session.was_replaced_by_a_new_client():
+		return END_SIGNED_OUT
+	return ""
+
+
+## Gives up the seat. When the host leaves, the player seated longest hosts; the
+## last one out ends the session. A server that says the player holds no seat
+## any more counts as leaving. Completes with this [FlockMultiplayerSession],
+## ended as [constant END_LEFT].
+func leave() -> FlockRequest:
+	return _call("leave", [])
+
+
+## Ends the session for every player and frees every seat. Host only.
+## Completes with this [FlockMultiplayerSession], ended as
+## [constant END_ENDED_BY_HOST].
+func end() -> FlockRequest:
+	return _call("end", [])
+
+
+## Hands hosting to [param player_id], who must be seated. Host only.
+## Completes with this [FlockMultiplayerSession], [member host_player_id] up to date.
+func make_host(player_id: String) -> FlockRequest:
+	return _call("make_host", [player_id])
+
+
+func _call(what: String, arguments: Array) -> FlockRequest:
+	var owner: FlockMultiplayerProvider = _owner.get_ref() if _owner != null else null
+	if owner == null:
+		return FlockRequest._completed_with(FlockSession.belongs_to_an_earlier_client("A session call"))
+	return owner.callv("_session_" + what, [self] + arguments)
+
+
+# ── For the SDK's own use ────────────────────────────────────────────────────
+
+static func _from_answer(owner: FlockMultiplayerProvider, session: FlockSession, answer: Dictionary) -> FlockMultiplayerSession:
+	var made := FlockMultiplayerSession.new()
+	made._owner = weakref(owner)
+	made._session = session
+	made._sign_in_number = session._sign_in_number()
+	made._player_id = session.player_id()
+	# Taken before the id is set, so the first answer raises nothing.
+	made._take(answer)
+	made.id = str(answer.get("id", ""))
+	return made
+
+
+## True when [param answer] was read before what is held: hosting moved since.
+func _is_older(answer: Dictionary) -> bool:
+	return int(answer.get("host_epoch", _host_epoch)) < _host_epoch
+
+
+## Takes a newer answer and, with [param raise_changes], raises what it changed
+## on a later frame.
+func _take(answer: Dictionary, raise_changes: bool = true) -> void:
+	var players_before := _player_ids(players)
+	var host_before := host_player_id
+	var epoch_before := _host_epoch
+	join_code = str(answer["join_code"]) if answer.get("join_code") is String else ""
+	host_player_id = str(answer.get("host_player_id", host_player_id))
+	max_players = int(answer.get("max_players", max_players))
+	_host_epoch = int(answer.get("host_epoch", _host_epoch))
+	var new_data: Variant = answer.get("data")
+	data = (new_data as Dictionary).duplicate(true) if new_data is Dictionary else {}
+	# An interval that is missing, zero or below keeps the one held (20 s until the server gives one).
+	var interval: Variant = answer.get("heartbeat_interval_seconds")
+	if (interval is float or interval is int) and float(interval) > 0.0:
+		_heartbeat_seconds = maxf(1.0, float(interval))
+	if answer.get("participants") is Array:
+		var seated: Array[FlockMultiplayerSessionPlayer] = []
+		for seat in answer["participants"]:
+			if seat is Dictionary and str(seat.get("status", "")) == "joined":
+				seated.append(FlockMultiplayerSessionPlayer.from_dict(seat))
+		players = seated
+	if id.is_empty() or not raise_changes:
+		return
+	if _player_ids(players) != players_before:
+		_raise(players_changed)
+	# Hosting that moved away and back between two readings moved all the same.
+	if host_player_id != host_before or _host_epoch != epoch_before:
+		_raise(host_changed)
+
+
+## Ends the session once, with [param reason]; a sign-in that ended reads as
+## [constant END_SIGNED_OUT] whatever ended it. Raises [signal ended] on a later frame.
+func _end(reason: String) -> void:
+	if not _end_reason.is_empty():
+		return
+	var signed_out := end_reason() == END_SIGNED_OUT
+	_end_reason = END_SIGNED_OUT if signed_out else reason
+	_raise(ended, [_end_reason])
+
+
+func _raise(which: Signal, arguments: Array = []) -> void:
+	_keep_alive_until_raised = self
+	_raises_waiting += 1
+	_raise_now.call_deferred(which, arguments)
+
+
+func _raise_now(which: Signal, arguments: Array) -> void:
+	which.emit.callv(arguments)
+	_raises_waiting -= 1
+	if _raises_waiting == 0:
+		_keep_alive_until_raised = null
+
+
+static func _player_ids(list: Array[FlockMultiplayerSessionPlayer]) -> PackedStringArray:
+	var ids := PackedStringArray()
+	for player in list:
+		ids.append(player.player_id)
+	return ids
