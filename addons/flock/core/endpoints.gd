@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 95 rows — 94 distinct `/v1` operations plus the one documented alias row
+## 96 rows — 95 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 49, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
+## EMPTY 0, ENVELOPED 50, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -231,6 +231,10 @@ const ALL := {
 	# when either is dropped.
 	"update_player_data": {"method": "POST", "path": "/v1/game_command/update_player_data", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
 	"update_player_data_key": {"method": "POST", "path": "/v1/game_command/update_player_data_key", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
+	# Held by the server until something changes. Sent only by FlockLiveUpdates, on its own
+	# HTTPRequest and never through the transport, so `retryable` is never read: the loop
+	# holds again itself, after an answer or a pause.
+	"wait_for_updates": {"method": "GET", "path": "/v1/live/updates", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 }
 
 

@@ -23,6 +23,7 @@ namespace Flock
         private static FlockAssetProvider _assets;
         private static FlockAnalyticsProvider _analytics;
         private static FlockNotificationProvider _notifications;
+        private static FlockMultiplayerProvider _multiplayerService;
 
         /// <summary>Signing a player in and out, and their credentials.</summary>
         public static FlockAuthProvider Auth
@@ -150,6 +151,20 @@ namespace Flock
             }
         }
 
+        /// <summary>Parties, sessions and matchmaking.</summary>
+        public static FlockMultiplayerProvider MultiplayerService
+        {
+            get
+            {
+                GodotObject current = Provider("multiplayer_service");
+                if (_multiplayerService == null || !_multiplayerService.Wraps(current))
+                {
+                    _multiplayerService = new FlockMultiplayerProvider(current);
+                }
+                return _multiplayerService;
+            }
+        }
+
         private static FlockEvents _events;
 
         /// <summary>What the SDK announces. See <see cref="FlockEvents"/>.</summary>
@@ -190,6 +205,7 @@ namespace Flock
             _assets = null;
             _analytics = null;
             _notifications = null;
+            _multiplayerService = null;
             _events = null;
         }
     }

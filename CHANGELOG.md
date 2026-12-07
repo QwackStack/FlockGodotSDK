@@ -5,6 +5,27 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-06
+
+Multiplayer setup: `Flock.multiplayer_service`, and the background updates parties, sessions and searches will use.
+
+### Added
+
+- **`Flock.multiplayer_service`** (C#: `Flock.MultiplayerService`), where parties, sessions and matchmaking will live.
+  It is not called `Flock.multiplayer` because every Godot node, the `Flock` autoload included, already has the
+  engine's own `multiplayer` property. It has no calls of its own in this version.
+- **Background updates**: while the player holds a party, a search or a session, the SDK hears their changes through
+  one call the server holds until something changes (under 0.1 s, measured, from another player joining the party
+  to the change reaching this game). Nothing is sent while the player holds none of them. A quiet hold never marks the game offline. When the
+  server switches background updates off (`live_updates.disabled`) or answers too many calls a minute, the SDK reads
+  the party, search or session again at intervals until the server's `Retry-After`, then goes back. A sign-out,
+  another player signing in, `Flock.initialize()` and the SDK's teardown stop it, and an answer that arrives after one
+  of them is dropped. No call in this version holds a party, a search or a session yet.
+
+### Changed
+
+- The fix for `live_updates.disabled` now says nothing needs doing: the SDK reads again at intervals by itself.
+
 ## [1.2.0] - 2026-12-06
 
 Error codes as named constants, and the fixes for the multiplayer, party and matchmaking codes ahead of those features.

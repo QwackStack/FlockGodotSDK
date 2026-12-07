@@ -114,7 +114,17 @@ var analytics: FlockAnalyticsProvider
 ## [signal FlockEvents.notification_received] ride the reads it makes.
 var notifications: FlockNotificationProvider
 
+## Parties, sessions and matchmaking. See [FlockMultiplayerProvider].
+##
+## [b]Named [code]multiplayer_service[/code] because [code]multiplayer[/code] is
+## taken:[/b] this autoload is a [Node], and every node already has the engine's
+## own [member Node.multiplayer].
+var multiplayer_service: FlockMultiplayerProvider
+
 var _http: FlockHttpClient
+## The background updates of the party, session and search; rebuilt on every
+## [method initialize], because it belongs to the session it is built over.
+var _live_updates: FlockLiveUpdates
 var _cache: FlockCache
 var _asset_cache: FlockAssetCache
 var _asset_downloader: FlockAssetDownloader
@@ -314,6 +324,15 @@ func initialize(config: FlockConfig) -> FlockResult:
 	shop = FlockShopProvider.new(_http, _session, events, _cache, player, analytics)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
+	# The old loop listens for the session just replaced: stopped, so no answer to
+	# its hold raises anything for the new configuration, then freed.
+	if _live_updates != null:
+		_live_updates._stop()
+		_live_updates.queue_free()
+	_live_updates = FlockLiveUpdates.new(_http, _session, events)
+	_live_updates.verbose_logging = config.verbose_logging
+	add_child(_live_updates)
+	multiplayer_service = FlockMultiplayerProvider.new(_http, _session, events, _cache, _live_updates)
 	_wire_auth()
 
 	# Asset bytes get their own store and their own transport, both rebuilt per
@@ -459,9 +478,14 @@ func set_token_store(store: FlockTokenStore) -> void:
 		# them on the old one, so after a swap a read on any of them refused a
 		# player auth had just signed in, as "not signed in".
 		for provider in [game, game_config, player, shop, leaderboard,
-				assets, analytics, notifications]:
+				assets, analytics, notifications, multiplayer_service]:
 			if provider != null and "_session" in provider:
 				provider._session = _session
+		# The background updates belonged to the old session's player: stopped, and
+		# pointed at the new session, which starts signed out.
+		if _live_updates != null:
+			_live_updates._stop()
+			_live_updates._session = _session
 		if player != null:
 			player._commands._session = _session
 		# A rebuilt auth starts with no sign-out steps, and a sign-out that forgot
