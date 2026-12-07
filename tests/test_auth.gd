@@ -436,6 +436,7 @@ func _refresh_seam(t) -> void:
 	var session5: FlockSession = kit5["session"]
 	var http5: RouteFake = kit5["http"]
 	session5.adopt(_login_payload("p-1", -60.0), FlockAuthInfo.METHOD_EMAIL)
+	var sign_in_number_before_renewals := session5._sign_in_number()
 	http5.routes = {REFRESH: [{"text": JSON.stringify(_login_payload("p-1", 3600.0))}]}
 	var first := session5.refresh()
 	var second := session5.refresh()
@@ -456,7 +457,15 @@ func _refresh_seam(t) -> void:
 	# The counter must answer "is this the same signed-in player", so a renewal
 	# must not move it. If it did, the second renewal of a sign-in would discard
 	# its own answer.
-	t.equal(session5._sign_in_number(), 1, "one sign-in, however many renewals")
+	t.equal(session5._sign_in_number(), sign_in_number_before_renewals, "one sign-in, however many renewals")
+
+	t.test("no two sessions in one process share a sign-in number")
+	# A party made under one session must not pass for a sign-in of the session a
+	# token store swap or a re-initialize put in its place.
+	var other_session := FlockSession.new(kit5["http"], FlockEvents.new(), FlockTokenStore.new())
+	other_session.adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	t.check(other_session._sign_in_number() != session5._sign_in_number(),
+		"%d and %d" % [other_session._sign_in_number(), session5._sign_in_number()])
 
 
 # ── A renewal answered after the player it was sent for has gone ─────────────

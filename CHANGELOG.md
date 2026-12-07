@@ -5,6 +5,37 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-07
+
+Parties: players group up by invite code, and every player's game hears each change.
+
+### Added
+
+- **Parties on `Flock.multiplayer_service`**: `create_party(max_size, settings)` makes one the player leads,
+  `join_party(invite_code)` joins one by its code in any letter case, and `get_my_party()` finds the player's party after
+  a restart (or answers `null`). A player is in one party at a time per game.
+- **`FlockParty`**, the player's party, kept up to date while it is theirs: `members` (`FlockPartyMember`, in the order
+  they joined), `leader_player_id` and `is_leader()`, `invite_code`, `max_size` and the game's own `settings`. Its calls:
+  `leave()`, and for the leader `kick(player_id)`, `make_leader(player_id)`, `update(max_size, settings)` and
+  `disband()`. The SDK keeps it: the three calls above hand back the same object for as long as the player is in it.
+- **Signals for each change**, whoever made it: `members_changed`, `leader_changed`, `settings_changed` and
+  `ended(reason)`, with the reason one of `FlockParty.END_LEFT`, `END_DISBANDED`, `END_KICKED`, `END_REMOVED` or
+  `END_SIGNED_OUT`. Changes arrive through the background updates of 1.3.0, which now run while the player holds a party.
+- Settings are the game's own JSON: values JSON cannot carry (a `Vector2`, an infinite number) are refused before
+  sending, with `flock.invalid_argument` and a fix.
+- **`FlockConfig.multiplayer_read_again_seconds`** (10 by default): how often the party is read again while the server
+  cannot send its changes. `0` never reads at intervals.
+- A guide, [Multiplayer: parties](addons/flock/docs/multiplayer.md).
+- In C#, the party's calls are awaitable like every other call: `LeaveAsync()`, `KickAsync()`, `MakeLeaderAsync()`,
+  `UpdateAsync()` and `DisbandAsync()`, each completing with the `FlockParty`.
+
+### Changed
+
+- The fixes for the party error codes now name the calls they are about (`get_my_party()`, `FlockParty.leave()`,
+  `make_leader()`, `kick()` and `update()`).
+- Creating a party, removing a player, handing over leadership and disbanding are never sent a second time after a lost
+  answer: measured against the server, a second send after the first one worked is refused.
+
 ## [1.3.0] - 2026-12-06
 
 Multiplayer setup: `Flock.multiplayer_service`, and the background updates parties, sessions and searches will use.

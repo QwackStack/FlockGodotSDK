@@ -387,6 +387,13 @@ namespace Flock
             set => Resource.Set("analytics_event_buffer_flush_interval_seconds", Variant.From(value));
         }
 
+        /// <summary>How often, in seconds, the player's party is read again while the server cannot send its changes in the background (busy, rate limited, or out of reach); at least 1. At other times changes arrive as they happen and this is not used. <c>0</c> never reads at intervals: the party is then read again only after each call this game makes and when the background updates come back.</summary>
+        public double MultiplayerReadAgainSeconds
+        {
+            get => Resource.Get("multiplayer_read_again_seconds").AsDouble();
+            set => Resource.Set("multiplayer_read_again_seconds", Variant.From(value));
+        }
+
         /// <summary>Where generated typed accessors are written.</summary>
         /// <remarks>
         /// <para><b>Deliberately outside <c>addons/flock/</c>.</b> The addon folder is replaced wholesale when the plugin is updated, which would silently delete generated code living inside it.</para>

@@ -100,16 +100,24 @@ func _init(http: FlockHttpClient = null, session: FlockSession = null, events: F
 		events.sign_in_expired.connect(_on_sign_in_changed)
 
 
-## Starts listening: [param on_update] gets each update (the server's own
-## dictionary: `type`, `reason`, `party_id`, `ticket_id`, `session_id`, ...), and
-## [param on_read_again] is called when the listener must read its party, search
-## or session again — after a resync, and while the loop is paused, once
-## [param read_again_every_seconds] (at least 1) have passed since the last answer.
-## Returns the id [method _stop_listening] takes. Called from inside another
-## listener's call, the new listener hears from the next answer on.
-func _listen(on_update: Callable, on_read_again: Callable, read_again_every_seconds: float) -> int:
+## Starts listening for the sign-in [param sign_in_number] (the session's
+## [method FlockSession._sign_in_number] when the listener's object was made):
+## [param on_update] gets each update (the server's own dictionary: `type`,
+## `reason`, `party_id`, `ticket_id`, `session_id`, ...), and [param on_read_again]
+## is called when the listener must read its party, search or session again —
+## after a resync, and while the loop is paused, once
+## [param read_again_every_seconds] (at least 1) have passed since the last
+## answer; 0 or less never reads at intervals. Returns the id
+## [method _stop_listening] takes, or 0 when that sign-in is no longer the one in
+## force: an object made for a player who signed out never hears the next one's
+## updates. Called from inside another listener's call, the new listener hears
+## from the next answer on.
+func _listen(sign_in_number: int, on_update: Callable, on_read_again: Callable,
+		read_again_every_seconds: float) -> int:
 	_on_sign_in_changed()
-	var every := maxf(1.0, read_again_every_seconds)
+	if sign_in_number != _sign_in_number or not _still_for_this_sign_in():
+		return 0
+	var every := maxf(1.0, read_again_every_seconds) if read_again_every_seconds > 0.0 else 0.0
 	var id := _next_listener_id
 	_next_listener_id += 1
 	_listeners[id] = {
@@ -394,7 +402,8 @@ func _tick() -> void:
 	for id in _listeners.keys():
 		if hold_number != _hold_number:
 			return
-		if _listeners.has(id) and now >= int(_listeners[id]["next_read_again_milliseconds"]):
+		if _listeners.has(id) and float(_listeners[id]["read_again_every_seconds"]) > 0.0 \
+				and now >= int(_listeners[id]["next_read_again_milliseconds"]):
 			_listeners[id]["next_read_again_milliseconds"] = \
 				now + int(float(_listeners[id]["read_again_every_seconds"]) * 1000.0)
 			_read_again(id)

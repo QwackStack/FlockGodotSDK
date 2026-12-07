@@ -111,14 +111,14 @@ const ALL := {
 	"cancel_ticket": {"method": "DELETE", "path": "/v1/matchmaking/ticket/{ticket_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"create_log_event": {"method": "POST", "path": "/v1/log_event/single", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"create_log_events": {"method": "POST", "path": "/v1/log_event", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"create_party": {"method": "POST", "path": "/v1/party", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"create_party": {"method": "POST", "path": "/v1/party", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"create_ticket": {"method": "POST", "path": "/v1/matchmaking/ticket", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# Not retryable: consuming grants currency, so a re-send after an ambiguous
 	# failure can spend a row the server already used. Same double-spend risk as
 	# a purchase, and the server answers a second consume with a 409 rather than
 	# repeating the first one's result.
 	"consume_inventory_entry": {"method": "POST", "path": "/v1/player_inventory/{inventory_id}/consume", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
-	"disband_party": {"method": "DELETE", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"disband_party": {"method": "DELETE", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"end_session": {"method": "PATCH", "path": "/v1/analytics/sessions/{session_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"get_around_me": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/around-me", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_asset": {"method": "GET", "path": "/v1/asset/{asset_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
@@ -161,7 +161,7 @@ const ALL := {
 	"get_standings": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/standings", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_ticket": {"method": "GET", "path": "/v1/matchmaking/ticket/{ticket_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"join_party": {"method": "POST", "path": "/v1/party/join", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
-	"kick_party_member": {"method": "POST", "path": "/v1/party/{party_id}/kick", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"kick_party_member": {"method": "POST", "path": "/v1/party/{party_id}/kick", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"leave_party": {"method": "POST", "path": "/v1/party/{party_id}/leave", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"list_player_data": {"method": "GET", "path": "/v1/player_data", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": false},
 	"list_queues": {"method": "GET", "path": "/v1/matchmaking/queues", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
@@ -221,7 +221,7 @@ const ALL := {
 	"start_session": {"method": "POST", "path": "/v1/analytics/sessions", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"track_event": {"method": "POST", "path": "/v1/analytics/events/single", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"track_events": {"method": "POST", "path": "/v1/analytics/events", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
-	"transfer_party_leadership": {"method": "POST", "path": "/v1/party/{party_id}/transfer", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"transfer_party_leadership": {"method": "POST", "path": "/v1/party/{party_id}/transfer", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"unlock_achievement": {"method": "POST", "path": "/v1/game_command/unlock_achievement", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"unregister_device_token": {"method": "POST", "path": "/v1/device_token/unregister", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"update_party": {"method": "PATCH", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},

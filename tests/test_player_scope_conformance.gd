@@ -66,11 +66,21 @@ const METHOD_EXEMPT := {
 	"notifications.register_device_token": "a write: which player a token is remembered for, across a switch and a sign-out, is the N2 suite's",
 	"notifications.unregister_device_token": "a write, covered by the N2 suite",
 	"shop.purchase": "a write: never cached, queued or coalesced, covered by the P5 suite",
+	"multiplayer_service.create_party": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G31 parties suite)",
+	"multiplayer_service.join_party": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G31 parties suite)",
 }
 
 
 func _specs() -> Array:
 	return [
+		{
+			"name": "multiplayer_service.get_my_party", "file": "multiplayer_service.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockMultiplayerProvider.new(http, session, events, cache, null),
+			"routes": func(player: String) -> Dictionary: return {"/v1/party/me": [{"text": _enveloped(
+				'{"id":"party-%s","game_id":"g","leader_player_id":"%s","status":"active","invite_code":"ABC123","max_size":4,"settings":{},"created_at":"2026-12-07T10:00:00Z","updated_at":"2026-12-07T10:00:00Z","members":[{"player_id":"%s","game_version_id":null,"joined_at":"2026-12-07T10:00:00Z"}]}' % [player, player, player])}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_my_party(),
+			"owner": func(v) -> String: return "" if v == null else (v as FlockParty).leader_player_id,
+		},
 		{
 			"name": "notifications.get_inbox", "file": "notifications.gd", "clears_on_session_end": true,
 			"make": func(http, session, events, cache) -> Object: return FlockNotificationProvider.new(http, session, events, cache),

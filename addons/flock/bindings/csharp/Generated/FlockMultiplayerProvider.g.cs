@@ -23,5 +23,32 @@ namespace Flock
         /// <summary>Whether this facade speaks to <paramref name="provider"/>, not one an earlier initialize built.</summary>
         internal bool Wraps(GodotObject provider) =>
             GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
+
+        /// <summary>Makes a party the signed-in player leads and is the only member of, holding <paramref name="maxSize"/> players (2 to 64) and carrying <paramref name="settings"/>, the game's own data. Completes with a <see cref="FlockParty"/>; share its <c>FlockParty.invite_code</c> for others to join with. A player already in a party is refused with <c>party.already_in_party</c>.</summary>
+        public async Task<FlockResult<FlockParty>> CreatePartyAsync(long maxSize = 4, Godot.Collections.Dictionary settings = null, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("create_party", maxSize, settings ?? new Godot.Collections.Dictionary()).AsGodotObject();
+            return new FlockResult<FlockParty>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
+
+        /// <summary>Joins the party whose invite code is <paramref name="inviteCode"/>, in any letter case. Completes with a <see cref="FlockParty"/>, read with its members. Joining the party the player is already in answers it again; another party is refused with <c>party.already_in_party</c>, a full one with <c>party.full</c>, and a code no open party has with <c>party.invalid_invite_code</c>.</summary>
+        public async Task<FlockResult<FlockParty>> JoinPartyAsync(string inviteCode, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("join_party", inviteCode).AsGodotObject();
+            return new FlockResult<FlockParty>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
+
+        /// <summary>The signed-in player's party, read now. Completes with a <see cref="FlockParty"/>, or null when the player is in none. After a restart, this is how the game finds the party the player was in. The same object as long as the party is the player's.</summary>
+        public async Task<FlockResult<FlockParty>> GetMyPartyAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("get_my_party").AsGodotObject();
+            return new FlockResult<FlockParty>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockParty(o)));
+        }
     }
 }
