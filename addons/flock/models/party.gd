@@ -23,6 +23,10 @@ extends RefCounted
 ## cannot send changes (busy, or out of reach) it is read again every
 ## [member FlockConfig.multiplayer_read_again_seconds].
 ##
+## [b]A party searches as one:[/b] its leader calls [method find_match], and
+## every member's game, the leader's too, hears the search through
+## [signal search_started]; connect it when the party is made or joined.
+##
 ## [b]Signals arrive on a later frame[/b], with the party already up to date.
 
 ## Why a party stopped being the player's: [member end_reason] and
@@ -52,6 +56,10 @@ signal settings_changed
 ## The party stopped being the player's, raised once, with [param reason] one of
 ## the `END_` constants. Its calls are refused from then on.
 signal ended(reason: String)
+## The leader put the party in a queue: [param search] is this player's part of
+## it, which every member's game follows to the same match. Raised in every
+## member's game, the leader's too.
+signal search_started(search: FlockMatchSearch)
 
 ## The party's id.
 var id: String = ""
@@ -133,6 +141,17 @@ func make_leader(player_id: String) -> FlockRequest:
 ## sending. Leader only. Completes with this [FlockParty], read again.
 func update(max_size: int = 0, settings: Variant = null) -> FlockRequest:
 	return _call("update", [max_size, settings])
+
+
+## Searches for a match with the whole party, in the queue named
+## [param queue_name] (as it is named in the Flock dashboard, letter case
+## included), carrying [param attributes], the game's own data, which the
+## server keeps with the search and never reads. Leader only: a member is
+## refused with `matchmaking.not_party_leader`. Completes with a [FlockMatchSearch]
+## (the leader's own) once the server has queued it; every member's game hears
+## [signal search_started]. The party is matched together, never split.
+func find_match(queue_name: String, attributes: Dictionary = {}) -> FlockRequest:
+	return _call("find_match", [queue_name, attributes])
 
 
 ## Disbands the party, so every player in it is free to make or join another.

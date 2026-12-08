@@ -22,6 +22,9 @@ const PARTY := "01M8XSB7P1VJ3E2K9D4C6H0ZRA"
 
 const ME := "/v1/party/me"
 const JOIN := "/v1/party/join"
+## The player's own search, read whenever a party is held (G33).
+const SEARCH := "/v1/matchmaking/ticket/current"
+const NO_SEARCH := '{"detail":{"code":"matchmaking.ticket_not_found","message":"No matchmaking ticket found"}}'
 const KICK := "/kick"
 const TRANSFER := "/transfer"
 const LEAVE := "/leave"
@@ -218,12 +221,13 @@ func _joining_and_finding(t) -> void:
 
 	t.test("join_party sends the code without the spaces around it, letter case as typed, then reads the party with its members")
 	http.routes = {ME: [{"text": _enveloped(_detail([LEADER, FRIEND]))}],
-		JOIN: [{"text": _enveloped(_party())}]}
+		JOIN: [{"text": _enveloped(_party())}], SEARCH: [{"status": 404, "text": NO_SEARCH}]}
 	var result: FlockResult = await t.await_request(kit["provider"].join_party(" k7q2xm\n"))
 	t.check(result.ok, str(result.error_code()))
 	t.equal(JSON.parse_string(http.bodies[JOIN]), {"invite_code": "k7q2xm"},
 		"a code pasted with a space or a line break still works; the server matches any letter case")
-	t.equal(http.calls, [JOIN, ME] as Array[String])
+	# Then the player's search is read once, so a member follows a search the party already runs.
+	t.equal(http.calls, [JOIN, ME, SEARCH] as Array[String])
 	var party: FlockParty = result.value
 	t.equal(FlockParty._member_ids(party.members), PackedStringArray([LEADER, FRIEND]))
 	t.check(not party.is_leader())
@@ -352,10 +356,11 @@ func _hearing_changes(t) -> void:
 	await t.wait(0.1)
 	t.equal(http.calls.size(), 0)
 
-	t.test("a resync reads the party again")
+	t.test("a resync reads the party again, and the player's search while none is held")
+	http.routes[SEARCH] = [{"status": 404, "text": NO_SEARCH}]
 	loop.answer(200, LiveSuite._FIRST)
 	await t.wait(0.1)
-	t.equal(http.calls, [ME] as Array[String])
+	t.equal(http.calls, [ME, SEARCH] as Array[String])
 
 	t.test("updates arriving while a reading is out send one more reading, not one each")
 	http.calls.clear()

@@ -1,7 +1,7 @@
 # Flock for Godot
 
 Flock's game backend services from Godot, in GDScript and C#: sign-in, player data, the shop,
-leaderboards, notifications, remote config, analytics, assets, parties and sessions.
+leaderboards, notifications, remote config, analytics, assets, parties, sessions and matchmaking.
 
 ## Start here
 
@@ -22,7 +22,7 @@ leaderboards, notifications, remote config, analytics, assets, parties and sessi
 | [Shop and inventory](docs/shop.md) | Catalogue, purchases, consuming, inventory |
 | [Leaderboards](docs/leaderboards.md) | Boards, standings, rank, around-me |
 | [Notifications](docs/notifications.md) | The inbox, templates, scheduled reminders, push tokens |
-| [Multiplayer: parties and sessions](docs/multiplayer.md) | Parties by invite code and private sessions by join code, kept up to date in the background |
+| [Multiplayer: parties, sessions and matchmaking](docs/multiplayer.md) | Parties by invite code, private sessions by join code, and searching a queue alone or as a party, kept up to date in the background |
 | [Assets](docs/assets.md) | Library, downloads, textures, audio, the binary cache |
 | [Analytics](docs/analytics.md) | Sessions, screens, gameplay events, transactions |
 | [Diagnostics](docs/diagnostics.md) | Exceptions, logic errors and debug entries |

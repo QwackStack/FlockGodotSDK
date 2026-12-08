@@ -290,10 +290,10 @@ extends Resource
 
 @export_group("Multiplayer")
 
-## How often, in seconds, the player's party or session is read again while the server cannot
+## How often, in seconds, the player's party, session or search is read again while the server cannot
 ## send its changes in the background (busy, rate limited, or out of reach); at
 ## least 1. At other times changes arrive as they happen and this is not used. `0` never reads
-## at intervals: the party or session is then read again only after each call this game makes
+## at intervals: the party, session or search is then read again only after each call this game makes
 ## and when the background updates come back.
 @export_range(0.0, 600.0, 0.5) var multiplayer_read_again_seconds: float = 10.0
 

@@ -611,17 +611,21 @@ const HINTS := {
 		+ "dashboard; check the name there, letter case included, and `FlockConfig.api_key`.",
 	"matchmaking.ticket_not_found":
 		"No search by that id for the signed-in player: a player reads or cancels only their own "
-		+ "searches. Asking for the current search, it means the player has not searched in this "
-		+ "game yet.",
+		+ "searches. `FlockMatchSearch.cancel()` counts this as cancelled; search again with "
+		+ "`find_match()`.",
 	"matchmaking.match_not_found":
 		"No match by that id has the signed-in player in it; only the players in a match can read "
 		+ "it.",
 	"matchmaking.already_queued":
 		"A player in this search is already searching, and a player searches once at a time per "
-		+ "game. Cancel that search first; if it is the party's search, wait for it instead.",
+		+ "game. `find_match()` replaces a search left from an earlier launch by itself; a search "
+		+ "this game holds is cancelled with `FlockMatchSearch.cancel()` first, and a party's is "
+		+ "followed through `FlockParty.search_started` instead. When the message names another "
+		+ "member of the party, that member's game cancels its own search first.",
 	"matchmaking.not_party_leader":
-		"Only the party leader can put the party in a queue, and leadership may have moved. Read the "
-		+ "party again, and start the search from the leader's game.",
+		"Only the party leader can put the party in a queue (`FlockParty.find_match()`), and "
+		+ "leadership may have moved: check `FlockParty.is_leader()`. A member's game follows the "
+		+ "leader's search through `FlockParty.search_started`.",
 	"matchmaking.player_not_eligible":
 		"A player in this search is outside the player segments the queue allows. Check the queue's "
 		+ "allowed segments in the Flock dashboard.",
@@ -631,8 +635,8 @@ const HINTS := {
 		+ "party.",
 	"matchmaking.search_input_required":
 		"This queue matches players by region or skill, and the search did not carry the value "
-		+ "the message names. Send it, or remove the queue's region and skill rules in the Flock "
-		+ "dashboard.",
+		+ "the message names. `find_match()` sends no region or skill in this version: search in a "
+		+ "queue without those rules, or remove them from the queue in the Flock dashboard.",
 	"matchmaking.version_mismatch":
 		"A party member runs another game version than the leader, or has not reported one yet (a "
 		+ "member's game reports it on signing in, or on reading the party), and this queue matches "
@@ -640,11 +644,12 @@ const HINTS := {
 		+ "signed in, or turn off "
 		+ "\"Same game version only\" on the queue in the Flock dashboard.",
 	"matchmaking.queue_has_open_tickets":
-		"The matchmaking queue was deleted in the Flock dashboard while this search was being made. "
-		+ "Search in a queue that exists.",
+		"A matchmaking queue with players still searching cannot be deleted; only the dashboard's queue deletion "
+		+ "sends this, never a game's call. Wait for the searches to end or run out, then delete the queue.",
 	"matchmaking.ticket_not_cancelable":
-		"That search has already ended: matched, cancelled or out of time. Read it again to see "
-		+ "which; a matched one has a game waiting.",
+		"That search has already ended: matched, cancelled or out of time. "
+		+ "`FlockMatchSearch.cancel()` handles this by itself (a match gives its seat up); the "
+		+ "search's `ended` signal says which.",
 
 	# ── Background updates ──────────────────────────────────────────────────
 	"live_updates.disabled":

@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 104 rows — 103 distinct `/v1` operations plus the one documented alias row
+## 106 rows — 105 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 58, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
+## EMPTY 0, ENVELOPED 60, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -142,6 +142,7 @@ const ALL := {
 	"get_game_version": {"method": "GET", "path": "/v1/game_version", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_game_version_by_name": {"method": "GET", "path": "/v1/game_version/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_leaderboard_by_name": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_current_ticket": {"method": "GET", "path": "/v1/matchmaking/ticket/current", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_match": {"method": "GET", "path": "/v1/matchmaking/match/{match_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_multiplayer_session": {"method": "GET", "path": "/v1/multiplayer/sessions/{session_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_my_party": {"method": "GET", "path": "/v1/party/me", "shape": SHAPE_ENVELOPED_NULLABLE, "retryable": true, "bearer": true},
@@ -166,6 +167,7 @@ const ALL := {
 	"get_shop_items": {"method": "GET", "path": "/v1/shop_item/shop/{shop_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_shops": {"method": "GET", "path": "/v1/shop", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": false},
 	"get_standings": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/standings", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_queue_by_name": {"method": "GET", "path": "/v1/matchmaking/queues/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_ticket": {"method": "GET", "path": "/v1/matchmaking/ticket/{ticket_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"heartbeat_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/heartbeat", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# Retryable: joining the session the player sits in answers it again (measured).

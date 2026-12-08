@@ -108,6 +108,15 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockParty(o)));
         }
 
+        /// <summary>Searches for a match with the whole party, in the queue named <paramref name="queueName"/> (as it is named in the Flock dashboard, letter case included), carrying <paramref name="attributes"/>, the game's own data, which the server keeps with the search and never reads. Leader only: a member is refused with <c>matchmaking.not_party_leader</c>. Completes with a <see cref="FlockMatchSearch"/> (the leader's own) once the server has queued it; every member's game hears <c>search_started</c>. The party is matched together, never split.</summary>
+        public async Task<FlockResult<FlockMatchSearch>> FindMatchAsync(string queueName, Godot.Collections.Dictionary attributes = null, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("find_match", queueName, attributes ?? new Godot.Collections.Dictionary()).AsGodotObject();
+            return new FlockResult<FlockMatchSearch>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockMatchSearch(o)));
+        }
+
         /// <summary>Disbands the party, so every player in it is free to make or join another. Leader only. Completes with this <see cref="FlockParty"/>, ended.</summary>
         public async Task<FlockResult<FlockParty>> DisbandAsync(CancellationToken cancellationToken = default)
         {

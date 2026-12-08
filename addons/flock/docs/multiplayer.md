@@ -1,7 +1,8 @@
-# Multiplayer: parties and sessions
+# Multiplayer: parties, sessions and matchmaking
 
 Group players before they play together (a party, joined by an invite code), and seat them in a session to play in
-(joined by a join code, which only the host reads).
+(joined by a join code, which only the host reads), or let matchmaking find them a match: alone or as a party, the
+match seats them in a session.
 
 ← [Back to the README](../README.md)
 
@@ -48,7 +49,7 @@ own variable to keep hearing it.
 |---|---|
 | `id`, `invite_code` | The party, and the code others join with |
 | `members` | `Array[FlockPartyMember]` (each a `player_id`), in the order they joined |
-| `leader_player_id`, `is_leader()` | Who leads; only the leader can remove players, hand over leadership, update or disband |
+| `leader_player_id`, `is_leader()` | Who leads; only the leader can remove players, hand over leadership, update, disband or search for a match |
 | `max_size`, `settings` | The size, and the game's own data on the party |
 | `has_ended()`, `end_reason()` | Whether it is still the player's, and why not |
 
@@ -57,11 +58,12 @@ own variable to keep hearing it.
 | `members_changed` | A player joined, left or was removed |
 | `leader_changed` | Another player leads now (the leader handed over, or left: the first of the others leads) |
 | `settings_changed` | The leader changed the size, the settings or both |
+| `search_started(search)` | The leader put the party in a queue: see [Searching as a party](#searching-as-a-party) |
 | `ended(reason)` | The party stopped being the player's; raised once |
 
 Signals arrive on a later frame, with the party already up to date. **Every process in the party hears every change**,
 whoever made it: changes reach the others in the background, through one held call to the server that runs only while
-the player holds a party. A change this game makes is read back the same way, so the signals come from one place.
+the player holds a party, a session or a search. A change this game makes is read back the same way, so the signals come from one place.
 
 While the server cannot send changes (busy, rate limited, or out of reach), the party is read again every
 `FlockConfig.multiplayer_read_again_seconds` (10 by default, at least 1). `0` never reads at intervals: the party is then read
@@ -219,3 +221,105 @@ reasons, so keep a default.
 
 An ended session refuses its calls with `flock.invalid_argument`; read the player's session again with
 `get_my_session()`.
+
+## Matchmaking
+
+A player searches a **queue** you set up in the Flock dashboard: how many players a match
+needs, and how long a search may wait (300 seconds by default). The server forms matches about every ten seconds and
+seats the matched players in a session (a new one, hosted by the player who waited longest), and the SDK hands that
+session over.
+
+```gdscript
+var result: FlockResult = await Flock.multiplayer_service.find_match("duel", {"deck": "red"}).completed
+if result.ok:
+    var search: FlockMatchSearch = result.value
+    search.matched.connect(func(session: FlockMultiplayerSession) -> void: start_game(session))
+    search.ended.connect(func(reason: String) -> void: show_lobby(reason))
+    # Later, if the player changes their mind
+    await search.cancel().completed
+```
+
+`find_match(queue_name, attributes)` takes the queue's name as it is in the dashboard, **letter case included**; spaces
+around it are dropped. `attributes` is the game's own data, kept with the search; the server does not read it. The call
+completes once the server has queued the search.
+
+A player **searches once at a time** per game. A search left running from an earlier launch is cancelled and the new one
+made in its place; searching again while a search runs is refused with `matchmaking.already_queued` (at once, without sending, so a search
+the server matched a moment before keeps its match), and calling
+`find_match()` again before the first call has answered is refused with `flock.invalid_argument`.
+
+**The match hands back its session.** `matched(session)` carries the `FlockMultiplayerSession` the SDK keeps, the same
+object `get_my_session()` answers, already seated and kept up to date: everything in [Sessions](#sessions) applies to it.
+`matched` comes just before `ended(FlockMatchSearch.END_MATCHED)`. When the game's multiplayer settings in the Flock
+dashboard turn off creating a session on a match, or the seat was lost before the SDK could read it,
+`ended(END_MATCHED)` comes alone: `matched` is not raised and `session` stays `null`.
+
+## Searching as a party
+
+The party's leader searches for the whole party, and every member is matched into the same session:
+
+```gdscript
+# Every member's game, the leader's too: connect when the party is made or joined
+party.search_started.connect(func(search: FlockMatchSearch) -> void:
+    search.matched.connect(start_game))
+
+# The leader
+var result: FlockResult = await party.find_match("squad").completed
+```
+
+`search_started(search)` reaches every member's game, so each follows the same search to the same match. A member
+calling `find_match()` on the party is refused with `matchmaking.not_party_leader`. Any member's `cancel()` stops the
+search for the whole party, and **the party changing stops it**: a player joining, leaving or removed, or the party
+disbanded, ends it as `END_PARTY_CHANGED`. The leader can search again at once.
+
+## The search object
+
+| Member | What it holds |
+|---|---|
+| `id` | The search's id, one per player (in a party, each member's search has its own) |
+| `queue_id` | The queue it searches in |
+| `party_id` | The party searching together, or empty for a search alone |
+| `session` | The session the match seated the player in; `null` until matched, and when no session was read (see above) |
+| `has_ended()`, `end_reason()` | Whether, and why, the search ended |
+| `cancel()` | Stops searching; in a party, for every member. Completes with the search, ended |
+
+**`cancel()` always wins.** A match the server formed a moment before the cancel gives its seat up, so a player who
+cancelled is not put in a game, and `matched` is not raised. If giving the seat up fails, a warning is logged and the
+server frees the seat after the game's timeout (90 seconds by default).
+
+**Quitting cancels the search.** As the game closes, the SDK sends the cancel and waits for it at most a second, so a
+player who has gone is not matched, as long as the cancel got through. A Web export cannot send it; the server lets the search run out instead. Signing
+out sends the cancel too, before the sign-out ends (a search still being made is waited for first), and so does
+`Flock.initialize()` run again. These three only cancel: a match formed a moment before keeps its seat until the
+server drops the player who stopped sending heartbeats.
+
+While the server cannot send changes (busy, or out of reach), the search is read again every
+`FlockConfig.multiplayer_read_again_seconds`.
+
+| Code | What it means |
+|---|---|
+| `matchmaking.queue_not_found` | No queue of this game has that name (letter case counts) |
+| `matchmaking.already_queued` | The player already searches (or the party does): cancel that search first |
+| `matchmaking.not_party_leader` | Only the party's leader searches for it |
+| `matchmaking.party_too_large` | The party has more players than the queue's matches hold |
+| `matchmaking.player_not_eligible` | The queue only takes some players (the dashboard's segments) |
+| `matchmaking.version_mismatch` | A party member runs another game version than the leader, or reported none, on a queue that matches the same version only |
+| `matchmaking.search_input_required` | The queue matches by region or skill, which `find_match()` does not send in this version: use a queue without those rules |
+| `party.not_found` | The party searching no longer exists |
+| `flock.invalid_argument` | Refused before sending: an empty queue name, attributes JSON cannot carry, a second `find_match()` before the first answered, or a search that has ended |
+
+## How a search ends
+
+`ended(reason)` carries one of these, and `end_reason()` reads it afterwards. The set is open: the server can add
+reasons, so keep a default.
+
+| Reason | What happened |
+|---|---|
+| `FlockMatchSearch.END_MATCHED` | The server matched it; `session` holds the session |
+| `END_CANCELLED` | This game or, in a party, another member's game cancelled it |
+| `END_EXPIRED` | No match formed within the queue's search timeout |
+| `END_PARTY_CHANGED` | The party changed while it searched, or ended here |
+| `END_SIGNED_OUT` | The sign-in ended: a sign-out, another player signing in, the sign-in expiring, or `Flock.initialize()` again |
+
+In C#, `FindMatchAsync()` (on the provider and on the party) and the search's `CancelAsync()` complete with the
+`FlockMatchSearch`; its signals are GDScript's for now.

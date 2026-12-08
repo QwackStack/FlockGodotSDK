@@ -70,6 +70,7 @@ const METHOD_EXEMPT := {
 	"multiplayer_service.join_party": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G31 parties suite)",
 	"multiplayer_service.host_session": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G32 sessions suite)",
 	"multiplayer_service.join_session": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G32 sessions suite)",
+	"multiplayer_service.find_match": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G33 matchmaking suite)",
 }
 
 
