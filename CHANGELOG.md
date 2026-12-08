@@ -5,6 +5,50 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-08
+
+Matchmaking: a player searches a queue alone or with their party, and the match hands back its session.
+
+### Added
+
+- **`Flock.multiplayer_service.find_match(queue_name, attributes)`** searches the queue named in the Flock dashboard
+  (letter case included; spaces around the name are dropped), carrying the game's own `attributes`, and completes with
+  a **`FlockMatchSearch`** once the server has queued it. A player searches once at a time per game: a search left from
+  an earlier launch is cancelled and this one made in its place, and another running search is refused with
+  `matchmaking.already_queued` at once, without sending, so a search the server matched a moment before keeps its match.
+- **A party searches as one**: its leader calls `FlockParty.find_match(queue_name, attributes)`, and every member's game,
+  the leader's too, hears the search through the new `FlockParty.search_started(search)` signal and follows it to the
+  same match.
+- **`FlockMatchSearch`**: `id`, `queue_id`, `party_id`, `session`, `has_ended()`, `end_reason()` and `cancel()`, with the
+  signals `matched(session)` and `ended(reason)`. The reason is one of `END_MATCHED`, `END_CANCELLED`, `END_EXPIRED`,
+  `END_PARTY_CHANGED` or `END_SIGNED_OUT`, or a reason the server added.
+- **The match hands back its session**: `matched` carries the `FlockMultiplayerSession` the SDK keeps (the one
+  `get_my_session()` answers), kept up to date and seated from then on. A game whose multiplayer settings create no
+  session on a match gets `ended(END_MATCHED)` alone, with `session` null.
+- **The server's search is cancelled when the player goes**: signing out sends the cancel first (the search ends as
+  `END_SIGNED_OUT`); quitting sends it as the game
+  closes, waiting at most one second (a Web export cannot send it; the server lets the search run out instead). Any member's
+  `cancel()` stops a party's search for the whole party, and the party changing (a player joining, leaving or removed,
+  or the party disbanded) ends it as `END_PARTY_CHANGED`.
+- **A party member's game follows a search that matched before it read it**, and a failed reading of the search or of
+  the match's session is read again after `FlockConfig.multiplayer_read_again_seconds`, so one failed reading does not lose the match.
+- **`cancel()` always wins here**: a match the server formed a moment before the cancel gives its seat up, so a player
+  who cancelled is not put in a game, and `matched` is not raised (if giving the seat up fails, a warning is logged
+  and the server frees it after the game's timeout).
+- In C#: `FindMatchAsync()` on the provider and on the party, and on the search `CancelAsync()`, each completing with
+  the `FlockMatchSearch`.
+
+### Changed
+
+- A search whose answer was lost is sent again: the server refuses the second as `matchmaking.already_queued`, and
+  `find_match()` cancels the search the first one made and makes it once more, so no search is left running unheld.
+  A second `find_match()` while one is still on its way is refused before sending.
+- The fixes for the matchmaking error codes now name the calls they are about (`find_match()`,
+  `FlockMatchSearch.cancel()`, `FlockParty.search_started`, `FlockParty.is_leader()`).
+- The background updates also follow the player's search, and `FlockConfig.multiplayer_read_again_seconds` reads it
+  again as it does the party and the session.
+- The guide, now [Multiplayer: parties, sessions and matchmaking](addons/flock/docs/multiplayer.md).
+
 ## [1.5.0] - 2026-12-07
 
 Sessions: a host seats up to 16 players, who join by a code only the host reads, and every seated game hears each change.

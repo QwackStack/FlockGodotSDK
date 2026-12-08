@@ -188,6 +188,9 @@ func initialize(config: FlockConfig) -> FlockResult:
 		# re-initializing cannot stack duplicate republishers on one transport.
 		_http.offline_changed.connect(_on_transport_offline_changed)
 
+	# A search still running would seat a player nobody follows: cancel it while the old bearer is set.
+	if multiplayer_service != null:
+		multiplayer_service._cancel_search_and_wait_briefly()
 	_http.apply_config(config)
 	_http.clear_bearer()
 	# Each local player's connection was set up from the previous config.
@@ -381,6 +384,9 @@ func initialize(config: FlockConfig) -> FlockResult:
 ## so calling it from here is the one path that cannot lose the race.
 ## [method FlockAnalyticsProvider._shutdown] is idempotent, so both firing is fine.
 func _exit_tree() -> void:
+	# A search still running would seat a player who has gone.
+	if multiplayer_service != null:
+		multiplayer_service._cancel_search_and_wait_briefly()
 	if analytics != null:
 		analytics._shut_down_as_the_process_ends()
 	# Last, once the session's end is in the marker: a later launch may take the
@@ -599,6 +605,8 @@ func _free_unused_connections() -> void:
 func _wire_auth() -> void:
 	if auth != null and notifications != null:
 		auth._add_sign_out_step(notifications._release_device_tokens)
+	if auth != null and multiplayer_service != null:
+		auth._add_sign_out_step(multiplayer_service._cancel_search_before_signing_out)
 	if auth != null:
 		auth._end_local_players_signed_in_as = _end_local_players_signed_in_as
 

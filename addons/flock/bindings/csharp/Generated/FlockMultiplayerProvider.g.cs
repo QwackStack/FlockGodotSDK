@@ -77,5 +77,14 @@ namespace Flock
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
         }
+
+        /// <summary>Searches for a match alone, in the queue named <paramref name="queueName"/> (as it is named in the Flock dashboard, letter case included; spaces around it are dropped), carrying <paramref name="attributes"/>, the game's own data, which the server keeps with the search and never reads. Completes with a <see cref="FlockMatchSearch"/> once the server has queued it: its <c>FlockMatchSearch.matched</c> hands over the session the match seats the player in. A player searches once at a time per game: a search left from an earlier launch is cancelled and this one made in its place; another running search is refused with <c>matchmaking.already_queued</c>. To search with a party, its leader calls <c>FlockParty.find_match</c>.</summary>
+        public async Task<FlockResult<FlockMatchSearch>> FindMatchAsync(string queueName, Godot.Collections.Dictionary attributes = null, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("find_match", queueName, attributes ?? new Godot.Collections.Dictionary()).AsGodotObject();
+            return new FlockResult<FlockMatchSearch>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockMatchSearch(o)));
+        }
     }
 }

@@ -19,7 +19,7 @@ func _endpoints(t) -> void:
 	t.section("FlockEndpoints")
 
 	t.test("the table covers the whole /v1 surface")
-	t.equal(FlockEndpoints.ALL.size(), 104)
+	t.equal(FlockEndpoints.ALL.size(), 106)
 
 	t.test("every entry is complete and well-formed")
 	var valid_shapes := [
@@ -90,6 +90,9 @@ func _endpoints(t) -> void:
 	for key in ["player_password_forgot", "player_password_reset",
 			"player_send_email_verification", "player_verify_email"]:
 		t.check(not FlockEndpoints.get_endpoint(key)["retryable"], key + " must not be re-sent")
+
+	t.test("a search is re-sent after a lost answer: the re-send is refused as already queued and replaces it")
+	t.check(FlockEndpoints.get_endpoint("create_ticket")["retryable"])
 
 	t.test("the non-retryable set is exactly these twenty-seven and nothing else")
 	# Named rather than counted: a count would pass just as happily if nineteen

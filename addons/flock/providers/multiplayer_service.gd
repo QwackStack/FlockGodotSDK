@@ -83,6 +83,24 @@ var _session_read_again_wanted: bool = false
 ## A heartbeat failed and none has worked since: warned once.
 var _heartbeat_failing: bool = false
 
+## The search the player holds, or null. The one owner of it: at most one per
+## sign-in. Its readings are numbered as the party's are.
+var _search: FlockMatchSearch
+var _search_reads_sent: int = 0
+var _search_reads_settled_through: int = 0
+## One reading of the search in flight at a time; another asked for meanwhile is
+## sent once it lands.
+var _search_reading_again: bool = false
+var _search_read_again_wanted: bool = false
+## The matched search whose session is being read: readings meanwhile change nothing.
+var _seating_search: FlockMatchSearch
+## The find_match() call whose search is being made, so a second is refused meanwhile.
+var _search_starting: FlockRequest
+## How long the cancel sent as the game closes may hold the close up.
+const _MOST_MILLISECONDS_TO_CANCEL_AS_THE_GAME_CLOSES := 1000
+## Sends [method _cancel_search_and_wait_briefly]'s request; replaced in tests.
+var _send_waiting_briefly: Callable = _send_and_wait_briefly
+
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 		cache: FlockCache, live_updates: FlockLiveUpdates, read_again_every_seconds: float = 10.0) -> void:
@@ -95,8 +113,9 @@ func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 		events.sign_in_expired.connect(_end_what_an_ended_sign_in_held)
 
 
-## A party or session from a sign-in that ended is over.
+## A party, session or search from a sign-in that ended is over.
 func _end_what_an_ended_sign_in_held() -> void:
+	_end_search_of_an_ended_sign_in()
 	_end_party_of_an_ended_sign_in()
 	_end_session_of_an_ended_sign_in()
 
@@ -304,13 +323,18 @@ func _hold(data: Dictionary) -> FlockParty:
 	_party = FlockParty._from_answer(self, _session, data)
 	if is_instance_valid(_live_updates):
 		_party._listener_id = _live_updates._listen(_party._sign_in_number,
-			_on_update, _read_party_again, _read_again_every_seconds)
+			_on_update, _read_party_and_search_again, _read_again_every_seconds)
+	_look_for_party_search()
 	return _party
 
 
 ## An update from the background loop. Only the held party's are read; one that
 ## says the party ended gives the reason the reading that follows ends it with.
 func _on_update(update: Dictionary) -> void:
+	# The leader's search reaches a member as a change to the member's own ticket.
+	if str(update.get("type", "")) == "ticket.changed" and _search == null:
+		_look_for_party_search()
+		return
 	if _party == null or str(update.get("party_id", "")) != _party.id:
 		return
 	if str(update.get("type", "")) == "party.ended":
@@ -323,6 +347,13 @@ func _on_update(update: Dictionary) -> void:
 			_:
 				_heard_end_reason = FlockParty.END_REMOVED
 	_read_party_again()
+
+
+## A resync, or an interval while the loop is paused: the party, and the
+## party's search when none is held.
+func _read_party_and_search_again() -> void:
+	_read_party_again()
+	_look_for_party_search()
 
 
 ## Reads the held party again: after an update, a resync, and at intervals while
@@ -416,6 +447,9 @@ func _end_party(party: FlockParty, reason: String) -> void:
 		if party._listener_id != 0 and is_instance_valid(_live_updates):
 			_live_updates._stop_listening(party._listener_id)
 	party._listener_id = 0
+	# The server stops a party's search whenever the party changes; here it stops at once.
+	if _search != null and _search.party_id == party.id:
+		_end_search(_search, FlockMatchSearch.END_PARTY_CHANGED)
 	if _heard_end_party_id == party.id:
 		_heard_end_party_id = ""
 		_heard_end_reason = ""
@@ -429,10 +463,12 @@ func _end_party_of_an_ended_sign_in() -> void:
 		_end_party(_party, FlockParty.END_SIGNED_OUT)
 
 
-## [method FlockClient.initialize] is building a new provider: the party and
-## session held here end as signed out, and stop listening before the loop they
+## [method FlockClient.initialize] is building a new provider: the party,
+## session and search held here end as signed out, and stop listening before the loop they
 ## listen on is freed.
 func _stop() -> void:
+	if _search != null:
+		_end_search(_search, FlockMatchSearch.END_SIGNED_OUT)
 	if _party != null:
 		_end_party(_party, FlockParty.END_SIGNED_OUT)
 	if _multiplayer_session != null:
@@ -906,3 +942,496 @@ func _refuse_if_session_ended(held: FlockMultiplayerSession) -> FlockRequest:
 static func _session_misread() -> FlockResult:
 	return FlockResult.failure(FlockError.make(FlockError.INVALID_RESPONSE,
 		"The server's session answer is missing the session it is about."))
+
+
+# ── Matchmaking ──────────────────────────────────────────────────────────────
+
+## Searches for a match alone, in the queue named [param queue_name] (as it is
+## named in the Flock dashboard, letter case included; spaces around it are
+## dropped), carrying [param attributes], the game's own data, which the server
+## keeps with the search and never reads. Completes with a [FlockMatchSearch]
+## once the server has queued it: its [signal FlockMatchSearch.matched] hands
+## over the session the match seats the player in. A player searches once at a
+## time per game: a search left from an earlier launch is cancelled and this one
+## made in its place; another running search is refused with
+## `matchmaking.already_queued`. To search with a party, its leader calls
+## [method FlockParty.find_match].
+## [codeblock]
+## var result: FlockResult = await Flock.multiplayer_service.find_match("duel").completed
+## if result.ok:
+##     var search: FlockMatchSearch = result.value
+##     search.matched.connect(_start_game)
+## [/codeblock]
+func find_match(queue_name: String, attributes: Dictionary = {}) -> FlockRequest:
+	return _find_match(queue_name, attributes, null, "find_match()")
+
+
+func _party_find_match(party: FlockParty, queue_name: String, attributes: Dictionary) -> FlockRequest:
+	var refused := _refuse_if_ended(party)
+	if refused != null:
+		return refused
+	return _find_match(queue_name, attributes, party, "FlockParty.find_match()")
+
+
+## Looks the queue up by its name, then makes the search. One search is made at
+## a time: another find_match() while one is on its way is refused.
+func _find_match(queue_name: String, attributes: Dictionary, party: FlockParty, call: String) -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Searching for a match")
+	var name := queue_name.strip_edges()
+	if name.is_empty():
+		return _refuse("%s was given no queue name." % call,
+			"Pass the queue's name as it is in the Flock dashboard, letter case included.")
+	if not _json_safe(attributes):
+		return _refuse_settings_not_json(call, "attributes")
+	if _search_starting != null and not _search_starting.is_done():
+		return _refuse("%s was called while another search was still being made." % call,
+			"Wait for the first call's answer, or cancel that request, before searching again.")
+	if _search != null and not _search.has_ended():
+		# Refused here, not left to the server: one matched a moment ago is no longer queued
+		# there, so the server would make a second search beside the match's seat.
+		var error := FlockError.make(FlockError.MATCHMAKING_ALREADY_QUEUED,
+			"%s was called while search %s still runs." % [call, _search.id])
+		error.fix = "Wait for that search's ended signal, or cancel it with FlockMatchSearch.cancel(), then search again."
+		return FlockRequest._completed_with(FlockResult.failure(error))
+	var session := _session
+	var sign_in_number := _session._sign_in_number()
+	var out := FlockRequest.new()
+	_search_starting = out
+	_when_done(_send("get_queue_by_name", null, {"name": name}, {}, true, 0, out), func(found: FlockResult) -> void:
+		if not found.ok:
+			out._complete(found)
+			return
+		if not _has_an_id(found.value):
+			out._complete(_search_misread())
+			return
+		if _is_over(session, sign_in_number):
+			out._complete(_search_ended_while_on_its_way(call))
+			return
+		var body := {"queue_id": str((found.value as Dictionary)["id"])}
+		if not attributes.is_empty():
+			body["attributes"] = _normalize(attributes)
+		if party != null:
+			body["party_id"] = party.id
+		_make_search(body, party, session, sign_in_number, call, out, true))
+	return out
+
+
+## Sends the search; [param may_replace] allows one replacement of a search left
+## from before (a lost answer's search, re-sent, is refused and replaced so too).
+func _make_search(body: Dictionary, party: FlockParty, session: FlockSession, sign_in_number: int,
+		call: String, out: FlockRequest, may_replace: bool) -> void:
+	var player_id := session.player_id()
+	_when_done(_send("create_ticket", body, {}, {}, true, 0, out), func(result: FlockResult) -> void:
+		if not result.ok:
+			if may_replace and result.error_code() == FlockError.MATCHMAKING_ALREADY_QUEUED \
+					and not out.is_done() and not _is_over(session, sign_in_number):
+				_replace_an_earlier_search(body, party, session, sign_in_number, call, out, result)
+			else:
+				out._complete(result)
+			return
+		var own := _own_ticket(result.value, player_id)
+		if own.is_empty():
+			out._complete(_search_misread())
+			return
+		if _is_over(session, sign_in_number):
+			out._complete(_search_ended_while_on_its_way(call))
+			return
+		if out.was_cancelled():
+			# The game gave up while it was being made: nothing is left searching.
+			if _search != null and _search.id == str(own["id"]):
+				_search_cancel(_search)
+			else:
+				_cancel_or_give_up(str(own["id"]), func(_cancelled: FlockResult, _ending: String) -> void: pass)
+			return
+		_settle_search_reads_sent_so_far()
+		# A reading that landed first already holds it.
+		if _search != null and _search.id == str(own["id"]):
+			out._complete(FlockResult.success(_search))
+			return
+		out._complete(FlockResult.success(_hold_search(own, party))))
+
+
+## [param refusal] said the player already searches: a search left from an earlier
+## launch (one this game holds is refused before sending), alone or this party's, is cancelled and
+## this one made in its place; any other is the refusal's to report.
+func _replace_an_earlier_search(body: Dictionary, party: FlockParty, session: FlockSession, sign_in_number: int,
+		call: String, out: FlockRequest, refusal: FlockResult) -> void:
+	_when_done(_send("get_current_ticket", null, {}, {}, true, 1), func(read: FlockResult) -> void:
+		var earlier: Dictionary = read.value if read.ok and read.value is Dictionary else {}
+		var earlier_party := str(earlier["party_id"]) if earlier.get("party_id") is String else ""
+		var replaceable := str(earlier.get("status", "")) == "queued" \
+			and (earlier_party.is_empty() or (party != null and earlier_party == party.id))
+		if not replaceable or out.is_done() or _is_over(session, sign_in_number):
+			out._complete(refusal)
+			return
+		_cancel_or_give_up(str(earlier["id"]), func(_cancelled: FlockResult, _ending: String) -> void:
+			if out.is_done() or _is_over(session, sign_in_number):
+				out._complete(refusal)
+				return
+			print("[Flock] A search left from before was cancelled; this one takes its place.")
+			_make_search(body, party, session, sign_in_number, call, out, false)))
+
+
+## The calling player's own ticket among those a search answers (a party's
+## answers every member's), or empty.
+static func _own_ticket(tickets: Variant, player_id: String) -> Dictionary:
+	if tickets is Array:
+		for ticket in tickets:
+			if ticket is Dictionary and str(ticket.get("player_id", "")) == player_id and _has_an_id(ticket):
+				return ticket
+	return {}
+
+
+# ── Cancelling ───────────────────────────────────────────────────────────────
+
+## Cancels [param search] on the server; [method FlockMatchSearch.cancel]
+## forwards here. A failed cancel keeps the search, and it is read again, so a
+## change dropped while the cancel was out is not lost.
+func _search_cancel(search: FlockMatchSearch) -> FlockRequest:
+	if search.has_ended():
+		return _refuse("This search has ended (%s)." % search.end_reason(),
+			"Search again with find_match(), or FlockParty.find_match() as a party's leader.")
+	search._cancelling = true
+	var out := FlockRequest.new()
+	_cancel_or_give_up(search.id, func(result: FlockResult, ending: String) -> void:
+		if not result.ok:
+			search._cancelling = false
+			if search == _search:
+				_read_search_again()
+			out._complete(result)
+			return
+		if search == _search:
+			_settle_search_reads_sent_so_far()
+		_end_search(search, ending)
+		out._complete(FlockResult.success(search)))
+	return out
+
+
+## Cancels the ticket [param ticket_id]. One the server matched a moment before
+## gives up the seat the match gave, so a player who cancelled is not left in a
+## game. Calls [param done] with the cancel's result and the reason the search
+## ended with: [constant FlockMatchSearch.END_CANCELLED], or what ended it first.
+func _cancel_or_give_up(ticket_id: String, done: Callable) -> void:
+	_when_done(_send("cancel_ticket", null, {"ticket_id": ticket_id}), func(result: FlockResult) -> void:
+		if result.ok or result.error_code() == FlockError.MATCHMAKING_TICKET_NOT_FOUND:
+			done.call(FlockResult.success(null), FlockMatchSearch.END_CANCELLED)
+		elif result.error_code() == FlockError.MATCHMAKING_TICKET_NOT_CANCELABLE:
+			_give_up_what_the_ticket_became(ticket_id, done)
+		else:
+			done.call(result, ""))
+
+
+## The ticket was no longer queued when its cancel arrived: it is read to learn
+## why, and a match's seat is given up.
+func _give_up_what_the_ticket_became(ticket_id: String, done: Callable) -> void:
+	_when_done(_send("get_ticket", null, {"ticket_id": ticket_id}), func(read: FlockResult) -> void:
+		if not read.ok or not _has_an_id(read.value):
+			done.call(read if not read.ok else _search_misread(), "")
+			return
+		var ending := FlockMatchSearch._ending_in(read.value)
+		var seat_id := _session_id_of(read.value)
+		if ending != FlockMatchSearch.END_MATCHED or seat_id.is_empty():
+			var other := ending != FlockMatchSearch.END_MATCHED and not ending.is_empty()
+			done.call(FlockResult.success(null), ending if other else FlockMatchSearch.END_CANCELLED)
+			return
+		var leaving: FlockRequest
+		if _multiplayer_session != null and _multiplayer_session.id == seat_id:
+			leaving = _session_leave(_multiplayer_session)
+		else:
+			leaving = _send("leave_multiplayer_session", null, {"session_id": seat_id})
+		_when_done(leaving, func(left: FlockResult) -> void:
+			if not left.ok and not _is_out_of_the_session(left):
+				push_warning("[Flock] The search was matched as it was cancelled, and giving up the seat failed: %s. The server gives the seat up once the game's timeout passes (90 s by default)." % left.error.message)
+			done.call(FlockResult.success(null), FlockMatchSearch.END_CANCELLED)))
+
+
+# ── Holding, reading and ending the search ───────────────────────────────────
+
+## Holds a search just made or found, ending any other one held (the server had
+## it no longer queued), and starts hearing its changes. A party's search is
+## announced on the party.
+func _hold_search(ticket: Dictionary, party: FlockParty) -> FlockMatchSearch:
+	if _search != null:
+		_end_search(_search, FlockMatchSearch.END_CANCELLED)
+	var search := FlockMatchSearch._from_ticket(self, _session, ticket)
+	_search = search
+	if is_instance_valid(_live_updates):
+		search._listener_id = _live_updates._listen(search._sign_in_number,
+			_on_search_update, _read_search_again, _read_again_every_seconds)
+	if party != null and party == _party and search.party_id == party.id and not party.has_ended():
+		party._raise(party.search_started, [search])
+	return search
+
+
+## An update from the background loop: the held search's are read again.
+func _on_search_update(update: Dictionary) -> void:
+	if _search != null and str(update.get("type", "")) == "ticket.changed" \
+			and str(update.get("ticket_id", "")) == _search.id:
+		_read_search_again()
+
+
+## Reads the held search again: after an update, a resync, and at intervals
+## while the loop is paused. One reading at a time; another asked for meanwhile
+## is sent when it lands. A failed reading is sent again later: the server
+## announces a search's ending once, so nothing else would read it.
+func _read_search_again() -> void:
+	_end_search_of_an_ended_sign_in()
+	var search := _search
+	if search == null or _stopped:
+		return
+	if _search_reading_again:
+		_search_read_again_wanted = true
+		return
+	_search_reading_again = true
+	_send_numbered_search_reading("get_ticket", search.id, func(number: int, read: FlockResult) -> void:
+		_search_reading_again = false
+		if _is_over(search._sign_in, search._sign_in_number):
+			return
+		if read.ok and _has_an_id(read.value):
+			_take_search(number, read.value)
+		else:
+			if _http != null and _http.verbose_logging:
+				print("[Flock] reading the search again failed: %s" % (read.error.message if not read.ok else "no search in the answer"))
+			_read_search_again_later(search)
+		if _search_read_again_wanted:
+			_search_read_again_wanted = false
+			_read_search_again())
+
+
+## Reads [param search] again after an interval (10 s when the game turned the
+## interval readings off), while it is still the one held.
+## How long a failed reading of the search waits: the interval, at least 1 s, or 10 s
+## when the game reads nothing at intervals (a search's ending is announced once).
+func _search_read_again_seconds() -> float:
+	return maxf(1.0, _read_again_every_seconds) if _read_again_every_seconds > 0.0 else 10.0
+
+
+func _read_search_again_later(search: FlockMatchSearch) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	var seconds := _search_read_again_seconds()
+	tree.create_timer(seconds, true, false, true).timeout.connect(func() -> void:
+		if search == _search and not search.has_ended() and not _stopped:
+			_read_search_again())
+
+
+## A party member's game follows the leader's search: the player's own ticket is
+## read, and one of the held party's is followed. Read when the party is held,
+## heard of, read again, and when its last search ended.
+func _look_for_party_search() -> void:
+	var party := _party
+	if party == null or _stopped or _search != null or party.has_ended():
+		return
+	_send_numbered_search_reading("get_current_ticket", "", func(number: int, read: FlockResult) -> void:
+		if not read.ok or not _has_an_id(read.value) or number <= _search_reads_settled_through:
+			return
+		if party != _party or party.has_ended() or _is_over(party._session, party._sign_in_number):
+			return
+		var ticket: Dictionary = read.value
+		if str(ticket.get("party_id", "")) != party.id:
+			return
+		if _search != null:
+			# The update this reading was sent for may carry the held search's ending.
+			if _search.id == str(ticket["id"]):
+				_take_search(number, ticket)
+			return
+		var status := str(ticket.get("status", ""))
+		if status == "queued" or status == "matched":
+			_search_reads_settled_through = number
+			if status == "queued":
+				_hold_search(ticket, party)
+			else:
+				_follow_a_party_match(party, ticket), 1)
+
+
+## The party's search matched before this member's game read it: it is followed
+## once the match's session is read and still open, so the player is seated
+## like the others. An old match (the session over, or held here already) is
+## left alone.
+func _follow_a_party_match(party: FlockParty, ticket: Dictionary) -> void:
+	var seat_id := _session_id_of(ticket)
+	if seat_id.is_empty() or (_multiplayer_session != null and _multiplayer_session.id == seat_id):
+		return
+	_send_numbered_session_reading("get_multiplayer_session", seat_id, func(number: int, read: FlockResult) -> void:
+		if not read.ok or not _has_an_id(read.value) or not (str(read.value.get("status", "")) in ["open", "active"]):
+			return
+		if party != _party or party.has_ended() or _search != null or _is_over(party._session, party._sign_in_number):
+			return
+		var search := _hold_search(ticket, party)
+		_end_search(search, FlockMatchSearch.END_MATCHED, _hold_the_match_session(number, read.value, search._sign_in_number)))
+
+
+## Numbers a reading of the search as it goes out, so an answer older than one
+## already taken changes nothing.
+func _send_numbered_search_reading(endpoint: String, ticket_id: String, done: Callable, attempts: int = 0) -> void:
+	_search_reads_sent += 1
+	var number := _search_reads_sent
+	var path := {"ticket_id": ticket_id} if not ticket_id.is_empty() else {}
+	_when_done(_send(endpoint, null, path, {}, true, attempts), func(result: FlockResult) -> void: done.call(number, result))
+
+
+## The one place a reading ends the held search. A matched one is seated first.
+func _take_search(number: int, ticket: Dictionary) -> void:
+	if number <= _search_reads_settled_through:
+		return
+	_search_reads_settled_through = number
+	var search := _search
+	if search == null or search._cancelling or search == _seating_search or str(ticket["id"]) != search.id:
+		return
+	var ending := FlockMatchSearch._ending_in(ticket)
+	if ending == FlockMatchSearch.END_MATCHED:
+		_seat_the_match(search, ticket)
+	elif not ending.is_empty():
+		_end_search(search, ending)
+
+
+## The match seated the player in a session: it is read and held (ending any
+## other session held as moved), then the search ends matched with it. A seat
+## already lost ends the search matched with no session; a failed reading is
+## sent again later, the search running meanwhile.
+func _seat_the_match(search: FlockMatchSearch, ticket: Dictionary) -> void:
+	var seat_id := _session_id_of(ticket)
+	if seat_id.is_empty():
+		_end_search(search, FlockMatchSearch.END_MATCHED)
+		return
+	_seating_search = search
+	_send_numbered_session_reading("get_multiplayer_session", seat_id, func(number: int, read: FlockResult) -> void:
+		if _seating_search == search:
+			_seating_search = null
+		if search != _search or search._cancelling or _is_over(search._sign_in, search._sign_in_number):
+			return
+		if read.ok and _has_an_id(read.value):
+			_end_search(search, FlockMatchSearch.END_MATCHED, _hold_the_match_session(number, read.value, search._sign_in_number))
+		elif not read.ok and _is_out_of_the_session(read):
+			_end_search(search, FlockMatchSearch.END_MATCHED)
+		else:
+			push_warning("[Flock] The search was matched, but reading its session failed: %s. It is read again in %d s." % [read.error.message if not read.ok else "no session in the answer", int(_search_read_again_seconds())])
+			_read_search_again_later(search))
+
+
+## Holds the session a match seated the player in. A reading of another session
+## that landed first does not hide it: the answer is then taken as the newest.
+func _hold_the_match_session(number: int, answer: Dictionary, sign_in_number: int) -> FlockMultiplayerSession:
+	var held := _take_session(number, answer, true)
+	if held == null or held.id != str(answer["id"]):
+		held = _take_session(_number_answer_of_change(sign_in_number), answer, true)
+	return held
+
+
+## The session a matched ticket seated its player in, or empty. The server
+## writes it on the ticket whenever the match made or filled a session.
+static func _session_id_of(ticket: Dictionary) -> String:
+	return str(ticket["session_id"]) if ticket.get("session_id") is String else ""
+
+
+## Ends [param search] with [param reason], letting go of it and of its listener
+## when it is the one held. A party's search that ended unmatched looks for the
+## party's next one: its leader may search again at once.
+func _end_search(search: FlockMatchSearch, reason: String, seated_in: FlockMultiplayerSession = null) -> void:
+	if search == _search:
+		_search = null
+		_search_read_again_wanted = false
+		if search._listener_id != 0 and is_instance_valid(_live_updates):
+			_live_updates._stop_listening(search._listener_id)
+	search._listener_id = 0
+	search._end(reason, seated_in)
+	if not search.party_id.is_empty() and search.end_reason() != FlockMatchSearch.END_MATCHED \
+			and search.end_reason() != FlockMatchSearch.END_SIGNED_OUT:
+		_look_for_party_search()
+
+
+func _end_search_of_an_ended_sign_in() -> void:
+	if _search != null and _search.end_reason() == FlockMatchSearch.END_SIGNED_OUT:
+		_end_search(_search, FlockMatchSearch.END_SIGNED_OUT)
+
+
+## A finished write is newer than every reading of the search sent before it.
+func _settle_search_reads_sent_so_far() -> void:
+	_search_reads_settled_through = _search_reads_sent
+
+
+## Run before a sign-out revokes the bearer: the search is cancelled on the
+## server, sent once, so the player is not matched after they have gone. A
+## search still being made is waited for first. It ends here as signed out with
+## the sign-in.
+func _cancel_search_before_signing_out() -> Variant:
+	if _search_starting != null and not _search_starting.is_done():
+		var out := FlockRequest.new()
+		_when_done(_search_starting, func(_made: FlockResult) -> void:
+			var cancelling: Variant = _cancel_held_search_once()
+			if cancelling == null:
+				out._complete(FlockResult.success(null))
+			else:
+				_when_done(cancelling, func(result: FlockResult) -> void: out._complete(result)))
+		return out
+	return _cancel_held_search_once()
+
+
+func _cancel_held_search_once() -> Variant:
+	if _search == null or _search.has_ended() or _search._cancelling:
+		return null
+	_search._cancelling = true
+	return _send("cancel_ticket", null, {"ticket_id": _search.id}, {}, true, 1)
+
+
+## Run as the game closes (the client's [method Node._exit_tree]) and before
+## [method FlockClient.initialize] replaces the transport: an ordinary request
+## would never finish, so a search still running is cancelled with one request
+## the SDK waits for, at most a second. Nothing is sent from a Web export, which
+## cannot wait.
+# shortcut: a search still being made as the game closes is not cancelled (its id is not known yet); the server lets it run out. Upgrade if quits mid-search show up as matched players who never arrive.
+func _cancel_search_and_wait_briefly() -> void:
+	if _search == null or _search.has_ended() or _search._cancelling or _http == null or OS.has_feature("web"):
+		return
+	_search._cancelling = true
+	var path: String = FlockEndpoints.get_endpoint("cancel_ticket")["path"]
+	_send_waiting_briefly.call(_http.api_url + FlockEndpoints.build_path(path, {"ticket_id": _search.id}),
+		_http._headers_for({"body": "", "bearer": _http._bearer}))
+
+
+## Sends a cancel and waits for its answer, at most
+## [constant _MOST_MILLISECONDS_TO_CANCEL_AS_THE_GAME_CLOSES], without the scene
+## tree, which may be going away. [HTTPClient] reads the scheme off the address
+## and picks TLS and the default port itself.
+static func _send_and_wait_briefly(url: String, headers: PackedStringArray) -> void:
+	var until := Time.get_ticks_msec() + _MOST_MILLISECONDS_TO_CANCEL_AS_THE_GAME_CLOSES
+	var scheme_end := url.find("://") + 3
+	var slash := url.find("/", scheme_end)
+	var address := url.substr(0, slash)
+	var port := -1
+	var colon := address.rfind(":")
+	if colon >= scheme_end and not address.ends_with("]"):
+		port = int(address.substr(colon + 1))
+		address = address.substr(0, colon)
+	var client := HTTPClient.new()
+	if client.connect_to_host(address.replace("[", "").replace("]", ""), port) != OK:
+		return
+	var sent := false
+	while Time.get_ticks_msec() < until:
+		client.poll()
+		var status := client.get_status()
+		if not sent and status == HTTPClient.STATUS_CONNECTED:
+			sent = client.request(HTTPClient.METHOD_DELETE, url.substr(slash), headers) == OK
+			if not sent:
+				break
+		elif sent and status != HTTPClient.STATUS_REQUESTING:
+			# The answer has begun (or the connection failed): the server has the cancel.
+			break
+		elif not sent and status != HTTPClient.STATUS_RESOLVING and status != HTTPClient.STATUS_CONNECTING:
+			break
+		OS.delay_msec(2)
+	client.close()
+
+
+func _search_ended_while_on_its_way(call: String) -> FlockResult:
+	var failed := _ended_while_on_its_way(call)
+	if failed.error_code() == FlockError.NOT_SIGNED_IN:
+		failed.error.fix = "Search again once the player is signed in."
+	return failed
+
+
+static func _search_misread() -> FlockResult:
+	return FlockResult.failure(FlockError.make(FlockError.INVALID_RESPONSE,
+		"The server's matchmaking answer is missing the queue or search it is about."))
