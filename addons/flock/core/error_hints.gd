@@ -504,43 +504,46 @@ const HINTS := {
 	# ── Multiplayer sessions ────────────────────────────────────────────────
 	# A 404 here usually means "not yours, or no longer live", not "never existed".
 	"multiplayer.session_not_found":
-		"The session is not there for this player: the id is wrong, the player never held a seat "
-		+ "in it, or, on a call made from a seat, the session ended or the seat was lost. A seat is "
-		+ "kept by heartbeats while the game runs, so a game paused in the background past the "
-		+ "session's timeout loses it. A player whose seat was lost joins the same session again by "
-		+ "its id; a player who never held a seat needs the join code from the host.",
+		"The session is not there for this player: the session ended, the seat was lost, or the "
+		+ "player never held a seat in it. The SDK keeps a seat with heartbeats while the game runs, "
+		+ "so a game paused or closed past the session's timeout (90 seconds by default) loses it; "
+		+ "the session then ends here with its reason (`FlockMultiplayerSession.end_reason()`). Call "
+		+ "`Flock.multiplayer_service.get_my_session()` for the seat the player holds now, or join "
+		+ "again with `join_session()` and the code from the host.",
 	"multiplayer.not_a_participant":
-		"The signed-in player holds no seat in this session, so there is nothing to leave. "
-		+ "Nothing more to do.",
+		"The signed-in player holds no seat in this session, so there is nothing to leave: "
+		+ "`FlockMultiplayerSession.leave()` counts this as left. Nothing more to do.",
 	"multiplayer.not_host":
-		"Only the session's current host can do this, and hosting may have moved to another player. "
-		+ "Read the session again to see who hosts now, and make the call from the host's game.",
+		"Only the session's current host can do this (`end()`, `make_host()`), and hosting may have "
+		+ "moved to another player. Check `FlockMultiplayerSession.is_host()` (kept up to date, with "
+		+ "`host_changed` when it moves) and make the call from the host's game.",
 	"multiplayer.kicked":
-		"The host removed this player from the session, and a removed player cannot rejoin it. Host "
-		+ "or join another session.",
+		"The host removed this player from the session, and a removed player cannot rejoin it: a "
+		+ "session the player held ends here as `FlockMultiplayerSession.END_KICKED`, and a refused "
+		+ "`join_session()` holds nothing. Host one with "
+		+ "`Flock.multiplayer_service.host_session()` or join another with `join_session()`.",
 	"multiplayer.session_full":
-		"The session has no free seats, or a session hosted for a party has fewer seats than the "
-		+ "party has players. The host can raise a live session's seat count (16 at most), or host "
-		+ "one with more seats; a party of more than 16 cannot share one session. A matched session "
-		+ "takes its seat count from the game's multiplayer settings in the Flock dashboard.",
+		"The session has no free seats. Join another session, or ask the host to host one with more "
+		+ "seats (`Flock.multiplayer_service.host_session(max_players)`, 16 at most).",
 	"multiplayer.session_closed":
-		"The host has closed this session to new players. Join another session, or have the host "
-		+ "open it to new players again; a backfill request also needs the session open first.",
+		"The host has closed this session to new players. Join another session with "
+		+ "`join_session()`, or ask the host to host a new one with `host_session()`.",
 	"multiplayer.version_mismatch":
-		"The session is kept to the game version it was hosted on, and this player, or a member of "
-		+ "this player's party, runs another (`FlockConfig.game_version_id`) or has not reported one "
-		+ "yet (a member's game reports it on signing in). Put every player on the same build and "
-		+ "signed in, or host the session without keeping it to one version.",
+		"The session is kept to the game version it was hosted on, and this player runs another "
+		+ "or sets none (`FlockConfig.game_version_id`). Put every player on the same build, or host the session "
+		+ "open to every version: `host_session(max_players, data, false)`.",
 	"multiplayer.invalid_join_code":
 		"No open session has that join code. Codes are 6 characters, not case sensitive, and stop "
-		+ "working once the session ends; ask the host for the current one.",
+		+ "working once the session ends; ask the host for the current one "
+		+ "(`FlockMultiplayerSession.join_code`, which only the host reads) and pass it to "
+		+ "`Flock.multiplayer_service.join_session()`.",
 	"multiplayer.invalid_join_token":
 		"The join token is wrong, expired (tokens last 60 seconds), meant for another session, or "
 		+ "its player no longer holds a seat. The joining player asks for a new token and connects "
 		+ "again; a player who lost the seat joins the session again first.",
 	"multiplayer.target_not_a_participant":
-		"That player holds no seat in this session, so they cannot be removed or made host. Read the "
-		+ "session again for the players seated now.",
+		"That player holds no seat in this session, so they cannot be removed or made host. Pick one "
+		+ "from `FlockMultiplayerSession.players`, which is kept up to date.",
 	"multiplayer.cannot_kick_host":
 		"The host cannot remove themselves. Hand hosting to another player and then leave, or end the "
 		+ "session.",
@@ -567,12 +570,11 @@ const HINTS := {
 		+ "starting the game's networking again and again in one session. Nothing more is given for "
 		+ "this seat, even after leaving and rejoining it; another session gives a seat of its own.",
 	"multiplayer.join_code_unavailable":
-		"The server found no free join code at that moment. It passes: make the same call again "
-		+ "(hosting a session, or asking for a new code for the live one).",
+		"The server found no free join code at that moment. It passes: call "
+		+ "`Flock.multiplayer_service.host_session()` again.",
 	"multiplayer.already_in_session":
-		"Two requests tried to seat this player, or a member of the party, at the same moment, "
-		+ "and a player holds one seat per game. Nothing from this call was kept: make the call "
-		+ "again.",
+		"Two requests tried to seat this player at the same moment, and a player holds one seat per "
+		+ "game. Nothing from this call was kept: call `host_session()` or `join_session()` again.",
 
 	# ── Parties ─────────────────────────────────────────────────────────────
 	"party.not_found":

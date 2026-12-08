@@ -19,7 +19,7 @@ func _endpoints(t) -> void:
 	t.section("FlockEndpoints")
 
 	t.test("the table covers the whole /v1 surface")
-	t.equal(FlockEndpoints.ALL.size(), 96)
+	t.equal(FlockEndpoints.ALL.size(), 104)
 
 	t.test("every entry is complete and well-formed")
 	var valid_shapes := [
@@ -91,7 +91,7 @@ func _endpoints(t) -> void:
 			"player_send_email_verification", "player_verify_email"]:
 		t.check(not FlockEndpoints.get_endpoint(key)["retryable"], key + " must not be re-sent")
 
-	t.test("the non-retryable set is exactly these twenty-four and nothing else")
+	t.test("the non-retryable set is exactly these twenty-seven and nothing else")
 	# Named rather than counted: a count would pass just as happily if nineteen
 	# entirely different routes had been flipped. `schedule_notification` joined in
 	# N2 — a re-send is a second reminder the game can never cancel.
@@ -100,7 +100,9 @@ func _endpoints(t) -> void:
 	# second session on the server. Four party writes joined in 1.4.0, each measured
 	# against the running backend: a second create, kick, transfer or disband is
 	# refused (already in a party, not a member, not the leader, not found) after
-	# the first one worked.
+	# the first one worked. Three session writes joined in 1.5.0, measured the same
+	# way: a second host opens a second session and ends the first; a second end or
+	# hand-over is refused (session not found, not the host).
 	var expected := [
 		"add_game_funds", "perform_transaction", "consume_inventory_entry",
 		"player_link_device", "player_link_email", "player_link_oauth", "player_unlink",
@@ -110,6 +112,7 @@ func _endpoints(t) -> void:
 		"register_player_with_steam_route", "player_password_forgot", "player_password_reset",
 		"player_send_email_verification", "player_verify_email", "start_session",
 		"create_party", "kick_party_member", "transfer_party_leadership", "disband_party",
+		"create_multiplayer_session", "end_multiplayer_session", "transfer_session_host",
 	]
 	var non_retryable: Array[String] = []
 	for key in FlockEndpoints.ALL:

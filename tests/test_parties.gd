@@ -216,13 +216,13 @@ func _joining_and_finding(t) -> void:
 	var kit := _kit(t, FRIEND)
 	var http: AuthSuite.RouteFake = kit["http"]
 
-	t.test("join_party sends the code as typed, then reads the party with its members")
+	t.test("join_party sends the code without the spaces around it, letter case as typed, then reads the party with its members")
 	http.routes = {ME: [{"text": _enveloped(_detail([LEADER, FRIEND]))}],
 		JOIN: [{"text": _enveloped(_party())}]}
-	var result: FlockResult = await t.await_request(kit["provider"].join_party("k7q2xm"))
+	var result: FlockResult = await t.await_request(kit["provider"].join_party(" k7q2xm\n"))
 	t.check(result.ok, str(result.error_code()))
 	t.equal(JSON.parse_string(http.bodies[JOIN]), {"invite_code": "k7q2xm"},
-		"the server matches any letter case; the SDK changes nothing")
+		"a code pasted with a space or a line break still works; the server matches any letter case")
 	t.equal(http.calls, [JOIN, ME] as Array[String])
 	var party: FlockParty = result.value
 	t.equal(FlockParty._member_ids(party.members), PackedStringArray([LEADER, FRIEND]))
@@ -814,6 +814,25 @@ func _late_answers(t) -> void:
 	await t.wait(0.1)
 	t.equal(kit["http"].count(ME), 1, "the reading asked for meanwhile")
 	t.equal(FlockParty._member_ids(next_party.members), PackedStringArray([FRIEND, THIRD]))
+	_free(kit)
+
+	t.test("a leave answered after another party was made does not settle readings of the new one")
+	kit = await _holding(t)
+	var other := "01M8XSC0OTHERPARTY00000000"
+	kit["http"].routes = {LEAVE: [{"text": _enveloped(_party()), "held": true}],
+		ME: [{"text": _enveloped(_detail([LEADER, THIRD]).replace(PARTY, other)), "held": true}],
+		CREATE: [{"text": _enveloped(_party().replace(PARTY, other))}]}
+	var leaving: FlockRequest = (kit["party"] as FlockParty).leave()
+	await t.process_frame
+	var made: FlockResult = await t.await_request(kit["provider"].create_party())
+	kit["provider"]._read_party_again()
+	await t.process_frame
+	kit["http"].release_oldest()   # the old party's leave
+	await t.await_request(leaving)
+	kit["http"].release_oldest()   # the new party's reading
+	await t.wait(0.1)
+	t.equal(FlockParty._member_ids((made.value as FlockParty).members), PackedStringArray([LEADER, THIRD]),
+		"the new party's reading is taken")
 	_free(kit)
 
 

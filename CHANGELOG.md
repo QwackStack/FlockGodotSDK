@@ -5,6 +5,47 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-07
+
+Sessions: a host seats up to 16 players, who join by a code only the host reads, and every seated game hears each change.
+
+### Added
+
+- **Sessions on `Flock.multiplayer_service`**: `host_session(max_players, data, same_version_only)` opens one the player
+  hosts (2 to 16 seats, `0` for the game's default; the game's own `data`; players on another game version kept out by
+  default), `join_session(join_code)` takes a seat by its code in any letter case, and `get_my_session()` finds the
+  player's seat after a restart (or answers `null`). A player holds one seat at a time per game.
+- **Sessions are private**: only the host reads `join_code`; every other player reads it empty. A player who becomes the
+  host reads it from then on.
+- **`FlockMultiplayerSession`**, the player's session, kept up to date while the seat is theirs: `players`
+  (`FlockMultiplayerSessionPlayer`, longest seated first), `host_player_id` and `is_host()`, `join_code`, `max_players`
+  and the game's own `data`. Its calls: `leave()`, and for the host `end()` and `make_host(player_id)`. The SDK keeps it:
+  the three calls above hand back the same object for as long as the player sits in it.
+- **Heartbeats keep the seat**: the first as soon as the session is held (after a restart too), then one per interval
+  the server sets (20 seconds with the default timeouts), each sent once. A failing
+  heartbeat logs one warning for the run of failures, and the heartbeats carry on. Quitting does not leave the session,
+  so a restart finds the seat; the server gives up a silent seat after the game's timeout (90 seconds by default).
+- **Signals for each change**, whoever made it: `players_changed`, `host_changed` and `ended(reason)`, with the reason one
+  of `END_LEFT`, `END_ENDED_BY_HOST`, `END_HOST_LEFT`, `END_EMPTY`, `END_EXPIRED`, `END_DROPPED`, `END_KICKED`,
+  `END_MOVED_TO_ANOTHER_SESSION` or `END_SIGNED_OUT`, or a reason the server added. When the host leaves or goes silent,
+  the player seated longest hosts.
+- The guide, now [Multiplayer: parties and sessions](addons/flock/docs/multiplayer.md).
+- In C#: `HostSessionAsync()`, `JoinSessionAsync()`, `GetMySessionAsync()`, and on the session `LeaveAsync()`,
+  `EndAsync()` and `MakeHostAsync()`, each completing with the `FlockMultiplayerSession`.
+
+### Changed
+
+- The fixes for the session error codes now name the calls they are about (`get_my_session()`, `join_session()`,
+  `host_session()`, `FlockMultiplayerSession.leave()`, `end()` and `make_host()`).
+- The background updates now also run while the player holds a session, and
+  `FlockConfig.multiplayer_read_again_seconds` reads the held session again as it does the party.
+- Hosting, ending and handing hosting over are never sent a second time after a lost answer: measured against the
+  server, a second host opens a second session and ends the first, and a second end or hand-over is refused.
+- `join_party()` drops spaces and line breaks around the invite code before sending it, as `join_session()` does with
+  the join code: a code pasted from a chat window with a trailing line break was refused as not found.
+- A party call answered after the player made or joined another party no longer makes the new party's readings wait for
+  the next change.
+
 ## [1.4.0] - 2026-12-07
 
 Parties: players group up by invite code, and every player's game hears each change.

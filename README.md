@@ -246,7 +246,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | [Shop and inventory](addons/flock/docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
 | [Leaderboards](addons/flock/docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
 | [Notifications](addons/flock/docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
-| [Multiplayer: parties](addons/flock/docs/multiplayer.md) | Parties by invite code, their signals, the leader's calls, how a party ends |
+| [Multiplayer: parties and sessions](addons/flock/docs/multiplayer.md) | Parties by invite code; private sessions by join code, heartbeats, the host's calls; their signals and how each ends |
 | [Assets](addons/flock/docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
 | [Analytics](addons/flock/docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
 | [Diagnostics](addons/flock/docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
@@ -278,6 +278,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Notification templates, scheduling, push token registration | ✅ | ✅ |
 | Push token acquisition from the platform | not yet | not yet |
 | Multiplayer parties — create, join by invite code, leader's calls, change signals | ✅ | calls; signals in GDScript |
+| Multiplayer sessions — host, join by code, my seat after a restart, heartbeats, host's calls, change signals | ✅ | calls; signals in GDScript |
 | Analytics — sessions, events, transactions, crash reports, logs | ✅ | ✅ |
 | Analytics defaults — launch events, standard parameters, tracking-plan calls, performance windows | ✅ | ✅ |
 | Errors the game did not handle, reported automatically (Godot 4.5 and later) | ✅ | ✅ |
@@ -291,7 +292,7 @@ each version is in the [CHANGELOG](CHANGELOG.md).
 
 Not in this release, and planned for the ones that follow:
 
-- **Multiplayer**: matchmaking, sessions and the Flock relay, and the party's signals in C#.
+- **Multiplayer**: matchmaking, connecting players, the Flock relay, and the party's and session's signals in C#.
 - **Payment validation**: store receipts checked by the server, real-money shop items, web checkout.
 - **Push tokens from the platform**: today the game passes the token its push plugin gives it.
 - **Assets**: lookup by name, preloading and download progress.
