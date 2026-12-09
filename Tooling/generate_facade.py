@@ -114,6 +114,10 @@ SCALARS = {
     "PackedStringArray": ("string[]", "AsStringArray()"),
     "ImageTexture": ("ImageTexture", "As<ImageTexture>()"),
     "AudioStream": ("AudioStream", "As<AudioStream>()"),
+    # Added by the connecting-players-directly ticket (G34) for starting the game's own networking: the API it starts on, and the peer it
+    # completes with. C# names Godot's MultiplayerAPI MultiplayerApi.
+    "MultiplayerAPI": ("MultiplayerApi", "As<MultiplayerApi>()"),
+    "ENetMultiplayerPeer": ("ENetMultiplayerPeer", "As<ENetMultiplayerPeer>()"),
 }
 
 # Models whose C# counterpart is hand-written, so this must not emit one over the top.

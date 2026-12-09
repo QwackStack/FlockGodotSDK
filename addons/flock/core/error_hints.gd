@@ -497,6 +497,29 @@ const HINTS := {
 		+ "`FlockPlayerInventory.STATUS_UNUSED`, read fresh with `Flock.shop.get_my_inventory()`. A "
 		+ "consume that failed with no answer may still have gone through, so read the inventory "
 		+ "before calling `Flock.shop.consume()` again.",
+	# ── Connecting players (FlockMultiplayerSession.start_multiplayer) ──────
+	"flock.host_never_published":
+		"The session's host published no way to reach it while this player waited: the host's game "
+		+ "has not called `start_multiplayer()` (or `publish_connection()`), it is not running, the "
+		+ "session ended, or hosting moved to this player. Make sure the host's game starts its "
+		+ "networking, then call `start_multiplayer()` again, with a longer `wait_for_host_seconds` "
+		+ "when the host starts slowly. When this player hosts now, calling it again makes it listen.",
+	"flock.could_not_start":
+		"Godot's networking could not start on this device; the message says which way. The port is "
+		+ "taken (another program, or another copy of the game, listens on it): pass "
+		+ "`start_multiplayer()` another port, or close the other one. The device has no network "
+		+ "address: connect it to a network. A web build cannot open the UDP connection a direct "
+		+ "connection needs: host from a desktop or phone build, or connect with the game's own "
+		+ "networking (such as a `WebSocketMultiplayerPeer` to a server the game runs) and share it "
+		+ "with `publish_connection()`.",
+	"flock.could_not_connect":
+		"This player could not reach the host at the address it published. Players on the host's "
+		+ "network connect to its LAN address once the host's firewall lets the game in; players on "
+		+ "another network reach the host only when its router forwards the port (UDP) to it. When the "
+		+ "host published a connection of the game's own (`FlockMultiplayerSession.connection`'s "
+		+ "`mode` is neither \"direct\" nor \"relay\"), connect with the game's own networking instead. "
+		+ "When the host published a new way to reach it, call `start_multiplayer()` again.",
+
 	"player_inventory.player_not_found":
 		"No player has that id in this game. Call `Flock.shop.get_my_inventory()` to read the "
 		+ "signed-in player's; a player id from another game or another backend is not found.",
@@ -514,7 +537,7 @@ const HINTS := {
 		"The signed-in player holds no seat in this session, so there is nothing to leave: "
 		+ "`FlockMultiplayerSession.leave()` counts this as left. Nothing more to do.",
 	"multiplayer.not_host":
-		"Only the session's current host can do this (`end()`, `make_host()`), and hosting may have "
+		"Only the session's current host can do this (`end()`, `make_host()`, `publish_connection()`), and hosting may have "
 		+ "moved to another player. Check `FlockMultiplayerSession.is_host()` (kept up to date, with "
 		+ "`host_changed` when it moves) and make the call from the host's game.",
 	"multiplayer.kicked":

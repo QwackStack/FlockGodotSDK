@@ -114,7 +114,7 @@ var analytics: FlockAnalyticsProvider
 ## [signal FlockEvents.notification_received] ride the reads it makes.
 var notifications: FlockNotificationProvider
 
-## Parties, sessions and matchmaking. See [FlockMultiplayerProvider].
+## Parties, sessions, matchmaking and connecting players directly. See [FlockMultiplayerProvider].
 ##
 ## [b]Named [code]multiplayer_service[/code] because [code]multiplayer[/code] is
 ## taken:[/b] this autoload is a [Node], and every node already has the engine's

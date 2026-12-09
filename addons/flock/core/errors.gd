@@ -61,6 +61,22 @@ const ASSET_DECODE_FAILED := "flock.asset_decode_failed"
 ## offline, and downloading again would only fail the same write. Not retried.
 const ASSET_NOT_SAVED := "flock.asset_not_saved"
 
+## [method FlockMultiplayerSession.start_multiplayer] waited for the session's
+## host to publish how to reach it, and it did not: the host's game has not
+## started its networking, the session ended, or hosting moved to this player.
+const HOST_NEVER_PUBLISHED := "flock.host_never_published"
+
+## [method FlockMultiplayerSession.start_multiplayer] could not start Godot's
+## networking on this device: the port is taken, the device has no network
+## address, a player's connection could not be created, the session ended while
+## the host started, or it is a web build, which cannot open the connection.
+const COULD_NOT_START := "flock.could_not_start"
+
+## [method FlockMultiplayerSession.start_multiplayer] could not reach the host at
+## the address it published, the host published no usable address, or a
+## connection of the game's own, or the session ended while this player connected.
+const COULD_NOT_CONNECT := "flock.could_not_connect"
+
 # ── Status-derived codes, for error responses carrying no coded body ─────────
 
 const UNAUTHORIZED := "flock.unauthorized"        # 401
