@@ -77,6 +77,14 @@ const COULD_NOT_START := "flock.could_not_start"
 ## connection of the game's own, or the session ended while this player connected.
 const COULD_NOT_CONNECT := "flock.could_not_connect"
 
+## [method FlockMultiplayerSession.start_multiplayer] reached the host, and the
+## host did not let this player in: Flock found its join token not valid, the
+## same player is already connected, the host could not get Flock's answer in
+## time, the session ended or moved to another host, or the host's game refused
+## it (its own reason is quoted). The message says which; a host that held the
+## player without answering is refused this way too.
+const JOIN_REFUSED := "flock.join_refused"
+
 # ── Status-derived codes, for error responses carrying no coded body ─────────
 
 const UNAUTHORIZED := "flock.unauthorized"        # 401

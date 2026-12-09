@@ -114,7 +114,8 @@ func _kit(t, player: String) -> Dictionary:
 func _holding(t, player: String, host: String = HOST, connection: Dictionary = {}, epoch: int = 0) -> Dictionary:
 	var kit := _kit(t, player)
 	var answer := _session([HOST, FRIEND], host, connection, epoch)
-	kit["http"].routes = {HEARTBEAT: [{"text": answer}], CURRENT: [{"text": answer}]}
+	kit["http"].routes = {HEARTBEAT: [{"text": answer}], CURRENT: [{"text": answer}],
+		"/join-token": [{"text": PartySuite._enveloped('{"token":"a-join-token","expires_in":60}')}]}
 	var result: FlockResult = await t.await_request(kit["provider"].get_my_session())
 	await t.settle()
 	kit["held"] = result.value
@@ -142,6 +143,9 @@ func _drop_api(t, api: MultiplayerAPI, name: String) -> void:
 	if api.multiplayer_peer != null:
 		api.multiplayer_peer.close()
 	api.multiplayer_peer = null
+	# A test's callback that names the API would hold it past the test, and the scripts with it.
+	if api is SceneMultiplayer:
+		(api as SceneMultiplayer).auth_callback = Callable()
 	t.set_multiplayer(null, NodePath("/root/" + name))
 
 
@@ -681,6 +685,10 @@ func _connecting(t) -> void:
 	var host_peer := ENetMultiplayerPeer.new()
 	var port := _free_port()
 	host_peer.create_server(port, 3)
+	# A host that lets in whoever sends its join token: verifying it is join verification's own suite.
+	host_api.auth_callback = func(id: int, _data: PackedByteArray) -> void:
+		host_api.send_auth(id, JSON.stringify({"let_in": true}).to_utf8_buffer())
+		host_api.complete_auth(id)
 	host_api.multiplayer_peer = host_peer
 	var player_api := _api(t, "direct_player")
 

@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 107 rows — 106 distinct `/v1` operations plus the one documented alias row
+## 109 rows — 108 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 61, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
+## EMPTY 0, ENVELOPED 63, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -188,6 +188,7 @@ const ALL := {
 	"login_player_with_steam_route": {"method": "POST", "path": "/v1/player/login/steam", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"mark_all_player_notifications_read": {"method": "POST", "path": "/v1/notification/read_all", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"mark_player_notification_read": {"method": "POST", "path": "/v1/notification/{notification_id}/read", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"mint_join_token": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/join-token", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"mint_relay_credentials": {"method": "POST", "path": "/v1/multiplayer/relay-credentials", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"perform_transaction": {"method": "POST", "path": "/v1/shop/transaction", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"player_auth_test": {"method": "GET", "path": "/v1/player/auth-test", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
@@ -249,6 +250,7 @@ const ALL := {
 	# when either is dropped.
 	"update_player_data": {"method": "POST", "path": "/v1/game_command/update_player_data", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
 	"update_player_data_key": {"method": "POST", "path": "/v1/game_command/update_player_data_key", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
+	"verify_join_token": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/verify-join-token", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# Held by the server until something changes. Sent only by FlockLiveUpdates, on its own
 	# HTTPRequest and never through the transport, so `retryable` is never read: the loop
 	# holds again itself, after an answer or a pause.

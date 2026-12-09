@@ -261,6 +261,41 @@ and the others connect to it. After `ended`, close the peer too: once `start_mul
 leaves the peer to the game. (While it is still starting, it closes its own peer when the session ends or hosting moves,
 and completes with an error.)
 
+### Who gets in
+
+Only the session's players get into the host's game. A player's `start_multiplayer()` asks Flock for a join token (it
+lasts 60 seconds) and sends it in Godot's authentication step; the host holds the player there until Flock has verified
+the token, then lets it in. Anyone else (no token, a made-up or expired one, one for another session, a player no longer
+seated, or the same player connected twice) is told why and dropped before `peer_connected` fires, so none of its
+traffic reaches the game. A host that cannot get Flock's answer within 8 seconds refuses the player rather than let it
+in unchecked, and logs a warning for each player it refuses because Flock could not check the token.
+
+The host's game can add its own check, run once Flock has verified the player. Set it before `start_multiplayer()`:
+
+```gdscript
+session.approve_joining_player = func(peer_id: int, player_id: String) -> Variant:
+    if banned.has(player_id):
+        return "You are banned from this lobby."  # a reason refuses; the player reads it
+    return true  # false refuses without a reason
+```
+
+It may `await`: the player waits, for up to 9 seconds from connecting. A check that has not answered by then, answers
+something else, or whose object was freed refuses the player, and the host logs a warning. To learn which Flock player sent a remote call,
+ask the session:
+
+```gdscript
+@rpc("any_peer")
+func say(text: String) -> void:
+    print(session.player_id_of_peer(multiplayer.get_remote_sender_id()), ": ", text)
+```
+
+`player_id_of_peer(peer_id)` names peer 1 as the host and this device's own peer as the signed-in player; on the host,
+every peer it let in. It is empty for any other peer, and once the peer has stopped.
+
+`start_multiplayer()` needs a `SceneMultiplayer` (the scene tree's is one) with no `auth_callback` of the game's own:
+it sets that callback, and `auth_timeout` to 10 seconds, until its peer stops running there, then puts back what the
+game had. The host and its players run 1.8.0 or later: a host before it never answers a player's join token.
+
 **A connection of the game's own** (Steam, a WebSocket server, a web build) skips `start_multiplayer()`: the host
 publishes what its players need, and they read it from `connection`. Name its `mode` anything but `direct` and `relay`,
 which are Flock's own: `start_multiplayer()` connects to those.
@@ -282,8 +317,11 @@ and replaces what was published before.
 | `flock.host_never_published` | The host published nothing within `wait_for_host_seconds`, the session ended first, or hosting moved to this player (call again: it hosts now) |
 | `flock.could_not_start` | Godot's networking could not start: the port is taken on the host, the device has no network address, a player's connection could not be created, the session ended, hosting moved or the game set another peer on the API while the host started, or a web build |
 | `flock.could_not_connect` | The host did not answer at the address it published within about 40 seconds (its firewall, or no port forwarding across networks), it published no usable address or a connection of the game's own, or while this player connected the session ended, hosting moved, the host published a new way to reach it or the game set another peer on the API |
+| `flock.join_refused` | The host did not let this player in: Flock found its join token not valid, the same player is already connected (after a lost connection, the host notices within about 30 seconds and the player can then join again), the host could not get Flock's answer in time, the session ended or moved to another host, the host's game refused it (its reason quoted), or the host held it 10 seconds without answering (a host before 1.8.0) |
+| `flock.invalid_response` | Flock's answer to this player's request for a join token held no token |
+| `multiplayer.session_not_found`, `multiplayer.kicked` | Flock gave this player no join token: it holds no seat in the session any more |
 | `multiplayer.not_host` | Only the host publishes, and hosting may have moved: check `is_host()` |
-| `flock.invalid_argument` | Refused before sending: a port outside 1 to 65535, a wait of 0 or less, no `MultiplayerAPI` to start (called before the game runs), a start of this session still running, a peer already running on the API (close it first), values without a `mode` or that JSON cannot carry, or a session that has ended |
+| `flock.invalid_argument` | Refused before sending: a port outside 1 to 65535, a wait of 0 or less, no `MultiplayerAPI` to start (called before the game runs), a `MultiplayerAPI` that is not a `SceneMultiplayer`, an `auth_callback` of the game's own on it (give the check to `approve_joining_player`), a start of this session still running, a peer already running on the API (close it first), values without a `mode` or that JSON cannot carry, or a session that has ended |
 
 ## Matchmaking
 

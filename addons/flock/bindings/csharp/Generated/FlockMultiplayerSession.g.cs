@@ -56,6 +56,13 @@ namespace Flock
         /// <summary>How to reach the host, as it published it: its <c>mode</c> ("direct" for <c>start_multiplayer</c>'s; "direct" and "relay" are Flock's own, so a game names its own mode anything else with <c>publish_connection</c>) and the values that mode needs. Empty until the host publishes, and again when hosting moves, until the new host does.</summary>
         public Godot.Collections.Dictionary Connection { get; }
 
+        /// <summary>The host game's own check of a player joining through <c>start_multiplayer</c>, run once Flock has verified the player's join token: called with the player's peer id and Flock player id, it returns <c>true</c> to let the player in, or <c>false</c> or a reason (<c>String</c>) to refuse, which the player's <c>start_multiplayer</c> quotes. In GDScript it may <c>await</c>: the player is held meanwhile, for up to 9 seconds from connecting, after which the player is refused and the host logs a warning (a C# check answers at once). An answer that is none of these, or a check whose object was freed, refuses too, with a warning. Empty lets every verified player in. Read on the host only; set it before <c>start_multiplayer</c>.</summary>
+        public Callable ApproveJoiningPlayer
+        {
+            get => _handle == null ? default : _handle.Get("approve_joining_player").AsCallable();
+            set => _handle?.Set("approve_joining_player", value);
+        }
+
         internal FlockMultiplayerSession(GodotObject handle)
         {
             _handle = handle;
@@ -115,6 +122,7 @@ namespace Flock
         /// <remarks>
         /// <para><b>The host</b> listens on <paramref name="port"/> (UDP) for up to <c>max_players</c> minus one players, then publishes its addresses: those on its network, and its public address from one request to a STUN server Flock lists. <b>Every other player</b> waits up to <paramref name="waitForHostSeconds"/> for the host to publish, connects (to the host's address on its network when the two share a public address, else to its public address) and completes once connected.</para>
         /// <para>Players on another network reach the host only when its router forwards <paramref name="port"/> to it. Refused with <c>flock.host_never_published</c>, <c>flock.could_not_start</c> (the port is taken, no network address, or a web build, which cannot open the connection), <c>flock.could_not_connect</c>, or <c>flock.invalid_argument</c> while a start runs or a peer already runs on the API; each failure says why and what to do. After <c>host_changed</c>, the game closes its peer (<c>MultiplayerPeer.close</c>) and calls this again.</para>
+        /// <para>Only the session's players get in: a player sends a join token Flock gives it, and the host lets it in once Flock has verified the token and <c>approve_joining_player</c> agrees. A refused player's start fails with <c>flock.join_refused</c>, saying why. <paramref name="multiplayerApi"/> must be a <c>SceneMultiplayer</c> with no <c>SceneMultiplayer.auth_callback</c> of the game's own: the SDK sets it, and its <c>SceneMultiplayer.auth_timeout</c> to 10 seconds, until the peer stops running on it, then puts back what was there.</para>
         /// </remarks>
         public async Task<FlockResult<ENetMultiplayerPeer>> StartMultiplayerAsync(long port = 7777, MultiplayerApi multiplayerApi = null, double waitForHostSeconds = 60.0, CancellationToken cancellationToken = default)
         {
@@ -132,5 +140,9 @@ namespace Flock
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
         }
+
+        /// <summary>The Flock player of <paramref name="peerId"/> on the peer <c>start_multiplayer</c> started, while it runs: peer 1 is the host, this device's own peer id is the signed-in player, and on the host every peer it let in is the player Flock verified. Empty for any other peer, or once that peer stopped.</summary>
+        public string PlayerIdOfPeer(long peerId) =>
+            _handle == null ? default : _handle.Call("player_id_of_peer", peerId).AsString();
     }
 }

@@ -114,6 +114,10 @@ var _on_the_web: bool = OS.has_feature("web")
 var _connect_timeout_milliseconds: int = 0
 ## A little past ENet's own ~30 s, for a peer nothing polls.
 var _connect_give_up_milliseconds: int = 40000
+## How long Godot holds a joining player in authentication, and how long the host
+## waits for Flock's check of a join token; shortened by tests.
+var _join_hold_seconds: float = FlockJoinChecks.HOLD_SECONDS
+var _join_check_seconds: float = FlockJoinChecks.CHECK_SECONDS
 
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
@@ -970,6 +974,17 @@ func _session_publish_connection(held: FlockMultiplayerSession, values: Dictiona
 	return _change_session(held, "publish_multiplayer_session_connection", {"connection_info": _normalize(values)})
 
 
+## The game set an auth_callback of its own, before or while start_multiplayer() started.
+static func _refuse_games_own_auth_callback() -> FlockRequest:
+	return _refuse("start_multiplayer() found an auth_callback of the game's own on this SceneMultiplayer; Flock checks who joins with it.",
+		"Remove it (multiplayer.auth_callback = Callable()) and give the game's own check to the session's approve_joining_player instead.")
+
+
+## The host asks Flock whose [param token] a joining player showed.
+func _session_verify_join_token(held: FlockMultiplayerSession, token: String) -> FlockRequest:
+	return _send("verify_join_token", {"token": token}, {"session_id": held.id})
+
+
 func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: MultiplayerAPI,
 		wait_for_host_seconds: float) -> FlockRequest:
 	var refused := _refuse_if_session_ended(held)
@@ -992,6 +1007,11 @@ func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: M
 	if api == null:
 		return _refuse("start_multiplayer() found no MultiplayerAPI to start.",
 			"Call it from a running game, or pass the MultiplayerAPI the scene tree polls.")
+	if not api is SceneMultiplayer:
+		return _refuse("start_multiplayer() needs a SceneMultiplayer, whose authentication step lets only the session's players in; this MultiplayerAPI is a %s." % api.get_class(),
+			"Pass a SceneMultiplayer, or leave multiplayer_api empty to use the scene tree's.")
+	if (api as SceneMultiplayer).auth_callback.is_valid() and not FlockJoinChecks.is_ours(api):
+		return _refuse_games_own_auth_callback()
 	var starting: FlockRequest = held._multiplayer_start.get_ref() if held._multiplayer_start != null else null
 	if starting != null and not starting.is_done():
 		return _refuse("start_multiplayer() is already starting this session's networking.",
@@ -1029,6 +1049,10 @@ func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerA
 		peer.close()
 		out._complete(_could_not_start("This device has no network address to publish.",
 			"Connect the device to a network, then call start_multiplayer() again."))
+		return
+	if FlockJoinChecks.install(api, peer, held, true, "", _join_hold_seconds, _join_check_seconds) == null:
+		peer.close()
+		out._complete(_refuse_games_own_auth_callback().result)
 		return
 	api.multiplayer_peer = peer
 	var published: FlockResult = await _result_of(_session_publish_connection(held, values))
@@ -1074,6 +1098,17 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 		out._complete(_could_not_connect("The host's published connection holds no IPv4 address and port.",
 			"The host's game calls start_multiplayer() again, which publishes both."))
 		return
+	var minted: FlockResult = await _result_of(_send("mint_join_token", null, {"session_id": held.id}))
+	if _start_stopped(held, out, null, api, host_epoch):
+		return
+	if not minted.ok:
+		out._complete(minted)
+		return
+	var token: Variant = minted.value.get("token") if minted.value is Dictionary else null
+	if not token is String or (token as String).is_empty():
+		out._complete(FlockResult.failure(FlockError.make(FlockError.INVALID_RESPONSE,
+			"The server's join token answer is missing the token.")))
+		return
 	var peer := ENetMultiplayerPeer.new()
 	var made := peer.create_client(target["address"], target["port"])
 	if made != OK:
@@ -1082,11 +1117,19 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 		return
 	if _connect_timeout_milliseconds > 0:
 		peer.get_peer(1).set_timeout(1, _connect_timeout_milliseconds, _connect_timeout_milliseconds)
+	var checks := FlockJoinChecks.install(api, peer, held, false, token, _join_hold_seconds)
+	if checks == null:
+		peer.close()
+		out._complete(_refuse_games_own_auth_callback().result)
+		return
 	api.multiplayer_peer = peer
 	# ENet itself gives up on a host that never answers, after about 30 seconds; the
-	# SDK gives up a little later, for a peer nothing polls.
+	# SDK gives up a little later, for a peer nothing polls. Once connected, the
+	# host holds the player until it lets it in or refuses it.
 	var give_up_at := Time.get_ticks_msec() + _connect_give_up_milliseconds
-	while peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING and Time.get_ticks_msec() < give_up_at:
+	while not checks._let_in and not checks._turned_away and Time.get_ticks_msec() < give_up_at:
+		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+			break
 		await tree.process_frame
 		if _start_stopped(held, out, peer, api, host_epoch, true):
 			return
@@ -1095,18 +1138,23 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 			out._complete(_could_not_connect("The host published a new way to reach it while this player connected.",
 				"Call start_multiplayer() again, which connects the new way."))
 			return
-	if peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
-		_close_started_peer(peer, api)
-		var lan_only := not connection.has(FlockDirectAddresses.PUBLIC_ADDRESS)
-		var fix := ("Allow the game through the host's firewall on UDP port %d." % target["port"]) if target["is_lan"] \
-			else ("A player on another network reaches the host only when the host's router forwards UDP port %d to it, and its firewall lets the game in." % target["port"])
-		if lan_only:
-			fix = "Play on the host's network, or let the host's game reach the internet, then the host calls start_multiplayer() again so it publishes its public address. " + fix
-		out._complete(_could_not_connect("No answer from the host at %s:%d (its %s address%s)." % [
-			target["address"], target["port"], "LAN" if target["is_lan"] else "public",
-			"; it published no public address, so only players on its network reach it" if lan_only else ""], fix))
+	if checks._let_in and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+		out._complete(FlockResult.success(peer))
 		return
-	out._complete(FlockResult.success(peer))
+	_close_started_peer(peer, api)
+	checks.remove()
+	# The host holds a player no longer than its auth_timeout, so a player it held is turned away before this gives up.
+	if checks._turned_away:
+		out._complete(FlockResult.failure(checks.refusal_error(_join_hold_seconds)))
+		return
+	var lan_only := not connection.has(FlockDirectAddresses.PUBLIC_ADDRESS)
+	var fix := ("Allow the game through the host's firewall on UDP port %d." % target["port"]) if target["is_lan"] \
+		else ("A player on another network reaches the host only when the host's router forwards UDP port %d to it, and its firewall lets the game in." % target["port"])
+	if lan_only:
+		fix = "Play on the host's network, or let the host's game reach the internet, then the host calls start_multiplayer() again so it publishes its public address. " + fix
+	out._complete(_could_not_connect("No answer from the host at %s:%d (its %s address%s)." % [
+		target["address"], target["port"], "LAN" if target["is_lan"] else "public",
+		"; it published no public address, so only players on its network reach it" if lan_only else ""], fix))
 
 
 ## True, with [param peer] closed and [param out] answered, once the start no

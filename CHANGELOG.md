@@ -5,6 +5,38 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-09
+
+Join verification: only the session's players get into the host's game, each checked by Flock and then by the game.
+
+### Added
+
+- **`start_multiplayer()` lets only the session's players in.** A player asks Flock for a join token (it lasts 60
+  seconds) and sends it in Godot's authentication step; the host holds the player there until Flock has verified the
+  token, then lets it in. Anyone else (no token, a made-up or expired one, one for another session, a player no longer
+  seated, the same player connected twice) is told why and dropped before `peer_connected` fires, so none of its
+  traffic reaches the game. A host that cannot get Flock's answer within 8 seconds refuses the player rather than let
+  it in unchecked, and logs a warning for each player it refuses because Flock could not check the token.
+- **`FlockMultiplayerSession.approve_joining_player`**, the host game's own check, run once Flock has verified a
+  player: called with the peer id and the Flock player id, it returns `true` to let the player in, or `false` or a
+  reason to refuse, which the player reads. It may `await`, for up to 9 seconds from the player connecting; a check
+  that has not answered by then, answers something else, or whose object was freed refuses the player, with a
+  warning on the host.
+- **`FlockMultiplayerSession.player_id_of_peer(peer_id)`**, the Flock player of a peer while the started peer runs:
+  peer 1 is the host, this device's own peer is the signed-in player, and on the host every peer it let in.
+- The error code **`flock.join_refused`**, with its fix: a refused player's `start_multiplayer()` completes with it,
+  its message saying why the host refused (the game's own reason quoted) and its fix what to do.
+
+### Changed
+
+- `start_multiplayer()` needs a `SceneMultiplayer` with no `auth_callback` of the game's own: it sets that callback,
+  and `auth_timeout` to 10 seconds (Godot's 3 seconds can be too short for Flock's check on a slow network), until its
+  peer stops running there, then puts back what the game had. Another `MultiplayerAPI`, or a game's own
+  `auth_callback`, is refused with `flock.invalid_argument`; for a game's own callback, the fix names
+  `approve_joining_player`.
+- A player and its host must both run 1.8.0 or later: a host before it never answers the player's join token, so the
+  player is refused once Godot's 10 seconds pass.
+
 ## [1.7.0] - 2026-12-08
 
 Connecting players: one call starts Godot's own networking for a session, the host listening and every other player

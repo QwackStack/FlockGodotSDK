@@ -519,6 +519,13 @@ const HINTS := {
 		+ "host published a connection of the game's own (`FlockMultiplayerSession.connection`'s "
 		+ "`mode` is neither \"direct\" nor \"relay\"), connect with the game's own networking instead. "
 		+ "When the host published a new way to reach it, call `start_multiplayer()` again.",
+	"flock.join_refused":
+		"The host reached by `start_multiplayer()` did not let this player in; the message says why. "
+		+ "A join token Flock refused, or a host that could not reach Flock in time: call "
+		+ "`start_multiplayer()` again, which asks for a new token (a player who lost the seat joins the "
+		+ "session again first). The same player already connected: close the other copy of the game. "
+		+ "The host's game refused the player: its reason is quoted. A host that held the player "
+		+ "without answering: the host runs Flock SDK 1.8.0 or later.",
 
 	"player_inventory.player_not_found":
 		"No player has that id in this game. Call `Flock.shop.get_my_inventory()` to read the "
