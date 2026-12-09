@@ -1,8 +1,8 @@
-# Multiplayer: parties, sessions and matchmaking
+# Multiplayer: parties, sessions, matchmaking and playing together
 
 Group players before they play together (a party, joined by an invite code), and seat them in a session to play in
 (joined by a join code, which only the host reads), or let matchmaking find them a match: alone or as a party, the
-match seats them in a session.
+match seats them in a session. Then `start_multiplayer()` connects the session's players with Godot's own networking.
 
 ← [Back to the README](../README.md)
 
@@ -166,10 +166,12 @@ go, so the others see it at once.
 | `host_player_id`, `is_host()` | Who hosts; only the host can end the session or hand hosting over |
 | `max_players`, `data` | The seats, and the game's own data as the host set it |
 | `has_ended()`, `end_reason()` | Whether the seat is still the player's, and why not |
+| `connection` | How to reach the host, as the host published it (see "Playing together" below); empty until it does |
 
 | Signal | When |
 |---|---|
 | `players_changed` | A player took a seat, left, was dropped or removed |
+| `connection_changed` | The host published how to reach it again, or hosting moved and the old host's way is gone |
 | `host_changed` | Another player hosts now: the host handed over, left or went silent (the player seated longest hosts). A player who becomes the host reads the join code from then on |
 | `ended(reason)` | The session stopped being the player's; raised once |
 
@@ -221,6 +223,67 @@ reasons, so keep a default.
 
 An ended session refuses its calls with `flock.invalid_argument`; read the player's session again with
 `get_my_session()`.
+
+## Playing together
+
+A session seats the players; `start_multiplayer()` connects them, with Godot's own networking (ENet, which sends the
+game's traffic over UDP, the internet's fast, connectionless way of sending data). The host's game listens and publishes
+how to reach it; every other player's game waits for that, then connects. The same call on every device, here from a
+node's script:
+
+```gdscript
+var started: FlockResult = await session.start_multiplayer(7777).completed
+if started.ok:
+    var peer: ENetMultiplayerPeer = started.value  # already set as the scene tree's multiplayer peer
+    # Godot's networking runs: remote calls (`@rpc`), MultiplayerSpawner and MultiplayerSynchronizer work as usual.
+    print("playing as peer ", multiplayer.get_unique_id())
+else:
+    push_warning(started.error.describe())
+```
+
+`start_multiplayer(port = 7777, multiplayer_api = null, wait_for_host_seconds = 60.0)` completes with the
+`ENetMultiplayerPeer` (in the result's `value`) it set on `multiplayer_api` (the scene tree's when `null`).
+
+- **The host** listens on `port` (UDP), then publishes, in the session's `connection`, its addresses on its own network
+  (LAN) and its public internet address, which it learns from a public server Flock lists (a STUN server).
+- **A player** waits up to `wait_for_host_seconds` for the host to publish, then connects: to the host's LAN address
+  when the two share a public address (one network), else to its public address. It completes once the connection is up,
+  and gives up after about 40 seconds without an answer.
+
+**Across networks**, a player reaches the host only when the host's router forwards the UDP port to the host and its
+firewall lets the game in; on one network, the host's firewall must let the game in. A web build cannot open this
+connection, and is refused with `flock.could_not_start`. When no STUN server answers the host, it publishes its LAN
+addresses alone (and logs a warning once), so only players on its own network reach it.
+
+**When hosting moves** (`host_changed`), the old host's connection is gone: close the peer
+(`multiplayer.multiplayer_peer.close()`) and call `start_multiplayer()` again. The new host then listens and publishes,
+and the others connect to it. After `ended`, close the peer too: once `start_multiplayer()` has completed, the SDK
+leaves the peer to the game. (While it is still starting, it closes its own peer when the session ends or hosting moves,
+and completes with an error.)
+
+**A connection of the game's own** (Steam, a WebSocket server, a web build) skips `start_multiplayer()`: the host
+publishes what its players need, and they read it from `connection`. Name its `mode` anything but `direct` and `relay`,
+which are Flock's own: `start_multiplayer()` connects to those.
+
+```gdscript
+# The host
+await session.publish_connection({"mode": "steam", "lobby": lobby_id}).completed
+# Every other player, whenever the host publishes (connection is empty again when hosting moves)
+session.connection_changed.connect(func():
+    if not session.is_host() and session.connection.has("lobby"):
+        join_steam_lobby(session.connection["lobby"]))
+```
+
+`publish_connection(values)` needs a `mode` of up to 32 characters, keeps the values comfortably under 4 KB as JSON,
+and replaces what was published before.
+
+| Refused with | Because |
+|---|---|
+| `flock.host_never_published` | The host published nothing within `wait_for_host_seconds`, the session ended first, or hosting moved to this player (call again: it hosts now) |
+| `flock.could_not_start` | Godot's networking could not start: the port is taken on the host, the device has no network address, a player's connection could not be created, the session ended, hosting moved or the game set another peer on the API while the host started, or a web build |
+| `flock.could_not_connect` | The host did not answer at the address it published within about 40 seconds (its firewall, or no port forwarding across networks), it published no usable address or a connection of the game's own, or while this player connected the session ended, hosting moved, the host published a new way to reach it or the game set another peer on the API |
+| `multiplayer.not_host` | Only the host publishes, and hosting may have moved: check `is_host()` |
+| `flock.invalid_argument` | Refused before sending: a port outside 1 to 65535, a wait of 0 or less, no `MultiplayerAPI` to start (called before the game runs), a start of this session still running, a peer already running on the API (close it first), values without a `mode` or that JSON cannot carry, or a session that has ended |
 
 ## Matchmaking
 

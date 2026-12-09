@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 106 rows — 105 distinct `/v1` operations plus the one documented alias row
+## 107 rows — 106 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 60, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
+## EMPTY 0, ENVELOPED 61, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -204,6 +204,8 @@ const ALL := {
 	"player_password_reset": {"method": "POST", "path": "/v1/player/password/reset", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"player_send_email_verification": {"method": "POST", "path": "/v1/player/email/send-verification", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"player_unlink": {"method": "POST", "path": "/v1/player/unlink/{provider}", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
+	# Retryable: a second send replaces the first with the same values (measured; players read the connection again).
+	"publish_multiplayer_session_connection": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/connection-info", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	# Not retryable: every send records a transaction, so a re-send after a reply
 	# lost in transit records one purchase twice.

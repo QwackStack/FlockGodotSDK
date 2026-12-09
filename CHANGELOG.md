@@ -5,6 +5,42 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-08
+
+Connecting players: one call starts Godot's own networking for a session, the host listening and every other player
+connecting to it.
+
+### Added
+
+- **`FlockMultiplayerSession.start_multiplayer(port = 7777, multiplayer_api = null, wait_for_host_seconds = 60.0)`**
+  completes with the `ENetMultiplayerPeer` it set on `multiplayer_api` (the scene tree's when `null`). The host listens
+  on the port (UDP) and publishes its addresses on its own network (LAN) and its public internet address, which it
+  learns from a public server Flock lists (a STUN server); a player waits for that, connects to the host's LAN address
+  when the two share a public address (the one nearest its own when the host has several) and to its public address
+  otherwise, and completes once the connection is up. When no STUN server answers, the host publishes its LAN addresses
+  alone, which only players on its network reach. Once it has completed, the game closes the peer after `host_changed`
+  or `ended`: the SDK leaves it to the game.
+- **`FlockMultiplayerSession.connection`**, how to reach the host as the host published it, and the signal
+  **`connection_changed`**, raised when the host publishes again or hosting moves and the old host's way is gone.
+- **`FlockMultiplayerSession.publish_connection(values)`**, for a connection the game makes itself (Steam, a WebSocket
+  server, a web build): the host publishes values with a `mode` of the game's own naming (anything but `direct` and
+  `relay`, which are Flock's own), and every player reads them from `connection`.
+- Three error codes, each with its fix: **`flock.host_never_published`** (the host published nothing in time, the
+  session ended first, or hosting moved to this player), **`flock.could_not_start`** (the port is taken, the device has
+  no network address, the session ended while the host started, or a web build) and **`flock.could_not_connect`** (the
+  host did not answer at the address it published, which names the firewall or the port forwarding it needs, or the
+  host published no usable address or a connection of the game's own). A start is also refused while another start
+  of the session runs, or while a peer already runs on the API, and it stops (closing its peer and putting Godot's
+  offline peer back) when the session ends, hosting moves, the host publishes anew or the game sets another peer.
+- In C#: `Connection`, `StartMultiplayerAsync()` completing with the `ENetMultiplayerPeer`, and
+  `PublishConnectionAsync()`.
+
+### Changed
+
+- The fix for `multiplayer.not_host` also names `publish_connection()`.
+- The guide, now [Multiplayer: parties, sessions, matchmaking and playing together](addons/flock/docs/multiplayer.md),
+  has a section on playing together.
+
 ## [1.6.0] - 2026-12-08
 
 Matchmaking: a player searches a queue alone or with their party, and the match hands back its session.

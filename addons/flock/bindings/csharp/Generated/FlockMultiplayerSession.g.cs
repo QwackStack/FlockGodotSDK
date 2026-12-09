@@ -53,6 +53,9 @@ namespace Flock
         /// <summary>The game's own data on the session, as the host set it.</summary>
         public Godot.Collections.Dictionary Data { get; }
 
+        /// <summary>How to reach the host, as it published it: its <c>mode</c> ("direct" for <c>start_multiplayer</c>'s; "direct" and "relay" are Flock's own, so a game names its own mode anything else with <c>publish_connection</c>) and the values that mode needs. Empty until the host publishes, and again when hosting moves, until the new host does.</summary>
+        public Godot.Collections.Dictionary Connection { get; }
+
         internal FlockMultiplayerSession(GodotObject handle)
         {
             _handle = handle;
@@ -66,6 +69,7 @@ namespace Flock
             Players = FlockConvert.Array(handle.Get("players"), o => new FlockMultiplayerSessionPlayer(o));
             MaxPlayers = handle.Get("max_players").AsInt64();
             Data = handle.Get("data").AsGodotDictionary();
+            Connection = handle.Get("connection").AsGodotDictionary();
         }
 
         /// <summary>True when the signed-in player hosts the session.</summary>
@@ -102,6 +106,28 @@ namespace Flock
         public async Task<FlockResult<FlockMultiplayerSession>> MakeHostAsync(string playerId, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _handle.Call("make_host", playerId).AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+        }
+
+        /// <summary>Starts the game's own Godot networking for this session on <paramref name="multiplayerApi"/> (the scene tree's when null). Completes with an <c>ENetMultiplayerPeer</c>, already set as the API's multiplayer peer.</summary>
+        /// <remarks>
+        /// <para><b>The host</b> listens on <paramref name="port"/> (UDP) for up to <c>max_players</c> minus one players, then publishes its addresses: those on its network, and its public address from one request to a STUN server Flock lists. <b>Every other player</b> waits up to <paramref name="waitForHostSeconds"/> for the host to publish, connects (to the host's address on its network when the two share a public address, else to its public address) and completes once connected.</para>
+        /// <para>Players on another network reach the host only when its router forwards <paramref name="port"/> to it. Refused with <c>flock.host_never_published</c>, <c>flock.could_not_start</c> (the port is taken, no network address, or a web build, which cannot open the connection), <c>flock.could_not_connect</c>, or <c>flock.invalid_argument</c> while a start runs or a peer already runs on the API; each failure says why and what to do. After <c>host_changed</c>, the game closes its peer (<c>MultiplayerPeer.close</c>) and calls this again.</para>
+        /// </remarks>
+        public async Task<FlockResult<ENetMultiplayerPeer>> StartMultiplayerAsync(long port = 7777, MultiplayerApi multiplayerApi = null, double waitForHostSeconds = 60.0, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("start_multiplayer", port, multiplayerApi, waitForHostSeconds).AsGodotObject();
+            return new FlockResult<ENetMultiplayerPeer>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => v.As<ENetMultiplayerPeer>());
+        }
+
+        /// <summary>Publishes how to reach this player's game as the host, for a connection the game makes itself (Steam, a WebSocket server, a web build): <paramref name="values"/> must hold a <c>mode</c> of the game's own naming (up to 32 characters) and whatever else its players need, comfortably under 4 KB as JSON. Replaces what was published before; every player's <c>connection</c> receives it, with <c>connection_changed</c>. Host only. Completes with this <see cref="FlockMultiplayerSession"/>.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> PublishConnectionAsync(Godot.Collections.Dictionary values, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("publish_connection", values).AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));

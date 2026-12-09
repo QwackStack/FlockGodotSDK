@@ -35,6 +35,17 @@ extends RefCounted
 ## a silent host's session moves to another player after 60. Call [method leave]
 ## when the player chooses to go, so the others see it at once.
 ##
+## [b]Playing together.[/b] [method start_multiplayer] starts the game's own
+## Godot networking for the session: the host listens and publishes how to reach
+## it, and every other player connects to it.
+## [codeblock]
+## var result: FlockResult = await session.start_multiplayer(7777).completed
+## if result.ok:
+##     print("playing as peer ", multiplayer.get_unique_id())
+## else:
+##     push_warning(result.error.describe())
+## [/codeblock]
+##
 ## [b]Signals arrive on a later frame[/b], with the session already up to date.
 
 ## Why a session stopped being the player's: [member end_reason] and
@@ -67,6 +78,9 @@ const END_SIGNED_OUT := "signed_out"
 signal players_changed
 ## Another player hosts the session now: [member host_player_id] is up to date.
 signal host_changed
+## The host published how to reach it again, or hosting moved and the old
+## host's way is gone: [member connection] is up to date.
+signal connection_changed
 ## The session stopped being the player's, raised once, with [param reason] one
 ## of the `END_` constants or a reason the server added. Its calls are refused
 ## from then on.
@@ -89,6 +103,12 @@ var players: Array[FlockMultiplayerSessionPlayer] = []
 var max_players: int = 0
 ## The game's own data on the session, as the host set it.
 var data: Dictionary = {}
+## How to reach the host, as it published it: its `mode` ("direct" for
+## [method start_multiplayer]'s; "direct" and "relay" are Flock's own, so a game
+## names its own mode anything else with [method publish_connection]) and the
+## values that mode needs. Empty until the
+## host publishes, and again when hosting moves, until the new host does.
+var connection: Dictionary = {}
 
 var _owner: WeakRef
 ## The signed-in player when the seat became theirs, and that sign-in.
@@ -103,6 +123,11 @@ var _listener_id: int = 0
 var _heartbeat_seconds: float = 20.0
 ## Grows each time hosting moves: a reading with a lower one is older than what is held.
 var _host_epoch: int = 0
+## Grows each time the host publishes: a reading with a lower one is older.
+var _connection_epoch: int = 0
+## The [method start_multiplayer] call running, if any: a second start is refused meanwhile.
+## Weak, so a finished one (whose result holds the peer) is not kept.
+var _multiplayer_start: WeakRef
 ## Holds this session until the signals raised for a later frame have gone out,
 ## so the SDK letting go of an ended session does not free it before
 ## [signal ended] fires.
@@ -154,6 +179,40 @@ func make_host(player_id: String) -> FlockRequest:
 	return _call("make_host", [player_id])
 
 
+## Starts the game's own Godot networking for this session on
+## [param multiplayer_api] (the scene tree's when null). Completes with an
+## [ENetMultiplayerPeer], already set as the API's multiplayer peer.
+##
+## [b]The host[/b] listens on [param port] (UDP) for up to [member max_players]
+## minus one players, then publishes its addresses: those on its network, and its
+## public address from one request to a STUN server Flock lists. [b]Every other
+## player[/b] waits up to [param wait_for_host_seconds] for the host to publish,
+## connects (to the host's address on its network when the two share a public
+## address, else to its public address) and completes once connected.
+##
+## Players on another network reach the host only when its router forwards
+## [param port] to it. Refused with `flock.host_never_published`,
+## `flock.could_not_start` (the port is taken, no network address, or a web
+## build, which cannot open the connection), `flock.could_not_connect`, or
+## `flock.invalid_argument` while a start runs or a peer already runs on the API;
+## each failure says why and what to do. After [signal host_changed], the game
+## closes its peer ([method MultiplayerPeer.close]) and calls this again.
+func start_multiplayer(port: int = 7777, multiplayer_api: MultiplayerAPI = null,
+		wait_for_host_seconds: float = 60.0) -> FlockRequest:
+	return _call("start_multiplayer", [port, multiplayer_api, wait_for_host_seconds])
+
+
+## Publishes how to reach this player's game as the host, for a connection the
+## game makes itself (Steam, a WebSocket server, a web build): [param values]
+## must hold a `mode` of the game's own naming (up to 32 characters) and whatever
+## else its players need, comfortably under 4 KB as JSON. Replaces what was
+## published before; every player's [member connection] receives it, with
+## [signal connection_changed]. Host only. Completes with this
+## [FlockMultiplayerSession].
+func publish_connection(values: Dictionary) -> FlockRequest:
+	return _call("publish_connection", [values])
+
+
 func _call(what: String, arguments: Array) -> FlockRequest:
 	var owner: FlockMultiplayerProvider = _owner.get_ref() if _owner != null else null
 	if owner == null:
@@ -177,7 +236,8 @@ static func _from_answer(owner: FlockMultiplayerProvider, session: FlockSession,
 
 ## True when [param answer] was read before what is held: hosting moved since.
 func _is_older(answer: Dictionary) -> bool:
-	return int(answer.get("host_epoch", _host_epoch)) < _host_epoch
+	return int(answer.get("host_epoch", _host_epoch)) < _host_epoch \
+		or int(answer.get("connection_epoch", _connection_epoch)) < _connection_epoch
 
 
 ## Takes a newer answer and, with [param raise_changes], raises what it changed
@@ -186,12 +246,17 @@ func _take(answer: Dictionary, raise_changes: bool = true) -> void:
 	var players_before := _player_ids(players)
 	var host_before := host_player_id
 	var epoch_before := _host_epoch
+	var connection_epoch_before := _connection_epoch
+	var connection_before := connection
 	join_code = str(answer["join_code"]) if answer.get("join_code") is String else ""
 	host_player_id = str(answer.get("host_player_id", host_player_id))
 	max_players = int(answer.get("max_players", max_players))
 	_host_epoch = int(answer.get("host_epoch", _host_epoch))
 	var new_data: Variant = answer.get("data")
 	data = (new_data as Dictionary).duplicate(true) if new_data is Dictionary else {}
+	var new_connection: Variant = answer.get("connection_info")
+	connection = (new_connection as Dictionary).duplicate(true) if new_connection is Dictionary else {}
+	_connection_epoch = int(answer.get("connection_epoch", _connection_epoch))
 	# An interval that is missing, zero or below keeps the one held (20 s until the server gives one).
 	var interval: Variant = answer.get("heartbeat_interval_seconds")
 	if (interval is float or interval is int) and float(interval) > 0.0:
@@ -209,6 +274,8 @@ func _take(answer: Dictionary, raise_changes: bool = true) -> void:
 	# Hosting that moved away and back between two readings moved all the same.
 	if host_player_id != host_before or _host_epoch != epoch_before:
 		_raise(host_changed)
+	if _connection_epoch != connection_epoch_before or connection != connection_before:
+		_raise(connection_changed)
 
 
 ## Ends the session once, with [param reason]; a sign-in that ended reads as

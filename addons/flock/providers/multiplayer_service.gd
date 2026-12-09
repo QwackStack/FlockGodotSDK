@@ -1,7 +1,7 @@
 class_name FlockMultiplayerProvider
 extends FlockProviderBase
 
-## Parties, sessions and matchmaking — reached as `Flock.multiplayer_service`.
+## Parties, sessions, matchmaking and connecting players directly — reached as `Flock.multiplayer_service`.
 ##
 ## [b]Named [code]multiplayer_service[/code] because [code]multiplayer[/code] is
 ## taken:[/b] the `Flock` autoload is a [Node], and every node already has the
@@ -100,6 +100,20 @@ var _search_starting: FlockRequest
 const _MOST_MILLISECONDS_TO_CANCEL_AS_THE_GAME_CLOSES := 1000
 ## Sends [method _cancel_search_and_wait_briefly]'s request; replaced in tests.
 var _send_waiting_briefly: Callable = _send_and_wait_briefly
+
+## The STUN servers Flock lists, read once; null until a read works.
+var _stun_servers: Variant = null
+## The device's public address could not be found: warned once.
+var _told_public_address_unknown: bool = false
+## This device's addresses, as its network adapters give them; replaced in tests.
+var _local_addresses: Callable = IP.get_local_addresses
+## A web build opens no UDP connection; replaced in tests.
+var _on_the_web: bool = OS.has_feature("web")
+## Milliseconds a player's connection may take before it fails; 0 leaves it to
+## ENet (about 30 seconds). Set by tests, which cannot wait that long.
+var _connect_timeout_milliseconds: int = 0
+## A little past ENet's own ~30 s, for a peer nothing polls.
+var _connect_give_up_milliseconds: int = 40000
 
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
@@ -942,6 +956,244 @@ func _refuse_if_session_ended(held: FlockMultiplayerSession) -> FlockRequest:
 static func _session_misread() -> FlockResult:
 	return FlockResult.failure(FlockError.make(FlockError.INVALID_RESPONSE,
 		"The server's session answer is missing the session it is about."))
+
+
+# ── Connecting players (FlockMultiplayerSession forwards here) ──────────────
+
+func _session_publish_connection(held: FlockMultiplayerSession, values: Dictionary) -> FlockRequest:
+	var mode: Variant = values.get("mode")
+	if not mode is String or (mode as String).strip_edges().is_empty() or (mode as String).length() > 32:
+		return _refuse("publish_connection() needs a \"mode\" of up to 32 characters, naming the game's way to connect.",
+			"Pass the values with a mode, such as {\"mode\": \"steam\", \"lobby\": lobby_id}.")
+	if not _json_safe(values):
+		return _refuse_settings_not_json("publish_connection()", "values")
+	return _change_session(held, "publish_multiplayer_session_connection", {"connection_info": _normalize(values)})
+
+
+func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: MultiplayerAPI,
+		wait_for_host_seconds: float) -> FlockRequest:
+	var refused := _refuse_if_session_ended(held)
+	if refused != null:
+		return refused
+	if _on_the_web:
+		return FlockRequest._completed_with(_could_not_start(
+			"A web build cannot open the UDP connection a direct connection needs.",
+			"Host from a desktop or phone build, or connect with the game's own networking (such as a "
+			+ "WebSocketMultiplayerPeer to a server the game runs) and share it with publish_connection()."))
+	if port < 1 or port > 65535:
+		return _refuse("start_multiplayer() needs a port from 1 to 65535, not %d." % port,
+			"Pass the UDP port the host listens on, such as 7777.")
+	if wait_for_host_seconds <= 0.0:
+		return _refuse("start_multiplayer() needs a wait_for_host_seconds above 0, not %s." % wait_for_host_seconds,
+			"Pass how long a player waits for the host to publish, such as 60.")
+	var tree := Engine.get_main_loop() as SceneTree
+	if api == null and tree != null:
+		api = tree.get_multiplayer()
+	if api == null:
+		return _refuse("start_multiplayer() found no MultiplayerAPI to start.",
+			"Call it from a running game, or pass the MultiplayerAPI the scene tree polls.")
+	var starting: FlockRequest = held._multiplayer_start.get_ref() if held._multiplayer_start != null else null
+	if starting != null and not starting.is_done():
+		return _refuse("start_multiplayer() is already starting this session's networking.",
+			"Wait for the first call's result; call it again only once that one failed.")
+	var running := api.multiplayer_peer
+	if running != null and not running is OfflineMultiplayerPeer \
+			and running.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED:
+		return _refuse("start_multiplayer() found a peer already running on this MultiplayerAPI.",
+			"Close it first (multiplayer.multiplayer_peer.close()), then call start_multiplayer() again.")
+	var out := FlockRequest.new()
+	held._multiplayer_start = weakref(out)
+	if held.is_host():
+		_listen_as_host(held, port, api, out)
+	else:
+		_connect_to_host(held, api, wait_for_host_seconds, out)
+	return out
+
+
+## The host listens, sets its peer, then publishes its addresses.
+func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerAPI, out: FlockRequest) -> void:
+	var _keep_alive := self  # a coroutine does not keep its object alive across an await
+	var host_epoch := held._host_epoch
+	var peer := ENetMultiplayerPeer.new()
+	var made := peer.create_server(port, maxi(1, held.max_players - 1))
+	if made != OK:
+		out._complete(_could_not_start(
+			"Godot's networking could not listen on port %d (%s): another program, or another copy of the game, may listen on it." % [port, error_string(made)],
+			"Pass start_multiplayer() another port, or close what listens on %d." % port))
+		return
+	var found: Dictionary = await _find_my_addresses(true)
+	if _start_stopped(held, out, peer, api, host_epoch, false, FlockError.COULD_NOT_START):
+		return
+	var values := FlockDirectAddresses.direct_values(found["lan"], found["public"], port)
+	if values.is_empty():
+		peer.close()
+		out._complete(_could_not_start("This device has no network address to publish.",
+			"Connect the device to a network, then call start_multiplayer() again."))
+		return
+	api.multiplayer_peer = peer
+	var published: FlockResult = await _result_of(_session_publish_connection(held, values))
+	if _start_stopped(held, out, peer, api, host_epoch, true, FlockError.COULD_NOT_START):
+		return
+	if not published.ok:
+		_close_started_peer(peer, api)
+		out._complete(published)
+		return
+	out._complete(FlockResult.success(peer))
+
+
+## A player waits for the host's connection, picks its address, connects and
+## waits until the connection is up or has failed.
+func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_for_host_seconds: float,
+		out: FlockRequest) -> void:
+	var _keep_alive := self  # a coroutine does not keep its object alive across an await
+	var tree := Engine.get_main_loop() as SceneTree
+	var until := Time.get_ticks_msec() + int(wait_for_host_seconds * 1000.0)
+	while held.connection.is_empty():
+		if out.is_done():
+			return
+		if held.has_ended() or held.is_host() or Time.get_ticks_msec() >= until:
+			out._complete(_host_never_published(held, wait_for_host_seconds))
+			return
+		await tree.process_frame
+	var connection := held.connection
+	var host_epoch := held._host_epoch
+	# A relay connection carries the host's direct addresses too.
+	if not str(connection.get("mode", "")) in [FlockDirectAddresses.MODE_DIRECT, "relay"]:
+		out._complete(_could_not_connect(
+			"The host published a connection of the game's own (mode \"%s\"), not a direct one." % str(connection.get("mode", "")),
+			"Read FlockMultiplayerSession.connection and connect with the game's own networking."))
+		return
+	var my_public := ""
+	if FlockDirectAddresses.needs_public_address(connection):
+		my_public = (await _find_my_addresses(false))["public"]
+	if _start_stopped(held, out, null, api, host_epoch):
+		return
+	var target := FlockDirectAddresses.choose(connection, my_public,
+		FlockDirectAddresses.lan_addresses(_local_addresses.call()))
+	if target.is_empty():
+		out._complete(_could_not_connect("The host's published connection holds no IPv4 address and port.",
+			"The host's game calls start_multiplayer() again, which publishes both."))
+		return
+	var peer := ENetMultiplayerPeer.new()
+	var made := peer.create_client(target["address"], target["port"])
+	if made != OK:
+		out._complete(_could_not_start("Godot's networking could not start a connection (%s)." % error_string(made),
+			"Check the device has a network connection, then call start_multiplayer() again."))
+		return
+	if _connect_timeout_milliseconds > 0:
+		peer.get_peer(1).set_timeout(1, _connect_timeout_milliseconds, _connect_timeout_milliseconds)
+	api.multiplayer_peer = peer
+	# ENet itself gives up on a host that never answers, after about 30 seconds; the
+	# SDK gives up a little later, for a peer nothing polls.
+	var give_up_at := Time.get_ticks_msec() + _connect_give_up_milliseconds
+	while peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING and Time.get_ticks_msec() < give_up_at:
+		await tree.process_frame
+		if _start_stopped(held, out, peer, api, host_epoch, true):
+			return
+		if held.connection != connection:
+			_close_started_peer(peer, api)
+			out._complete(_could_not_connect("The host published a new way to reach it while this player connected.",
+				"Call start_multiplayer() again, which connects the new way."))
+			return
+	if peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		_close_started_peer(peer, api)
+		var lan_only := not connection.has(FlockDirectAddresses.PUBLIC_ADDRESS)
+		var fix := ("Allow the game through the host's firewall on UDP port %d." % target["port"]) if target["is_lan"] \
+			else ("A player on another network reaches the host only when the host's router forwards UDP port %d to it, and its firewall lets the game in." % target["port"])
+		if lan_only:
+			fix = "Play on the host's network, or let the host's game reach the internet, then the host calls start_multiplayer() again so it publishes its public address. " + fix
+		out._complete(_could_not_connect("No answer from the host at %s:%d (its %s address%s)." % [
+			target["address"], target["port"], "LAN" if target["is_lan"] else "public",
+			"; it published no public address, so only players on its network reach it" if lan_only else ""], fix))
+		return
+	out._complete(FlockResult.success(peer))
+
+
+## True, with [param peer] closed and [param out] answered, once the start no
+## longer matters: the game cancelled it, the session ended, hosting moved since
+## [param host_epoch], or (once [param peer] is set on [param api]) another peer
+## took its place there.
+func _start_stopped(held: FlockMultiplayerSession, out: FlockRequest, peer: ENetMultiplayerPeer, api: MultiplayerAPI,
+		host_epoch: int, peer_is_set: bool = false, code: String = FlockError.COULD_NOT_CONNECT) -> bool:
+	var message := ""
+	var fix := "Call start_multiplayer() again: it listens when this player hosts, and connects to the host otherwise."
+	if held.has_ended():
+		message = "The session ended (%s) while its networking started." % held.end_reason()
+		fix = "Host or join another session, then call start_multiplayer() on it."
+	elif held._host_epoch != host_epoch:
+		message = "Hosting moved while the session's networking started."
+	elif peer_is_set and api.multiplayer_peer != peer:
+		message = "Another peer was set on the MultiplayerAPI while start_multiplayer() started."
+		fix = "Let one peer own the MultiplayerAPI: wait for start_multiplayer()'s result before setting another."
+	elif not out.is_done():
+		return false
+	if peer != null:
+		_close_started_peer(peer, api)
+	if not out.is_done():
+		var error := FlockError.make(code, message)
+		error.fix = fix
+		out._complete(FlockResult.failure(error))
+	return true
+
+
+## Closes [param peer], and when it is still the one set on [param api] puts
+## Godot's offline peer back (a null peer logs an error on every multiplayer call).
+static func _close_started_peer(peer: ENetMultiplayerPeer, api: MultiplayerAPI) -> void:
+	if api.multiplayer_peer == peer:
+		api.multiplayer_peer = OfflineMultiplayerPeer.new()
+	peer.close()
+
+
+## This device's LAN addresses and its public address (empty when no STUN server
+## answers). The STUN servers are read from Flock once. A host whose public
+## address stays unknown is told once.
+func _find_my_addresses(as_host: bool) -> Dictionary:
+	var _keep_alive := self  # a coroutine does not keep its object alive across an await
+	var why := "no STUN server answered"
+	if _stun_servers == null:
+		var read: FlockResult = await _result_of(_send("mint_relay_credentials"))
+		if read.ok:
+			_stun_servers = FlockDirectAddresses.stun_servers_in(read.value)
+		else:
+			why = "the STUN servers could not be read from Flock: %s" % read.error.message
+	var servers: Array = _stun_servers if _stun_servers != null else []
+	var public_address: String = await FlockDirectAddresses.find_public_address(servers)
+	if public_address.is_empty() and as_host and not _told_public_address_unknown:
+		_told_public_address_unknown = true
+		push_warning("[Flock] This device's public address could not be found (%s), so it publishes its LAN addresses alone, which only players on its network reach." % why)
+	return {"lan": FlockDirectAddresses.lan_addresses(_local_addresses.call()), "public": public_address}
+
+
+static func _result_of(request: FlockRequest) -> FlockResult:
+	if request.is_done() and request.result != null:
+		return request.result
+	return await request.completed
+
+
+static func _host_never_published(held: FlockMultiplayerSession, waited: float) -> FlockResult:
+	var error := FlockError.make(FlockError.HOST_NEVER_PUBLISHED, "")
+	if held.has_ended():
+		error.message = "The session ended (%s) before its host published how to reach it." % held.end_reason()
+		error.fix = "Host or join another session, then call start_multiplayer() on it."
+	elif held.is_host():
+		error.message = "Hosting moved to this player while it waited for the host to publish."
+		error.fix = "Call start_multiplayer() again: this player hosts now, so it listens and publishes."
+	else:
+		error.message = "The host published no way to reach it within %s seconds." % waited
+		error.fix = "Make sure the host's game calls start_multiplayer() and runs, then call it again; pass a longer wait_for_host_seconds when the host starts slowly."
+	return FlockResult.failure(error)
+
+
+static func _could_not_start(message: String, fix: String) -> FlockResult:
+	var error := FlockError.make(FlockError.COULD_NOT_START, message)
+	error.fix = fix
+	return FlockResult.failure(error)
+
+
+static func _could_not_connect(message: String, fix: String) -> FlockResult:
+	var error := FlockError.make(FlockError.COULD_NOT_CONNECT, message)
+	error.fix = fix
+	return FlockResult.failure(error)
 
 
 # ── Matchmaking ──────────────────────────────────────────────────────────────
