@@ -91,23 +91,23 @@ namespace Flock
         internal FlockEvents(GodotObject hub)
         {
             _hub = hub;
-            hub.Connect("initialized", Callable.From(() => Initialized?.Invoke()));
-            hub.Connect("initialization_failed", Callable.From((Variant error) => InitializationFailed?.Invoke(FlockConvert.Model(error, o => new FlockError(o)))));
-            hub.Connect("offline_changed", Callable.From((Variant isOffline) => OfflineChanged?.Invoke(isOffline.AsBool())));
-            hub.Connect("signed_in", Callable.From((Variant info) => SignedIn?.Invoke(FlockConvert.Model(info, o => new FlockAuthInfo(o)))));
-            hub.Connect("sign_in_renewed", Callable.From(() => SignInRenewed?.Invoke()));
-            hub.Connect("sign_in_expired", Callable.From(() => SignInExpired?.Invoke()));
-            hub.Connect("signed_out", Callable.From(() => SignedOut?.Invoke()));
-            hub.Connect("sign_in_restored", Callable.From((Variant wasRestored) => SignInRestored?.Invoke(wasRestored.AsBool())));
-            hub.Connect("account_linked", Callable.From((Variant provider) => AccountLinked?.Invoke(provider.AsString())));
-            hub.Connect("account_unlinked", Callable.From((Variant provider) => AccountUnlinked?.Invoke(provider.AsString())));
-            hub.Connect("session_started", Callable.From((Variant sessionId) => SessionStarted?.Invoke(sessionId.AsString())));
-            hub.Connect("session_ended", Callable.From((Variant summary) => SessionEnded?.Invoke(FlockConvert.Model(summary, o => new FlockSessionSummary(o)))));
-            hub.Connect("session_paused", Callable.From(() => SessionPaused?.Invoke()));
-            hub.Connect("session_resumed", Callable.From(() => SessionResumed?.Invoke()));
-            hub.Connect("consent_changed", Callable.From((Variant granted) => ConsentChanged?.Invoke(granted.AsBool())));
-            hub.Connect("unread_count_changed", Callable.From((Variant count) => UnreadCountChanged?.Invoke(count.AsInt64())));
-            hub.Connect("notification_received", Callable.From((Variant notification) => NotificationReceived?.Invoke(FlockConvert.Model(notification, o => new FlockNotification(o)))));
+            hub.Connect("initialized", Callable.From(() => FlockConvert.Raise(ref Initialized, handler => handler())));
+            hub.Connect("initialization_failed", Callable.From((Variant error) => FlockConvert.Raise(ref InitializationFailed, handler => handler(FlockConvert.Model(error, o => new FlockError(o))))));
+            hub.Connect("offline_changed", Callable.From((Variant isOffline) => FlockConvert.Raise(ref OfflineChanged, handler => handler(isOffline.AsBool()))));
+            hub.Connect("signed_in", Callable.From((Variant info) => FlockConvert.Raise(ref SignedIn, handler => handler(FlockConvert.Model(info, o => new FlockAuthInfo(o))))));
+            hub.Connect("sign_in_renewed", Callable.From(() => FlockConvert.Raise(ref SignInRenewed, handler => handler())));
+            hub.Connect("sign_in_expired", Callable.From(() => FlockConvert.Raise(ref SignInExpired, handler => handler())));
+            hub.Connect("signed_out", Callable.From(() => FlockConvert.Raise(ref SignedOut, handler => handler())));
+            hub.Connect("sign_in_restored", Callable.From((Variant wasRestored) => FlockConvert.Raise(ref SignInRestored, handler => handler(wasRestored.AsBool()))));
+            hub.Connect("account_linked", Callable.From((Variant provider) => FlockConvert.Raise(ref AccountLinked, handler => handler(provider.AsString()))));
+            hub.Connect("account_unlinked", Callable.From((Variant provider) => FlockConvert.Raise(ref AccountUnlinked, handler => handler(provider.AsString()))));
+            hub.Connect("session_started", Callable.From((Variant sessionId) => FlockConvert.Raise(ref SessionStarted, handler => handler(sessionId.AsString()))));
+            hub.Connect("session_ended", Callable.From((Variant summary) => FlockConvert.Raise(ref SessionEnded, handler => handler(FlockConvert.Model(summary, o => new FlockSessionSummary(o))))));
+            hub.Connect("session_paused", Callable.From(() => FlockConvert.Raise(ref SessionPaused, handler => handler())));
+            hub.Connect("session_resumed", Callable.From(() => FlockConvert.Raise(ref SessionResumed, handler => handler())));
+            hub.Connect("consent_changed", Callable.From((Variant granted) => FlockConvert.Raise(ref ConsentChanged, handler => handler(granted.AsBool()))));
+            hub.Connect("unread_count_changed", Callable.From((Variant count) => FlockConvert.Raise(ref UnreadCountChanged, handler => handler(count.AsInt64()))));
+            hub.Connect("notification_received", Callable.From((Variant notification) => FlockConvert.Raise(ref NotificationReceived, handler => handler(FlockConvert.Model(notification, o => new FlockNotification(o))))));
         }
 
         /// <summary>Runs <paramref name="handler"/> when the SDK is up, or now if it already is.</summary>

@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One version of the game — the unit most Flock content is scoped to.</summary>
+    /// <remarks>
+    /// <para>Config, shop contents, leaderboards and player features are all resolved against a version, which is why <c>FlockConfig.game_version_id</c> travels as <c>X-Game-Version-ID</c> on every request that has one.</para>
+    /// </remarks>
     public sealed partial class FlockGameVersion
     {
         private readonly GodotObject _handle;

@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One thing a player owns, bought from a shop.</summary>
+    /// <remarks>
+    /// <para><b><c>rewards</c> is only sent on the purchase and consume routes.</b> The API keeps two shapes for this record: the listing route answers a plain row with no rewards member at all, while buying or consuming answers a detail row that carries the reward snapshot taken when the row was created. So an empty <c>rewards</c> on a row read from the listing means "not sent here", not "this item grants nothing" — ask the <see cref="FlockShopItem"/> if you need that.</para>
+    /// </remarks>
     public sealed partial class FlockPlayerInventory
     {
         private readonly GodotObject _handle;

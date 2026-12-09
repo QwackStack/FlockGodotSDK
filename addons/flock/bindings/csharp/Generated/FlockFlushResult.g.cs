@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>What a flush did with what was queued: <c>FlockAnalyticsProvider.flush</c> with the waiting events, <c>FlockPlayerProvider.flush_pending_writes</c> with the queued writes.</summary>
+    /// <remarks>
+    /// <para><b>Entries neither sent nor refused are still queued</b> — offline, or the server failing for now — and go on a later flush. So <c>nothing_lost</c> does not mean the queue is empty.</para>
+    /// </remarks>
     public sealed partial class FlockFlushResult
     {
         private readonly GodotObject _handle;

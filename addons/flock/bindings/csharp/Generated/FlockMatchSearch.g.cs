@@ -12,6 +12,15 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The signed-in player's search for a match: in a queue alone, or with their party, until the server matches it or it ends another way.</summary>
+    /// <remarks>
+    /// <para><b>A match hands back its session.</b> The server seats the matched players in a session (a new one, hosted by the player who waited longest); <c>matched</c> carries it as the <see cref="FlockMultiplayerSession"/> the SDK keeps, the same object <c>FlockMultiplayerProvider.get_my_session</c> answers, kept up to date and seated from then on. When the game's multiplayer settings create no session on a match, or the seat was lost before it could be read, <c>ended</c> with <c>END_MATCHED</c> comes alone and <c>session</c> stays null.</para>
+    /// <para><b>A party searches as one.</b> Its leader calls <c>FlockParty.find_match</c>; every member's game, the leader's too, hears the search through <c>FlockParty.search_started</c> and follows it to the same match. Any member's <c>cancel</c> stops it for the whole party, and the server stops it when the party changes (a player joins, leaves or is removed, or it is disbanded).</para>
+    /// <para><b>The SDK keeps it.</b> A player searches once at a time per game, and the search hears its changes in the background. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.multiplayer_read_again_seconds</c>.</para>
+    /// <para><b>Quitting cancels it:</b> as the game closes, the SDK sends the cancel, waiting at most a second, so a player who has gone is not matched once it gets through (a Web export cannot send it; the server lets the search run out instead). Signing out cancels it too.</para>
+    /// <para><b>Signals arrive on a later frame</b>, with the search already up to date.</para>
+    /// <para><b>In C#</b>, one object stands for each one, so every call that answers it answers the same object; its properties read it as it is now, and its events are its signals. As in GDScript, a handler does not keep it alive: the SDK holds it while it is the player's, and the game after that; a handler that is a method of a node that was freed is dropped, and a handler that throws does not stop the others. A list property builds a new array on each read.</para>
+    /// </remarks>
     public sealed partial class FlockMatchSearch
     {
         private readonly GodotObject _handle;
@@ -28,28 +37,32 @@ namespace Flock
         public const string END_SIGNED_OUT = "signed_out";
 
         /// <summary>The search's id, one per player (in a party, each member's search has its own).</summary>
-        public string Id { get; }
+        public string Id => _handle.Get("id").AsString();
 
         /// <summary>The queue it searches in.</summary>
-        public string QueueId { get; }
+        public string QueueId => _handle.Get("queue_id").AsString();
 
         /// <summary>The party searching together, or empty for a search alone.</summary>
-        public string PartyId { get; }
+        public string PartyId => _handle.Get("party_id").AsString();
 
         /// <summary>The session the match seated the player in, once matched; null until then, and when no session was read (see the class description).</summary>
-        public FlockMultiplayerSession Session { get; }
+        public FlockMultiplayerSession Session => FlockConvert.Model(_handle.Get("session"), o => FlockMultiplayerSession.For(o));
 
-        internal FlockMatchSearch(GodotObject handle)
+        /// <summary>The server matched the search and seated the player in <paramref name="session"/>. Raised just before <c>ended</c> with <c>END_MATCHED</c>.</summary>
+        public event Action<FlockMultiplayerSession> Matched;
+
+        /// <summary>The search stopped, raised once, with <paramref name="reason"/> one of the <c>END_</c> constants or a reason the server added. Its calls are refused from then on.</summary>
+        public event Action<string> Ended;
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GodotObject, FlockMatchSearch> Wrappers = new();
+
+        internal static FlockMatchSearch For(GodotObject handle) => Wrappers.GetValue(handle, h => new FlockMatchSearch(h));
+
+        private FlockMatchSearch(GodotObject handle)
         {
             _handle = handle;
-            if (handle == null)
-            {
-                return;
-            }
-            Id = handle.Get("id").AsString();
-            QueueId = handle.Get("queue_id").AsString();
-            PartyId = handle.Get("party_id").AsString();
-            Session = FlockConvert.Model(handle.Get("session"), o => new FlockMultiplayerSession(o));
+            handle.Connect("matched", FlockConvert.Weakly(this, (FlockMatchSearch self, Variant session) => FlockConvert.Raise(ref self.Matched, handler => handler(FlockConvert.Model(session, o => FlockMultiplayerSession.For(o))))));
+            handle.Connect("ended", FlockConvert.Weakly(this, (FlockMatchSearch self, Variant reason) => FlockConvert.Raise(ref self.Ended, handler => handler(reason.AsString()))));
         }
 
         /// <summary>True once the search is no longer the player's here: its calls are then refused and it hears nothing more.</summary>
@@ -66,7 +79,7 @@ namespace Flock
             GodotObject handle = _handle.Call("cancel").AsGodotObject();
             return new FlockResult<FlockMatchSearch>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMatchSearch(o)));
+                v => FlockConvert.Model(v, o => FlockMatchSearch.For(o)));
         }
     }
 }

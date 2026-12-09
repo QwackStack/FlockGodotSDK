@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The shape one kind of player record takes — authored in the dashboard.</summary>
+    /// <remarks>
+    /// <para>A template describes what a player's saved row looks like and what it starts out holding; <see cref="FlockPlayerData"/> is one player's actual row against it.</para>
+    /// <para>Read-only from a game. Templates are authored in the dashboard, and the only client route that changes anything is the update command that writes a <i>row</i>, never the template behind it.</para>
+    /// </remarks>
     public sealed partial class FlockPlayerTemplate
     {
         private readonly GodotObject _handle;

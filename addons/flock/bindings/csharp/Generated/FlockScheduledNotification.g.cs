@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One notification scheduled for a player — what <c>FlockNotificationProvider.schedule_at</c>, <c>FlockNotificationProvider.schedule_in</c> and <c>FlockNotificationProvider.cancel_scheduled</c> answer, and what a <see cref="FlockScheduledNotificationPage"/> holds.</summary>
+    /// <remarks>
+    /// <para><b>Times are naive UTC strings, kept exactly as the server sent them</b> — <c>2027-09-13T11:25:59.479810</c>, with a microsecond fraction only when the schedule was sent one. <c>Time.get_unix_time_from_datetime_string()</c> reads them, dropping the fraction.</para>
+    /// </remarks>
     public sealed partial class FlockScheduledNotification
     {
         private readonly GodotObject _handle;

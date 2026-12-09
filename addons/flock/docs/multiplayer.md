@@ -422,5 +422,32 @@ reasons, so keep a default.
 | `END_PARTY_CHANGED` | The party changed while it searched, or ended here |
 | `END_SIGNED_OUT` | The sign-in ended: a sign-out, another player signing in, the sign-in expiring, or `Flock.initialize()` again |
 
-In C#, `FindMatchAsync()` (on the provider and on the party) and the search's `CancelAsync()` complete with the
-`FlockMatchSearch`; its signals are GDScript's for now.
+## In C#
+
+`FlockClient.MultiplayerService` carries every call above, each awaited as `...Async`. The party, the session and the
+search are the same objects as in GDScript: each signal is a C# event (`members_changed` → `MembersChanged`,
+`ended(reason)` → `Ended`, a `string`), and each property reads the object as it is now, so `HostPlayerId` is the new
+host as soon as `HostChanged` is raised. Every call that answers a party, a session or a search answers the same C#
+object, so a handler attached once hears every change.
+
+```csharp
+using Godot;
+using Flock;
+
+FlockResult<FlockMultiplayerSession> hosted = await FlockClient.MultiplayerService.HostSessionAsync(4);
+if (hosted.Ok)
+{
+    FlockMultiplayerSession session = hosted.Value;
+    session.PlayersChanged += () => GD.Print($"{session.Players.Length} seated");
+    session.Ended += reason => GD.Print($"session over: {reason}");
+    GD.Print($"share this code: {session.JoinCode}");
+    FlockResult<ENetMultiplayerPeer> started = await session.StartMultiplayerAsync(7777);
+    GD.Print(started.Ok ? "listening" : started.Error.Message);
+}
+```
+
+As in GDScript, a handler does not keep the object alive: the SDK holds it while it is the player's, and the game's
+own reference after that. A handler that is a method of a node that was freed (a lobby screen the game left) is
+dropped, and a handler that throws is logged without stopping the others. A list property
+(`Players`, `Members`) builds a new array on each read, so read it once per change rather than every frame. The host's own check is a `Callable`:
+`session.ApproveJoiningPlayer = Callable.From((long peerId, string playerId) => Variant.From(true));`.

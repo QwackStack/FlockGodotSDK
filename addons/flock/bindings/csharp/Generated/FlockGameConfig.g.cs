@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One config authored in the dashboard — a named bundle of typed values.</summary>
+    /// <remarks>
+    /// <para>Read-only. There is no client route that creates or changes a config, so a game reads what the dashboard published and nothing more.</para>
+    /// </remarks>
     public sealed partial class FlockGameConfig
     {
         private readonly GodotObject _handle;

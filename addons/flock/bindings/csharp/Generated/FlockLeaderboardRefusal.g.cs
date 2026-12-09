@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One leaderboard that turned away an update a player-data write would have fed.</summary>
+    /// <remarks>
+    /// <para><b>The write still succeeded.</b> A refusal is a partial outcome, not a failure: the row was saved and the call completes ok — what was refused is the board update the server derives from that row. Only the two player-data writes can report one; granting funds and unlocking an achievement never do.</para>
+    /// <para>Without this a game whose score never moves has nothing to look at, because the write it made reported success.</para>
+    /// </remarks>
     public sealed partial class FlockLeaderboardRefusal
     {
         private readonly GodotObject _handle;

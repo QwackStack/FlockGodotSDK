@@ -204,6 +204,21 @@ def doc_above(src, idx):
     return "\n".join(reversed(out))
 
 
+def class_doc(src, name_match):
+    """A class's `##` block: above `class_name`, or, as Godot writes it, the first block under `extends`."""
+    above = doc_above(src, name_match.start())
+    if above:
+        return above
+    lines = src[name_match.end():].split("\n")[1:]
+    while lines and (lines[0].startswith("extends") or not lines[0].strip()):
+        lines.pop(0)
+    block = []
+    while lines and lines[0].startswith("##"):
+        block.append(lines.pop(0)[2:].strip())
+    # A block running straight into a definition documents that definition, not the class.
+    return "\n".join(block) if block and (not lines or not lines[0].strip()) else ""
+
+
 def bodies(src, pattern=FUNC):
     """Yields (match, body) for every function, body running to the next definition."""
     hits = list(pattern.finditer(src))
@@ -284,6 +299,16 @@ def resolve(name, doc, body, index, seen=None):
 
 # ── emitting ─────────────────────────────────────────────────────────────────
 
+# Models that declare signals are long-lived objects the SDK keeps up to date (a party, a session, a
+# search): C# gets one wrapper per object, live properties and events. Filled by build() before emitting.
+LONG_LIVED = set()
+
+
+def wrap(cls):
+    """How C# turns the GodotObject `o` into its wrapper: the one wrapper of a long-lived object."""
+    return f"{cls}.For(o)" if cls in LONG_LIVED else f"new {cls}(o)"
+
+
 def cs_type(completion):
     if not completion.kind:
         return None
@@ -297,11 +322,11 @@ def cs_type(completion):
 def converter(completion):
     """The lambda that turns the result's Variant value into the C# type."""
     if completion.is_array:
-        return f"v => FlockConvert.Array(v, o => new {completion.element}(o))"
+        return f"v => FlockConvert.Array(v, o => {wrap(completion.element)})"
     if completion.kind in SCALARS:
         reader = SCALARS[completion.kind][1]
         return "v => v" if not reader else f"v => v.{reader}"
-    return f"v => FlockConvert.Model(v, o => new {completion.kind}(o))"
+    return f"v => FlockConvert.Model(v, o => {wrap(completion.kind)})"
 
 
 # GDScript container defaults are not expressible as C# default parameter values — a default has to
@@ -561,7 +586,7 @@ def emit_provider(member, class_name, filename, blurb, report):
             ROOTS.add(ret)
             out.append("\n")
             out.append(doc_block(doc))
-            model = f"FlockConvert.Model(_provider.Call(\"{name}\"{call_args}), o => new {ret}(o))"
+            model = f"FlockConvert.Model(_provider.Call(\"{name}\"{call_args}), o => {wrap(ret)})"
             if sig:
                 out.append(f"        public {ret} {pascal(name)}({sig}) =>\n            {model};\n")
             else:
@@ -600,7 +625,15 @@ def emit_model(path):
     EDGES.setdefault(name, set())
 
     out = [HEADER]
-    out.append(doc_block(doc_above(src, name_match.start()), indent="    "))
+    long_lived = name in LONG_LIVED
+    doc = class_doc(src, name_match)
+    if long_lived:
+        doc += ("\n\n[b]In C#[/b], one object stands for each one, so every call that answers it answers the same"
+                " object; its properties read it as it is now, and its events are its signals. As in GDScript, a"
+                " handler does not keep it alive: the SDK holds it while it is the player's, and the game after that;"
+                " a handler that is a method of a node that was freed is dropped, and a handler that throws does not stop"
+                " the others. A list property builds a new array on each read.")
+    out.append(doc_block(doc, indent="    "))
     out.append(f"    public sealed partial class {name}\n    {{\n")
     out.append("        private readonly GodotObject _handle;\n")
     model_consts = emit_constants(src, where=os.path.basename(path))
@@ -608,57 +641,92 @@ def emit_model(path):
         out.append("\n")
         out.append(model_consts)
 
+    # (doc, C# type, C# name, how to read the member off the GodotObject `{h}`), or a ready declaration.
     props = []
     for m in VAR.finditer(src):
         pname, ptype = m.group(1), m.group(2)
         if pname.startswith("_"):
             continue
         doc = doc_above(src, m.start())
+        get = f'{{h}}.Get("{pname}")'
         nullable = NULLABLE_NUMBER.match(doc) if ptype == "Variant" else None
         if nullable:
             cs, reader = NULLABLE[nullable.group(1)]
-            props.append((doc, f"        public {cs} {pascal(pname)} {{ get; }}",
-                          f"            {pascal(pname)} = FlockConvert.{reader}(handle.Get(\"{pname}\"));"))
+            props.append((doc, cs, pascal(pname), f"FlockConvert.{reader}({get})"))
         elif ptype in SCALARS:
             cs, reader = SCALARS[ptype]
             filled = re.search(LIST_FILL.format(member=re.escape(pname)), src) if ptype == "Array" else None
             if filled:
                 UNTYPED_MODEL_LISTS.append((os.path.basename(path), pname, filled.group(1)))
             suffix = f".{reader}" if reader else ""
-            props.append((doc, f"        public {cs} {pascal(pname)} {{ get; }}",
-                          f"            {pascal(pname)} = handle.Get(\"{pname}\"){suffix};"))
+            props.append((doc, cs, pascal(pname), get + suffix))
         elif ptype == "Callable":
             # A setting the game hands the SDK (join verification's approve_joining_player, G35): read and
             # written on the object itself, never copied, so what C# sets is what the SDK calls.
             props.append((doc, f"        public Callable {pascal(pname)}\n        {{\n"
                           f"            get => _handle == null ? default : _handle.Get(\"{pname}\").AsCallable();\n"
-                          f"            set => _handle?.Set(\"{pname}\", value);\n        }}", None))
+                          f"            set => _handle?.Set(\"{pname}\", value);\n        }}", None, None))
         elif ptype.startswith("Flock"):
             EDGES[name].add(ptype)
-            props.append((doc, f"        public {ptype} {pascal(pname)} {{ get; }}",
-                          f"            {pascal(pname)} = FlockConvert.Model(handle.Get(\"{pname}\"), o => new {ptype}(o));"))
+            props.append((doc, ptype, pascal(pname), f"FlockConvert.Model({get}, o => {wrap(ptype)})"))
         elif TYPED_ARRAY.match(ptype):
             # `Array[FlockLeaderboardRefusal]` and friends. Missing this dropped the refusals from
             # FlockCommandResult entirely — C# could ask WHETHER a board refused and never which one.
             element = TYPED_ARRAY.match(ptype).group(1)
             EDGES[name].add(element)
-            props.append((doc, f"        public {element}[] {pascal(pname)} {{ get; }}",
-                          f"            {pascal(pname)} = FlockConvert.Array(handle.Get(\"{pname}\"), o => new {element}(o));"))
+            props.append((doc, f"{element}[]", pascal(pname), f"FlockConvert.Array({get}, o => {wrap(element)})"))
         else:
             DROPPED.append((os.path.basename(path), f"var {pname}", ptype))
 
-    for doc, decl, _ in props:
+    for doc, cs, cs_name, read_member in props:
         out.append("\n")
         out.append(doc_block(doc))
-        out.append(decl + "\n")
+        if read_member is None:
+            out.append(cs + "\n")
+        elif long_lived:
+            # The SDK keeps this object up to date, so C# reads it as it is now, never a copy.
+            out.append(f"        public {cs} {cs_name} => {read_member.format(h='_handle')};\n")
+        else:
+            out.append(f"        public {cs} {cs_name} {{ get; }}\n")
 
-    out.append(f"\n        internal {name}(GodotObject handle)\n        {{\n")
-    out.append("            _handle = handle;\n")
-    out.append("            if (handle == null)\n            {\n                return;\n            }\n")
-    for _, _, assign in props:
-        if assign is not None:
-            out.append(assign + "\n")
-    out.append("        }\n")
+    signals = signal_list(src, os.path.basename(path)) if long_lived else []
+    for signal, payloads, _ in signals:
+        if len(payloads) > 1:
+            DROPPED.append((os.path.basename(path), f"signal {signal}", "more than one payload"))
+    signals = [entry for entry in signals if len(entry[1]) <= 1]
+    for signal, payloads, doc in signals:
+        for _, cs in payloads:
+            if cs.startswith("Flock"):
+                EDGES[name].add(cs)
+        out.append("\n")
+        out.append(doc_block(doc))
+        types = ", ".join(cs for _, cs in payloads)
+        out.append(f"        public event {'Action' if not payloads else f'Action<{types}>'} {pascal(signal)};\n")
+
+    if long_lived:
+        # One wrapper per object, so handlers stay on the object the game holds. Each signal reaches its
+        # event through a weak reference: a handler never keeps the object alive, as in GDScript.
+        out.append(f"\n        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GodotObject, {name}> Wrappers = new();\n")
+        out.append(f"\n        internal static {name} For(GodotObject handle) => Wrappers.GetValue(handle, h => new {name}(h));\n")
+        out.append(f"\n        private {name}(GodotObject handle)\n        {{\n")
+        out.append("            _handle = handle;\n")
+        for signal, payloads, _ in signals:
+            if not payloads:
+                relay = f"self => FlockConvert.Raise(ref self.{pascal(signal)}, handler => handler())"
+            else:
+                pname, cs = payloads[0]
+                relay = (f"({name} self, Variant {camel(pname)}) => "
+                         f"FlockConvert.Raise(ref self.{pascal(signal)}, handler => handler({payload_reader(camel(pname), cs)}))")
+            out.append(f'            handle.Connect("{signal}", FlockConvert.Weakly(this, {relay}));\n')
+        out.append("        }\n")
+    else:
+        out.append(f"\n        internal {name}(GodotObject handle)\n        {{\n")
+        out.append("            _handle = handle;\n")
+        out.append("            if (handle == null)\n            {\n                return;\n            }\n")
+        for _, _, cs_name, read_member in props:
+            if read_member is not None:
+                out.append(f"            {cs_name} = {read_member.format(h='handle')};\n")
+        out.append("        }\n")
 
     for m, _ in bodies(src):
         mname, raw, ret = m.group(1), m.group(2), m.group(3)
@@ -700,13 +768,13 @@ def emit_model(path):
             # meant a C# caller could see that a player was banned but not from what.
             cs = ret
             body = (f"_handle == null ? null : FlockConvert.Model("
-                    f"_handle.Call(\"{mname}\"{call_args}), o => new {ret}(o))")
+                    f"_handle.Call(\"{mname}\"{call_args}), o => {wrap(ret)})")
         elif TYPED_ARRAY.match(ret):
             element = TYPED_ARRAY.match(ret).group(1)
             EDGES[name].add(element)
             cs = f"{element}[]"
             body = (f"_handle == null ? System.Array.Empty<{element}>() : FlockConvert.Array("
-                    f"_handle.Call(\"{mname}\"{call_args}), o => new {element}(o))")
+                    f"_handle.Call(\"{mname}\"{call_args}), o => {wrap(element)})")
         elif ret == "void":
             # A model method that CHANGES the model rather than reporting it --
             # `attribute_to(player_id)`. The provider emitter has understood void
@@ -811,6 +879,8 @@ EXPORT_VAR = re.compile(r"^@export(?:_range\([^)]*\)|_dir|_global_file|_file\([^
                         r"var (\w+)\s*:\s*(\w+)\s*=\s*(.+?)\s*$", re.M)
 
 SIGNAL = re.compile(r"^signal (\w+)(?:\((.*?)\))?\s*$", re.M)
+# Any signal declaration, read or not: one SIGNAL cannot read (a trailing comment, several lines) is ledgered.
+SIGNAL_LINE = re.compile(r"^signal\b.*$", re.M)
 
 
 def const_literal(gd_type, value):
@@ -970,15 +1040,17 @@ def emit_config():
     return "".join(out)
 
 
-def emit_events():
-    """FlockEvents — the 17 signals as C# events.
+# C# type -> the Variant reader that gives it, for every scalar that needs one.
+SCALAR_READERS = {cs: reader for cs, reader in SCALARS.values() if reader}
 
-    Every signal is connected once, in the constructor, rather than on first subscription. It costs 17
-    Callables and removes the whole class of bug that lazy add/remove plumbing invites. Godot drops a
-    connection when either end is freed, so there is nothing to tear down: when the autoload goes, these
-    go with it.
-    """
-    src = read(os.path.join(ADDON, "core", "events.gd"))
+
+def signal_list(src, where):
+    """Every `signal` in a script: (name, [(payload name, C# type)], doc). A payload C# can only see as a
+    Variant, or a declaration the pattern cannot read, is ledgered, so --strict refuses it."""
+    read_at = {m.start() for m in SIGNAL.finditer(src)}
+    for line in SIGNAL_LINE.finditer(src):
+        if line.start() not in read_at:
+            DROPPED.append((where, line.group(0).strip(), "a signal declaration the generator cannot read"))
     signals = []
     for m in SIGNAL.finditer(src):
         name, params = m.group(1), (m.group(2) or "").strip()
@@ -990,9 +1062,31 @@ def emit_events():
             if cs == "Variant":
                 VARIANT_SIGNALS.append((name, pname, ptype or "(untyped)"))
             payloads.append((pname, cs))
-            if cs.startswith("Flock"):
-                ROOTS.add(cs)
         signals.append((name, payloads, doc_above(src, m.start())))
+    return signals
+
+
+def payload_reader(variable, cs):
+    """The C# expression turning a signal's Variant payload `variable` into its C# type."""
+    if cs == "Variant":
+        return variable
+    if cs in SCALAR_READERS:
+        return f"{variable}.{SCALAR_READERS[cs]}"
+    return f"FlockConvert.Model({variable}, o => {wrap(cs)})"
+
+
+def emit_events():
+    """FlockEvents — the 17 signals as C# events.
+
+    Every signal is connected once, in the constructor, rather than on first subscription. It costs 17
+    Callables and removes the whole class of bug that lazy add/remove plumbing invites. Godot drops a
+    connection when either end is freed, so there is nothing to tear down: when the autoload goes, these
+    go with it.
+    """
+    src = read(os.path.join(ADDON, "core", "events.gd"))
+    signals = signal_list(src, "events.gd")
+    for _, payloads, _ in signals:
+        ROOTS.update(cs for _, cs in payloads if cs.startswith("Flock"))
 
     out = [HEADER]
     out.append("""    /// <summary>What the SDK announces, reached as <see cref="FlockClient.Events"/>.</summary>
@@ -1017,24 +1111,15 @@ def emit_events():
         out.append(f"        public event {handler} {pascal(name)};\n\n")
 
     out.append("        internal FlockEvents(GodotObject hub)\n        {\n            _hub = hub;\n")
-    readers = {c: r for c, r in SCALARS.values() if r}
     for name, payloads, _ in signals:
         prop = pascal(name)
         if not payloads:
-            out.append(f'            hub.Connect("{name}", Callable.From(() => {prop}?.Invoke()));\n')
+            out.append(f'            hub.Connect("{name}", Callable.From(() => FlockConvert.Raise(ref {prop}, handler => handler())));\n')
             continue
         args = ", ".join(f"Variant {camel(p)}" for p, _ in payloads)
-        conv = []
-        for pname, cs in payloads:
-            v = camel(pname)
-            if cs == "Variant":
-                conv.append(v)
-            elif cs in readers:
-                conv.append(f"{v}.{readers[cs]}")
-            else:
-                conv.append(f"FlockConvert.Model({v}, o => new {cs}(o))")
+        conv = ", ".join(payload_reader(camel(p), cs) for p, cs in payloads)
         out.append(f'            hub.Connect("{name}", Callable.From(({args}) => '
-                   f'{prop}?.Invoke({", ".join(conv)})));\n')
+                   f'FlockConvert.Raise(ref {prop}, handler => handler({conv}))));\n')
     out.append("        }\n\n")
 
     out.append("""        /// <summary>Runs <paramref name="handler"/> when the SDK is up, or now if it already is.</summary>
@@ -1102,6 +1187,12 @@ def build():
     UNTYPED_MODEL_LISTS.clear()
     ROOTS.clear()
     EDGES.clear()
+    LONG_LIVED.clear()
+    for path in os.listdir(os.path.join(ADDON, "models")):
+        if path.endswith(".gd") and path not in HAND_WRITTEN_MODELS:
+            text = read(os.path.join(ADDON, "models", path))
+            if SIGNAL_LINE.search(text) and CLASS_NAME.search(text):
+                LONG_LIVED.add(CLASS_NAME.search(text).group(1))
     model_files = {}
     report = []
     files = {}
@@ -1185,7 +1276,8 @@ def main():
             print("These signal payloads reach C# as a bare Variant, so a handler would have to guess its type:")
             for signal_name, pname, ptype in VARIANT_SIGNALS:
                 print(f"    {signal_name}({pname}: {ptype})")
-            print("\nType the parameter in core/events.gd: a model, String, int, float or bool.")
+            print("\nType the parameter where the signal is declared (core/events.gd or the model in models/): a model, String,"
+                  " int, float or bool.")
             return 1
 
         if UNRESOLVED_DEFAULTS:

@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One page of the signed-in player's schedules — what <c>FlockNotificationProvider.get_scheduled</c> answers.</summary>
+    /// <remarks>
+    /// <para>The server orders them by delivery time, latest first.</para>
+    /// </remarks>
     public sealed partial class FlockScheduledNotificationPage
     {
         private readonly GodotObject _handle;

@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>A notification template this game can schedule — what <c>FlockNotificationProvider.get_templates</c> and <c>FlockNotificationProvider.get_template_by_name</c> answer.</summary>
+    /// <remarks>
+    /// <para>Only enough to pick one. The title, body and data stay on the server, and the notification a template renders reaches the player through the inbox.</para>
+    /// </remarks>
     public sealed partial class FlockNotificationTemplate
     {
         private readonly GodotObject _handle;

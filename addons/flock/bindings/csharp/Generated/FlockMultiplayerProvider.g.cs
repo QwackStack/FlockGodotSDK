@@ -30,7 +30,7 @@ namespace Flock
             GodotObject handle = _provider.Call("create_party", maxSize, settings ?? new Godot.Collections.Dictionary()).AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockParty(o)));
+                v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
         /// <summary>Joins the party whose invite code is <paramref name="inviteCode"/>, in any letter case (spaces and line breaks around it are dropped). Completes with a <see cref="FlockParty"/>, read with its members. Joining the party the player is already in answers it again; another party is refused with <c>party.already_in_party</c>, a full one with <c>party.full</c>, and a code no open party has with <c>party.invalid_invite_code</c>.</summary>
@@ -39,7 +39,7 @@ namespace Flock
             GodotObject handle = _provider.Call("join_party", inviteCode).AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockParty(o)));
+                v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
         /// <summary>The signed-in player's party, read now. Completes with a <see cref="FlockParty"/>, or null when the player is in none. After a restart, this is how the game finds the party the player was in. The same object as long as the party is the player's.</summary>
@@ -48,7 +48,7 @@ namespace Flock
             GodotObject handle = _provider.Call("get_my_party").AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockParty(o)));
+                v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
         /// <summary>Hosts a session the signed-in player is the only one seated in, with <paramref name="maxPlayers"/> seats (2 to 16; 0 takes the game's default from its multiplayer settings in the Flock dashboard) and <paramref name="data"/>, the game's own (comfortably under 4 KB as JSON). With <paramref name="sameVersionOnly"/>, players on another game version cannot join. Completes with a <see cref="FlockMultiplayerSession"/>. <b>Sessions are private:</b> other players join with its <c>FlockMultiplayerSession.join_code</c>, which only the host reads. Hosting while seated in another session gives that seat up.</summary>
@@ -57,7 +57,7 @@ namespace Flock
             GodotObject handle = _provider.Call("host_session", maxPlayers, data ?? new Godot.Collections.Dictionary(), sameVersionOnly).AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
         /// <summary>Takes a seat in the session whose join code is <paramref name="joinCode"/>, in any letter case (spaces and line breaks around it are dropped); the host shares it. Completes with a <see cref="FlockMultiplayerSession"/>. Joining while seated in another session gives that seat up. Refused with <c>multiplayer.invalid_join_code</c> (no live session has the code), <c>multiplayer.session_full</c>, <c>multiplayer.version_mismatch</c> (the session keeps to the host's game version), <c>multiplayer.session_closed</c> and <c>multiplayer.kicked</c> (the host removed this player before).</summary>
@@ -66,7 +66,7 @@ namespace Flock
             GodotObject handle = _provider.Call("join_session", joinCode).AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
         /// <summary>The session the signed-in player holds a seat in, read now. Completes with a <see cref="FlockMultiplayerSession"/>, or null when the player is seated nowhere. After a restart, this is how the game finds the seat again (the server keeps it until the game's timeout, 90 seconds by default). The same object as long as the seat is the player's.</summary>
@@ -75,7 +75,7 @@ namespace Flock
             GodotObject handle = _provider.Call("get_my_session").AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
         /// <summary>Searches for a match alone, in the queue named <paramref name="queueName"/> (as it is named in the Flock dashboard, letter case included; spaces around it are dropped), carrying <paramref name="attributes"/>, the game's own data, which the server keeps with the search and never reads. Completes with a <see cref="FlockMatchSearch"/> once the server has queued it: its <c>FlockMatchSearch.matched</c> hands over the session the match seats the player in. A player searches once at a time per game: a search left from an earlier launch is cancelled and this one made in its place; another running search is refused with <c>matchmaking.already_queued</c>. To search with a party, its leader calls <c>FlockParty.find_match</c>.</summary>
@@ -84,7 +84,7 @@ namespace Flock
             GodotObject handle = _provider.Call("find_match", queueName, attributes ?? new Godot.Collections.Dictionary()).AsGodotObject();
             return new FlockResult<FlockMatchSearch>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMatchSearch(o)));
+                v => FlockConvert.Model(v, o => FlockMatchSearch.For(o)));
         }
     }
 }

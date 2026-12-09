@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>An override layered on one config — a balance change or an experiment that ships without a build.</summary>
+    /// <remarks>
+    /// <para><b>Usually read through the config rather than directly.</b> <c>FlockGameConfigProvider.resolve_config_data</c> already answers with the patched values where a patch applies, which is what a game actually wants; these reads are for showing which patch is in force, or debugging why a value is not what the base config says.</para>
+    /// </remarks>
     public sealed partial class FlockGamePatch
     {
         private readonly GodotObject _handle;

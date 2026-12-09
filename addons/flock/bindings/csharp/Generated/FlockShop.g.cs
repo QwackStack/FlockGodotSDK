@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One storefront and everything it sells.</summary>
+    /// <remarks>
+    /// <para><b><c>shop_items</c> arrives inline and is kept whole.</b> Every route that answers with a shop sends its items nested inside it, and the API declares the member required. The content code generator reads a shop's items from here rather than making a second call per shop, so this list must not be normalized away into a side lookup.</para>
+    /// </remarks>
     public sealed partial class FlockShop
     {
         private readonly GodotObject _handle;

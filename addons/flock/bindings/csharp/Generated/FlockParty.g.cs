@@ -12,6 +12,13 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The signed-in player's party: who is in it, who leads it, its size and the game's own settings, kept up to date while it is the player's.</summary>
+    /// <remarks>
+    /// <para><b>The SDK keeps it.</b> A player is in one party at a time per game, and <c>FlockMultiplayerProvider.get_my_party</c> hands back this same object for as long as it is the player's; a variable of the game's own is not needed to keep hearing it. It hears every change in the background — another player joining, leaving or being removed, leadership moving, the leader changing the settings — and reads itself again after each call this game makes, so its signals come from the same place whoever made the change. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.multiplayer_read_again_seconds</c>.</para>
+    /// <para><b>A party searches as one:</b> its leader calls <c>find_match</c>, and every member's game, the leader's too, hears the search through <c>search_started</c>; connect it when the party is made or joined.</para>
+    /// <para><b>Signals arrive on a later frame</b>, with the party already up to date.</para>
+    /// <para><b>In C#</b>, one object stands for each one, so every call that answers it answers the same object; its properties read it as it is now, and its events are its signals. As in GDScript, a handler does not keep it alive: the SDK holds it while it is the player's, and the game after that; a handler that is a method of a node that was freed is dropped, and a handler that throws does not stop the others. A list property builds a new array on each read.</para>
+    /// </remarks>
     public sealed partial class FlockParty
     {
         private readonly GodotObject _handle;
@@ -28,36 +35,50 @@ namespace Flock
         public const string END_SIGNED_OUT = "signed_out";
 
         /// <summary>The party's id.</summary>
-        public string Id { get; }
+        public string Id => _handle.Get("id").AsString();
 
         /// <summary>The code other players join with, through <c>FlockMultiplayerProvider.join_party</c>. Letter case does not matter.</summary>
-        public string InviteCode { get; }
+        public string InviteCode => _handle.Get("invite_code").AsString();
 
         /// <summary>The player who leads the party. Only the leader can remove players, hand over leadership, update or disband it.</summary>
-        public string LeaderPlayerId { get; }
+        public string LeaderPlayerId => _handle.Get("leader_player_id").AsString();
 
         /// <summary>The players in the party, in the order they joined. When the leader leaves, the first of the others leads. A new array on every change.</summary>
-        public FlockPartyMember[] Members { get; }
+        public FlockPartyMember[] Members => FlockConvert.Array(_handle.Get("members"), o => new FlockPartyMember(o));
 
         /// <summary>How many players the party holds, 2 to 64.</summary>
-        public long MaxSize { get; }
+        public long MaxSize => _handle.Get("max_size").AsInt64();
 
         /// <summary>The game's own data on the party, as the leader last set it. A new dictionary on every change.</summary>
-        public Godot.Collections.Dictionary Settings { get; }
+        public Godot.Collections.Dictionary Settings => _handle.Get("settings").AsGodotDictionary();
 
-        internal FlockParty(GodotObject handle)
+        /// <summary>The players in the party changed: <c>members</c> is up to date.</summary>
+        public event Action MembersChanged;
+
+        /// <summary>Another player leads the party now: <c>leader_player_id</c> is up to date.</summary>
+        public event Action LeaderChanged;
+
+        /// <summary>The leader changed <c>max_size</c>, <c>settings</c> or both.</summary>
+        public event Action SettingsChanged;
+
+        /// <summary>The party stopped being the player's, raised once, with <paramref name="reason"/> one of the <c>END_</c> constants. Its calls are refused from then on.</summary>
+        public event Action<string> Ended;
+
+        /// <summary>The leader put the party in a queue: <paramref name="search"/> is this player's part of it, which every member's game follows to the same match. Raised in every member's game, the leader's too.</summary>
+        public event Action<FlockMatchSearch> SearchStarted;
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GodotObject, FlockParty> Wrappers = new();
+
+        internal static FlockParty For(GodotObject handle) => Wrappers.GetValue(handle, h => new FlockParty(h));
+
+        private FlockParty(GodotObject handle)
         {
             _handle = handle;
-            if (handle == null)
-            {
-                return;
-            }
-            Id = handle.Get("id").AsString();
-            InviteCode = handle.Get("invite_code").AsString();
-            LeaderPlayerId = handle.Get("leader_player_id").AsString();
-            Members = FlockConvert.Array(handle.Get("members"), o => new FlockPartyMember(o));
-            MaxSize = handle.Get("max_size").AsInt64();
-            Settings = handle.Get("settings").AsGodotDictionary();
+            handle.Connect("members_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.MembersChanged, handler => handler())));
+            handle.Connect("leader_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.LeaderChanged, handler => handler())));
+            handle.Connect("settings_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.SettingsChanged, handler => handler())));
+            handle.Connect("ended", FlockConvert.Weakly(this, (FlockParty self, Variant reason) => FlockConvert.Raise(ref self.Ended, handler => handler(reason.AsString()))));
+            handle.Connect("search_started", FlockConvert.Weakly(this, (FlockParty self, Variant search) => FlockConvert.Raise(ref self.SearchStarted, handler => handler(FlockConvert.Model(search, o => FlockMatchSearch.For(o))))));
         }
 
         /// <summary>True when the signed-in player leads the party.</summary>
@@ -78,7 +99,7 @@ namespace Flock
             GodotObject handle = _handle.Call("leave").AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockParty(o)));
+                v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
         /// <summary>Removes <paramref name="playerId"/> from the party. Leader only; the leader cannot remove themselves. Completes with this <see cref="FlockParty"/>, read again.</summary>
@@ -87,7 +108,7 @@ namespace Flock
             GodotObject handle = _handle.Call("kick", playerId).AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockParty(o)));
+                v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
         /// <summary>Hands leadership to <paramref name="playerId"/>, who must be in the party. Leader only. Completes with this <see cref="FlockParty"/>, read again.</summary>
@@ -96,7 +117,7 @@ namespace Flock
             GodotObject handle = _handle.Call("make_leader", playerId).AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockParty(o)));
+                v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
         /// <summary>Changes the party's size, its settings or both: a <paramref name="maxSize"/> of 0 and a <paramref name="settings"/> of null keep the current value. New settings replace all of the old ones; settings JSON cannot carry (a <c>Vector2</c>) are refused before sending. Leader only. Completes with this <see cref="FlockParty"/>, read again.</summary>
@@ -105,7 +126,7 @@ namespace Flock
             GodotObject handle = _handle.Call("update", maxSize, settings).AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockParty(o)));
+                v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
         /// <summary>Searches for a match with the whole party, in the queue named <paramref name="queueName"/> (as it is named in the Flock dashboard, letter case included), carrying <paramref name="attributes"/>, the game's own data, which the server keeps with the search and never reads. Leader only: a member is refused with <c>matchmaking.not_party_leader</c>. Completes with a <see cref="FlockMatchSearch"/> (the leader's own) once the server has queued it; every member's game hears <c>search_started</c>. The party is matched together, never split.</summary>
@@ -114,7 +135,7 @@ namespace Flock
             GodotObject handle = _handle.Call("find_match", queueName, attributes ?? new Godot.Collections.Dictionary()).AsGodotObject();
             return new FlockResult<FlockMatchSearch>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMatchSearch(o)));
+                v => FlockConvert.Model(v, o => FlockMatchSearch.For(o)));
         }
 
         /// <summary>Disbands the party, so every player in it is free to make or join another. Leader only. Completes with this <see cref="FlockParty"/>, ended.</summary>
@@ -123,7 +144,7 @@ namespace Flock
             GodotObject handle = _handle.Call("disband").AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockParty(o)));
+                v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
     }
 }

@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The game this build belongs to, as the dashboard describes it.</summary>
+    /// <remarks>
+    /// <para>Identified by the API key rather than by anything the game passes — there is no game id on the wire, so this is "the game whose key initialized the SDK".</para>
+    /// </remarks>
     public sealed partial class FlockGame
     {
         private readonly GodotObject _handle;

@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>Where the signed-in player stands on one board.</summary>
     public sealed partial class FlockPlayerRank
     {
         private readonly GodotObject _handle;

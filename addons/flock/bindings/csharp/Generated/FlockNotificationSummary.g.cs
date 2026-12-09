@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The bell-icon payload: how many notifications are unread, plus the newest few — what <c>FlockNotificationProvider.get_summary</c> answers.</summary>
+    /// <remarks>
+    /// <para>One call instead of a count and a first page, which matters because the inbox routes are metered.</para>
+    /// </remarks>
     public sealed partial class FlockNotificationSummary
     {
         private readonly GodotObject _handle;

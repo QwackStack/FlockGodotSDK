@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>Whether a player is banned, and from what.</summary>
+    /// <remarks>
+    /// <para><b>Not being banned is a success, not an error.</b> The server answers a clean 200 carrying a null result for a player with no ban, and that null becomes an empty record here. <c>is_banned</c> is the only test — checking the result for null, or treating the absent record as a failure, would report every well-behaved player as a problem.</para>
+    /// <para><b>Never cached, in memory or on disk.</b> A ban is security state the server can change at any moment, and a stale "not banned" is the one answer this surface must never give. Every call goes to the server.</para>
+    /// </remarks>
     public sealed partial class FlockPlayerBan
     {
         private readonly GodotObject _handle;

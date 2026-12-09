@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One thing a shop sells.</summary>
+    /// <remarks>
+    /// <para><b>What buying it does depends on <c>type</c>.</b> A plain item creates a row the player then owns and can consume later; an item that grants its contents outright hands them over during the purchase and creates no row. <c>FlockPurchaseResult.has_inventory_row</c> is how a caller tells those apart without guessing from the type string.</para>
+    /// </remarks>
     public sealed partial class FlockShopItem
     {
         private readonly GodotObject _handle;

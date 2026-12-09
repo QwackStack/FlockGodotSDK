@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The storefront settings attached to a shop.</summary>
+    /// <remarks>
+    /// <para><b>Not the typed-field shape.</b> Game configs, patches, player templates and player rows all carry their values as a flattened list of declared fields; a shop does not. This is a small fixed object with three known members, so it is read directly rather than through <see cref="FlockStructuredData"/>.</para>
+    /// <para>Every member is optional on the wire and absent by default — a shop that does not sell through a web page carries no URLs at all.</para>
+    /// </remarks>
     public sealed partial class FlockShopData
     {
         private readonly GodotObject _handle;

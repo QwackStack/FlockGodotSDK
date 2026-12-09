@@ -5,6 +5,31 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-09
+
+The C# surface for multiplayer: a C# game hosts, joins, hears every change and plays, with the same objects a GDScript
+game has.
+
+### Added
+
+- **The party's, session's and search's signals are C# events**: `FlockParty.MembersChanged`, `LeaderChanged`,
+  `SettingsChanged`, `Ended` and `SearchStarted`; `FlockMultiplayerSession.PlayersChanged`, `HostChanged`,
+  `ConnectionChanged` and `Ended`; `FlockMatchSearch.Matched` and `Ended`. A handler does not keep its object alive,
+  as in GDScript, and a handler that is a method of a node that was freed is dropped, as Godot does for its own signals.
+- **A C# handler that throws no longer stops the others**, on these events and on `FlockClient.Events`: each handler
+  runs on its own, as each connection of a GDScript signal does, and the exception is logged. Before, the first handler
+  that threw (one left behind by a scene that was freed, for example) kept every handler after it from running.
+- Every C# model now carries its class description in its documentation comment; the description of 43 of them was
+  missing.
+
+### Changed
+
+- **In C#, a party, a session and a search are one object each**: every call that answers one (`HostSessionAsync`,
+  `GetMySessionAsync`, `MakeHostAsync`, a search's `Matched`) answers the same C# object, so a handler attached once
+  hears every change. Before, each answer was a new C# object.
+- **Their properties read the object as it is now.** Before, they held what the call answered, so a session's
+  `HostPlayerId` stayed the old host after hosting moved. Every other model still holds what its call answered.
+
 ## [1.8.0] - 2026-12-09
 
 Join verification: only the session's players get into the host's game, each checked by Flock and then by the game.

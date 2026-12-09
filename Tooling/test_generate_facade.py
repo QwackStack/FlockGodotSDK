@@ -192,5 +192,85 @@ class StrictGate(unittest.TestCase):
                       files["FlockPlayerProvider.g.cs"])
 
 
+class LongLivedObjects(unittest.TestCase):
+    """A model with signals (a party, a session, a search) is an object the SDK keeps up to date."""
+
+    def test_its_properties_read_the_object_as_it_is_now(self):
+        files, _ = importlib.reload(generate_facade).build()
+        session = files["FlockMultiplayerSession.g.cs"]
+        self.assertIn('public string HostPlayerId => _handle.Get("host_player_id").AsString();', session)
+        self.assertNotIn("HostPlayerId { get; }", session)
+        self.assertIn("public string PlayerId { get; }", files["FlockMultiplayerSessionPlayer.g.cs"],
+                      "the counter-case: a snapshot with no signals is still copied once")
+
+    def test_its_signals_are_events_that_never_keep_it_alive(self):
+        files, _ = importlib.reload(generate_facade).build()
+        party = files["FlockParty.g.cs"]
+        for event in ("Action MembersChanged;", "Action LeaderChanged;", "Action SettingsChanged;",
+                      "Action<string> Ended;", "Action<FlockMatchSearch> SearchStarted;"):
+            self.assertIn(f"public event {event}", party)
+        self.assertEqual(party.count("handle.Connect("), 5, "one connection per signal")
+        self.assertEqual(party.count("FlockConvert.Weakly(this, "), 5, "every one through a weak reference")
+        self.assertEqual(party.count("FlockConvert.Raise(ref self."), 5,
+                         "every one raising each handler on its own, a freed node's dropped")
+        self.assertEqual(files["FlockEvents.g.cs"].count("FlockConvert.Raise(ref "), 17, "the events hub too")
+        self.assertIn("public event Action<FlockMultiplayerSession> Matched;", files["FlockMatchSearch.g.cs"])
+
+    def test_every_call_answers_the_one_wrapper(self):
+        files, _ = importlib.reload(generate_facade).build()
+        for cls in ("FlockParty", "FlockMultiplayerSession", "FlockMatchSearch"):
+            self.assertIn(f"private {cls}(GodotObject handle)", files[f"{cls}.g.cs"])
+            self.assertIn(f"For(GodotObject handle) => Wrappers.GetValue(handle, h => new {cls}(h));", files[f"{cls}.g.cs"])
+            for name, text in files.items():
+                self.assertEqual(text.count(f"new {cls}("), 1 if name == f"{cls}.g.cs" else 0,
+                                 f"{name}: {cls} built outside its For()")
+        self.assertIn("o => FlockMatchSearch.For(o)", files["FlockMultiplayerProvider.g.cs"])
+        self.assertIn("o => new FlockShop(o)", files["FlockShopProvider.g.cs"],
+                      "the counter-case: a snapshot gets a new wrapper per answer")
+
+    def test_an_object_signal_csharp_sees_as_variant_is_refused(self):
+        real_read = generate_facade.read
+
+        def untyped(g):
+            def read(path):
+                text = real_read(path)
+                if path.endswith("party.gd"):
+                    text = text.replace("signal ended(reason: String)", "signal ended(reason)")
+                return text
+            g.read = read
+        code, out = strict(untyped)
+        self.assertEqual(code, 1, out)
+        self.assertIn("ended(reason: (untyped))", out)
+
+
+    def test_a_signal_declaration_the_generator_cannot_read_is_refused(self):
+        real_read = generate_facade.read
+
+        def commented(g):
+            def read(path):
+                text = real_read(path)
+                if path.endswith("party.gd"):
+                    text = text.replace("signal leader_changed\n", "signal leader_changed  # who leads\n")
+                return text
+            g.read = read
+        code, out = strict(commented)
+        self.assertEqual(code, 1, out)
+        self.assertIn("signal leader_changed  # who leads", out)
+
+
+class ClassDocs(unittest.TestCase):
+    def test_the_block_under_extends_documents_the_class(self):
+        files, _ = importlib.reload(generate_facade).build()
+        self.assertIn("    /// <summary>One credential attached to the signed-in player.</summary>\n    /// <remarks>",
+                      files["FlockLinkedAccount.g.cs"])
+
+    def test_a_block_running_into_a_definition_is_not_the_class_doc(self):
+        g = importlib.reload(generate_facade)
+        src = "class_name FlockThing\nextends RefCounted\n\n## The id.\nvar id: String = \"\"\n"
+        self.assertEqual(g.class_doc(src, g.CLASS_NAME.search(src)), "")
+        src = "class_name FlockThing\nextends RefCounted\n\n## A thing.\n\n## The id.\nvar id: String = \"\"\n"
+        self.assertEqual(g.class_doc(src, g.CLASS_NAME.search(src)), "A thing.", "the counter-case")
+
+
 if __name__ == "__main__":
     unittest.main()

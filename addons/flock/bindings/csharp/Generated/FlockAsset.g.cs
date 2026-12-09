@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One file uploaded to the game's asset library — its record, not its bytes.</summary>
+    /// <remarks>
+    /// <para><b>This is metadata.</b> The bytes are fetched separately, through <c>FlockAssetProvider.get_bytes</c> and its typed siblings, which handle caching and the download URL's expiry for you.</para>
+    /// <para><b><c>download_url</c> is presigned and short-lived.</b> The server signs a fresh URL on every read and it is valid for about eight minutes, so a record held across a scene change — or restored from an offline snapshot — may carry a URL that no longer works. Prefer the provider's download methods, which refetch the record and retry when that happens; reach for the raw URL only if you are driving your own transfer, and refetch the record first if you do.</para>
+    /// </remarks>
     public sealed partial class FlockAsset
     {
         private readonly GodotObject _handle;

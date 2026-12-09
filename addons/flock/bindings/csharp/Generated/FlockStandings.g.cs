@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>A slice of one board for one window — what both <c>FlockLeaderboardProvider.get_standings</c> and <c>FlockLeaderboardProvider.get_around_me</c> answer.</summary>
     public sealed partial class FlockStandings
     {
         private readonly GodotObject _handle;
