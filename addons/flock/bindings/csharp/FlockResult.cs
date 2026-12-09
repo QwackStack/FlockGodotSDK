@@ -26,6 +26,7 @@ namespace Flock
         public const string HOST_NEVER_PUBLISHED = "flock.host_never_published";
         public const string COULD_NOT_START = "flock.could_not_start";
         public const string COULD_NOT_CONNECT = "flock.could_not_connect";
+        public const string JOIN_REFUSED = "flock.join_refused";
         public const string UNAUTHORIZED = "flock.unauthorized";
         public const string PAYMENT_REQUIRED = "flock.payment_required";
         public const string FORBIDDEN = "flock.forbidden";

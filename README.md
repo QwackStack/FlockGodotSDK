@@ -246,7 +246,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | [Shop and inventory](addons/flock/docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
 | [Leaderboards](addons/flock/docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
 | [Notifications](addons/flock/docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
-| [Multiplayer: parties, sessions, matchmaking and playing together](addons/flock/docs/multiplayer.md) | Parties by invite code; private sessions by join code, heartbeats, the host's calls; searching a queue alone or as a party; connecting the players directly; their signals and how each ends |
+| [Multiplayer: parties, sessions, matchmaking and playing together](addons/flock/docs/multiplayer.md) | Parties by invite code; private sessions by join code, heartbeats, the host's calls; searching a queue alone or as a party; connecting the players directly, letting only the session's players in; their signals and how each ends |
 | [Assets](addons/flock/docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
 | [Analytics](addons/flock/docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
 | [Diagnostics](addons/flock/docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |

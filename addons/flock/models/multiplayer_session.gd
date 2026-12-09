@@ -46,6 +46,13 @@ extends RefCounted
 ##     push_warning(result.error.describe())
 ## [/codeblock]
 ##
+## [b]Only the session's players get in.[/b] The host holds each player that
+## connects until Flock has verified the join token the player's
+## [method start_multiplayer] sent, then asks the game's own
+## [member approve_joining_player]; anyone else is refused and told why, before
+## Godot's [signal MultiplayerAPI.peer_connected] fires. [method player_id_of_peer]
+## says which Flock player a peer is.
+##
 ## [b]Signals arrive on a later frame[/b], with the session already up to date.
 
 ## Why a session stopped being the player's: [member end_reason] and
@@ -109,6 +116,21 @@ var data: Dictionary = {}
 ## values that mode needs. Empty until the
 ## host publishes, and again when hosting moves, until the new host does.
 var connection: Dictionary = {}
+## The host game's own check of a player joining through [method start_multiplayer],
+## run once Flock has verified the player's join token: called with the player's
+## peer id and Flock player id, it returns [code]true[/code] to let the player in,
+## or [code]false[/code] or a reason ([String]) to refuse, which the player's
+## [method start_multiplayer] quotes. In GDScript it may [code]await[/code]: the
+## player is held meanwhile, for up to 9 seconds from connecting, after which the
+## player is refused and the host logs a warning (a C# check answers at once). An
+## answer that is none of these, or a check whose object was freed, refuses too,
+## with a warning. Empty lets every verified
+## player in. Read on the host only; set it before [method start_multiplayer].
+## [codeblock]
+## session.approve_joining_player = func(peer_id: int, player_id: String) -> Variant:
+##     return true if not banned.has(player_id) else "You are banned from this lobby."
+## [/codeblock]
+var approve_joining_player: Callable = Callable()
 
 var _owner: WeakRef
 ## The signed-in player when the seat became theirs, and that sign-in.
@@ -197,6 +219,14 @@ func make_host(player_id: String) -> FlockRequest:
 ## `flock.invalid_argument` while a start runs or a peer already runs on the API;
 ## each failure says why and what to do. After [signal host_changed], the game
 ## closes its peer ([method MultiplayerPeer.close]) and calls this again.
+##
+## Only the session's players get in: a player sends a join token Flock gives it,
+## and the host lets it in once Flock has verified the token and
+## [member approve_joining_player] agrees. A refused player's start fails with
+## `flock.join_refused`, saying why. [param multiplayer_api] must be a
+## [SceneMultiplayer] with no [member SceneMultiplayer.auth_callback] of the
+## game's own: the SDK sets it, and its [member SceneMultiplayer.auth_timeout] to
+## 10 seconds, until the peer stops running on it, then puts back what was there.
 func start_multiplayer(port: int = 7777, multiplayer_api: MultiplayerAPI = null,
 		wait_for_host_seconds: float = 60.0) -> FlockRequest:
 	return _call("start_multiplayer", [port, multiplayer_api, wait_for_host_seconds])
@@ -211,6 +241,19 @@ func start_multiplayer(port: int = 7777, multiplayer_api: MultiplayerAPI = null,
 ## [FlockMultiplayerSession].
 func publish_connection(values: Dictionary) -> FlockRequest:
 	return _call("publish_connection", [values])
+
+
+## The Flock player of [param peer_id] on the peer [method start_multiplayer]
+## started, while it runs: peer 1 is the host, this device's own peer id is the
+## signed-in player, and on the host every peer it let in is the player Flock
+## verified. Empty for any other peer, or once that peer stopped.
+## [codeblock]
+## @rpc("any_peer")
+## func say(text: String) -> void:
+##     print(session.player_id_of_peer(multiplayer.get_remote_sender_id()), ": ", text)
+## [/codeblock]
+func player_id_of_peer(peer_id: int) -> String:
+	return FlockJoinChecks.player_id_of_peer(self, peer_id)
 
 
 func _call(what: String, arguments: Array) -> FlockRequest:

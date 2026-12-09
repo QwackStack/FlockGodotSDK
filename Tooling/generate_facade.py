@@ -627,6 +627,12 @@ def emit_model(path):
             suffix = f".{reader}" if reader else ""
             props.append((doc, f"        public {cs} {pascal(pname)} {{ get; }}",
                           f"            {pascal(pname)} = handle.Get(\"{pname}\"){suffix};"))
+        elif ptype == "Callable":
+            # A setting the game hands the SDK (join verification's approve_joining_player, G35): read and
+            # written on the object itself, never copied, so what C# sets is what the SDK calls.
+            props.append((doc, f"        public Callable {pascal(pname)}\n        {{\n"
+                          f"            get => _handle == null ? default : _handle.Get(\"{pname}\").AsCallable();\n"
+                          f"            set => _handle?.Set(\"{pname}\", value);\n        }}", None))
         elif ptype.startswith("Flock"):
             EDGES[name].add(ptype)
             props.append((doc, f"        public {ptype} {pascal(pname)} {{ get; }}",
@@ -650,7 +656,8 @@ def emit_model(path):
     out.append("            _handle = handle;\n")
     out.append("            if (handle == null)\n            {\n                return;\n            }\n")
     for _, _, assign in props:
-        out.append(assign + "\n")
+        if assign is not None:
+            out.append(assign + "\n")
     out.append("        }\n")
 
     for m, _ in bodies(src):
