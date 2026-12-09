@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One page of a player's inventory, plus enough to know whether there are more.</summary>
+    /// <remarks>
+    /// <para><b>The rows here carry no rewards.</b> The listing route answers a plain record; only buying or consuming returns the detail record with its reward snapshot. See <see cref="FlockPlayerInventory"/>.</para>
+    /// <para><b>This route pages, and the server's own default page is 10.</b> A player with a long purchase history would otherwise appear to own only the first ten things they bought — silently, with no error. <c>has_more</c> is the test.</para>
+    /// </remarks>
     public sealed partial class FlockPlayerInventoryPage
     {
         private readonly GodotObject _handle;

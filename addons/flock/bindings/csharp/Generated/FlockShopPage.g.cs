@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One page of shops, plus enough to know whether there are more.</summary>
+    /// <remarks>
+    /// <para><b>This route pages, and the server's own default page is 10.</b> A game that reads the first page and stops can silently see a fraction of what exists — no error, no warning, just a short list. <c>has_more</c> puts that question on the type rather than leaving arithmetic at every call site.</para>
+    /// <para>The SDK asks for a larger page than the server's default, which makes the common case one request without pretending paging has gone away.</para>
+    /// </remarks>
     public sealed partial class FlockShopPage
     {
         private readonly GodotObject _handle;

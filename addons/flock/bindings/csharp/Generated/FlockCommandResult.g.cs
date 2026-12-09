@@ -12,6 +12,12 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>What a game command answers: the row as it now stands, plus anything the server wants to say about applying it.</summary>
+    /// <remarks>
+    /// <para>All four commands complete with one of these, so a call site never has to remember which of them carries what. The asymmetries are named rather than implied:</para>
+    /// <para><b>Only the two player-data writes can report refusals.</b> The API declares <c>leaderboard_refusals</c> on <c>update_player_data</c> and <c>update_player_data_key</c> and on neither of the other two, so an empty <c>refusals</c> after granting funds means "this route does not report them", not "no board refused". Same distinction the inventory listing draws about rewards.</para>
+    /// <para><b>A queued command answers before the server has seen it.</b> When the write was queued for later, <c>row</c> is the locally overlaid copy and <c>has_refusals</c> is false because nothing has been applied yet. Check <c>was_queued</c> rather than assuming a successful result means the server agreed.</para>
+    /// </remarks>
     public sealed partial class FlockCommandResult
     {
         private readonly GodotObject _handle;

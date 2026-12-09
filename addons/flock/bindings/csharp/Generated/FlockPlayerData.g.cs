@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One player's saved row against one template.</summary>
+    /// <remarks>
+    /// <para>The values live in <c>data</c>, read the same way a game config's are. What a row is allowed to contain is described by the <see cref="FlockPlayerTemplate"/> it points at.</para>
+    /// </remarks>
     public sealed partial class FlockPlayerData
     {
         private readonly GodotObject _handle;

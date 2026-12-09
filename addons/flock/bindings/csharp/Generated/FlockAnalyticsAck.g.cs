@@ -12,6 +12,12 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>What the write-only analytics and log routes answer.</summary>
+    /// <remarks>
+    /// <para><b>The spec declares no 200 schema for six of these seven routes, and the server sends one anyway.</b> Measured on 2026-09-09: every route answers <c>{"ok": true, …}</c>, the event and log routes add a <c>count</c>, and <c>/v1/analytics/transactions</c> adds a server-issued <c>transaction_id</c>. That last one is the reason this type exists rather than the calls being fire-and-forget — a game cannot derive it, so discarding it leaves a purchase with nothing to reconcile a receipt against.</para>
+    /// <para><b>An absent body is still a success.</b> The spec's position is that these routes may answer with nothing at all, and that stays true here: a null or non-object body produces <c>plain</c>, which claims nothing. So reading the body can never turn a working call into a failed one — the SDK reads more when more is sent and asserts nothing when it is not.</para>
+    /// <para><b><c>count</c> is not a delivery receipt.</b> It echoes how many entries the server accepted from the batch this call sent, which for a single-event route is always 1. It is worth surfacing for a batch drain, where it is the only confirmation that every waiting entry landed rather than some prefix.</para>
+    /// </remarks>
     public sealed partial class FlockAnalyticsAck
     {
         private readonly GodotObject _handle;

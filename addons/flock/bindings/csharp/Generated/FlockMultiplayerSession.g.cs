@@ -12,6 +12,16 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The session the signed-in player holds a seat in: who is seated, who hosts, its seats and the game's own data, kept up to date while the seat is the player's.</summary>
+    /// <remarks>
+    /// <para><b>Private by default.</b> A session is joined with its <c>join_code</c> alone, and only the host reads the code: the other players read an empty one. The host hands it out (a lobby screen, a party's chat).</para>
+    /// <para><b>The SDK keeps it.</b> A player holds one seat at a time per game, and <c>FlockMultiplayerProvider.host_session</c>, <c>FlockMultiplayerProvider.join_session</c> and <c>FlockMultiplayerProvider.get_my_session</c> hand back this same object for as long as the seat is the player's. The SDK keeps the seat with heartbeats at the interval the server sets (20 seconds with the server's default timeouts), and hears every change in the background: a player joining, leaving or being dropped, hosting moving. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.multiplayer_read_again_seconds</c>.</para>
+    /// <para><b>A seat outlives the game.</b> Quitting does not leave the session: a restart finds the seat again with <c>FlockMultiplayerProvider.get_my_session</c>. Once heartbeats stop, the server gives the seat up after the game's timeout (90 seconds by default), and a silent host's session moves to another player after 60. Call <c>leave</c> when the player chooses to go, so the others see it at once.</para>
+    /// <para><b>Playing together.</b> <c>start_multiplayer</c> starts the game's own Godot networking for the session: the host listens and publishes how to reach it, and every other player connects to it.</para>
+    /// <para><b>Only the session's players get in.</b> The host holds each player that connects until Flock has verified the join token the player's <c>start_multiplayer</c> sent, then asks the game's own <c>approve_joining_player</c>; anyone else is refused and told why, before Godot's <c>MultiplayerAPI.peer_connected</c> fires. <c>player_id_of_peer</c> says which Flock player a peer is.</para>
+    /// <para><b>Signals arrive on a later frame</b>, with the session already up to date.</para>
+    /// <para><b>In C#</b>, one object stands for each one, so every call that answers it answers the same object; its properties read it as it is now, and its events are its signals. As in GDScript, a handler does not keep it alive: the SDK holds it while it is the player's, and the game after that; a handler that is a method of a node that was freed is dropped, and a handler that throws does not stop the others. A list property builds a new array on each read.</para>
+    /// </remarks>
     public sealed partial class FlockMultiplayerSession
     {
         private readonly GodotObject _handle;
@@ -36,25 +46,25 @@ namespace Flock
         public const string END_SIGNED_OUT = "signed_out";
 
         /// <summary>The session's id.</summary>
-        public string Id { get; }
+        public string Id => _handle.Get("id").AsString();
 
         /// <summary>The code other players join with, through <c>FlockMultiplayerProvider.join_session</c>; letter case does not matter. <b>Empty unless the signed-in player hosts</b>: sessions are private, so only the host reads the code. When hosting moves to this player, the code arrives with that change, before <c>host_changed</c>.</summary>
-        public string JoinCode { get; }
+        public string JoinCode => _handle.Get("join_code").AsString();
 
         /// <summary>The player who hosts the session. Only the host can end it or hand hosting over; when the host leaves or goes silent, the player seated longest hosts.</summary>
-        public string HostPlayerId { get; }
+        public string HostPlayerId => _handle.Get("host_player_id").AsString();
 
         /// <summary>The players seated now, longest seated first. A new array on every change.</summary>
-        public FlockMultiplayerSessionPlayer[] Players { get; }
+        public FlockMultiplayerSessionPlayer[] Players => FlockConvert.Array(_handle.Get("players"), o => new FlockMultiplayerSessionPlayer(o));
 
         /// <summary>How many players the session seats, 2 to 16.</summary>
-        public long MaxPlayers { get; }
+        public long MaxPlayers => _handle.Get("max_players").AsInt64();
 
         /// <summary>The game's own data on the session, as the host set it.</summary>
-        public Godot.Collections.Dictionary Data { get; }
+        public Godot.Collections.Dictionary Data => _handle.Get("data").AsGodotDictionary();
 
         /// <summary>How to reach the host, as it published it: its <c>mode</c> ("direct" for <c>start_multiplayer</c>'s; "direct" and "relay" are Flock's own, so a game names its own mode anything else with <c>publish_connection</c>) and the values that mode needs. Empty until the host publishes, and again when hosting moves, until the new host does.</summary>
-        public Godot.Collections.Dictionary Connection { get; }
+        public Godot.Collections.Dictionary Connection => _handle.Get("connection").AsGodotDictionary();
 
         /// <summary>The host game's own check of a player joining through <c>start_multiplayer</c>, run once Flock has verified the player's join token: called with the player's peer id and Flock player id, it returns <c>true</c> to let the player in, or <c>false</c> or a reason (<c>String</c>) to refuse, which the player's <c>start_multiplayer</c> quotes. In GDScript it may <c>await</c>: the player is held meanwhile, for up to 9 seconds from connecting, after which the player is refused and the host logs a warning (a C# check answers at once). An answer that is none of these, or a check whose object was freed, refuses too, with a warning. Empty lets every verified player in. Read on the host only; set it before <c>start_multiplayer</c>.</summary>
         public Callable ApproveJoiningPlayer
@@ -63,20 +73,29 @@ namespace Flock
             set => _handle?.Set("approve_joining_player", value);
         }
 
-        internal FlockMultiplayerSession(GodotObject handle)
+        /// <summary>The seated players changed: <c>players</c> is up to date.</summary>
+        public event Action PlayersChanged;
+
+        /// <summary>Another player hosts the session now: <c>host_player_id</c> is up to date.</summary>
+        public event Action HostChanged;
+
+        /// <summary>The host published how to reach it again, or hosting moved and the old host's way is gone: <c>connection</c> is up to date.</summary>
+        public event Action ConnectionChanged;
+
+        /// <summary>The session stopped being the player's, raised once, with <paramref name="reason"/> one of the <c>END_</c> constants or a reason the server added. Its calls are refused from then on.</summary>
+        public event Action<string> Ended;
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GodotObject, FlockMultiplayerSession> Wrappers = new();
+
+        internal static FlockMultiplayerSession For(GodotObject handle) => Wrappers.GetValue(handle, h => new FlockMultiplayerSession(h));
+
+        private FlockMultiplayerSession(GodotObject handle)
         {
             _handle = handle;
-            if (handle == null)
-            {
-                return;
-            }
-            Id = handle.Get("id").AsString();
-            JoinCode = handle.Get("join_code").AsString();
-            HostPlayerId = handle.Get("host_player_id").AsString();
-            Players = FlockConvert.Array(handle.Get("players"), o => new FlockMultiplayerSessionPlayer(o));
-            MaxPlayers = handle.Get("max_players").AsInt64();
-            Data = handle.Get("data").AsGodotDictionary();
-            Connection = handle.Get("connection").AsGodotDictionary();
+            handle.Connect("players_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.PlayersChanged, handler => handler())));
+            handle.Connect("host_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.HostChanged, handler => handler())));
+            handle.Connect("connection_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.ConnectionChanged, handler => handler())));
+            handle.Connect("ended", FlockConvert.Weakly(this, (FlockMultiplayerSession self, Variant reason) => FlockConvert.Raise(ref self.Ended, handler => handler(reason.AsString()))));
         }
 
         /// <summary>True when the signed-in player hosts the session.</summary>
@@ -97,7 +116,7 @@ namespace Flock
             GodotObject handle = _handle.Call("leave").AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
         /// <summary>Ends the session for every player and frees every seat. Host only. Completes with this <see cref="FlockMultiplayerSession"/>, ended as <c>END_ENDED_BY_HOST</c>.</summary>
@@ -106,7 +125,7 @@ namespace Flock
             GodotObject handle = _handle.Call("end").AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
         /// <summary>Hands hosting to <paramref name="playerId"/>, who must be seated. Host only. Completes with this <see cref="FlockMultiplayerSession"/>, <c>host_player_id</c> up to date.</summary>
@@ -115,7 +134,7 @@ namespace Flock
             GodotObject handle = _handle.Call("make_host", playerId).AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
         /// <summary>Starts the game's own Godot networking for this session on <paramref name="multiplayerApi"/> (the scene tree's when null). Completes with an <c>ENetMultiplayerPeer</c>, already set as the API's multiplayer peer.</summary>
@@ -138,7 +157,7 @@ namespace Flock
             GodotObject handle = _handle.Call("publish_connection", values).AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
-                v => FlockConvert.Model(v, o => new FlockMultiplayerSession(o)));
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
         /// <summary>The Flock player of <paramref name="peerId"/> on the peer <c>start_multiplayer</c> started, while it runs: peer 1 is the host, this device's own peer id is the signed-in player, and on the host every peer it let in is the player Flock verified. Empty for any other peer, or once that peer stopped.</summary>

@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>What an analytics session has accumulated: what <c>FlockAnalyticsProvider.session_summary</c> answers while one is live, and what <c>FlockEvents.session_ended</c> carries when it ends.</summary>
     public sealed partial class FlockSessionSummary
     {
         private readonly GodotObject _handle;

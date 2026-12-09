@@ -12,6 +12,14 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>A bag of typed values off the wire, ready to read.</summary>
+    /// <remarks>
+    /// <para><b>Shared, not config-specific.</b> A game config's values, a patch's overrides, a player template's defaults and a player's own saved row all arrive in the identical typed-field shape, so they all read through this one handle. That is a property of the API rather than a convenience: the server builds every one of them from the same field type.</para>
+    /// <para><b>The wire shape is not a dictionary, and this is what hides that.</b> The server sends a flattened list of typed fields — each carrying its own <c>type</c>, <c>field_name</c> and <c>value</c>, recursing through <c>value</c> for lists, dicts and objects. Older configs still answer with a plain key/value dictionary. Both arrive here and both come out the same way, so a call site never learns which one it got.</para>
+    /// <para><b>Flattened once, at parse.</b> Walking the tree on every read would pay the expensive part — telling an object's field names apart from a dictionary's author-supplied keys — over and over, for an answer that cannot change.</para>
+    /// <para><b>Nothing is renamed, at any depth.</b> Field names are authored in the dashboard and follow no convention: a real config carries <c>Level</c> and <c>QuestModel</c> beside <c>download_url</c> and <c>size_bytes</c>. There is no casing rule to normalize toward, so a transform could only mangle what the author chose — and it would be unable to tell a dictionary's keys from an object's fields while doing it.</para>
+    /// <para><b>Reads never fail.</b> A missing field and a field of the wrong type both answer with the fallback the caller supplied, because a config value that has not been authored yet must not break a running game. The fallback lives at the call site: the schema can say a field may be absent, but only the game knows what to use instead.</para>
+    /// </remarks>
     public sealed partial class FlockStructuredData
     {
         private readonly GodotObject _handle;

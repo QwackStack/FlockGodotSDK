@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One feature a player is banned from, and why.</summary>
+    /// <remarks>
+    /// <para>Reached through <c>FlockPlayerBan.data</c>, keyed by the feature name.</para>
+    /// </remarks>
     public sealed partial class FlockFeatureBan
     {
         private readonly GodotObject _handle;

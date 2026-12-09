@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One row of a board's standings — a player, their rank and their score.</summary>
+    /// <remarks>
+    /// <para><b>The server ranks; the SDK never does.</b> <c>rank</c> arrives with each row and the rows arrive in order, so nothing here has to be sorted, and a board whose <c>FlockLeaderboard.direction</c> this build does not recognise still comes back in the right order.</para>
+    /// </remarks>
     public sealed partial class FlockStandingEntry
     {
         private readonly GodotObject _handle;

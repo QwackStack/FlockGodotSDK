@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One page of the signed-in player's inbox, newest first — what <c>FlockNotificationProvider.get_inbox</c> answers.</summary>
     public sealed partial class FlockNotificationPage
     {
         private readonly GodotObject _handle;

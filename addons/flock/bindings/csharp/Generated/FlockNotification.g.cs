@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One notification in the signed-in player's inbox.</summary>
+    /// <remarks>
+    /// <para><b><c>type</c> and <c>severity</c> are plain strings over open sets.</b> <c>type</c> is the dashboard template's own category, authored per game, so there is no vocabulary to hold constants for; <c>severity</c> is typed as a plain string by the API. An unfamiliar value passes through verbatim.</para>
+    /// </remarks>
     public sealed partial class FlockNotification
     {
         private readonly GodotObject _handle;

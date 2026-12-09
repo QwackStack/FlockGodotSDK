@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One board's public configuration, looked up by name.</summary>
+    /// <remarks>
+    /// <para><b>Configuration only — no scores.</b> This says how a board measures and ranks; <c>FlockLeaderboardProvider.get_standings</c> is what reads it.</para>
+    /// <para><b>The player-data field a board projects over is deliberately absent.</b> The client schema omits <c>source_template</c> and <c>source_field</c>, and which field feeds a board is authored in the dashboard rather than chosen by the game.</para>
+    /// </remarks>
     public sealed partial class FlockLeaderboard
     {
         private readonly GodotObject _handle;

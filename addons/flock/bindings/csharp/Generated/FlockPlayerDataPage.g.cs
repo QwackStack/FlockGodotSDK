@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One page of player-data rows, plus enough to know whether there are more.</summary>
+    /// <remarks>
+    /// <para><b>This route pages, and the default page is small.</b> The server answers with <c>limit = 10</c> unless told otherwise, so a game that reads the first page and stops can silently see a fraction of what exists — no error, no warning, just a short list. <c>has_more</c> exists so that question has an answer on the type instead of arithmetic at every call site.</para>
+    /// <para>The SDK asks for a larger page than the server's default (see <c>FlockPlayerProvider.get_my_data</c>), which makes the common case one request without pretending paging has gone away.</para>
+    /// </remarks>
     public sealed partial class FlockPlayerDataPage
     {
         private readonly GodotObject _handle;

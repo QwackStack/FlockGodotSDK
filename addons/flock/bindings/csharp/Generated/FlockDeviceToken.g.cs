@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>A push token as the server registered it — what <c>FlockNotificationProvider.register_device_token</c> answers.</summary>
     public sealed partial class FlockDeviceToken
     {
         private readonly GodotObject _handle;

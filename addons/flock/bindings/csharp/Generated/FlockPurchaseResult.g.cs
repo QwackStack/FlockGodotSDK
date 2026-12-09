@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>What one purchase produced: the row it created, what it granted outright, and the wallet afterwards.</summary>
+    /// <remarks>
+    /// <para><b>Both <c>inventory</c> and <c>wallet</c> are legitimately absent.</b> An item that hands its contents over during the purchase creates no row, and a purchase that moved no currency reports no wallet. The server sends an explicit null in each case rather than omitting the member, so the key is present and holds null. <c>has_inventory_row</c> and <c>has_wallet</c> are the tests — checking the members for emptiness at a call site reads as defending against a malformed answer rather than handling the documented one.</para>
+    /// </remarks>
     public sealed partial class FlockPurchaseResult
     {
         private readonly GodotObject _handle;

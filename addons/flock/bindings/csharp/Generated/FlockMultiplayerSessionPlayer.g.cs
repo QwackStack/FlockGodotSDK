@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One player seated in a <see cref="FlockMultiplayerSession"/>.</summary>
     public sealed partial class FlockMultiplayerSessionPlayer
     {
         private readonly GodotObject _handle;

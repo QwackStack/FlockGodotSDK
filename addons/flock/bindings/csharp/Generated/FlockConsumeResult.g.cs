@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>What consuming an owned item produced: the updated row, what it granted, and the wallet afterwards.</summary>
+    /// <remarks>
+    /// <para><b><c>inventory</c> is always sent here, unlike on a purchase.</b> The API declares it required and non-nullable on this route — consuming acts on a row that must already exist, so there is no "no row" case to model. That is why this type has no <c>has_inventory_row()</c> counterpart while <see cref="FlockPurchaseResult"/> does.</para>
+    /// </remarks>
     public sealed partial class FlockConsumeResult
     {
         private readonly GodotObject _handle;

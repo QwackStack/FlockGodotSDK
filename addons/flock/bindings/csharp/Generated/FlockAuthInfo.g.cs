@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>Who signed in, and how: what every sign-in and registration completes with, and what <c>FlockEvents.signed_in</c> carries. It holds no tokens: those stay in the SDK.</summary>
     public sealed partial class FlockAuthInfo
     {
         private readonly GodotObject _handle;

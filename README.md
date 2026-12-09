@@ -277,10 +277,10 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Notifications — inbox, unread count, mark read, arrival signals | ✅ | ✅ |
 | Notification templates, scheduling, push token registration | ✅ | ✅ |
 | Push token acquisition from the platform | not yet | not yet |
-| Multiplayer parties — create, join by invite code, leader's calls, change signals | ✅ | calls; signals in GDScript |
-| Multiplayer sessions — host, join by code, my seat after a restart, heartbeats, host's calls, change signals | ✅ | calls; signals in GDScript |
-| Matchmaking — search a queue alone or as a party, cancel, the match's session, signals | ✅ | calls; signals in GDScript |
-| Connecting players directly — the host listens and publishes its addresses, players connect, Godot's own networking | ✅ | calls; signals in GDScript |
+| Multiplayer parties — create, join by invite code, leader's calls, change signals | ✅ | ✅ |
+| Multiplayer sessions — host, join by code, my seat after a restart, heartbeats, host's calls, change signals | ✅ | ✅ |
+| Matchmaking — search a queue alone or as a party, cancel, the match's session, signals | ✅ | ✅ |
+| Connecting players directly — the host listens and publishes its addresses, players connect, Godot's own networking | ✅ | ✅ |
 | Analytics — sessions, events, transactions, crash reports, logs | ✅ | ✅ |
 | Analytics defaults — launch events, standard parameters, tracking-plan calls, performance windows | ✅ | ✅ |
 | Errors the game did not handle, reported automatically (Godot 4.5 and later) | ✅ | ✅ |
@@ -294,7 +294,7 @@ each version is in the [CHANGELOG](CHANGELOG.md).
 
 Not in this release, and planned for the ones that follow:
 
-- **Multiplayer**: the Flock relay, for players a direct connection cannot reach, and the party's, session's and search's signals in C#.
+- **Multiplayer**: the Flock relay, for players a direct connection cannot reach.
 - **Payment validation**: store receipts checked by the server, real-money shop items, web checkout.
 - **Push tokens from the platform**: today the game passes the token its push plugin gives it.
 - **Assets**: lookup by name, preloading and download progress.

@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One credential attached to the signed-in player.</summary>
+    /// <remarks>
+    /// <para>A player can reach the same account through several credentials at once — a device id from anonymous play, an email and password added later, a Google account added after that. Each of those is one of these, and every linking call answers with the whole current list rather than with the single entry it just changed.</para>
+    /// </remarks>
     public sealed partial class FlockLinkedAccount
     {
         private readonly GodotObject _handle;
