@@ -258,6 +258,49 @@ class LongLivedObjects(unittest.TestCase):
         self.assertIn("signal leader_changed  # who leads", out)
 
 
+class MembersTheReadersCannotRead(unittest.TestCase):
+    """A public member a reader's pattern misses is ledgered, so --strict fails instead of C# losing it."""
+
+    def strict_with(self, filename, change):
+        def mutate(g):
+            real_read = g.read  # the freshly reloaded one, not an earlier test's replacement
+
+            def read(path):
+                text = real_read(path)
+                return change(text) if path.replace("\\", "/").endswith(filename) else text
+            g.read = read
+        return strict(mutate)
+
+    def test_a_static_with_a_typed_array_return_or_a_call_in_a_default_is_refused(self):
+        code, out = self.strict_with("models/device_token.gd", lambda text: text + (
+            "\n\nstatic func every_platform() -> Array[FlockShopItem]:\n\treturn []\n"
+            "\n\nstatic func joined(names: PackedStringArray = PackedStringArray()) -> String:\n\treturn \"\"\n"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("static func every_platform", out)
+        self.assertIn("static func joined", out)
+
+    def test_a_setting_the_config_reader_cannot_read_is_refused(self):
+        code, out = self.strict_with("core/config.gd", lambda text: text + (
+            '\n@export_enum("a", "b") var mode: String = "a"\n'
+            "@export_global_dir var shared_folder: String = \"\"\n"
+            "@export_multiline var notes: String = \"\"\n"
+            "@export var tint: Color = Color.WHITE\n"))
+        self.assertEqual(code, 1, out)
+        for member in ("@export_enum", "@export_global_dir", "@export_multiline", "var tint"):
+            self.assertIn(member, out)
+
+    def test_a_model_var_with_no_declared_type_is_refused(self):
+        code, out = self.strict_with("models/device_token.gd", lambda text: text + "\nvar loose := 1\nvar bare\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("var loose", out)
+        self.assertIn("var bare", out)
+
+    def test_counter_case_a_private_one_is_not_surface(self):
+        code, out = self.strict_with("models/device_token.gd", lambda text: text + (
+            "\nvar _loose := 1\n\nstatic func _joined(names := PackedStringArray()) -> String:\n\treturn \"\"\n"))
+        self.assertEqual(code, 0, out)
+
+
 class ClassDocs(unittest.TestCase):
     def test_the_block_under_extends_documents_the_class(self):
         files, _ = importlib.reload(generate_facade).build()
@@ -274,3 +317,41 @@ class ClassDocs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EndpointsReference(unittest.TestCase):
+    """generate_endpoints.py, the reference tool for endpoints.gd, which shares this test file."""
+
+    def test_an_inline_object_or_array_body_is_root_and_no_schema_is_empty(self):
+        import generate_endpoints as e
+
+        def answer(schema):
+            return {"responses": {"200": {"content": {"application/json": {"schema": schema}}}}}
+        self.assertEqual(e.response_shape(answer({"type": "object", "additionalProperties": True})), "ROOT")
+        self.assertEqual(e.response_shape(answer({"type": "array", "items": {}})), "ROOT")
+        self.assertEqual(e.response_shape(answer({})), "EMPTY", "counter-case: no schema at all")
+        self.assertEqual(e.response_shape({}), "EMPTY")
+        self.assertEqual(e.response_shape(answer({"$ref": "#/components/schemas/GenericResponse_X_"})), "ENVELOPED")
+
+    def test_diff_lists_a_table_row_the_spec_no_longer_has(self):
+        import tempfile
+        from pathlib import Path
+        import generate_endpoints as e
+        kept = {"key": "kept", "method": "GET", "path": "/v1/kept", "shape": "ROOT", "retryable": True, "bearer": False}
+        gone = '\t"gone": {"method": "POST", "path": "/v1/gone", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},'
+        with tempfile.TemporaryDirectory() as folder:
+            table = Path(folder) / "endpoints.gd"
+            table.write_text("const ALL := {\n" + e.entry_line(kept) + "\n" + gone + "\n}\n", encoding="utf-8")
+            real, e.OUTPUT = e.OUTPUT, table
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    e.diff([kept])
+                self.assertIn("/v1/gone", out.getvalue())
+                self.assertIn("no longer has", out.getvalue())
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    e.diff([kept, {**kept, "key": "gone", "method": "POST", "path": "/v1/gone"}])
+                self.assertNotIn("no longer has", out.getvalue(), "counter-case: a row the spec has is not listed")
+            finally:
+                e.OUTPUT = real

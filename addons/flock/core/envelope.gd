@@ -29,6 +29,12 @@ const _KEY_ITEMS := "items"
 static func decode(body: Variant, status: int, shape: String) -> FlockResult:
 	if status >= 400:
 		return FlockResult.failure(decode_error(body, status))
+	# Only a 2xx answers the request: a redirect points somewhere else, and a 1xx is not final.
+	if status >= 300:
+		return FlockResult.failure(FlockError.redirected(status))
+	if status < 200:
+		return FlockResult.fail(FlockError.INVALID_RESPONSE,
+			"The server answered HTTP %d, which is not a final answer" % [status], status)
 
 	match shape:
 		FlockEndpoints.SHAPE_EMPTY:

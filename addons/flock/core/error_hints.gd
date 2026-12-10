@@ -174,6 +174,10 @@ const HINTS := {
 	FlockError.INVALID_RESPONSE:
 		NOT_FLOCKS_ANSWER + " If the address is right and the answer is Flock's, this SDK and the "
 		+ "server are on different Flock versions.",
+	FlockError.REDIRECTED:
+		"Set `FlockConfig.api_url` to the final https address the server answers on, the one the "
+		+ "message names when the server gave it: an http address the server moves to https, or an "
+		+ "old host that forwards to a new one, answers every call with a redirect. " + API_URL_ALONE,
 	FlockError.INVALID_ARGUMENT:
 		"Change the argument the message names, then make the call again.",
 	FlockError.CANCELLED:
@@ -515,7 +519,8 @@ const HINTS := {
 	"flock.could_not_connect":
 		"This player could not reach the host at the address it published. Players on the host's "
 		+ "network connect to its LAN address once the host's firewall lets the game in; players on "
-		+ "another network reach the host only when its router forwards the port (UDP) to it. When the "
+		+ "another network go through Flock's relay, or, without it (`use_relay` set to `RELAY_NEVER`, or "
+		+ "the relay off for the game), reach the host only when its router forwards the port (UDP) to it. When the "
 		+ "host published a connection of the game's own (`FlockMultiplayerSession.connection`'s "
 		+ "`mode` is neither \"direct\" nor \"relay\"), connect with the game's own networking instead. "
 		+ "When the host published a new way to reach it, call `start_multiplayer()` again.",

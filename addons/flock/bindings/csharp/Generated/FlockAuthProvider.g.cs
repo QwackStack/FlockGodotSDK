@@ -277,7 +277,7 @@ namespace Flock
         /// <summary>Restores the sign-in a previous launch saved.</summary>
         /// <remarks>
         /// <para>Completes with <c>true</c> when a usable sign-in was restored and <c>false</c> when there was none — <b>both are successes</b>. "No saved sign-in" is the normal state of a first launch, not a failure, so a game branches on the value rather than on <c>ok</c>.</para>
-        /// <para>A saved access token that has already expired is renewed before the sign-in is reported as restored. This is the one place the SDK reads the token's <c>exp</c> claim: everywhere else an expired token is discovered by the server saying so.</para>
+        /// <para>A saved access token that has already expired is renewed before the sign-in is reported as restored. This is the one place the SDK reads the token's <c>exp</c> claim: everywhere else an expired token is discovered by the server saying so. Only the server refusing the renewal answers <c>false</c>. Offline, on a timeout or a server failure the player is restored all the same, plays offline, and the token is renewed by the first call the server answers.</para>
         /// <para><b>Only under the same <c>FlockConfig.api_key</c>.</b> A sign-in saved under another key, or by an earlier version, completes with <c>false</c> and a warning, as another key may be another game's; rotating a game's key signs its players in once more. A new <c>FlockConfig.api_url</c> with the same key restores it.</para>
         /// <para>Completes with a <c>bool</c>: true when a saved sign-in was restored.</para>
         /// </remarks>
@@ -301,8 +301,9 @@ namespace Flock
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken));
         }
 
-        /// <summary>Signs out: releases what the player holds server-side, revokes the token, then drops it locally.</summary>
+        /// <summary>Signs out: deletes the saved sign-in, releases what the player holds server-side, revokes the token, then drops it locally.</summary>
         /// <remarks>
+        /// <para><b>The saved sign-in goes first</b>, so a game that quits while the sign-out is still under way does not restore the player on its next launch.</para>
         /// <para><b>Push tokens registered through the SDK for this player are unregistered first</b>, while the session can still prove who is asking — so the next player on a shared device is not sent this one's pushes. See <c>FlockNotificationProvider.register_device_token</c>.</para>
         /// <para><b>The local session is cleared even when those calls or the revoke fail.</b> A player who pressed sign out must end up signed out on this device; a server that could not be reached does not get to veto that. The result reports what the revoke said, so a game can surface "signed out locally, token may still be live" if it cares. A second call while one is under way joins it.</para>
         /// <para><b>It signs out the player signed in when it was called, and nobody else.</b> If another player signs in before the revoke is sent, it completes with nothing revoked, cleared or announced, and that player stays signed in.</para>

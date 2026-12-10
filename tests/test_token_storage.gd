@@ -222,6 +222,11 @@ func _config_and_client(t) -> void:
 	client.initialize(live)
 	t.check(client._session.store() == injected)
 
+	t.test("setting no store after initialize goes back to the one initialize builds")
+	client.set_token_store(null)
+	t.check(client._session.store() != null and client._session.store().is_persistent(),
+		"the session was built over no store at all")
+
 	client.free()
 
 

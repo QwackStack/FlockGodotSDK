@@ -530,7 +530,8 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_ENDED_BY_THE_GAME
 	var out := FlockRequest.new()
 	var erasures_at_send := _erasures
 	_when_done(_send("end_session", body, {"session_id": state.session_id}, {}, false),
-		func(result: FlockResult) -> void:
+		func(answer: FlockResult) -> void:
+			var result := _as_servers_answer(answer)
 			_events._raise(_events.session_ended, [FlockSessionSummary.from_dict(summary)])
 			if not result.ok:
 				# Left on disk deliberately. The next launch delivers it, and it is
@@ -1066,7 +1067,8 @@ func _send_batch(kind: String, batch: Array[FlockSpooledEvent], done: Callable) 
 		bodies.append(entry.body)
 	var endpoint := "track_events" if kind == FlockSpooledEvent.KIND_EVENT else "create_log_events"
 
-	_when_done(_send(endpoint, {"events": bodies}, {}, {}, false), func(result: FlockResult) -> void:
+	_when_done(_send(endpoint, {"events": bodies}, {}, {}, false), func(answer: FlockResult) -> void:
+		var result := _as_servers_answer(answer)
 		if result.ok:
 			_spool.remove(batch)
 			done.call(_SENT, "")
@@ -1137,6 +1139,17 @@ func _wait_longer_before_the_next_send() -> void:
 ## batch's send budget and the wait. Not one refused for good, nor one nobody
 ## answered; a 401 or a bare 403 is about the key or the sign-in, and a 2xx that
 ## cannot be read is not the server's answer (a captive portal's page).
+## [param result] when it is the server's own answer, `{"ok": true, ...}`; otherwise, for
+## a success, an unreadable-response failure. A 2xx with an empty body (a proxy or a
+## captive portal answering for the server) says nothing about whether anything arrived,
+## so what it answered for is kept and sent again rather than removed.
+static func _as_servers_answer(result: FlockResult) -> FlockResult:
+	if not result.ok or (result.value is Dictionary and (result.value as Dictionary).get("ok") == true):
+		return result
+	return FlockResult.fail(FlockError.INVALID_RESPONSE,
+		"The server's answer was empty or not the one it sends, so whether it took this is unknown; it is kept and sent again.")
+
+
 static func _counts_against_the_wait(error: FlockError) -> bool:
 	return error != null and not error.is_permanently_refused() and error.status != 0 \
 		and error.status != 401 and error.code != FlockError.INVALID_RESPONSE \
@@ -1684,7 +1697,8 @@ func _termination_details(lost: Dictionary, session_id: String) -> Dictionary:
 func _send_lost_session_end(session_id: String, body: Dictionary) -> void:
 	var erasures_at_send := _erasures
 	_when_done(_send("end_session", body, {"session_id": session_id}, {}, false),
-		func(result: FlockResult) -> void:
+		func(answer: FlockResult) -> void:
+			var result := _as_servers_answer(answer)
 			if not result.ok and not (result.error != null and result.error.is_permanently_refused()):
 				_keep_lost_session_end(session_id, body, erasures_at_send, _counts_against_the_wait(result.error)))
 

@@ -329,11 +329,15 @@ func _download(out: FlockRequest, asset: FlockAsset, may_refetch: bool) -> void:
 	var transfer := _downloader.download(asset.download_url, dest)
 	_when_done(transfer, func(result: FlockResult) -> void:
 		if result.ok:
+			var path := str(result.value)
 			if caching and not _assets.adopt(asset.id, asset.updated_at):
-				# The bytes are on disk but could not be indexed — over budget,
-				# or the index is unwritable. The file is still the answer.
-				pass
-			out._complete(FlockResult.success(str(result.value)))
+				# The bytes are on disk but could not be indexed — bigger than the
+				# whole budget. They are still the answer, so they move to where an
+				# uncached download lands, which the read that follows cleans up.
+				var transient := _transient_path(asset)
+				if DirAccess.rename_absolute(path, transient) == OK:
+					path = transient
+			out._complete(FlockResult.success(path))
 			return
 
 		if result.error_code() == FlockError.ASSET_URL_EXPIRED and may_refetch:

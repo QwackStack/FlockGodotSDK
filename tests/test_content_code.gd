@@ -78,6 +78,8 @@ func _names(t) -> void:
 	t.equal(gen.pascal_case("ذهب"), "ذهب")
 	t.equal(gen.pascal_case("--"), "Unnamed")
 	t.equal(gen.snake_case(""), "unnamed")
+	t.equal([gen.constant_case("١٠ gems"), gen.pascal_case("١٠ gems")], ["_١٠_GEMS", "_١٠Gems"],
+		"a name starting with a digit of another script gets an underscore")
 
 	t.test("names that clean up to the same identifier are numbered, ignoring case")
 	var taken := {}
@@ -314,6 +316,21 @@ func _names_that_meet(t) -> void:
 	t.check(broken_script.size() == 1 and _load(broken_files[broken_script[0]]) != null, str(broken_files.keys()))
 	t.check(not broken_files["csharp/FlockShopItemId.g.cs"].contains("\u0085"), "C# reads U+0085 as a line end")
 
+	t.test("a name typed right to left keeps its direction marks, escaped, and the script loads")
+	var marked := {"configs": [FlockGameConfig.from_dict({"id": "a", "name": "ذهب\u200f", "tag": "\u202bوسم",
+		"schema": [{"type": "integer", "field_name": "عدد\u200f"}]})], "templates": [],
+		"shops": [FlockShop.from_dict({"id": "s", "name": "S", "shop_items": [{"id": "i", "name": "١٠ gems"}]})]}
+	var marked_files := gen.emit(gen.plan(marked), true, "v", "t")
+	var marked_script: Array = marked_files.keys().filter(func(path): return path.begins_with("configs/"))
+	t.check(marked_script.size() == 1 and _load(marked_files[marked_script[0]]) != null, str(marked_files.keys()))
+	t.check(_load(marked_files["flock_shop_item_id.gd"]) != null, "a constant named after \"١٠ gems\" loads")
+	if marked_script.size() == 1:
+		var loaded := _load(marked_files[marked_script[0]])
+		if loaded != null:
+			t.equal(loaded.SOURCE_NAME, "ذهب\u200f", "the mark is kept in the value")
+	t.check(not marked_files.values().any(func(text): return text.contains("\u200f") or text.contains("\u202b")),
+		"no generated file carries a raw direction mark")
+
 
 func _kept_values(t) -> void:
 	t.section("G8 — a save never loses a value it could not read")
@@ -535,6 +552,25 @@ func _disk(t) -> void:
 	_write(FOLDER + "/flock_shop_item_id.gd", gen.BANNER_GDSCRIPT + "\n")
 	t.equal(gen.write(FOLDER, files).error, "")
 
+	t.test("renaming only the capitals removes the old file where the file system tells them apart")
+	var present: Array[String] = ["r/csharp/XpBoostConfig.g.cs", "r/flock_content.gd"]
+	t.equal(gen.left_over_of(present, "r", upper_case, true), ["r/csharp/XpBoostConfig.g.cs"])
+	t.equal(gen.left_over_of(present, "r", upper_case, false), [], "counter-case: where it ignores case, it is kept")
+
+	t.test("a file that cannot be removed is named, and not counted as removed")
+	var stuck := FOLDER + "/configs/stuck_config.gd"
+	_write(stuck, gen.BANNER_GDSCRIPT + "\n")
+	if FileAccess.set_read_only_attribute(ProjectSettings.globalize_path(stuck), true) == OK:
+		var blocked := gen.write(FOLDER, files)
+		FileAccess.set_read_only_attribute(ProjectSettings.globalize_path(stuck), false)
+		t.check(str(blocked.error).contains("stuck_config.gd") and str(blocked.error).contains("then generate again"),
+			str(blocked.error))
+		t.equal(blocked.get("removed"), 0)
+	else:
+		print("    (this file system cannot mark a file read-only, so the refused removal is not exercised)")
+	t.equal([gen.write(FOLDER, files).error, FileAccess.file_exists(stuck)], ["", false],
+		"counter-case: once it can be removed, it is")
+
 
 func _drift(t) -> void:
 	t.section("G8 — the drift check")
@@ -564,6 +600,16 @@ func _drift(t) -> void:
 	t.equal(gen.compare(FOLDER, "v", files), gen.STATUS_CURRENT, "counter-case: put back, it is current again")
 	DirAccess.remove_absolute(FOLDER + "/csharp/TestConfig.g.cs")
 	t.equal(gen.compare(FOLDER, "v", files), gen.STATUS_FILES_CHANGED)
+
+	t.test("a generated file the content no longer has is reported")
+	gen.write(FOLDER, files)
+	_write(FOLDER + "/configs/gone_config.gd", gen.BANNER_GDSCRIPT + "\nextends RefCounted\n")
+	t.equal(gen.compare(FOLDER, "v", files), gen.STATUS_FILES_LEFT_OVER)
+	DirAccess.remove_absolute(FOLDER + "/configs/gone_config.gd")
+	t.equal(gen.compare(FOLDER, "v", files), gen.STATUS_CURRENT, "counter-case: once it is gone, it is current")
+	t.check(not FlockContentCodeGenerator.STATUS_FILES_LEFT_OVER.is_empty()
+		and load("res://addons/flock/editor/content_code.gd")._changed_message(gen.STATUS_FILES_LEFT_OVER, FOLDER)
+			.contains("Generate it again"), "the headless check has words for it")
 
 
 # ── Runtime ──────────────────────────────────────────────────────────────────

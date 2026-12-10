@@ -674,6 +674,29 @@ func _late_answers(t) -> void:
 	t.check(not kit["search"].has_ended(), "an older reading cannot end it")
 	_free(kit)
 
+	t.test("a reading the next player's search asked for is sent when the last player's reading lands")
+	kit = await _searching_kit(t)
+	kit["http"].routes = {BY_ID: [{"text": _one(), "held": true}]}
+	kit["loop"].answer(200, _update(TICKET, "queued"))
+	await t.process_frame
+	var session: FlockSession = kit["session"]
+	session.forget_tokens_in_memory()
+	kit["events"]._raise(kit["events"].signed_out)
+	session.adopt(kit["auth"]._login_payload(FRIEND, 3600.0), FlockAuthInfo.METHOD_DEVICE)
+	var friend_ticket := "/v1/matchmaking/ticket/" + FRIEND_TICKET
+	kit["http"].routes = {BY_NAME: [{"text": _queue()}], CREATE: [{"text": _made([_ticket(FRIEND_TICKET, {"player": FRIEND})])}],
+		friend_ticket: [{"text": _one(FRIEND_TICKET, {"player": FRIEND})}]}
+	var next_search: FlockMatchSearch = (await t.await_request(kit["provider"].find_match("duel"))).value
+	# The new search's first answer asks for a reading while the last player's is still out.
+	kit["loop"].answer(200, LiveSuite._FIRST)
+	await t.process_frame
+	kit["http"].calls.clear()
+	kit["http"].release()
+	await t.wait(0.1)
+	t.equal(kit["http"].count(friend_ticket), 1, "the reading asked for meanwhile")
+	t.check(next_search != null and not next_search.has_ended(), "the next player's search runs on")
+	_free(kit)
+
 	t.test("updates arriving while a reading is out send one more reading, not one each")
 	kit = await _searching_kit(t)
 	kit["http"].routes = {BY_ID: [{"text": _one(), "held": true}]}
@@ -788,6 +811,24 @@ func _parties(t) -> void:
 	t.check(kit["provider"]._search == null)
 	t.check(kit["provider"]._multiplayer_session == null)
 	_free(kit)
+
+	for seat_status in ["left", "kicked"]:
+		t.test("an old match whose session runs on with this member's seat %s is left alone, on a resync too" % seat_status)
+		kit = _kit(t, FRIEND)
+		kit["http"].routes = {PartySuite.ME: [{"text": PartySuite._enveloped(PartySuite._detail([PLAYER, FRIEND], PLAYER))}],
+			CURRENT: [{"text": _one(FRIEND_TICKET, {"player": FRIEND, "party": PARTY, "status": "matched"})}],
+			SESSION_BY_ID: [{"text": PartySuite._enveloped(SessionSuite._session([[FRIEND, seat_status], PLAYER], PLAYER,
+				{"join_code": null, "status": "active"}))}]}
+		var gone_party: FlockParty = (await t.await_request(kit["provider"].get_my_party())).value
+		var followed: Array = []
+		gone_party.search_started.connect(func(found: FlockMatchSearch) -> void: followed.append(found))
+		await t.wait(0.2)
+		kit["loop"].answer(200, LiveSuite._FIRST)
+		await t.wait(0.2)
+		t.equal(kit["http"].count(SESSION_BY_ID), 2, "the match's session was read, and again on the resync")
+		t.equal(followed.size(), 0, "search_started raised for a match the player is no longer seated in")
+		t.check(kit["provider"]._search == null and kit["provider"]._multiplayer_session == null)
+		_free(kit)
 
 	t.test("a member's second reading that lands after the search was held ends it, though its update was used up")
 	kit = _kit(t, FRIEND)

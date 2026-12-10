@@ -42,6 +42,8 @@ OUT_DIR = os.path.join(ADDON, "bindings", "csharp", "Generated")
 FUNC = re.compile(r"^func ([a-z_][a-z0-9_]*)\((.*?)\)\s*->\s*([\w\[\]]+):", re.M | re.S)
 CLASS_NAME = re.compile(r"^class_name (\w+)", re.M)
 VAR = re.compile(r"^var ([a-z_][a-z0-9_]*)\s*:\s*([\w\[\]]+)", re.M)
+# Any public var, read or not: one VAR cannot read (`var x := 1`, no declared type) is ledgered.
+VAR_LINE = re.compile(r"^var ([a-z][a-z0-9_]*)\b.*$", re.M)
 CONST = re.compile(r"^const (\w+)\s*:?=\s*(.+)$", re.M)
 
 DOC_COMPLETES = re.compile(
@@ -643,6 +645,10 @@ def emit_model(path):
 
     # (doc, C# type, C# name, how to read the member off the GodotObject `{h}`), or a ready declaration.
     props = []
+    read_at = {m.start() for m in VAR.finditer(src)}
+    for line in VAR_LINE.finditer(src):
+        if line.start() not in read_at:
+            DROPPED.append((os.path.basename(path), f"var {line.group(1)}", "a declaration the generator cannot read"))
     for m in VAR.finditer(src):
         pname, ptype = m.group(1), m.group(2)
         if pname.startswith("_"):
@@ -659,7 +665,13 @@ def emit_model(path):
             if filled:
                 UNTYPED_MODEL_LISTS.append((os.path.basename(path), pname, filled.group(1)))
             suffix = f".{reader}" if reader else ""
-            props.append((doc, cs, pascal(pname), get + suffix))
+            if long_lived and ptype == "String" and "Set it before" in doc:
+                # A setting the game sets on a kept object (a session's use_relay, G38): written on the object itself.
+                props.append((doc, f"        public string {pascal(pname)}\n        {{\n"
+                              f"            get => _handle == null ? default : _handle.Get(\"{pname}\").AsString();\n"
+                              f"            set => _handle?.Set(\"{pname}\", value);\n        }}", None, None))
+            else:
+                props.append((doc, cs, pascal(pname), get + suffix))
         elif ptype == "Callable":
             # A setting the game hands the SDK (join verification's approve_joining_player, G35): read and
             # written on the object itself, never copied, so what C# sets is what the SDK calls.
@@ -877,6 +889,9 @@ PUBLIC_CONST = re.compile(r"^const ([A-Z][A-Z0-9_]*)\s*(?::\s*(\w+)\s*)?:?=\s*(.
 # Every @export form the config uses, each followed by the var on the same line.
 EXPORT_VAR = re.compile(r"^@export(?:_range\([^)]*\)|_dir|_global_file|_file\([^)]*\))?\s+"
                         r"var (\w+)\s*:\s*(\w+)\s*=\s*(.+?)\s*$", re.M)
+# Any @export setting, read or not: one EXPORT_VAR cannot read (another @export form, an untyped var)
+# is ledgered rather than skipped.
+EXPORT_LINE = re.compile(r"^@export(?!_group|_subgroup|_category)\w*\b.*$", re.M)
 
 SIGNAL = re.compile(r"^signal (\w+)(?:\((.*?)\))?\s*$", re.M)
 # Any signal declaration, read or not: one SIGNAL cannot read (a trailing comment, several lines) is ledgered.
@@ -935,6 +950,9 @@ def emit_constants(src, indent="        ", where="?"):
 
 
 STATIC_FUNC = re.compile(r"^static func ([a-z_][a-z0-9_]*)\(([^)]*)\)\s*->\s*(\w+):", re.M)
+# Any public static, read or not: one STATIC_FUNC cannot read (a default with parentheses, a typed
+# array return) is ledgered rather than skipped.
+STATIC_FUNC_LINE = re.compile(r"^static func ([a-z][a-z0-9_]*)\b.*$", re.M)
 
 # The facade builds models itself, so these are plumbing rather than surface. Excluded by NAME rather
 # than by a heuristic, so a new constructor cannot quietly appear on the public C# surface.
@@ -948,6 +966,11 @@ def emit_statics(src, script_path, indent="        "):
     device token to ask which platform this device is.
     """
     out = []
+    read_at = {m.start() for m in STATIC_FUNC.finditer(src)}
+    for line in STATIC_FUNC_LINE.finditer(src):
+        if line.start() not in read_at and line.group(1) not in CONSTRUCTOR_STATICS:
+            DROPPED.append((script_path.rsplit("/", 1)[-1], f"static func {line.group(1)}",
+                            "a declaration the generator cannot read"))
     for m in STATIC_FUNC.finditer(src):
         name, raw, ret = m.group(1), m.group(2), m.group(3)
         if name.startswith("_") or name in CONSTRUCTOR_STATICS:
@@ -1023,9 +1046,14 @@ def emit_config():
         public string ValidationError => Resource.Call("validation_error").AsString();
 
 """)
+    read_at = {m.start() for m in EXPORT_VAR.finditer(src)}
+    for line in EXPORT_LINE.finditer(src):
+        if line.start() not in read_at:
+            DROPPED.append(("config.gd", line.group(0).strip()[:60], "a setting the generator cannot read"))
     for m in EXPORT_VAR.finditer(src):
         name, gd_type, _ = m.group(1), m.group(2), m.group(3)
         if gd_type not in SCALARS:
+            DROPPED.append(("config.gd", f"var {name}", gd_type))
             continue
         cs, reader = SCALARS[gd_type]
         suffix = f".{reader}" if reader else ""

@@ -12,4 +12,4 @@ extends RefCounted
 ## separately compares the [i]tag[/i] against `plugin.cfg`, so a mismatched tag
 ## cannot ship either.
 
-const SDK_VERSION := "1.10.0"
+const SDK_VERSION := "1.11.0"

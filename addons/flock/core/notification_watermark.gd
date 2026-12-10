@@ -136,9 +136,12 @@ func observe(items: Array, limit: int, contiguous: bool) -> Array[FlockNotificat
 		fresh.append(candidate[2])
 
 	if reaches:
-		var moved := _advance(rows, cutoff, newest_created_at, _ids_at_newest)
-		changed = moved or not _announced.is_empty()
-		_announced.clear()
+		# The announced ids go only once the cutoff passes them: a stale read from the
+		# cache reaches the cutoff without moving it, and the rows those ids name are
+		# still ahead of it.
+		changed = _advance(rows, cutoff, newest_created_at, _ids_at_newest)
+		if changed:
+			_announced.clear()
 	elif not fresh.is_empty():
 		for notification in fresh:
 			_announced.append(notification.id)

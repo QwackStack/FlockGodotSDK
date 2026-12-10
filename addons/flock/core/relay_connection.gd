@@ -37,6 +37,9 @@ const MOST_BYTES_WAITING := 262144
 const LARGEST_PACKET := 65535
 ## The address's lifetime asked for; the relay may give less, and says so.
 const RESERVATION_SECONDS_ASKED := 600
+## How long a channel number let go waits before it is used again: a relay keeps a
+## channel ten minutes after its last renewal, and its number five more.
+const CHANNEL_NUMBER_REUSED_AFTER_MILLISECONDS := 15 * 60 * 1000
 
 ## How long the relay's steps may take and how often it is renewed; a test shortens them.
 class Timing:
@@ -109,13 +112,20 @@ var _reservation_ends_milliseconds := 0
 var _next_renewal_milliseconds := 0
 var _renewing := false
 var _openings: Array[String] = []
+# The addresses the owner lets in: an opening neither these nor a channel use is no longer renewed.
+var _allowed: Array[String] = []
 var _next_openings_renewal_milliseconds := 0
 var _channels := {}          # "address:port" -> {number, address, port, bound, held, next_renewal_milliseconds}
-var _channel_peers := {}     # number -> "address:port"
+# number -> "address:port", kept after its channel is let go until the number is used again.
+var _channel_peers := {}
 var _next_channel := FlockRelayWire.FIRST_CHANNEL
+# [number, free from (milliseconds), "address:port"]: channels let go, reused once the relay has forgotten them.
+var _channels_let_go: Array = []
 var _lost_because := ""
 # Set once the relay answers an ask: a relay that never does is judged by its renewals alone.
 var _answers_asks := false
+# Carries Godot's networking through this connection, once handed over; arrivals then go to it.
+var _bridge: FlockRelayBridge
 
 
 ## Starts reserving an address on the relay by [param way_in]; [signal opened]
@@ -172,11 +182,23 @@ func allow(address: String) -> void:
 	_hand_over(["allow", address])
 
 
+## Lets packets from [param addresses] in, and no other address once no channel
+## uses it: an address no longer listed is not renewed, and lapses. From any thread.
+func allow_only(addresses: Array[String]) -> void:
+	_hand_over(["allow_only", addresses.duplicate()])
+
+
 ## Sends [param payload] to [param address]:[param port] through the relay; the
 ## first packet to a peer binds it a channel, and packets wait for that. From any thread.
 func send_to(address: String, port: int, payload: PackedByteArray) -> void:
 	if payload.size() <= LARGEST_PACKET:
 		_hand_over(["send", address, port, payload])
+
+
+## Carries Godot's networking through this connection from now on: every packet
+## that arrives goes to [param bridge] rather than [method take_arrivals]. From any thread.
+func carry_through(bridge: FlockRelayBridge) -> void:
+	_hand_over(["bridge", bridge])
 
 
 ## Every packet that arrived since the last call, oldest first, each
@@ -251,6 +273,8 @@ func _run() -> void:
 		_keep_open()
 		_release()
 	_close_sockets()
+	if _bridge != null:
+		_bridge._close()
 	# The asks' callbacks point back at this connection; dropped so nothing keeps it once the owner lets go.
 	_asks.clear()
 	_mutex.lock()
@@ -275,6 +299,10 @@ func _open_on_thread() -> FlockError:
 	var answer := _ask_and_wait(FlockRelayWire.ALLOCATE,
 		FlockRelayWire.attribute(FlockRelayWire.REQUESTED_TRANSPORT, PackedByteArray([FlockRelayWire.UDP_TRANSPORT, 0, 0, 0]))
 		+ FlockRelayWire.attribute(FlockRelayWire.LIFETIME, FlockRelayWire.four_bytes(RESERVATION_SECONDS_ASKED)))
+	if answer["code"] == -1 and not _nonce.is_empty() and not (_stream != null and _stream_closed()):
+		# The signed request may have reserved an address whose answer came too late or was lost: given back,
+		# since nobody will hold it. (A connection the relay closed cannot; the address lapses there unrenewed.)
+		_release()
 	if answer["code"] != 0 and _is_stopping():
 		return _cancelled()
 	if answer["code"] == -1 and _stream != null and _stream_closed():
@@ -393,6 +421,8 @@ func _keep_open() -> void:
 	while not _is_stopping():
 		_read_everything()
 		_send_what_was_handed_over()
+		if _bridge != null:
+			_bridge._carry(self)
 		_keep_up(Time.get_ticks_msec())
 		if not _lost_because.is_empty():
 			return
@@ -418,7 +448,10 @@ func _keep_up(now: int) -> void:
 	if now >= _next_openings_renewal_milliseconds and not _openings.is_empty():
 		_next_openings_renewal_milliseconds = now + int(timing.renew_openings_every_seconds * 1000)
 		for address in _openings.duplicate():
-			_ask_opening(address, true)
+			if address in _allowed or _channels.values().any(func(channel: Dictionary) -> bool: return channel["address"] == address):
+				_ask_opening(address, true)
+			else:
+				_openings.erase(address)  # no seat and no channel use it any more: it lapses on the relay
 	for key: String in _channels:
 		var channel: Dictionary = _channels[key]
 		if not channel["refused"] and not channel["asking"] and now >= channel["next_renewal_milliseconds"]:
@@ -457,11 +490,19 @@ func _send_what_was_handed_over() -> void:
 	for item: Array in items:
 		if item[0] == "allow":
 			_open_to(item[1])
+		elif item[0] == "allow_only":
+			_allowed = []
+			for address: String in item[1]:
+				_open_to(address)
+		elif item[0] == "bridge":
+			_bridge = item[1]
 		else:
 			_send_to_peer(item[1], item[2], item[3])
 
 
 func _open_to(address: String) -> void:
+	if not address in _allowed:
+		_allowed.append(address)
 	if address in _openings or not FlockDirectAddresses.is_ipv4(address):
 		return
 	_openings.append(address)
@@ -488,7 +529,8 @@ func _send_to_peer(address: String, port: int, payload: PackedByteArray) -> void
 	var key := "%s:%d" % [address, port]
 	var channel: Dictionary = _channels.get(key, {})
 	if channel.is_empty():
-		if not FlockDirectAddresses.is_ipv4(address) or _next_channel > FlockRelayWire.LAST_CHANNEL:
+		var number := _channel_number(key) if FlockDirectAddresses.is_ipv4(address) else -1
+		if number < 0:
 			_refuse(address, "No channel to %s could be had: %s." % [key, "this relay connection reaches IPv4 relay addresses only"
 				if not FlockDirectAddresses.is_ipv4(address) else "every channel this connection may have is taken"],
 				"Connect that player directly, or open the relay again.")
@@ -496,9 +538,8 @@ func _send_to_peer(address: String, port: int, payload: PackedByteArray) -> void
 		# A channel lets its peer in for five minutes only; as an opening, that is renewed every four.
 		if not address in _openings:
 			_openings.append(address)
-		channel = {"number": _next_channel, "address": address, "port": port, "bound": false, "refused": false,
+		channel = {"number": number, "address": address, "port": port, "bound": false, "refused": false,
 			"held": [], "asking": false, "next_renewal_milliseconds": 0}
-		_next_channel += 1
 		_channels[key] = channel
 		_channel_peers[channel["number"]] = key
 		_bind(channel)
@@ -509,6 +550,34 @@ func _send_to_peer(address: String, port: int, payload: PackedByteArray) -> void
 			channel["held"].append(payload)
 		return
 	_send_bytes(FlockRelayWire.channel_frame(channel["number"], payload, _stream != null))
+
+
+## A channel number for [param key] ("address:port"), or -1 when every one is
+## taken. Takes it: the number [param key] had before when it was let go (the relay
+## may still bind it to that peer, which no other number may then be), else a free one.
+func _channel_number(key: String) -> int:
+	for at in _channels_let_go.size():
+		if _channels_let_go[at][2] == key:
+			return _channels_let_go.pop_at(at)[0]
+	if not _channels_let_go.is_empty() and Time.get_ticks_msec() >= int(_channels_let_go[0][1]):
+		return _channels_let_go.pop_front()[0]
+	if _next_channel > FlockRelayWire.LAST_CHANNEL:
+		return -1
+	_next_channel += 1
+	return _next_channel - 1
+
+
+## Stops keeping the channel to [param address]:[param port] (a player the host
+## dropped). A relay keeps a channel ten minutes after its last renewal and its
+## number five more, so the number is used again after fifteen; until then, what
+## the peer sends on it is still heard. On the relay thread.
+func _let_go(address: String, port: int) -> void:
+	var key := "%s:%d" % [address, port]
+	var channel: Dictionary = _channels.get(key, {})
+	if channel.is_empty():
+		return
+	_channels.erase(key)
+	_channels_let_go.append([channel["number"], Time.get_ticks_msec() + CHANNEL_NUMBER_REUSED_AFTER_MILLISECONDS, key])
 
 
 func _bind(channel: Dictionary) -> void:
@@ -619,11 +688,17 @@ func _read_everything() -> void:
 		if _stream_closed():
 			return
 		_write_what_waits()
-		var waiting: int = _stream.get_available_bytes()
-		if waiting > 0:
+		# Over TLS each poll hands over one record, so read until nothing more arrives
+		# (bounded, so a flood cannot hold the thread).
+		for record in 256:
+			var waiting: int = _stream.get_available_bytes()
+			if waiting <= 0:
+				break
 			var got: Array = _stream.get_partial_data(waiting)
-			if got[0] == OK:
-				_buffer.append_array(got[1])
+			if got[0] != OK:
+				break
+			_buffer.append_array(got[1])
+			_stream.poll()
 		while true:
 			var size := FlockRelayWire.next_size_on_stream(_buffer)
 			if size == 0 or _buffer.size() < size:
@@ -642,8 +717,9 @@ func _handle(packet: PackedByteArray) -> void:
 	if FlockRelayWire.is_channel_frame(packet):
 		var key: String = _channel_peers.get(FlockRelayWire.read_two_bytes(packet, 0), "")
 		if not key.is_empty() and 4 + FlockRelayWire.read_two_bytes(packet, 2) <= packet.size():
-			var channel: Dictionary = _channels[key]
-			_arrived(channel["address"], channel["port"], packet.slice(4, 4 + FlockRelayWire.read_two_bytes(packet, 2)))
+			# A channel let go still names its peer, who is then heard again (a dropped player coming back).
+			var colon := key.rfind(":")
+			_arrived(key.left(colon), int(key.substr(colon + 1)), packet.slice(4, 4 + FlockRelayWire.read_two_bytes(packet, 2)))
 		return
 	var message := FlockRelayWire.read(packet)
 	if message.is_empty():
@@ -688,6 +764,9 @@ func _handle(packet: PackedByteArray) -> void:
 
 
 func _arrived(address: String, port: int, payload: PackedByteArray) -> void:
+	if _bridge != null:
+		_bridge._from_relay(address, port, payload)
+		return
 	_mutex.lock()
 	if _arrivals.size() < MOST_ARRIVALS_KEPT:
 		_arrivals.append([address, port, payload])
@@ -740,7 +819,8 @@ func _cancelled() -> FlockError:
 
 func _refusal_to_reserve(code: int, words: String) -> FlockError:
 	var said := "%d%s" % [code, (" " + words) if not words.is_empty() else ""]
-	if code == 401 or code == 441:
+	# Some relays (Cloudflare's) answer a signed request carrying a login they do not accept with 400, not 401.
+	if code == 401 or code == 441 or (code == 400 and not _key.is_empty()):
 		return FlockError.make(FlockError.RELAY_REFUSED, "The relay at %s refused the login Flock minted (%s)." % [way(), said]).with_fix(
 			"Open the relay again so Flock mints a fresh login: a login expires, and the studio may have changed its relay since.")
 	if code == 486 or code == 508:

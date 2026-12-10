@@ -212,7 +212,9 @@ func _take_tokens(response: Variant, method: String, only_for_player: String = "
 
 	_times_token_changed += 1
 	_http.set_bearer(_access_token)
-	_persist()
+	# A renewal while this sign-in signs out must not write back the save it deleted.
+	if only_for_player.is_empty() or _times_signed_in != _sign_in_not_saved:
+		_persist()
 	return true
 
 
@@ -220,6 +222,19 @@ func _take_tokens(response: Variant, method: String, only_for_player: String = "
 ## server — [method revoke] is the caller's job when the server should be told.
 func clear() -> void:
 	forget_tokens_in_memory()
+	_store.clear_tokens()
+
+
+## The sign-in whose save [method delete_saved_sign_in] deleted, or 0.
+var _sign_in_not_saved: int = 0
+
+
+## Deletes the saved sign-in and keeps the tokens in memory, for a sign-out that still
+## needs them to release what the player holds and to revoke the token. A renewal of
+## this sign-in is not saved again, so a game that quits before the sign-out ends does
+## not restore the player on its next launch.
+func delete_saved_sign_in() -> void:
+	_sign_in_not_saved = _times_signed_in
 	_store.clear_tokens()
 
 
@@ -335,9 +350,10 @@ func restore_from_store() -> bool:
 ## sign them back in over the player who is here now, and a refusal of their token
 ## would sign the player who is here now out.
 ##
-## [b]Only the server refusing the token ends the sign-in[/b] — a 401 or a 403,
-## which means that refresh token will never work again. Then, and only then, the
-## session is cleared and [signal FlockEvents.sign_in_expired] is raised, because
+## [b]Only the server refusing the token ends the sign-in[/b] — its refusal code,
+## or a 401 carrying none, which means that refresh token will never work again.
+## Then, and only then, the session is cleared and
+## [signal FlockEvents.sign_in_expired] is raised, because
 ## leaving dead tokens in place would make every later call fail one at a time
 ## instead of telling the game once that the player must sign in again. Every
 ## other failure keeps the session: a request that never arrived, a server that is
@@ -571,15 +587,14 @@ const REFRESH_TOKEN_REFUSED_CODE := FlockError.PLAYER_INVALID_REFRESH_TOKEN
 ##
 ## An inclusion list on purpose: a code that is not here keeps the sign-in, so a
 ## cause nobody has met yet errs towards leaving a working token alone. The first
-## is the route's own; `request.unauthorized` and `request.forbidden` are the
-## framework's generic pair for an auth status it raised itself; the last two are
-## what this SDK falls back to when an auth status carried no code at all.
+## is the route's own; `request.unauthorized` is the framework's code for a 401 it
+## raised without one; the last is what this SDK falls back to when a 401 carried no
+## code at all. No 403 is here: the route never answers one, so a 403 came from
+## something in front of the server, and the token is kept and renewed later.
 const CODES_THAT_RETIRE_A_REFRESH_TOKEN := [
 	REFRESH_TOKEN_REFUSED_CODE,
 	FlockError.REQUEST_UNAUTHORIZED,
-	FlockError.REQUEST_FORBIDDEN,
 	FlockError.UNAUTHORIZED,
-	FlockError.FORBIDDEN,
 ]
 
 ## The 401s the backend raises before any handler runs — about the game's own API
@@ -596,8 +611,8 @@ const CODES_THAT_ARE_THE_GAMES_OWN_SETUP := [FlockError.GAME_MISSING_API_KEY, Fl
 ## 401 of its own with the player's token never read. Keying on the status alone
 ## therefore signed out every player on the device and deleted their saved sign-in
 ## because a build shipped with a stale key — and fixing the key could not bring
-## them back, because the save was gone. An auth status carrying no code at all is
-## still read as a refusal: there is nothing to tell it apart by.
+## them back, because the save was gone. A 401 carrying no code at all is still read
+## as a refusal: there is nothing to tell it apart by.
 ##
 ## [b]Deliberately narrow.[/b] Everything else leaves the token alone, because
 ## throwing away a refresh token that is still good signs a player out over an
@@ -607,9 +622,9 @@ const CODES_THAT_ARE_THE_GAMES_OWN_SETUP := [FlockError.GAME_MISSING_API_KEY, Fl
 static func _is_token_refused(error: FlockError) -> bool:
 	if error.code in CODES_THAT_RETIRE_A_REFRESH_TOKEN:
 		return true
-	# An auth status carrying no code at all: there is nothing to tell it apart
-	# by, so it is read as a refusal.
-	return error.code.is_empty() and (error.status == 401 or error.status == 403)
+	# A 401 carrying no code at all: there is nothing to tell it apart by, so it is
+	# read as a refusal.
+	return error.code.is_empty() and error.status == 401
 
 
 ## Writes the renewed pair into the saved sign-in, when that save still holds the

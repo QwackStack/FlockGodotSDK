@@ -40,6 +40,10 @@ class FakeRelay extends Node:
 	var stale_nonce_next := ""
 	## Refuses a request for an address with this code.
 	var refuse_allocate := 0
+	## Refuses the first, unsigned request for an address with this code, before any challenge.
+	var refuse_unsigned_allocate := 0
+	## Answers a signed request with a login it does not accept with this code, unsigned and without words, as Cloudflare's relay does (400).
+	var wrong_login_code := 401
 	## Refuses a renewal with this code.
 	var refuse_refresh := 0
 	## Refuses an opening or a channel to this address.
@@ -62,8 +66,13 @@ class FakeRelay extends Node:
 	var stale_nonces_sent := 0
 
 	func open() -> int:
-		udp.bind(0, "127.0.0.1")
-		tcp_server.listen(udp.get_local_port(), "127.0.0.1")
+		# TCP listens on the UDP port's number, which another program may hold for TCP: tried until both are free.
+		for attempt in 20:
+			udp.bind(0, "127.0.0.1")
+			if tcp_server.listen(udp.get_local_port(), "127.0.0.1") == OK:
+				break
+			udp.close()
+			tcp_server.stop()
 		return udp.get_local_port()
 
 	func _exit_tree() -> void:
@@ -161,9 +170,15 @@ class FakeRelay extends Node:
 			return
 		var challenge := FlockRelayWire.attribute(FlockRelayWire.REALM, realm.to_utf8_buffer()) + FlockRelayWire.attribute(FlockRelayWire.NONCE, nonce.to_utf8_buffer())
 		if message["integrity_at"] < 0:
+			if refuse_unsigned_allocate != 0 and method == FlockRelayWire.ALLOCATE:
+				reply.call(_error(method, transaction, refuse_unsigned_allocate, "", PackedByteArray(), PackedByteArray()))
+				return
 			reply.call(_error(method, transaction, 401, "Unauthorized", challenge, PackedByteArray()))
 			return
 		if not FlockRelayWire.signature_holds(message, key()) or attributes.get(FlockRelayWire.USERNAME, PackedByteArray()).get_string_from_utf8() != USER:
+			if wrong_login_code != 401:
+				reply.call(_error(method, transaction, wrong_login_code, "", PackedByteArray(), PackedByteArray()))
+				return
 			reply.call(_error(method, transaction, 401, "Unauthorized", challenge, PackedByteArray()))
 			return
 		if not stale_nonce_next.is_empty() or attributes.get(FlockRelayWire.NONCE, PackedByteArray()).get_string_from_utf8() != nonce:
@@ -241,6 +256,24 @@ class FakeRelay extends Node:
 			FlockRelayWire.attribute(FlockRelayWire.ERROR_CODE, value) + more, signing)
 
 
+## Stands in for a TLS stream, which hands over one record each poll.
+class OneRecordAPoll extends RefCounted:
+	var waiting: Array = []   # records not handed over yet
+	var available := PackedByteArray()
+
+	func poll() -> void:
+		if not waiting.is_empty():
+			available.append_array(waiting.pop_front())
+
+	func get_available_bytes() -> int:
+		return available.size()
+
+	func get_partial_data(size: int) -> Array:
+		var taken := available.slice(0, size)
+		available = available.slice(size)
+		return [OK, taken]
+
+
 ## Short waits, so a whole suite of silences and renewals takes seconds.
 static func _quick() -> FlockRelayConnection.Timing:
 	var timing := FlockRelayConnection.Timing.new()
@@ -284,7 +317,7 @@ func run(t) -> void:
 func _relay(t) -> FakeRelay:
 	var relay := FakeRelay.new()
 	t.root.add_child(relay)
-	relay.open()
+	t.check(relay.open() != 0, "the stand-in relay opened (no port of 20 tried was free for both UDP and TCP)")
 	return relay
 
 
@@ -473,6 +506,16 @@ func _reserving(t) -> void:
 	t.equal(relay.releases, releases_at_start + 1, "the reservation answered after the close was released")
 	t.equal(relay.clients.size(), 0)
 
+	t.test("an address the relay reserves but answers too late for is given back, and the opening is unreachable")
+	relay.hold_allocations = true
+	releases_at_start = relay.releases
+	var too_late := await _open(t, _login(port))
+	relay.hold_allocations = false
+	relay.held_answers.clear()
+	t.equal(too_late.error_code(), FlockError.RELAY_UNREACHABLE)
+	t.equal(relay.releases, releases_at_start + 1, "the address reserved meanwhile was released")
+	t.equal(relay.clients.size(), 0)
+
 	t.test("a closed connection is freed once its owner lets go, even with an ask unanswered at the close")
 	connection = (await _open(t, _login(port))).value
 	relay.silent = true
@@ -564,6 +607,24 @@ func _sending_through_the_relay(t) -> void:
 	t.test("a peer reached through a channel is kept let in, as an opening renewed with the rest")
 	t.check(player._openings.has(host.relayed_address()), str(player._openings))
 
+	t.test("over TLS, every record waiting is read in one pass, though each poll hands over only one")
+	var reading := FlockRelayConnection.new()
+	reading._tcp = StreamPeerTCP.new()
+	reading._tcp.connect_to_host("127.0.0.1", port)
+	var connecting_until := Time.get_ticks_msec() + 2000
+	while reading._tcp.get_status() == StreamPeerTCP.STATUS_CONNECTING and Time.get_ticks_msec() < connecting_until:
+		await t.process_frame
+		reading._tcp.poll()
+	var records := OneRecordAPoll.new()
+	for text in ["one", "two", "three"]:
+		records.waiting.append(FlockRelayWire.channel_frame(FlockRelayWire.FIRST_CHANNEL, text.to_utf8_buffer(), true))
+	reading._stream = records
+	reading._channel_peers[FlockRelayWire.FIRST_CHANNEL] = "192.0.2.5:4000"
+	reading._read_everything()
+	t.equal(reading.take_arrivals().map(func(arrival: Array) -> String: return arrival[2].get_string_from_utf8()),
+		["one", "two", "three"])
+	reading._tcp.disconnect_from_host()
+
 	t.test("a channel frame longer than the packet carrying it is dropped; counter-case: a whole one arrives")
 	var host_side: Dictionary = {}
 	for client: Dictionary in relay.clients.values():
@@ -632,6 +693,22 @@ func _refusals(t) -> void:
 	t.equal(result.error_code(), FlockError.RELAY_REFUSED)
 	t.check(result.error.message.contains("refused the login Flock minted (401"), result.error.message)
 	t.check(result.error.fix.contains("fresh login"), result.error.fix)
+
+	t.test("a wrong login answered with 400, as Cloudflare's relay does, is still told as the login refused")
+	relay.wrong_login_code = 400
+	result = await _open(t, _login(port, FlockRelayWire.WAY_UDP, "not-the-password"))
+	relay.wrong_login_code = 401
+	t.equal(result.error_code(), FlockError.RELAY_REFUSED)
+	t.check(result.error.message.contains("refused the login Flock minted (400"), result.error.message)
+	t.check(result.error.fix.contains("fresh login"), result.error.fix)
+
+	t.test("counter-case: a 400 before any challenge, with nothing signed yet, is not told as a login refused")
+	relay.refuse_unsigned_allocate = 400
+	result = await _open(t, _login(port))
+	relay.refuse_unsigned_allocate = 0
+	t.equal(result.error_code(), FlockError.RELAY_REFUSED)
+	t.check(result.error.message.contains("refused an address (400"), result.error.message)
+	t.check(not result.error.message.contains("login"), result.error.message)
 
 	t.test("a relay with no room is refused as relay_refused, with the fix to try again shortly")
 	relay.refuse_allocate = 486
@@ -959,15 +1036,48 @@ func _minting_for_the_seat(t) -> void:
 	result = await t.await_request(provider._open_relay(held, _quick()))
 	t.check(result.error.message.contains("paused"), result.error.message)
 
+	t.test("an answer without its list of servers, or with logins in no form this SDK uses, is unreadable with a fix, not switched off")
+	for unreadable in ['{"ttl":600,"relay_paused":false}', '{"ttl":600,"relay_paused":false,"ice_servers":{"urls":["turn:127.0.0.1"]}}',
+			'{"ttl":600,"relay_paused":false,"ice_servers":[{"urls":["turn:[::1]:3478"],"username":"u","credential":"c"}]}']:
+		kit["http"].routes[MINT] = [{"text": PartySuite._enveloped(unreadable)}]
+		result = await t.await_request(provider._open_relay(held, _quick()))
+		t.equal(result.error_code(), FlockError.INVALID_RESPONSE, unreadable)
+		t.check(not result.ok and not result.error.message.contains("switched off") and not result.error.fix.is_empty(),
+			result.error.describe() if not result.ok else "")
+
 	t.test("Flock's refusal keeps its own code")
 	kit["http"].routes[MINT] = [PartySuite._refusal(429, "multiplayer.seat_mint_limit", "This seat has drawn the most relay credentials a seat may (10)")]
 	result = await t.await_request(provider._open_relay(held, _quick()))
 	t.equal(result.error_code(), "multiplayer.seat_mint_limit")
 
+	t.test("a relay that opens in the same frame its request is cancelled gives the address back")
+	kit["http"].routes[MINT] = [answer.call(["turn:127.0.0.1:%d?transport=udp" % port])]
+	relay.silent = true
+	var before: Array = FlockRelayConnection._running.duplicate()
+	var opening: FlockRequest = provider._open_relay(held, _quick())
+	var started: FlockRelayConnection = null
+	for frame in 300:
+		await t.wait(0.01)
+		for running in FlockRelayConnection._running:
+			if not running in before:
+				started = running
+		if started != null:
+			break
+	t.check(started != null, "the relay began opening")
+	if started != null:
+		# Connected after the race's own handler: the race has completed, its answer not yet handed on.
+		started.opened.connect(func(_result: FlockResult) -> void: opening.cancel(), CONNECT_ONE_SHOT)
+	relay.silent = false
+	result = await t.await_request(opening, 5.0)
+	t.equal(result.error_code(), FlockError.CANCELLED)
+	await t.wait(1.0)
+	t.check(started == null or started.has_stopped(), "the relay that opened was closed")
+	t.equal(relay.clients.size(), 0, "the address was given back")
+
 	t.test("a session that ends while the relay opens gives the address back, and says the session ended")
 	kit["http"].routes[MINT] = [answer.call(["turn:127.0.0.1:%d?transport=udp" % port])]
 	relay.silent = true
-	var opening: FlockRequest = provider._open_relay(held, _quick())
+	opening = provider._open_relay(held, _quick())
 	await t.wait(0.2)
 	held._end("ended")
 	relay.silent = false

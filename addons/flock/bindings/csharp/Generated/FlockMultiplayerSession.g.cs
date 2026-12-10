@@ -44,6 +44,12 @@ namespace Flock
         public const string END_MOVED_TO_ANOTHER_SESSION = "moved_to_another_session";
         /// <summary>The sign-in the session belonged to ended: a sign-out, another player signing in, the sign-in expiring, or <c>FlockClient.initialize</c> running again. The player still holds the seat on the server until it times out; <c>FlockMultiplayerProvider.get_my_session</c> after signing in finds it.</summary>
         public const string END_SIGNED_OUT = "signed_out";
+        /// <summary><c>use_relay</c>: through Flock's relay unless the player shares the host's network. The host publishes both ways; a player on the host's network tries its LAN address first (the relay when the host does not answer there within 3 seconds), and anyone else goes through the relay.</summary>
+        public const string RELAY_WHEN_NEEDED = "when_needed";
+        /// <summary><c>use_relay</c>: always through Flock's relay. The host listens on this device alone and publishes no address of its own.</summary>
+        public const string RELAY_ALWAYS = "always";
+        /// <summary><c>use_relay</c>: never through Flock's relay, only directly.</summary>
+        public const string RELAY_NEVER = "never";
 
         /// <summary>The session's id.</summary>
         public string Id => _handle.Get("id").AsString();
@@ -73,6 +79,13 @@ namespace Flock
             set => _handle?.Set("approve_joining_player", value);
         }
 
+        /// <summary>Whether <c>start_multiplayer</c> connects through Flock's relay, which reaches a host no other player could otherwise (no port forwarded, a network that keeps devices apart): one of the <c>RELAY_</c> constants, <c>RELAY_WHEN_NEEDED</c> by default. Set it before <c>start_multiplayer</c>.</summary>
+        public string UseRelay
+        {
+            get => _handle == null ? default : _handle.Get("use_relay").AsString();
+            set => _handle?.Set("use_relay", value);
+        }
+
         /// <summary>The seated players changed: <c>players</c> is up to date.</summary>
         public event Action PlayersChanged;
 
@@ -85,6 +98,9 @@ namespace Flock
         /// <summary>The session stopped being the player's, raised once, with <paramref name="reason"/> one of the <c>END_</c> constants or a reason the server added. Its calls are refused from then on.</summary>
         public event Action<string> Ended;
 
+        /// <summary>Flock's relay, which <c>start_multiplayer</c> connected this device through, stopped working mid-game (<c>FlockError.RELAY_LOST</c>, saying why); the game's peer will see its players drop. Raised once per start.</summary>
+        public event Action<FlockError> RelayLost;
+
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GodotObject, FlockMultiplayerSession> Wrappers = new();
 
         internal static FlockMultiplayerSession For(GodotObject handle) => Wrappers.GetValue(handle, h => new FlockMultiplayerSession(h));
@@ -96,6 +112,7 @@ namespace Flock
             handle.Connect("host_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.HostChanged, handler => handler())));
             handle.Connect("connection_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.ConnectionChanged, handler => handler())));
             handle.Connect("ended", FlockConvert.Weakly(this, (FlockMultiplayerSession self, Variant reason) => FlockConvert.Raise(ref self.Ended, handler => handler(reason.AsString()))));
+            handle.Connect("relay_lost", FlockConvert.Weakly(this, (FlockMultiplayerSession self, Variant error) => FlockConvert.Raise(ref self.RelayLost, handler => handler(FlockConvert.Model(error, o => new FlockError(o))))));
         }
 
         /// <summary>True when the signed-in player hosts the session.</summary>
@@ -139,8 +156,8 @@ namespace Flock
 
         /// <summary>Starts the game's own Godot networking for this session on <paramref name="multiplayerApi"/> (the scene tree's when null). Completes with an <c>ENetMultiplayerPeer</c>, already set as the API's multiplayer peer.</summary>
         /// <remarks>
-        /// <para><b>The host</b> listens on <paramref name="port"/> (UDP) for up to <c>max_players</c> minus one players, then publishes its addresses: those on its network, and its public address from one request to a STUN server Flock lists. <b>Every other player</b> waits up to <paramref name="waitForHostSeconds"/> for the host to publish, connects (to the host's address on its network when the two share a public address, else to its public address) and completes once connected.</para>
-        /// <para>Players on another network reach the host only when its router forwards <paramref name="port"/> to it. Refused with <c>flock.host_never_published</c>, <c>flock.could_not_start</c> (the port is taken, no network address, or a web build, which cannot open the connection), <c>flock.could_not_connect</c>, or <c>flock.invalid_argument</c> while a start runs or a peer already runs on the API; each failure says why and what to do. After <c>host_changed</c>, the game closes its peer (<c>MultiplayerPeer.close</c>) and calls this again.</para>
+        /// <para><b>The host</b> listens on <paramref name="port"/> (UDP) for up to <c>max_players</c> minus one players, then publishes its addresses: those on its network, its public address from one request to a STUN server Flock lists, and its address on Flock's relay. <b>Every other player</b> waits up to <paramref name="waitForHostSeconds"/> for the host to publish, then connects: to the host's address on its network when the two share a public address, else through Flock's relay (or at the host's public address when it published no relay address), and completes once connected. <c>use_relay</c> changes that (through the relay always, or never); the relay needs no port forwarded.</para>
+        /// <para>Refused with <c>flock.host_never_published</c>, <c>flock.could_not_start</c> (the port is taken, no network address, or a web build, which cannot open the connection), <c>flock.could_not_connect</c>, a <c>flock.relay_</c> code, or <c>flock.invalid_argument</c> while a start runs or a peer already runs on the API; each failure says why and what to do. The relay is given back when the session ends, hosting moves, or the game's peer stops; <c>relay_lost</c> says when it stopped by itself. After <c>host_changed</c>, the game closes its peer (<c>MultiplayerPeer.close</c>) and calls this again.</para>
         /// <para>Only the session's players get in: a player sends a join token Flock gives it, and the host lets it in once Flock has verified the token and <c>approve_joining_player</c> agrees. A refused player's start fails with <c>flock.join_refused</c>, saying why. <paramref name="multiplayerApi"/> must be a <c>SceneMultiplayer</c> with no <c>SceneMultiplayer.auth_callback</c> of the game's own: the SDK sets it, and its <c>SceneMultiplayer.auth_timeout</c> to 10 seconds, until the peer stops running on it, then puts back what was there.</para>
         /// </remarks>
         public async Task<FlockResult<ENetMultiplayerPeer>> StartMultiplayerAsync(long port = 7777, MultiplayerApi multiplayerApi = null, double waitForHostSeconds = 60.0, CancellationToken cancellationToken = default)
