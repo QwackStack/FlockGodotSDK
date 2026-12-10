@@ -491,6 +491,7 @@ func _stop() -> void:
 		_end_party(_party, FlockParty.END_SIGNED_OUT)
 	if _multiplayer_session != null:
 		_end_session(_multiplayer_session, FlockMultiplayerSession.END_SIGNED_OUT)
+	FlockRelayConnection.close_all_and_wait()
 	_stopped = true
 
 
@@ -1210,6 +1211,51 @@ func _find_my_addresses(as_host: bool) -> Dictionary:
 		_told_public_address_unknown = true
 		push_warning("[Flock] This device's public address could not be found (%s), so it publishes its LAN addresses alone, which only players on its network reach." % why)
 	return {"lan": FlockDirectAddresses.lan_addresses(_local_addresses.call()), "public": public_address}
+
+
+## Opens this player's address on Flock's relay for [param held]: mints the relay
+## logins for its seat, then opens the first way in that works
+## ([FlockRelayWays]). Completes with a [FlockRelayConnection], which the caller
+## closes; cancelling the request closes every way still opening.
+func _open_relay(held: FlockMultiplayerSession, timing: FlockRelayConnection.Timing = null) -> FlockRequest:
+	var refused := _refuse_if_session_ended(held)
+	if refused != null:
+		return refused
+	if _on_the_web:
+		return FlockRequest._completed_with(_could_not_start(
+			"A web build cannot open the UDP or TCP connections Flock's relay needs.",
+			"Host from a desktop or phone build, or connect with the game's own networking (such as a "
+			+ "WebSocketMultiplayerPeer to a server the game runs) and share it with publish_connection()."))
+	var out := FlockRequest.new()
+	_when_done(_send("mint_relay_credentials", {"session_id": held.id}, {}, {}, true, 0, out), func(read: FlockResult) -> void:
+		if out.is_done():
+			return
+		if not read.ok:
+			out._complete(read)
+			return
+		if held.has_ended():
+			out._complete(_refuse_if_session_ended(held).result)
+			return
+		var logins := FlockRelayWire.logins_in(read.value)
+		if logins.is_empty():
+			var paused: bool = read.value is Dictionary and read.value.get("relay_paused") == true
+			out._complete(FlockResult.failure(FlockError.make(FlockError.RELAY_NOT_OFFERED,
+				"The studio's relay is paused until its bill is paid." if paused
+				else "Flock lists no relay for this game: it is switched off in the Flock dashboard, or none is set up.").with_fix(
+				"Settle the studio's bill in the Flock dashboard; meanwhile players connect directly." if paused
+				else "Turn the relay on for the game in the Flock dashboard, or connect players directly.")))
+			return
+		var opening := FlockRelayWays.open_first(logins, timing)
+		out.completed.connect(func(_result: FlockResult) -> void:
+			if not opening.is_done():
+				opening.cancel(), CONNECT_ONE_SHOT)
+		opening.completed.connect(func(result: FlockResult) -> void:
+			# A session that ended while the relay opened holds no seat for it: the address is given back.
+			if result.ok and held.has_ended():
+				(result.value as FlockRelayConnection).close()
+			if not out.is_done():
+				out._complete(result if not held.has_ended() else _refuse_if_session_ended(held).result), CONNECT_ONE_SHOT))
+	return out
 
 
 static func _result_of(request: FlockRequest) -> FlockResult:

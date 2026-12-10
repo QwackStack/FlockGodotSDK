@@ -27,6 +27,10 @@ namespace Flock
         public const string COULD_NOT_START = "flock.could_not_start";
         public const string COULD_NOT_CONNECT = "flock.could_not_connect";
         public const string JOIN_REFUSED = "flock.join_refused";
+        public const string RELAY_NOT_OFFERED = "flock.relay_not_offered";
+        public const string RELAY_UNREACHABLE = "flock.relay_unreachable";
+        public const string RELAY_REFUSED = "flock.relay_refused";
+        public const string RELAY_LOST = "flock.relay_lost";
         public const string UNAUTHORIZED = "flock.unauthorized";
         public const string PAYMENT_REQUIRED = "flock.payment_required";
         public const string FORBIDDEN = "flock.forbidden";
