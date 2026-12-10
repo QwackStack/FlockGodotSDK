@@ -85,6 +85,25 @@ const COULD_NOT_CONNECT := "flock.could_not_connect"
 ## player without answering is refused this way too.
 const JOIN_REFUSED := "flock.join_refused"
 
+## Flock listed no relay this device can use: the relay is switched off for the
+## game in the Flock dashboard, none is set up, or the studio's relay is paused
+## until its bill is paid. The message says which.
+const RELAY_NOT_OFFERED := "flock.relay_not_offered"
+
+## No way in to Flock's relay answered: its name could not be looked up, or it did
+## not answer over UDP, TCP or TLS. The message names every way tried and why each
+## failed.
+const RELAY_UNREACHABLE := "flock.relay_unreachable"
+
+## Flock's relay answered and said no: it refused the login Flock minted, has no
+## room for another address, would not let a device's address in, or refused with
+## a code of its own. The message says which, with the relay's code.
+const RELAY_REFUSED := "flock.relay_refused"
+
+## This device's address on Flock's relay stopped working: the relay answered
+## nothing for 45 seconds, closed the connection, or let the address go.
+const RELAY_LOST := "flock.relay_lost"
+
 # ── Status-derived codes, for error responses carrying no coded body ─────────
 
 const UNAUTHORIZED := "flock.unauthorized"        # 401

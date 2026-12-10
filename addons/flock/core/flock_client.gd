@@ -387,6 +387,8 @@ func _exit_tree() -> void:
 	# A search still running would seat a player who has gone.
 	if multiplayer_service != null:
 		multiplayer_service._cancel_search_and_wait_briefly()
+	# A relay thread still running into the engine's teardown would give no address back.
+	FlockRelayConnection.close_all_and_wait()
 	if analytics != null:
 		analytics._shut_down_as_the_process_ends()
 	# Last, once the session's end is in the marker: a later launch may take the

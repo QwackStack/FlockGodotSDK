@@ -527,6 +527,25 @@ const HINTS := {
 		+ "The host's game refused the player: its reason is quoted. A host that held the player "
 		+ "without answering: the host runs Flock SDK 1.8.0 or later.",
 
+	"flock.relay_not_offered":
+		"Flock gave this player no relay to connect through. Turn the relay on for the game in the "
+		+ "Flock dashboard; when the message says the relay is paused, settle "
+		+ "the studio's bill there. Meanwhile players connect directly.",
+	"flock.relay_unreachable":
+		"This device reached Flock's relay by none of the ways Flock lists (UDP, TCP and TLS; the "
+		+ "message names each way tried and why it failed). Check the device is online and that its "
+		+ "network, firewall or VPN lets the game reach the relay; then start the game's networking "
+		+ "again. Players on the host's network still connect directly.",
+	"flock.relay_refused":
+		"Flock's relay said no; the message says why. A refused login: start the game's networking "
+		+ "again so Flock mints a fresh one. No room for another address: try again shortly. An "
+		+ "address the relay would not let in: that player connects directly, or joins the session "
+		+ "again. Another code: start again, and connect players directly if it keeps refusing.",
+	"flock.relay_lost":
+		"This device's address on Flock's relay stopped working (the message says how: the relay "
+		+ "went silent, closed the connection, or let the address go), so connections through it are "
+		+ "gone. Start the game's networking again, which opens a new address on the relay.",
+
 	"player_inventory.player_not_found":
 		"No player has that id in this game. Call `Flock.shop.get_my_inventory()` to read the "
 		+ "signed-in player's; a player id from another game or another backend is not found.",

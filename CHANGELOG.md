@@ -5,6 +5,30 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-10
+
+The relay client: the SDK reaches Flock's relay (a TURN relay) and keeps an address on it, the part that lets players on
+different networks play together. A game cannot use it yet: the next version starts Godot's own networking through it.
+
+### Added
+
+- **An address on Flock's relay for a player's seat**: the SDK asks Flock for the relay logins of the player's seat in the
+  session, looks up the relay's name, reserves the address and keeps it on a thread of its own (the relay is asked every
+  15 seconds, the address renewed at half its lifetime and at least every 4 minutes, openings and channels renewed
+  before they lapse), and gives it back when it is closed. A session that ends while the relay opens gives its address
+  back at once. Packets to and from other players' relay addresses go through it.
+- **Every way in to the relay Flock lists is tried**: UDP over IPv4, then over IPv6, then TCP and TLS over IPv4, then over
+  IPv6, each starting once the one before it failed or has had 2 seconds (half a second for another port of the same
+  transport and family), so a network that blocks UDP (some phone
+  hotspots, offices and schools) still gets in. The first way that opens is kept and every other given back. When it is
+  not UDP over IPv4, one line says which way it took.
+- **Four error codes** on `FlockError` (and `FlockError` in C#), each with its fix:
+  - `flock.relay_not_offered`: Flock lists no relay for the game (switched off in the dashboard, or paused for the bill);
+  - `flock.relay_unreachable`: no way in answered, naming every way tried and why each failed;
+  - `flock.relay_refused`: the relay said no (the login, no room, an address it would not let in, or a code of its own);
+  - `flock.relay_lost`: the relay, having answered, answered nothing for 45 seconds; it closed the connection; or it let
+    the address go.
+
 ## [1.9.0] - 2026-12-09
 
 The C# surface for multiplayer: a C# game hosts, joins, hears every change and plays, with the same objects a GDScript
