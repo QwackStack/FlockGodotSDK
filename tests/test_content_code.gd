@@ -542,7 +542,9 @@ func _disk(t) -> void:
 	_delete_folder()
 	gen.write(FOLDER, lower_case)
 	var renamed := gen.write(FOLDER, upper_case)
-	t.equal([renamed.error, renamed.get("removed")], ["", 0])
+	# Where the disk tells capitals apart the old spelling is another file, and is removed; elsewhere it is the same file.
+	var case_sensitive := DirAccess.open(FOLDER).is_case_sensitive(ProjectSettings.globalize_path(FOLDER))
+	t.equal([renamed.error, renamed.get("removed")], ["", 1 if case_sensitive else 0])
 	t.check(FileAccess.file_exists(FOLDER + "/csharp/XPBoostConfig.g.cs"), "the C# file is still there")
 	_delete_folder()
 	gen.write(FOLDER, files)
