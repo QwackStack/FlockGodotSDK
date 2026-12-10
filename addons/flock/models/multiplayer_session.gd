@@ -81,6 +81,17 @@ const END_MOVED_TO_ANOTHER_SESSION := "moved_to_another_session"
 ## [method FlockMultiplayerProvider.get_my_session] after signing in finds it.
 const END_SIGNED_OUT := "signed_out"
 
+## [member use_relay]: through Flock's relay unless the player shares the host's
+## network. The host publishes both ways; a player on the host's network tries its
+## LAN address first (the relay when the host does not answer there within 3
+## seconds), and anyone else goes through the relay.
+const RELAY_WHEN_NEEDED := "when_needed"
+## [member use_relay]: always through Flock's relay. The host listens on this
+## device alone and publishes no address of its own.
+const RELAY_ALWAYS := "always"
+## [member use_relay]: never through Flock's relay, only directly.
+const RELAY_NEVER := "never"
+
 ## The seated players changed: [member players] is up to date.
 signal players_changed
 ## Another player hosts the session now: [member host_player_id] is up to date.
@@ -92,6 +103,10 @@ signal connection_changed
 ## of the `END_` constants or a reason the server added. Its calls are refused
 ## from then on.
 signal ended(reason: String)
+## Flock's relay, which [method start_multiplayer] connected this device
+## through, stopped working mid-game ([constant FlockError.RELAY_LOST], saying
+## why); the game's peer will see its players drop. Raised once per start.
+signal relay_lost(error: FlockError)
 
 ## The session's id.
 var id: String = ""
@@ -131,6 +146,11 @@ var connection: Dictionary = {}
 ##     return true if not banned.has(player_id) else "You are banned from this lobby."
 ## [/codeblock]
 var approve_joining_player: Callable = Callable()
+## Whether [method start_multiplayer] connects through Flock's relay, which
+## reaches a host no other player could otherwise (no port forwarded, a network
+## that keeps devices apart): one of the `RELAY_` constants,
+## [constant RELAY_WHEN_NEEDED] by default. Set it before [method start_multiplayer].
+var use_relay: String = RELAY_WHEN_NEEDED
 
 var _owner: WeakRef
 ## The signed-in player when the seat became theirs, and that sign-in.
@@ -150,6 +170,9 @@ var _connection_epoch: int = 0
 ## The [method start_multiplayer] call running, if any: a second start is refused meanwhile.
 ## Weak, so a finished one (whose result holds the peer) is not kept.
 var _multiplayer_start: WeakRef
+## The relay address the running start holds, or null; closed when the session
+## ends, hosting moves or the game's peer stops.
+var _relay: FlockRelayConnection
 ## Holds this session until the signals raised for a later frame have gone out,
 ## so the SDK letting go of an ended session does not free it before
 ## [signal ended] fires.
@@ -206,18 +229,21 @@ func make_host(player_id: String) -> FlockRequest:
 ## [ENetMultiplayerPeer], already set as the API's multiplayer peer.
 ##
 ## [b]The host[/b] listens on [param port] (UDP) for up to [member max_players]
-## minus one players, then publishes its addresses: those on its network, and its
-## public address from one request to a STUN server Flock lists. [b]Every other
-## player[/b] waits up to [param wait_for_host_seconds] for the host to publish,
-## connects (to the host's address on its network when the two share a public
-## address, else to its public address) and completes once connected.
+## minus one players, then publishes its addresses: those on its network, its
+## public address from one request to a STUN server Flock lists, and its address
+## on Flock's relay. [b]Every other player[/b] waits up to
+## [param wait_for_host_seconds] for the host to publish, then connects: to the
+## host's address on its network when the two share a public address, else
+## through Flock's relay (or at the host's public address when it published no
+## relay address), and completes once connected. [member use_relay] changes that
+## (through the relay always, or never); the relay needs no port forwarded.
 ##
-## Players on another network reach the host only when its router forwards
-## [param port] to it. Refused with `flock.host_never_published`,
-## `flock.could_not_start` (the port is taken, no network address, or a web
-## build, which cannot open the connection), `flock.could_not_connect`, or
-## `flock.invalid_argument` while a start runs or a peer already runs on the API;
-## each failure says why and what to do. After [signal host_changed], the game
+## Refused with `flock.host_never_published`, `flock.could_not_start` (the port is
+## taken, no network address, or a web build, which cannot open the connection),
+## `flock.could_not_connect`, a `flock.relay_` code, or `flock.invalid_argument`
+## while a start runs or a peer already runs on the API; each failure says why
+## and what to do. The relay is given back when the session ends, hosting moves,
+## or the game's peer stops; [signal relay_lost] says when it stopped by itself. After [signal host_changed], the game
 ## closes its peer ([method MultiplayerPeer.close]) and calls this again.
 ##
 ## Only the session's players get in: a player sends a join token Flock gives it,
@@ -310,6 +336,7 @@ func _take(answer: Dictionary, raise_changes: bool = true) -> void:
 			if seat is Dictionary and str(seat.get("status", "")) == "joined":
 				seated.append(FlockMultiplayerSessionPlayer.from_dict(seat))
 		players = seated
+		_let_relayed_players_in()
 	if id.is_empty() or not raise_changes:
 		return
 	if _player_ids(players) != players_before:
@@ -329,6 +356,20 @@ func _end(reason: String) -> void:
 	var signed_out := end_reason() == END_SIGNED_OUT
 	_end_reason = END_SIGNED_OUT if signed_out else reason
 	_raise(ended, [_end_reason])
+
+
+## On the host, lets every seated player's published relay address in through its
+## relay (a relay may give each player an address of its own), and no one else's:
+## a player who left is no longer let in. The relay's own IP stays: a relay that
+## gives every address one IP lets in the players reaching it with that.
+func _let_relayed_players_in() -> void:
+	if _relay == null or not is_host():
+		return
+	var addresses: Array[String] = [_relay.relayed_address()]
+	for player in players:
+		if not player._relay_address.is_empty():
+			addresses.append(player._relay_address)
+	_relay.allow_only(addresses)
 
 
 func _raise(which: Signal, arguments: Array = []) -> void:

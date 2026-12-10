@@ -445,6 +445,8 @@ func _refusals(t) -> void:
 
 func _host_kit(t) -> Dictionary:
 	var kit := await _holding(t, HOST)
+	# Direct alone: the relay's own choices are the relay networking suite's.
+	kit["held"].use_relay = FlockMultiplayerSession.RELAY_NEVER
 	var stun := StunServer.new()
 	t.root.add_child(stun)
 	kit["stun"] = stun

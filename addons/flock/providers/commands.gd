@@ -225,16 +225,57 @@ func clear_pending_writes() -> void:
 ##
 ## Refused while nobody is signed in: a queue belongs to a player, and one kept for
 ## no player would never be replayed. [param caller] is as [method _post] takes it.
+##
+## [b]One live write of a player at a time.[/b] Each waits until the one before it
+## has finished, retries included, so an older write the transport sends again
+## cannot land after a newer one and overwrite it.
 func _send_queueable(endpoint_key: String, body: Dictionary, context: String,
 		player_data_id: String, overlay: Dictionary, caller: FlockRequest = null) -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in(context)
+	var sign_in := _session._sign_in_number()
+	var before: FlockRequest = _last_live_write if _last_live_write_sign_in == sign_in else null
+	var finished := FlockRequest.new()
+	_last_live_write = finished
+	_last_live_write_sign_in = sign_in
+	if before == null or before.is_done():
+		return _send_or_queue(endpoint_key, body, context, player_data_id, overlay, caller, finished)
+
+	var out := FlockRequest.new()
+	var held_by_game := caller if caller != null else out
+	before.completed.connect(func(_earlier: FlockResult) -> void:
+		if held_by_game.is_done():
+			# Cancelled while it waited: the game was told nothing was written.
+			finished._complete(FlockResult.success())
+			return
+		if _session._sign_in_number() != sign_in:
+			finished._complete(FlockResult.success())
+			out._complete(FlockResult.fail(FlockError.CANCELLED,
+				"%s: the player signed out or changed while the write waited for the one before it, so nothing was sent." % [context]))
+			return
+		_when_done(_send_or_queue(endpoint_key, body, context, player_data_id, overlay, held_by_game, finished),
+			func(result: FlockResult) -> void: out._complete(result)),
+		CONNECT_ONE_SHOT)
+	return out
+
+
+## The live write of [member _last_live_write_sign_in] sent last, finished once nothing
+## more of it will go out. The next live write of that sign-in waits for it.
+var _last_live_write: FlockRequest = null
+var _last_live_write_sign_in: int = 0
+
+
+## The sending or queueing half of [method _send_queueable], run once the write before
+## it has finished. [param finished] completes once nothing more of it will go out.
+func _send_or_queue(endpoint_key: String, body: Dictionary, context: String,
+		player_data_id: String, overlay: Dictionary, caller: FlockRequest, finished: FlockRequest) -> FlockRequest:
 	_load_queue()
 	if _http.is_likely_offline() or not _pending.is_empty():
+		finished._complete(FlockResult.success())
 		var queued := _enqueue(endpoint_key, body, context, player_data_id, overlay)
 		_trigger_flush()
 		return FlockRequest._succeeded(queued)
-	return _post(endpoint_key, body, context, caller)
+	return _post(endpoint_key, body, context, caller, false, finished)
 
 
 ## One command exchange, applying whatever the server answers to the cached row.
@@ -242,15 +283,18 @@ func _send_queueable(endpoint_key: String, body: Dictionary, context: String,
 ## [param caller] is the call a game holds for this write, when it is not the handle
 ## this returns: once the game cancels it, nothing is sent again after a renewal.
 ## [param moves_money] sends it as [method _send_money] does: again only after an
-## expired token was renewed.
+## expired token was renewed. [param finished] completes once nothing more is sent,
+## whatever the game did with its handle.
 func _post(endpoint_key: String, body: Dictionary, context: String,
-		caller: FlockRequest = null, moves_money: bool = false) -> FlockRequest:
+		caller: FlockRequest = null, moves_money: bool = false, finished: FlockRequest = null) -> FlockRequest:
 	var out := FlockRequest.new()
 	var held_by_game := caller if caller != null else out
 	var sending := _send_money(endpoint_key, body, {}, held_by_game) if moves_money \
 		else _send(endpoint_key, body, {}, {}, true, 0, held_by_game)
 	_when_done(sending,
 		func(result: FlockResult) -> void:
+			if finished != null:
+				finished._complete(result)
 			if not result.ok:
 				out._complete(result)
 				return

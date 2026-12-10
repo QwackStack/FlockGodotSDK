@@ -388,6 +388,7 @@ func _exit_tree() -> void:
 	if multiplayer_service != null:
 		multiplayer_service._cancel_search_and_wait_briefly()
 	# A relay thread still running into the engine's teardown would give no address back.
+	FlockRelayPlay.stop_all()
 	FlockRelayConnection.close_all_and_wait()
 	if analytics != null:
 		analytics._shut_down_as_the_process_ends()
@@ -471,11 +472,11 @@ func sdk_version() -> String:
 
 
 ## Replaces the token store, for a game that keeps the sign-in somewhere of its
-## own. Call [b]before[/b] [method initialize]; called after it, the sign-in
-## starts over signed out.
+## own; null goes back to the store [method initialize] builds. Call [b]before[/b]
+## [method initialize]; called after it, the sign-in starts over signed out.
 func set_token_store(store: FlockTokenStore) -> void:
-	_token_store = store
 	_token_store_injected = store != null
+	_token_store = store if store != null or _config == null else _build_token_store(_config)
 	if _session != null:
 		# Ends the old session's sign-in before dropping it, so a renewal still on
 		# its way is discarded rather than written into the session replacing it.

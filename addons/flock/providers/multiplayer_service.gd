@@ -119,6 +119,12 @@ var _connect_give_up_milliseconds: int = 40000
 var _join_hold_seconds: float = FlockJoinChecks.HOLD_SECONDS
 var _join_check_seconds: float = FlockJoinChecks.CHECK_SECONDS
 
+## The relay timing start_multiplayer() opens with; a test or a measurement sets it.
+var _relay_timing: FlockRelayConnection.Timing = null
+
+# The one relay failure a host hosting directly does not warn of: the studio chose it.
+const _RELAY_SWITCHED_OFF := "Flock lists no relay for this game: it is switched off in the Flock dashboard, or none is set up."
+
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
 		cache: FlockCache, live_updates: FlockLiveUpdates, read_again_every_seconds: float = 10.0) -> void:
@@ -491,6 +497,7 @@ func _stop() -> void:
 		_end_party(_party, FlockParty.END_SIGNED_OUT)
 	if _multiplayer_session != null:
 		_end_session(_multiplayer_session, FlockMultiplayerSession.END_SIGNED_OUT)
+	FlockRelayPlay.stop_all()
 	FlockRelayConnection.close_all_and_wait()
 	_stopped = true
 
@@ -1002,6 +1009,10 @@ func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: M
 	if wait_for_host_seconds <= 0.0:
 		return _refuse("start_multiplayer() needs a wait_for_host_seconds above 0, not %s." % wait_for_host_seconds,
 			"Pass how long a player waits for the host to publish, such as 60.")
+	if not held.use_relay in [FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_ALWAYS,
+			FlockMultiplayerSession.RELAY_NEVER]:
+		return _refuse("start_multiplayer() found use_relay \"%s\", which is none of the session's RELAY_ constants." % held.use_relay,
+			"Set use_relay to RELAY_WHEN_NEEDED, RELAY_ALWAYS or RELAY_NEVER.")
 	var tree := Engine.get_main_loop() as SceneTree
 	if api == null and tree != null:
 		api = tree.get_multiplayer()
@@ -1031,31 +1042,68 @@ func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: M
 	return out
 
 
-## The host listens, sets its peer, then publishes its addresses.
+## The host listens, sets its peer, then publishes its addresses: its direct
+## ones, its relay address, or both, as [member FlockMultiplayerSession.use_relay] says.
 func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerAPI, out: FlockRequest) -> void:
 	var _keep_alive := self  # a coroutine does not keep its object alive across an await
 	var host_epoch := held._host_epoch
+	var choice := held.use_relay
 	var peer := ENetMultiplayerPeer.new()
+	if choice == FlockMultiplayerSession.RELAY_ALWAYS:
+		# Reached through the relay alone: nobody else on any network gets to the port.
+		peer.set_bind_ip("127.0.0.1")
 	var made := peer.create_server(port, maxi(1, held.max_players - 1))
 	if made != OK:
 		out._complete(_could_not_start(
 			"Godot's networking could not listen on port %d (%s): another program, or another copy of the game, may listen on it." % [port, error_string(made)],
 			"Pass start_multiplayer() another port, or close what listens on %d." % port))
 		return
-	var found: Dictionary = await _find_my_addresses(true)
-	if _start_stopped(held, out, peer, api, host_epoch, false, FlockError.COULD_NOT_START):
-		return
-	var values := FlockDirectAddresses.direct_values(found["lan"], found["public"], port)
-	if values.is_empty():
+	var opening: FlockRequest = _open_relay(held, _relay_timing) if choice != FlockMultiplayerSession.RELAY_NEVER else null
+	if opening != null:
+		# A start cancelled while the relay opens stops it opening, so the port is let go at once.
+		out.completed.connect(func(_result: FlockResult) -> void:
+			if not opening.is_done():
+				opening.cancel(), CONNECT_ONE_SHOT)
+	var values := {}
+	if choice != FlockMultiplayerSession.RELAY_ALWAYS:
+		var found: Dictionary = await _find_my_addresses(choice)
+		if _start_stopped(held, out, peer, api, host_epoch, false, FlockError.COULD_NOT_START):
+			_give_back(opening)
+			return
+		values = FlockDirectAddresses.direct_values(found["lan"], found["public"], port)
+	var relay: FlockRelayConnection = null
+	if opening != null:
+		var opened: FlockResult = await _relay_opened(opening)
+		if opened.ok:
+			relay = opened.value
+		if _start_stopped(held, out, peer, api, host_epoch, false, FlockError.COULD_NOT_START):
+			if relay != null:
+				relay.close()
+			return
+		if not opened.ok and choice == FlockMultiplayerSession.RELAY_ALWAYS:
+			peer.close()
+			out._complete(opened)
+			return
+		if not opened.ok and opened.error.message != _RELAY_SWITCHED_OFF:
+			push_warning("[Flock] The session is hosted without Flock's relay, so only players who reach this device directly can join: %s" % opened.error.describe())
+	if values.is_empty() and relay == null:
 		peer.close()
 		out._complete(_could_not_start("This device has no network address to publish.",
 			"Connect the device to a network, then call start_multiplayer() again."))
 		return
 	if FlockJoinChecks.install(api, peer, held, true, "", _join_hold_seconds, _join_check_seconds) == null:
 		peer.close()
+		if relay != null:
+			relay.close()
 		out._complete(_refuse_games_own_auth_callback().result)
 		return
 	api.multiplayer_peer = peer
+	if relay != null:
+		values = FlockRelayPlay.host_values(values, relay)
+		var bridge := FlockRelayBridge.for_host(port)
+		relay.carry_through(bridge)
+		# Lets the seats' relay addresses and the relay's own IP in (FlockMultiplayerSession._let_relayed_players_in).
+		FlockRelayPlay.keep(held, relay, bridge, peer, api, host_epoch)
 	var published: FlockResult = await _result_of(_session_publish_connection(held, values))
 	if _start_stopped(held, out, peer, api, host_epoch, true, FlockError.COULD_NOT_START):
 		return
@@ -1066,8 +1114,32 @@ func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerA
 	out._complete(FlockResult.success(peer))
 
 
-## A player waits for the host's connection, picks its address, connects and
-## waits until the connection is up or has failed.
+## Closes the relay [param opening] opened, or stops it opening.
+static func _give_back(opening: FlockRequest) -> void:
+	if opening == null:
+		return
+	if opening.is_done() and opening.result != null and opening.result.ok:
+		(opening.result.value as FlockRelayConnection).close()
+	opening.cancel()
+
+
+## [param opening]'s result, with a relay that stopped as it opened told as lost.
+static func _relay_opened(opening: FlockRequest) -> FlockResult:
+	var opened: FlockResult = await _result_of(opening)
+	if opened.ok and (opened.value as FlockRelayConnection).has_stopped():
+		return _relay_stopped(opened.value, "as soon as it opened")
+	return opened
+
+
+static func _relay_stopped(relay: FlockRelayConnection, when: String) -> FlockResult:
+	return FlockResult.failure(FlockError.make(FlockError.RELAY_LOST,
+		"Flock's relay at %s stopped %s." % [relay.way(), when]).with_fix(
+		"Call start_multiplayer() again, which opens the relay afresh."))
+
+
+## A player waits for the host's connection, picks its way (a direct address,
+## Flock's relay, or the host's LAN address before the relay), connects and waits
+## until the connection is up or has failed.
 func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_for_host_seconds: float,
 		out: FlockRequest) -> void:
 	var _keep_alive := self  # a coroutine does not keep its object alive across an await
@@ -1082,72 +1154,177 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 		await tree.process_frame
 	var connection := held.connection
 	var host_epoch := held._host_epoch
-	# A relay connection carries the host's direct addresses too.
-	if not str(connection.get("mode", "")) in [FlockDirectAddresses.MODE_DIRECT, "relay"]:
+	var choice := held.use_relay
+	# A relay connection carries the host's direct addresses too, unless it hosts through the relay alone.
+	if not str(connection.get("mode", "")) in [FlockDirectAddresses.MODE_DIRECT, FlockRelayPlay.MODE_RELAY]:
 		out._complete(_could_not_connect(
 			"The host published a connection of the game's own (mode \"%s\"), not a direct one." % str(connection.get("mode", "")),
 			"Read FlockMultiplayerSession.connection and connect with the game's own networking."))
 		return
-	var my_public := ""
-	if FlockDirectAddresses.needs_public_address(connection):
-		my_public = (await _find_my_addresses(false))["public"]
-	if _start_stopped(held, out, null, api, host_epoch):
+	var host_relay := FlockRelayPlay.host_relay_address(connection) if choice != FlockMultiplayerSession.RELAY_NEVER else {}
+	if choice == FlockMultiplayerSession.RELAY_ALWAYS and host_relay.is_empty():
+		out._complete(FlockResult.failure(FlockError.make(FlockError.RELAY_NOT_OFFERED,
+			"This player connects through Flock's relay only (use_relay is RELAY_ALWAYS), and the host published no relay address.").with_fix(
+			"Set use_relay to RELAY_WHEN_NEEDED on this player, or let the host's game reach Flock's relay (use_relay not RELAY_NEVER, the relay on in the Flock dashboard), then call start_multiplayer() again.")))
 		return
-	var target := FlockDirectAddresses.choose(connection, my_public,
-		FlockDirectAddresses.lan_addresses(_local_addresses.call()))
-	if target.is_empty():
+	var target := {}
+	var my_public := ""
+	if choice != FlockMultiplayerSession.RELAY_ALWAYS:
+		if FlockDirectAddresses.needs_public_address(connection):
+			my_public = (await _find_my_addresses())["public"]
+		if _start_stopped(held, out, null, api, host_epoch):
+			return
+		target = FlockDirectAddresses.choose(connection, my_public,
+			FlockDirectAddresses.lan_addresses(_local_addresses.call()))
+	if target.is_empty() and host_relay.is_empty():
+		if choice == FlockMultiplayerSession.RELAY_NEVER and not FlockRelayPlay.host_relay_address(connection).is_empty():
+			out._complete(_could_not_connect(
+				"The host is reached through Flock's relay alone (it hosts with use_relay RELAY_ALWAYS), and this player never uses the relay (use_relay is RELAY_NEVER).",
+				"Set use_relay to RELAY_WHEN_NEEDED on this player, then call start_multiplayer() again."))
+			return
 		out._complete(_could_not_connect("The host's published connection holds no IPv4 address and port.",
 			"The host's game calls start_multiplayer() again, which publishes both."))
 		return
+	# Off the host's network, a host with a relay address is reached through it; on it (the same public
+	# address: a host that published none may be anywhere), the LAN goes first.
+	var on_hosts_network: bool = not target.is_empty() and target["is_lan"] and not my_public.is_empty() \
+		and my_public == str(connection.get(FlockDirectAddresses.PUBLIC_ADDRESS, ""))
+	var tried_directly := not target.is_empty() and (host_relay.is_empty() or on_hosts_network)
+	if tried_directly:
+		var give_up := _connect_give_up_milliseconds if host_relay.is_empty() else int(FlockRelayPlay.LAN_TRY_SECONDS * 1000)
+		if not await _connect_and_wait(held, api, out, connection, host_epoch, target["address"], target["port"], give_up):
+			return
+		if host_relay.is_empty():
+			_tell_no_answer(out, connection, target)
+			return
+	var opened: FlockResult = await _relay_opened(_open_relay(held, _relay_timing,
+		str(connection.get(FlockRelayPlay.RELAY_SERVER, ""))))
+	if _start_stopped(held, out, null, api, host_epoch):
+		if opened.ok:
+			(opened.value as FlockRelayConnection).close()
+		return
+	if not opened.ok:
+		# Owner, 2026-12-10: a player whose own relay cannot open tries the host's direct address before failing.
+		if choice == FlockMultiplayerSession.RELAY_WHEN_NEEDED and not target.is_empty() and not tried_directly:
+			if not await _connect_and_wait(held, api, out, connection, host_epoch, target["address"], target["port"],
+					_connect_give_up_milliseconds):
+				return
+			opened.error.message += " The host's %s address %s:%d did not answer either." % [
+				"LAN" if target["is_lan"] else "public", target["address"], target["port"]]
+		out._complete(opened)
+		return
+	var relay: FlockRelayConnection = opened.value
+	# The host lets this player's relay address in once it reads it on the seat.
+	var seated: FlockResult = await _result_of(_change_session(held, "publish_seat_connection_info",
+		{"connection_info": FlockRelayPlay.seat_values(relay)}))
+	if _start_stopped(held, out, null, api, host_epoch) or not seated.ok:
+		relay.close()
+		if not out.is_done():
+			out._complete(seated)
+		return
+	if relay.has_stopped():
+		out._complete(_relay_stopped(relay, "before the host answered"))
+		return
+	var bridge := FlockRelayBridge.for_player(host_relay["address"], host_relay["port"])
+	if bridge == null:
+		relay.close()
+		out._complete(_could_not_start("No socket could be opened on this device to carry Godot's networking through Flock's relay.",
+			"Check the device allows the game to open network connections, then call start_multiplayer() again."))
+		return
+	var never_answered := await _connect_and_wait(held, api, out, connection, host_epoch, "127.0.0.1", bridge.local_port(),
+		_connect_give_up_milliseconds, relay, bridge)
+	# Once the player is let in, FlockRelayPlay.keep gives the relay back when the peer stops; a start that failed, here.
+	if held._relay != relay:
+		relay.close()
+	if never_answered:
+		out._complete(_could_not_connect("No answer from the host through Flock's relay at %s (its relay address %s)." % [
+			relay.way(), connection[FlockRelayPlay.RELAY_ADDRESS]],
+			"Check the host's game still runs, then call start_multiplayer() again; if it keeps happening, the host calls start_multiplayer() again, which opens its relay afresh."))
+
+
+## Connects Godot's networking to [param address]:[param port] with a fresh join
+## token and waits up to [param give_up_milliseconds] for the host to answer, then
+## as long as any start for its join check. Answers [param out] (let in, turned
+## away, the relay lost, or the start stopped) and returns false; or returns true,
+## the peer closed, when the host never let it in. With [param relay], the
+## connection runs through [param bridge] on it, and the relay is kept once the
+## player is let in (lost before then, the start fails instead).
+func _connect_and_wait(held: FlockMultiplayerSession, api: MultiplayerAPI, out: FlockRequest, connection: Dictionary,
+		host_epoch: int, address: String, port: int, give_up_milliseconds: int,
+		relay: FlockRelayConnection = null, bridge: FlockRelayBridge = null) -> bool:
+	var tree := Engine.get_main_loop() as SceneTree
 	var minted: FlockResult = await _result_of(_send("mint_join_token", null, {"session_id": held.id}))
 	if _start_stopped(held, out, null, api, host_epoch):
-		return
+		return false
 	if not minted.ok:
 		out._complete(minted)
-		return
+		return false
 	var token: Variant = minted.value.get("token") if minted.value is Dictionary else null
 	if not token is String or (token as String).is_empty():
 		out._complete(FlockResult.failure(FlockError.make(FlockError.INVALID_RESPONSE,
 			"The server's join token answer is missing the token.")))
-		return
+		return false
 	var peer := ENetMultiplayerPeer.new()
-	var made := peer.create_client(target["address"], target["port"])
+	var made := peer.create_client(address, port)
 	if made != OK:
 		out._complete(_could_not_start("Godot's networking could not start a connection (%s)." % error_string(made),
 			"Check the device has a network connection, then call start_multiplayer() again."))
-		return
+		return false
 	if _connect_timeout_milliseconds > 0:
 		peer.get_peer(1).set_timeout(1, _connect_timeout_milliseconds, _connect_timeout_milliseconds)
 	var checks := FlockJoinChecks.install(api, peer, held, false, token, _join_hold_seconds)
 	if checks == null:
 		peer.close()
 		out._complete(_refuse_games_own_auth_callback().result)
-		return
+		return false
 	api.multiplayer_peer = peer
+	if relay != null:
+		# The game's own ENet socket, and no other program on this device, reaches the host. Its port is
+		# known once it has sent: the first poll sends the connect.
+		peer.poll()
+		bridge.set_game_port(peer.host.get_local_port())
+		relay.carry_through(bridge)
 	# ENet itself gives up on a host that never answers, after about 30 seconds; the
 	# SDK gives up a little later, for a peer nothing polls. Once connected, the
 	# host holds the player until it lets it in or refuses it.
-	var give_up_at := Time.get_ticks_msec() + _connect_give_up_milliseconds
+	var started_at := Time.get_ticks_msec()
+	var give_up_at := started_at + give_up_milliseconds
 	while not checks._let_in and not checks._turned_away and Time.get_ticks_msec() < give_up_at:
 		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 			break
+		if relay != null and relay.has_stopped():
+			break
+		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			# The host answered: a short try (the LAN before the relay) waits for its join check as long as any.
+			give_up_at = maxi(give_up_at, started_at + _connect_give_up_milliseconds)
 		await tree.process_frame
 		if _start_stopped(held, out, peer, api, host_epoch, true):
-			return
+			return false
 		if held.connection != connection:
 			_close_started_peer(peer, api)
 			out._complete(_could_not_connect("The host published a new way to reach it while this player connected.",
 				"Call start_multiplayer() again, which connects the new way."))
-			return
-	if checks._let_in and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			return false
+	var relay_lost := relay != null and relay.has_stopped()
+	if checks._let_in and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and not relay_lost:
+		if relay != null:
+			FlockRelayPlay.keep(held, relay, bridge, peer, api, host_epoch)
 		out._complete(FlockResult.success(peer))
-		return
+		return false
 	_close_started_peer(peer, api)
 	checks.remove()
 	# The host holds a player no longer than its auth_timeout, so a player it held is turned away before this gives up.
 	if checks._turned_away:
 		out._complete(FlockResult.failure(checks.refusal_error(_join_hold_seconds)))
-		return
+		return false
+	if relay_lost:
+		# Told by the start alone, not as a host that never answered: the session's signal is for a relay kept once let in.
+		out._complete(_relay_stopped(relay, "before the host answered"))
+		return false
+	return true
+
+
+static func _tell_no_answer(out: FlockRequest, connection: Dictionary, target: Dictionary) -> void:
 	var lan_only := not connection.has(FlockDirectAddresses.PUBLIC_ADDRESS)
 	var fix := ("Allow the game through the host's firewall on UDP port %d." % target["port"]) if target["is_lan"] \
 		else ("A player on another network reaches the host only when the host's router forwards UDP port %d to it, and its firewall lets the game in." % target["port"])
@@ -1194,9 +1371,10 @@ static func _close_started_peer(peer: ENetMultiplayerPeer, api: MultiplayerAPI) 
 
 
 ## This device's LAN addresses and its public address (empty when no STUN server
-## answers). The STUN servers are read from Flock once. A host whose public
-## address stays unknown is told once.
-func _find_my_addresses(as_host: bool) -> Dictionary:
+## answers). The STUN servers are read from Flock once. A host (its
+## [param host_use_relay] given; empty for a player) whose public address stays
+## unknown is told once.
+func _find_my_addresses(host_use_relay: String = "") -> Dictionary:
 	var _keep_alive := self  # a coroutine does not keep its object alive across an await
 	var why := "no STUN server answered"
 	if _stun_servers == null:
@@ -1207,17 +1385,27 @@ func _find_my_addresses(as_host: bool) -> Dictionary:
 			why = "the STUN servers could not be read from Flock: %s" % read.error.message
 	var servers: Array = _stun_servers if _stun_servers != null else []
 	var public_address: String = await FlockDirectAddresses.find_public_address(servers)
-	if public_address.is_empty() and as_host and not _told_public_address_unknown:
+	if public_address.is_empty() and not host_use_relay.is_empty() and not _told_public_address_unknown:
 		_told_public_address_unknown = true
-		push_warning("[Flock] This device's public address could not be found (%s), so it publishes its LAN addresses alone, which only players on its network reach." % why)
+		push_warning(_public_address_unknown_warning(why, host_use_relay))
 	return {"lan": FlockDirectAddresses.lan_addresses(_local_addresses.call()), "public": public_address}
+
+
+## What a host whose public address could not be found ([param why]) is told,
+## as its [param use_relay] lets players on other networks in or not.
+static func _public_address_unknown_warning(why: String, use_relay: String) -> String:
+	var told := "[Flock] This device's public address could not be found (%s), so it publishes no public address: " % why
+	if use_relay == FlockMultiplayerSession.RELAY_NEVER:
+		return told + "only players on its own network can join, as it hosts without Flock's relay (use_relay is RELAY_NEVER). Set use_relay to RELAY_WHEN_NEEDED to let players on other networks join through the relay."
+	return told + "players on other networks join only through Flock's relay, and cannot join while the relay is switched off for the game in the Flock dashboard."
 
 
 ## Opens this player's address on Flock's relay for [param held]: mints the relay
 ## logins for its seat, then opens the first way in that works
 ## ([FlockRelayWays]). Completes with a [FlockRelayConnection], which the caller
-## closes; cancelling the request closes every way still opening.
-func _open_relay(held: FlockMultiplayerSession, timing: FlockRelayConnection.Timing = null) -> FlockRequest:
+## closes; cancelling the request closes every way still opening. With
+## [param server] ("name:port", the host's relay_server), only on that relay server, by any way in.
+func _open_relay(held: FlockMultiplayerSession, timing: FlockRelayConnection.Timing = null, server: String = "") -> FlockRequest:
 	var refused := _refuse_if_session_ended(held)
 	if refused != null:
 		return refused
@@ -1239,19 +1427,32 @@ func _open_relay(held: FlockMultiplayerSession, timing: FlockRelayConnection.Tim
 		var logins := FlockRelayWire.logins_in(read.value)
 		if logins.is_empty():
 			var paused: bool = read.value is Dictionary and read.value.get("relay_paused") == true
+			if not paused and not FlockRelayWire.lists_no_login(read.value):
+				out._complete(FlockResult.failure(FlockError.make(FlockError.INVALID_RESPONSE,
+					"Flock's answer naming its relay servers could not be read: it holds no list of servers, or relay logins in no form this version of the Flock SDK uses.").with_fix(
+					"Update the Flock SDK to its newest version, which reads Flock's newest answer; meanwhile players connect directly.")))
+				return
 			out._complete(FlockResult.failure(FlockError.make(FlockError.RELAY_NOT_OFFERED,
-				"The studio's relay is paused until its bill is paid." if paused
-				else "Flock lists no relay for this game: it is switched off in the Flock dashboard, or none is set up.").with_fix(
+				"The studio's relay is paused until its bill is paid." if paused else _RELAY_SWITCHED_OFF).with_fix(
 				"Settle the studio's bill in the Flock dashboard; meanwhile players connect directly." if paused
 				else "Turn the relay on for the game in the Flock dashboard, or connect players directly.")))
 			return
+		if not server.is_empty():
+			# Only the host's relay server holds addresses that reach the host's (by any way in to it).
+			var server_name := server.rsplit(":", true, 1)[0].to_lower()
+			logins = logins.filter(func(login: Dictionary) -> bool: return str(login["host"]).to_lower() == server_name)
+			if logins.is_empty():
+				out._complete(FlockResult.failure(FlockError.make(FlockError.RELAY_NOT_OFFERED,
+					"Flock lists no login for this player on the relay server the host is on (%s)." % server).with_fix(
+					"The host calls start_multiplayer() again, which opens a relay server Flock lists for every player.")))
+				return
 		var opening := FlockRelayWays.open_first(logins, timing)
 		out.completed.connect(func(_result: FlockResult) -> void:
 			if not opening.is_done():
 				opening.cancel(), CONNECT_ONE_SHOT)
 		opening.completed.connect(func(result: FlockResult) -> void:
 			# A session that ended while the relay opened holds no seat for it: the address is given back.
-			if result.ok and held.has_ended():
+			if result.ok and (held.has_ended() or out.is_done()):
 				(result.value as FlockRelayConnection).close()
 			if not out.is_done():
 				out._complete(result if not held.has_ended() else _refuse_if_session_ended(held).result), CONNECT_ONE_SHOT))
@@ -1533,13 +1734,14 @@ func _read_search_again() -> void:
 	_send_numbered_search_reading("get_ticket", search.id, func(number: int, read: FlockResult) -> void:
 		_search_reading_again = false
 		if _is_over(search._sign_in, search._sign_in_number):
-			return
-		if read.ok and _has_an_id(read.value):
+			pass
+		elif read.ok and _has_an_id(read.value):
 			_take_search(number, read.value)
 		else:
 			if _http != null and _http.verbose_logging:
 				print("[Flock] reading the search again failed: %s" % (read.error.message if not read.ok else "no search in the answer"))
 			_read_search_again_later(search)
+		# Asked for meanwhile, maybe by the next player's search: sent whatever this one found.
 		if _search_read_again_wanted:
 			_search_read_again_wanted = false
 			_read_search_again())
@@ -1593,15 +1795,17 @@ func _look_for_party_search() -> void:
 
 
 ## The party's search matched before this member's game read it: it is followed
-## once the match's session is read and still open, so the player is seated
-## like the others. An old match (the session over, or held here already) is
-## left alone.
+## once the match's session is read and still open with the player seated, so
+## the player is seated like the others. An old match (the session over, the
+## player's seat in it given up, or held here already) is left alone: the server
+## answers the last search until the next one.
 func _follow_a_party_match(party: FlockParty, ticket: Dictionary) -> void:
 	var seat_id := _session_id_of(ticket)
 	if seat_id.is_empty() or (_multiplayer_session != null and _multiplayer_session.id == seat_id):
 		return
 	_send_numbered_session_reading("get_multiplayer_session", seat_id, func(number: int, read: FlockResult) -> void:
-		if not read.ok or not _has_an_id(read.value) or not (str(read.value.get("status", "")) in ["open", "active"]):
+		if not read.ok or not _has_an_id(read.value) or not (str(read.value.get("status", "")) in ["open", "active"]) \
+				or not _session_ending_in(read.value, _session.player_id()).is_empty():
 			return
 		if party != _party or party.has_ended() or _search != null or _is_over(party._session, party._sign_in_number):
 			return

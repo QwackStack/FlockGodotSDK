@@ -158,7 +158,12 @@ if (restored.Value) StartGame(); else ShowLogin();
 
 `restore_sign_in()` succeeds either way — `value` is `false` when there was no saved sign-in, which
 is the normal state of a first launch rather than an error. An expired access token is renewed before
-the sign-in is reported as restored.
+the sign-in is reported as restored; when the server cannot be reached (offline, a timeout, a server
+error) the player is restored anyway, plays offline, and the token is renewed later. Only the server
+refusing the token answers `false`.
+
+`sign_out()` deletes the saved sign-in before anything else, so a game that quits right after signing
+out starts signed out on the next launch.
 
 A saved sign-in belongs to the `api_key` it was made with. After the key changes, it is not restored
 (`value` is `false`, with a warning) and the player signs in again, so rotating a game's key signs its
@@ -166,7 +171,8 @@ players in once more. A new `api_url` with the same key restores it.
 
 To keep the sign-in somewhere else, give the SDK a `FlockTokenStore` of your own before it initializes
 (set `auto_initialize = false` and call `Flock.initialize()` after it). Set after initializing, the
-SDK starts over signed out. Your store must save the dictionary it is given whole.
+SDK starts over signed out; `set_token_store(null)` goes back to the default store. Your store must save
+the dictionary it is given whole.
 
 ```gdscript
 Flock.set_token_store(MyTokenStore.new())

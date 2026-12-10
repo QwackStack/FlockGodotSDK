@@ -245,15 +245,55 @@ else:
 `ENetMultiplayerPeer` (in the result's `value`) it set on `multiplayer_api` (the scene tree's when `null`).
 
 - **The host** listens on `port` (UDP), then publishes, in the session's `connection`, its addresses on its own network
-  (LAN) and its public internet address, which it learns from a public server Flock lists (a STUN server).
+  (LAN), its public internet address, which it learns from a public server Flock lists (a STUN server), and its address
+  on Flock's relay.
 - **A player** waits up to `wait_for_host_seconds` for the host to publish, then connects: to the host's LAN address
-  when the two share a public address (one network), else to its public address. It completes once the connection is up,
-  and gives up after about 40 seconds without an answer.
+  when the two share a public address (one network), else through Flock's relay. It completes once the connection is up,
+  and gives up after about 40 seconds without an answer. A host that published no relay address (its relay could not
+  open, or it runs a version before 1.11.0) is reached at its public address, as without the relay.
 
-**Across networks**, a player reaches the host only when the host's router forwards the UDP port to the host and its
-firewall lets the game in; on one network, the host's firewall must let the game in. A web build cannot open this
-connection, and is refused with `flock.could_not_start`. When no STUN server answers the host, it publishes its LAN
-addresses alone (and logs a warning once), so only players on its own network reach it.
+**Across networks**, a player reaches the host through Flock's relay (below), with nothing to set up on either router
+(with `use_relay` set to `RELAY_NEVER`, the host's router must forward the UDP port to it instead); on one network, it
+connects to the host directly, and the host's firewall must let the game in. A web build cannot open this connection, and
+is refused with `flock.could_not_start`. When no STUN server answers the host, it publishes no public address (and logs a
+warning once): players on other networks then reach it through the relay alone, and not at all with the relay off.
+
+### Through Flock's relay
+
+Flock's relay (a server Flock runs that passes packets between two players, a TURN server) carries the game's packets between players a direct connection cannot join:
+no port forwarded on the host's router, a phone on mobile data, a network that keeps its devices apart. Godot's
+networking runs over it unchanged: the same `start_multiplayer()`, the same `ENetMultiplayerPeer`, `@rpc`,
+`MultiplayerSpawner` and `MultiplayerSynchronizer`, and the same join checks (a relayed player is held until Flock has
+verified its join token, like anyone else). The game sets one thing, before `start_multiplayer()`, and only if the
+default does not suit it:
+
+```gdscript
+session.use_relay = FlockMultiplayerSession.RELAY_WHEN_NEEDED  # the default
+```
+
+| `use_relay` | The host | A player |
+|---|---|---|
+| `RELAY_WHEN_NEEDED` (default) | Publishes its direct addresses and its relay address. When the relay cannot open, hosts directly and logs a warning (none when the relay is switched off for the game) | On the host's network (the same public address), tries the host's LAN address, and the relay when the host does not answer there within 3 seconds; on another network, goes through the relay, even when the host's port is forwarded. When its own relay cannot open, connects to the host's public address instead, and is refused with the relay's code only when that does not answer either |
+| `RELAY_ALWAYS` | Listens on this device alone and publishes no direct address: nobody reaches it except through the relay | Goes through the relay; refused with `flock.relay_not_offered` when the host published no relay address |
+| `RELAY_NEVER` | Publishes its direct addresses only, as without a relay | Connects directly; refused with `flock.could_not_connect` when the host is reached through the relay alone |
+
+The relay is on for every game until it is switched off in the Flock dashboard, under **Multiplayer settings**; it is
+also paused while the studio's bill is unpaid. Each player's address on it is kept while the game's peer runs,
+and given back when the session ends, hosting moves, or the game closes or replaces its peer. If the relay stops
+working mid-game, the session raises `relay_lost(error)` once (`flock.relay_lost`, saying why), and the game's peer then
+sees its players drop:
+
+```gdscript
+session.relay_lost.connect(func(error: FlockError) -> void: push_warning(error.describe()))
+```
+
+The relay is reached over UDP where the network allows, else over TCP or TLS on the ports it lists, so a network that
+blocks UDP still gets in. Every player through the relay runs 1.11.0 or later, the host included. A player on an
+earlier version connects to a 1.11.0 host's public address, which needs the host's port forwarded across networks, and
+cannot reach a `RELAY_ALWAYS` host at all (`flock.could_not_connect`).
+
+Every start that opens the relay asks Flock for this seat's relay logins, so starting again and again in one session
+runs into Flock's limits (`multiplayer.mint_rate_limited`, `multiplayer.seat_mint_limit`).
 
 **When hosting moves** (`host_changed`), the old host's connection is gone: close the peer
 (`multiplayer.multiplayer_peer.close()`) and call `start_multiplayer()` again. The new host then listens and publishes,
@@ -315,13 +355,17 @@ and replaces what was published before.
 | Refused with | Because |
 |---|---|
 | `flock.host_never_published` | The host published nothing within `wait_for_host_seconds`, the session ended first, or hosting moved to this player (call again: it hosts now) |
-| `flock.could_not_start` | Godot's networking could not start: the port is taken on the host, the device has no network address, a player's connection could not be created, the session ended, hosting moved or the game set another peer on the API while the host started, or a web build |
-| `flock.could_not_connect` | The host did not answer at the address it published within about 40 seconds (its firewall, or no port forwarding across networks), it published no usable address or a connection of the game's own, or while this player connected the session ended, hosting moved, the host published a new way to reach it or the game set another peer on the API |
+| `flock.could_not_start` | Godot's networking could not start: the port is taken on the host, the device has no network address, a player's connection could not be created, the session ended, hosting moved or the game set another peer on the API while the host started, no socket on this device could be opened to carry the relay, or a web build |
+| `flock.could_not_connect` | The host did not answer at the address it published within about 40 seconds (its firewall, or no port forwarding across networks), or through the relay; it published no usable address or a connection of the game's own; the host is reached through the relay alone and this player's `use_relay` is `RELAY_NEVER`; or while this player connected the session ended, hosting moved, the host published a new way to reach it or the game set another peer on the API |
+| `flock.relay_not_offered` | The relay is switched off for the game in the Flock dashboard, or paused until the studio's bill is paid (a `RELAY_WHEN_NEEDED` host then hosts directly, and a `RELAY_WHEN_NEEDED` player tries the host's public address); or the host published no relay address and this player's `use_relay` is `RELAY_ALWAYS` |
+| `flock.relay_unreachable`, `flock.relay_refused` | The relay could not be reached by any way it lists (naming each way tried), or refused this device (the login, no room); a `RELAY_WHEN_NEEDED` host then hosts directly, and a `RELAY_WHEN_NEEDED` player connects to the host's public address (refused, naming that address too, when it does not answer either) |
+| `multiplayer.mint_rate_limited`, `multiplayer.seat_mint_limit` | Flock gave no relay logins: too many asked for in a minute, or this seat has used its own; wait, or join the session again |
+| `flock.relay_lost` | The relay stopped working as it opened or while the player joined (call again); mid-game, it arrives through `relay_lost` instead |
 | `flock.join_refused` | The host did not let this player in: Flock found its join token not valid, the same player is already connected (after a lost connection, the host notices within about 30 seconds and the player can then join again), the host could not get Flock's answer in time, the session ended or moved to another host, the host's game refused it (its reason quoted), or the host held it 10 seconds without answering (a host before 1.8.0) |
 | `flock.invalid_response` | Flock's answer to this player's request for a join token held no token |
 | `multiplayer.session_not_found`, `multiplayer.kicked` | Flock gave this player no join token: it holds no seat in the session any more |
 | `multiplayer.not_host` | Only the host publishes, and hosting may have moved: check `is_host()` |
-| `flock.invalid_argument` | Refused before sending: a port outside 1 to 65535, a wait of 0 or less, no `MultiplayerAPI` to start (called before the game runs), a `MultiplayerAPI` that is not a `SceneMultiplayer`, an `auth_callback` of the game's own on it (give the check to `approve_joining_player`), a start of this session still running, a peer already running on the API (close it first), values without a `mode` or that JSON cannot carry, or a session that has ended |
+| `flock.invalid_argument` | Refused before sending: a port outside 1 to 65535, a wait of 0 or less, no `MultiplayerAPI` to start (called before the game runs), a `MultiplayerAPI` that is not a `SceneMultiplayer`, an `auth_callback` of the game's own on it (give the check to `approve_joining_player`), a start of this session still running, a peer already running on the API (close it first), values without a `mode` or that JSON cannot carry, a `use_relay` that is none of the `RELAY_` constants, or a session that has ended |
 
 ## Matchmaking
 
@@ -450,4 +494,6 @@ As in GDScript, a handler does not keep the object alive: the SDK holds it while
 own reference after that. A handler that is a method of a node that was freed (a lobby screen the game left) is
 dropped, and a handler that throws is logged without stopping the others. A list property
 (`Players`, `Members`) builds a new array on each read, so read it once per change rather than every frame. The host's own check is a `Callable`:
-`session.ApproveJoiningPlayer = Callable.From((long peerId, string playerId) => Variant.From(true));`.
+`session.ApproveJoiningPlayer = Callable.From((long peerId, string playerId) => Variant.From(true));`. The relay's
+choice is a string property, `session.UseRelay = FlockMultiplayerSession.RELAY_ALWAYS;`, and its loss an event,
+`session.RelayLost += error => GD.Print(error.Message);`.

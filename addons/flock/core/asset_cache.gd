@@ -226,11 +226,11 @@ func adopt(asset_id: String, updated_at: String) -> bool:
 	file.close()
 
 	# A file bigger than the whole budget would evict everything else and still
-	# not fit, so it is dropped rather than kept at the cost of the rest.
+	# not fit, so it is not indexed. The file stays: it is the download's answer,
+	# and the caller moves it out of the cache's way.
 	if _budget_bytes > 0 and size > _budget_bytes:
 		_log("asset %s (%d bytes) exceeds the whole cache budget (%d) — not cached"
 			% [asset_id, size, _budget_bytes])
-		DirAccess.remove_absolute(path)
 		return false
 
 	var key := _key_for(asset_id, updated_at)

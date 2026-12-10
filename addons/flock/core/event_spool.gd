@@ -161,14 +161,21 @@ func count(kind: String = "") -> int:
 func waiting_from_before(recorded_before: String) -> Dictionary:
 	_load()
 	var out := {"events": 0, "log_events": 0, "oldest_at": ""}
+	var before := _comparable_time(recorded_before)
 	for entry in _entries:
 		var at := str(entry.body.get("timestamp", ""))
-		if at.is_empty() or at >= recorded_before:
+		if at.is_empty() or _comparable_time(at) >= before:
 			continue
 		out["events" if entry.kind == FlockSpooledEvent.KIND_EVENT else "log_events"] += 1
-		if out["oldest_at"].is_empty() or at < out["oldest_at"]:
+		if out["oldest_at"].is_empty() or _comparable_time(at) < _comparable_time(out["oldest_at"]):
 			out["oldest_at"] = at
 	return out
+
+
+## [param at] in one form whichever way it was written, `2026-12-10 08:00:00` or
+## `2026-12-10T08:00:00Z` (both UTC), so two times compare as text in time order.
+static func _comparable_time(at: String) -> String:
+	return at.replace("T", " ").trim_suffix("Z")
 
 
 ## Spools one entry, evicting the oldest when the cap is reached.

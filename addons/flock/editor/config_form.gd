@@ -77,6 +77,11 @@ const READ_ONLY_FIELDS := ["game_version_id"]
 ## land in [b]Connection[/b] rather than merely existing somewhere.
 const SETUP_CREDENTIAL_FIELDS := ["api_url", "api_key", "game_name", "game_version"]
 
+## The settings the resolved [code]game_id[/code] and [code]game_version_id[/code]
+## were looked up with. Changing one leaves both naming what the old value found,
+## so [method set_setting] clears them and the panel looks them up again.
+const RESOLVED_FROM_FIELDS := ["api_url", "api_key", "game_version"]
+
 
 ## Which kind of editor a property needs, or an empty String when this form
 ## cannot express it.
@@ -167,13 +172,35 @@ static func for_tab(config: FlockConfig, tab: String) -> Array[Dictionary]:
 	return out
 
 
-## `min,max,step` out of a range hint, with a usable step when none was given.
+## Sets [param property] on [param config]. When it is one of
+## [constant RESOLVED_FROM_FIELDS] and its value really changed (spaces aside),
+## the resolved ids are cleared too, and this answers true: resolve again.
+static func set_setting(config: FlockConfig, property: String, value: Variant) -> bool:
+	var stale: bool = property in RESOLVED_FROM_FIELDS \
+		and str(config.get(property)).strip_edges() != str(value).strip_edges()
+	config.set(property, value)
+	if stale:
+		config.game_id = ""
+		config.game_version_id = ""
+	return stale
+
+
+## `min,max,step` out of a range hint, with a usable step when none was given,
+## and whether "or_greater" or "or_less" lets a value past either end.
 static func range_of(hint_string: String) -> Dictionary:
 	var parts := hint_string.split(",")
 	var minimum := float(parts[0]) if parts.size() > 0 else 0.0
 	var maximum := float(parts[1]) if parts.size() > 1 else 100.0
 	var step := float(parts[2]) if parts.size() > 2 else 0.0
-	return {"min": minimum, "max": maximum, "step": step}
+	var flags := Array(parts).map(func(part: String) -> String: return part.strip_edges())
+	return {"min": minimum, "max": maximum, "step": step,
+		"or_greater": flags.has("or_greater"), "or_less": flags.has("or_less")}
+
+
+## Whether leaving a setting empty gives its default: so exactly when the
+## default is empty (an empty cache folder means the one under user://).
+static func empty_is_default(property_name: String) -> bool:
+	return str(FlockConfig.new().get(property_name)).is_empty()
 
 
 ## Whether a redraw may replace what is currently in a field.

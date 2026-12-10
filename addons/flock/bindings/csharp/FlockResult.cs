@@ -14,6 +14,7 @@ namespace Flock
         public const string NETWORK_UNREACHABLE = "flock.network_unreachable";
         public const string TIMEOUT = "flock.timeout";
         public const string INVALID_RESPONSE = "flock.invalid_response";
+        public const string REDIRECTED = "flock.redirected";
         public const string NOT_INITIALIZED = "flock.not_initialized";
         public const string NOT_SIGNED_IN = "flock.not_signed_in";
         public const string PLAYER_ALREADY_SIGNED_IN = "flock.player_already_signed_in";

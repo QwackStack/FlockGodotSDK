@@ -484,6 +484,9 @@ func verify_email(code: String) -> FlockRequest:
 ## A saved access token that has already expired is renewed before the sign-in
 ## is reported as restored. This is the one place the SDK reads the token's `exp`
 ## claim: everywhere else an expired token is discovered by the server saying so.
+## Only the server refusing the renewal answers `false`. Offline, on a timeout or a
+## server failure the player is restored all the same, plays offline, and the token
+## is renewed by the first call the server answers.
 ##
 ## [b]Only under the same [member FlockConfig.api_key].[/b] A sign-in saved under
 ## another key, or by an earlier version, completes with `false` and a warning, as
@@ -511,17 +514,23 @@ func restore_sign_in() -> FlockRequest:
 		_finish_restore(out, true)
 		return out
 
+	var restored_sign_in := _session._sign_in_number()
 	var refreshing := _session.refresh()
 	var on_done := func(result: FlockResult) -> void:
-		if not result.ok:
-			# refresh() has already cleared the session and raised sign_in_expired
-			# if the server refused the token, and has done neither if the
-			# sign-in ended while the answer was on its way. Nothing usable was
-			# restored in any of those cases.
-			_finish_restore(out, false)
+		var still_held := _session.is_signed_in() and _session._sign_in_number() == restored_sign_in
+		# refresh() ends the sign-in only when the server refused the token (and raises
+		# sign_in_expired); a sign-out or another sign-in on the way ends it too. Offline,
+		# a timeout or a server failure keeps it: the player plays on, and the token is
+		# renewed by a later call.
+		if result.ok or (still_held and result.error_code() != FlockError.NOT_SIGNED_IN):
+			_announce(FlockAuthInfo.METHOD_SIGN_IN_RESTORE)
+			_finish_restore(out, true)
 			return
-		_announce(FlockAuthInfo.METHOD_SIGN_IN_RESTORE)
-		_finish_restore(out, true)
+		# Still held only when there was no refresh token to send: such a sign-in can never
+		# be renewed, so it is not left on the transport.
+		if still_held:
+			_session.forget_tokens_in_memory()
+		_finish_restore(out, false)
 
 	if refreshing.is_done() and refreshing.result != null:
 		on_done.call(refreshing.result)
@@ -541,8 +550,11 @@ func renew_sign_in() -> FlockRequest:
 	return _session.refresh()
 
 
-## Signs out: releases what the player holds server-side, revokes the token, then
-## drops it locally.
+## Signs out: deletes the saved sign-in, releases what the player holds server-side,
+## revokes the token, then drops it locally.
+##
+## [b]The saved sign-in goes first[/b], so a game that quits while the sign-out is
+## still under way does not restore the player on its next launch.
 ##
 ## [b]Push tokens registered through the SDK for this player are unregistered
 ## first[/b], while the session can still prove who is asking — so the next player
@@ -573,6 +585,9 @@ func sign_out() -> FlockRequest:
 	if not _session.is_signed_in():
 		return FlockRequest._succeeded()
 
+	# First, so a game that quits straight after this call starts signed out next
+	# launch. The tokens stay in memory for the steps and the revoke.
+	_session.delete_saved_sign_in()
 	# Each caller gets a handle of its own: one cancelling must not end the sign-out
 	# the others wait on, nor let the next call run the sign-out a second time.
 	_signing_out = FlockRequest.new()
@@ -653,7 +668,7 @@ func _run_sign_out_steps(index: int, out: FlockRequest, signing_out_sign_in: int
 
 
 ## The sign-in being signed out ended before its revoke was sent. Nothing is revoked or
-## cleared: the session, the saved sign-in and the bearer belong to whoever came next.
+## cleared: the session, the bearer and any sign-in saved since belong to whoever came next.
 func _finish_sign_out_of_an_ended_sign_in(out: FlockRequest) -> void:
 	if _session.was_replaced_by_a_new_client():
 		# The saved sign-in and the event hub are the new client's now, and that

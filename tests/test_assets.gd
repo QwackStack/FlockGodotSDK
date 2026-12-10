@@ -1150,6 +1150,7 @@ func _decode_through_provider(t) -> void:
 	downloader.queue_free()
 
 	await _transient_cleanup(t)
+	await _bigger_than_budget(t)
 
 
 func _transient_cleanup(t) -> void:
@@ -1192,6 +1193,45 @@ func _transient_cleanup(t) -> void:
 		"the second reader was not handed a deleted file: %s" % [third_result.error_code()])
 	t.equal(third_result.value, PackedByteArray([4, 5]))
 	t.equal(_files_under(dir), files_before, "and the throwaway file is still deleted")
+
+	downloader.queue_free()
+
+
+func _bigger_than_budget(t) -> void:
+	t.section("C1 — an asset bigger than the whole cache budget is still answered")
+
+	var dir := BYTES_ROOT + "/bigger_than_budget"
+	_wipe(dir)
+	var kit := _kit(t)
+	(kit["http"] as Object).routes = _route_table()
+	var payload := PackedByteArray()
+	payload.resize(1024 * 1024 + 7)
+	payload.fill(9)
+	var downloader := FakeDownloader.new()
+	downloader.outcomes = [{"bytes": payload}]
+	t.root.add_child(downloader)
+	# A budget of one megabyte, smaller than the asset.
+	var bytes_cache := FlockAssetCache.new(dir, true, 1)
+	var provider := FlockAssetProvider.new(
+		kit["http"], kit["session"], kit["events"], kit["cache"], bytes_cache, downloader)
+
+	t.test("the path handed back holds the downloaded bytes")
+	var path: FlockResult = await t.await_request(provider.get_file_path(ASSET_ID))
+	t.check(path.ok, path.error_code())
+	t.check(FileAccess.file_exists(str(path.value)), "the path answered was deleted: " + str(path.value))
+	t.check(not bytes_cache.has(ASSET_ID, UPDATED), "and the asset was not cached")
+
+	t.test("get_bytes reads the bytes rather than failing on a deleted file")
+	var bytes: FlockResult = await t.await_request(provider.get_bytes(ASSET_ID))
+	t.check(bytes.ok, bytes.error_code())
+	t.equal((bytes.value as PackedByteArray).size() if bytes.ok else -1, payload.size())
+
+	t.test("and the file does not stay behind in the cache directory once read")
+	var leftovers := 0
+	for name in DirAccess.get_files_at(dir):
+		if name.ends_with(".bin"):
+			leftovers += 1
+	t.equal(leftovers, 0, "an unindexed file would sit outside the budget for good")
 
 	downloader.queue_free()
 

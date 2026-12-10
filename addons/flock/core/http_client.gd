@@ -254,12 +254,14 @@ func _dispatch(state: Dictionary) -> void:
 	var endpoint: Dictionary = state["endpoint"]
 	var http := HTTPRequest.new()
 	http.timeout = timeout_seconds
+	# A redirect is never followed: see _handle_exchange.
+	http.max_redirects = 0
 	add_child(http)
 
 	http.request_completed.connect(
-		func(result_code: int, status: int, _headers: PackedStringArray, raw: PackedByteArray) -> void:
+		func(result_code: int, status: int, headers: PackedStringArray, raw: PackedByteArray) -> void:
 			http.queue_free()
-			_handle_exchange(state, result_code, status, _answer_as_text(status, raw)),
+			_handle_exchange(state, result_code, status, _answer_as_text(status, raw), headers),
 		CONNECT_ONE_SHOT)
 
 	var started := http.request(
@@ -337,13 +339,23 @@ static func is_utf8(raw: PackedByteArray) -> bool:
 
 
 ## Single point where an exchange outcome becomes a result, a retry, or a failure.
-func _handle_exchange(state: Dictionary, result_code: int, status: int, text: String) -> void:
+func _handle_exchange(state: Dictionary, result_code: int, status: int, text: String,
+		headers: PackedStringArray = PackedStringArray()) -> void:
 	# [b]Only the current configuration's exchanges speak for reachability.[/b] A
 	# request sent before a re-initialize still carries the old address — a dead
 	# port a game was pointed at, or the previous environment — and letting its
 	# outcome arm or clear the latch would decide the new configuration's
 	# reachability from a server it never called.
 	var current := _is_current(state)
+	# A redirect is the server's answer and fails the call: followed, it would carry the
+	# API key and the player's token to whatever address it names. Godot reports the
+	# five it would follow (301, 302, 303, 307, 308) as RESULT_REDIRECT_LIMIT_REACHED
+	# and any other 3xx as a success, so this reads the status.
+	if status >= 300 and status < 400:
+		if current:
+			_clear_offline()
+		_finish_or_retry(state, FlockResult.failure(FlockError.redirected(status, _location_in(headers))))
+		return
 	if result_code != HTTPRequest.RESULT_SUCCESS:
 		# Every transport failure latches, timeouts included. See
 		# FlockError.reached_server(): this engine reports a refused connection
@@ -376,6 +388,14 @@ func _handle_exchange(state: Dictionary, result_code: int, status: int, text: St
 			return
 
 	_finish_or_retry(state, FlockEnvelope.decode(parsed, status, endpoint["shape"]))
+
+
+## The address a redirect points at, off its Location header, or "" when it gave none.
+static func _location_in(headers: PackedStringArray) -> String:
+	for header in headers:
+		if header.to_lower().begins_with("location:"):
+			return header.substr(9).strip_edges()
+	return ""
 
 
 func _finish_or_retry(state: Dictionary, result: FlockResult) -> void:

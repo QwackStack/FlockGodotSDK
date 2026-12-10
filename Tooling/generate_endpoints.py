@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -39,6 +40,9 @@ DEFAULT_SPEC = REPO_ROOT.parent / "flock_openapi.text"
 OUTPUT = REPO_ROOT / "addons" / "flock" / "core" / "endpoints.gd"
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete")
+
+# One row of endpoints.gd's ALL table: its method and path.
+TABLE_ROW = re.compile(r'^\t"\w+": \{"method": "(\w+)", "path": "([^"]+)"')
 
 # Routes that must never be retried automatically, even on a transient failure.
 #
@@ -87,6 +91,10 @@ def response_shape(operation: dict) -> str:
     name = ref.rsplit("/", 1)[-1] if ref else ""
 
     if not name:
+        # An inline object or array (the analytics and log_event writes declare
+        # `{"type": "object", "additionalProperties": true}`) is a body at the root.
+        if schema.get("type") in ("object", "array") or "properties" in schema or "items" in schema:
+            return "ROOT"
         # No declared schema: an empty body is a legitimate success here.
         return "EMPTY"
     if name.startswith("GenericResponse_"):
@@ -113,9 +121,11 @@ def endpoint_key(operation_id: str, method: str, path: str, taken: set) -> str:
 
     FastAPI operation ids look like `player_auth_test_v1_player_auth_test_get`:
     the part before `_v1_` is the handler's own name, which is already the most
-    readable identifier available. Fall back to the path when that is absent, and
-    disambiguate collisions with the method rather than a counter, so the key
-    never shifts when unrelated routes are added.
+    readable identifier available. Fall back to the path when that is absent.
+    Two routes that make the same name are told apart by the method of the one
+    that comes LATER in the spec, so a new route placed before an existing one of
+    the same name takes the plain name from it: compare keys by method and path,
+    as --diff does for routes the spec no longer has, never by key alone.
     """
     base = operation_id.split("_v1_")[0] if "_v1_" in operation_id else ""
     if not base:
@@ -280,8 +290,11 @@ def diff(rows: list[dict]) -> int:
     missing = [r for r in rows if f'"{r["key"]}":' not in current]
     stale = [r for r in rows if f'"{r["key"]}":' in current and entry_line(r).strip() not in
              (line.strip() for line in current.splitlines())]
+    in_spec = {(r["method"], r["path"]) for r in rows}
+    gone = [line.strip() for line in current.splitlines()
+            if (found := TABLE_ROW.match(line)) and (found.group(1), found.group(2)) not in in_spec]
 
-    if not missing and not stale:
+    if not missing and not stale and not gone:
         print(f"endpoints.gd agrees with the spec on all {len(rows)} operations")
         return 0
     if missing:
@@ -292,6 +305,10 @@ def diff(rows: list[dict]) -> int:
         print(f"\n{len(stale)} route(s) present but differing from the spec:")
         for row in stale:
             print(entry_line(row))
+    if gone:
+        print(f"\n{len(gone)} route(s) in endpoints.gd that the spec no longer has:")
+        for line in gone:
+            print("\t" + line)
     print("\nDifferences are informational — this file is hand-maintained.")
     return 0
 

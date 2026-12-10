@@ -214,6 +214,18 @@ static func logins_in(answer: Variant) -> Array:
 	return logins
 
 
+## True when [param answer] lists its servers and none carries a login: Flock
+## serves STUN alone, as it does when the relay is switched off (or paused) for
+## the game. False for an answer without that list, which is unreadable.
+static func lists_no_login(answer: Variant) -> bool:
+	if not answer is Dictionary or not answer.get("ice_servers") is Array:
+		return false
+	for entry: Variant in answer["ice_servers"]:
+		if entry is Dictionary and entry.get("credential") is String and not (entry["credential"] as String).is_empty():
+			return false
+	return true
+
+
 ## A "turn:host[:port][?transport=udp|tcp]" or "turns:host[:port][?transport=tcp]"
 ## address as `host`, `port` and `way`; empty for anything else.
 static func read_server(url: String) -> Dictionary:

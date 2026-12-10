@@ -71,6 +71,7 @@ func run(t) -> void:
 	await _snapshot_cache(t)
 	await _template_rows_per_player(t)
 	await _clear_cache(t)
+	await _walk_crossed_by_write(t)
 	await _client_wiring(t)
 	_cleanup()
 
@@ -792,6 +793,42 @@ func _clear_cache(t) -> void:
 	t.equal(http.count(TEMPLATES), before + 1)
 
 
+# ── A write landing while the player's rows are being walked ─────────────────
+
+func _walk_crossed_by_write(t) -> void:
+	t.section("P3 — a write lands while the player's rows are on the way")
+
+	var kit := _kit(t, true, false, true)
+	var http = kit["http"]
+	var provider := FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+	var table := _route_table()
+	# The first walk's page is held back until after the write; a later walk reads what the
+	# server holds once the write is in.
+	table[DATA_LIST] = [
+		{"held": true, "text": '{"items":[' + _row_with("pd-1", "tpl-1", "old") + '],"page":1,"limit":10,"total":1}'},
+		{"text": '{"items":[' + _row_with("pd-1", "tpl-1", "new") + '],"page":1,"limit":10,"total":1}'},
+	]
+	http.routes = table
+
+	var walking := provider.get_my_data_by_template("tpl-1")
+	await t.settle()
+	provider._apply_server_player_data(FlockPlayerData.from_dict(_parse(_row_with("pd-1", "tpl-1", "new"))))
+	http.release()
+	var during: FlockResult = await t.await_request(walking)
+
+	t.test("the walk that crossed the write answers with the written row, not the one before it")
+	t.check(during.ok and during.value != null, _describe(during))
+	if during.ok and during.value != null:
+		t.equal((during.value as FlockPlayerData).data.get_string("test"), "new")
+
+	t.test("the next read does not serve the rows from before the write")
+	var after: FlockResult = await t.await_request(provider.get_my_data_by_template("tpl-1"))
+	t.check(after.ok and after.value != null, _describe(after))
+	if after.ok and after.value != null:
+		t.equal((after.value as FlockPlayerData).data.get_string("test"), "new")
+	t.equal(http.count(DATA_LIST), 2, "the rows from before the write were kept, so nothing was walked again")
+
+
 # ── Client wiring ────────────────────────────────────────────────────────────
 
 func _client_wiring(t) -> void:
@@ -844,6 +881,11 @@ func _template(id: String, name: String, tag: String) -> String:
 func _row(id: String, template_id: String) -> String:
 	return '{"id":"%s","player_template_id":"%s","game_id":"game-1","player_id":"p-1","data":[],"created_at":"","updated_at":""}' % [
 		id, template_id]
+
+
+func _row_with(id: String, template_id: String, value: String) -> String:
+	return '{"id":"%s","player_template_id":"%s","game_id":"game-1","player_id":"p-1","data":[{"type":"string","value":"%s","type_name":"player","field_name":"test"}],"created_at":"","updated_at":""}' % [
+		id, template_id, value]
 
 
 ## [b]Registered specific-first.[/b] `Dictionary` iteration is insertion-ordered

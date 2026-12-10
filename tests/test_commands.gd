@@ -103,6 +103,7 @@ func run(t) -> void:
 	await _money_rule(t)
 	await _flushing(t)
 	await _write_order(t)
+	await _one_live_write_at_a_time(t)
 	await _token_renewal(t)
 	await _waiting_for_a_connection(t)
 	await _player_change_during_row_read(t)
@@ -850,6 +851,47 @@ func _write_order(t) -> void:
 	t.check(live.ok and not (live.value as FlockCommandResult).was_queued)
 	t.equal(clear["http"].count(KEY_WRITE), 1)
 	t.equal(clear_provider.pending_write_count(), 0)
+
+
+## A write the transport retries must not land after a newer one and overwrite it.
+func _one_live_write_at_a_time(t) -> void:
+	t.section("P4 — a player's live writes go out one at a time")
+
+	t.test("a write made while an earlier one is retried goes out after it, and a cancelled one never")
+	var kit := _kit(t)
+	kit["http"].routes = _route_table()
+	var provider := _provider(kit, _player_of(kit))
+	kit["http"].routes[KEY_WRITE] = [{"held": true, "status": 503, "text": '{"detail":"busy"}'},
+		{"text": _KEY_RESPONSE}]
+	var first := provider.update_player_data_field("row-1", "Level", "level-5")
+	await t.settle()
+	var second := provider.update_player_data_field("row-1", "Level", "level-6")
+	var given_up := provider.update_player_data("row-1", {"Level": "level-7"})
+	given_up.cancel()
+	await t.settle()
+	t.equal(kit["http"].count(KEY_WRITE) + kit["http"].count(BULK_WRITE), 1, "only the first write is out")
+	kit["http"].release()
+	var newest: FlockResult = await t.await_request(second)
+	t.check((await t.await_request(first)).ok, "the first write is answered once retried")
+	t.check(newest.ok and not (newest.value as FlockCommandResult).was_queued, _describe_result(newest))
+	t.equal(_values_sent(kit, KEY_WRITE), ["level-5", "level-5", "level-6"],
+		"the retried older write is sent before the newer one, never after it")
+	for _frame in 5:
+		await t.settle()
+	t.equal(kit["http"].count(BULK_WRITE), 0, "the write cancelled while it waited is never sent")
+
+	t.test("a write still waiting when its player changes is not sent as the next player")
+	var switching := _kit(t)
+	switching["http"].routes = _route_table()
+	var switching_provider := _provider(switching, _player_of(switching))
+	switching["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}, {"text": _KEY_RESPONSE}]
+	switching_provider.update_player_data_field("row-1", "Level", "p1-first")
+	await t.settle()
+	var waiting := switching_provider.update_player_data_field("row-1", "Level", "p1-second")
+	switching["session"].adopt({"player_id": "p-2", "access_token": "access-p2", "refresh_token": "r2"}, "email")
+	switching["http"].release()
+	t.equal((await t.await_request(waiting)).error_code(), FlockError.CANCELLED)
+	t.equal(_values_sent(switching, KEY_WRITE), ["p1-first"])
 
 
 # ── Token renewal ────────────────────────────────────────────────────────────

@@ -25,6 +25,10 @@ const NETWORK_UNREACHABLE := "flock.network_unreachable"
 const TIMEOUT := "flock.timeout"
 ## A response arrived but could not be decoded, or lacked what its shape promised.
 const INVALID_RESPONSE := "flock.invalid_response"
+## The server answered with a redirect (HTTP 3xx), which the SDK never follows: it
+## would carry the API key and the player's token on to the address it names. The
+## message names that address when the server gave one.
+const REDIRECTED := "flock.redirected"
 ## The SDK has not been configured yet.
 const NOT_INITIALIZED := "flock.not_initialized"
 ## The call needs a signed-in player and there is none.
@@ -282,6 +286,14 @@ static func from_status(p_status: int, p_message: String = "") -> FlockError:
 	return FlockError.make(code_for_status(p_status), text, p_status)
 
 
+## A redirect the SDK did not follow, naming [param location] (its Location header)
+## when the server gave one.
+static func redirected(p_status: int, location: String = "") -> FlockError:
+	var to := " to %s" % [location] if not location.is_empty() else ""
+	return FlockError.make(REDIRECTED,
+		"The server answered HTTP %d, a redirect%s, which the SDK does not follow" % [p_status, to], p_status)
+
+
 ## Gives this failure the fix the place that made it knows, and returns it.
 func with_fix(p_fix: String) -> FlockError:
 	fix = p_fix
@@ -335,7 +347,7 @@ static func describe_transport(p_result: int) -> String:
 		HTTPRequest.RESULT_REQUEST_FAILED:
 			return "the request could not be sent"
 		HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED:
-			return "the server redirected too many times"
+			return "the server answered with a redirect, which is not followed"
 		HTTPRequest.RESULT_TIMEOUT:
 			return "no answer in time"
 	return "the exchange failed (HTTPRequest result %d)" % [p_result]

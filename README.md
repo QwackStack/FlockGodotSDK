@@ -246,7 +246,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | [Shop and inventory](addons/flock/docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
 | [Leaderboards](addons/flock/docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
 | [Notifications](addons/flock/docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
-| [Multiplayer: parties, sessions, matchmaking and playing together](addons/flock/docs/multiplayer.md) | Parties by invite code; private sessions by join code, heartbeats, the host's calls; searching a queue alone or as a party; connecting the players directly, letting only the session's players in; their signals and how each ends |
+| [Multiplayer: parties, sessions, matchmaking and playing together](addons/flock/docs/multiplayer.md) | Parties by invite code; private sessions by join code, heartbeats, the host's calls; searching a queue alone or as a party; connecting the players directly or through Flock's relay, letting only the session's players in; their signals and how each ends |
 | [Assets](addons/flock/docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
 | [Analytics](addons/flock/docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
 | [Diagnostics](addons/flock/docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
@@ -281,6 +281,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Multiplayer sessions — host, join by code, my seat after a restart, heartbeats, host's calls, change signals | ✅ | ✅ |
 | Matchmaking — search a queue alone or as a party, cancel, the match's session, signals | ✅ | ✅ |
 | Connecting players directly — the host listens and publishes its addresses, players connect, Godot's own networking | ✅ | ✅ |
+| Playing through Flock's relay — players on any network with no port forwarded (unless the game sets RELAY_NEVER), UDP, TCP or TLS, Godot's own networking | ✅ | ✅ |
 | Analytics — sessions, events, transactions, crash reports, logs | ✅ | ✅ |
 | Analytics defaults — launch events, standard parameters, tracking-plan calls, performance windows | ✅ | ✅ |
 | Errors the game did not handle, reported automatically (Godot 4.5 and later) | ✅ | ✅ |
@@ -294,7 +295,6 @@ each version is in the [CHANGELOG](CHANGELOG.md).
 
 Not in this release, and planned for the ones that follow:
 
-- **Multiplayer**: the Flock relay, for players a direct connection cannot reach.
 - **Payment validation**: store receipts checked by the server, real-money shop items, web checkout.
 - **Push tokens from the platform**: today the game passes the token its push plugin gives it.
 - **Assets**: lookup by name, preloading and download progress.

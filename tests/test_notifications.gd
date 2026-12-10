@@ -439,6 +439,23 @@ func _watermark(t) -> void:
 	t.equal(_ids(filtered.observe([unread, read_elsewhere, seed_row], 50, true)), ["f-1"],
 		"a row the filtered read could not show is still announced, and the filtered one is not repeated")
 
+	t.test("a stale read from the cache that reaches the cutoff does not forget what was announced")
+	# 15 new arrive; a live summary of 10 announces the newest 10 without reaching the
+	# cutoff. Offline, a read served from the cache shows only rows from before the 15.
+	# Back online, the same summary must not raise those 10 again.
+	var stale := FlockNotificationWatermark.new()
+	stale.observe([seed_row], 10, true)
+	var arrived: Array = []
+	for n in range(15, 0, -1):
+		arrived.append(_note("s-%d" % [n], "2026-09-13T13:00:%02d.000000" % [n]))
+	var summary := arrived.slice(0, 10)
+	t.equal(_ids(stale.observe(summary, 10, true)).size(), 10, "the live summary announces the newest 10")
+	t.equal(_ids(stale.observe([seed_row], 10, true)), [], "the cached read holds nothing new")
+	t.equal(stale.newest_created_at, "2026-09-13T10:00:00.000000", "and the cutoff did not move")
+	t.equal(_ids(stale.observe(summary, 10, true)), [], "back online, the same 10 are not raised again")
+	t.equal(_ids(stale.observe(arrived + [seed_row], 50, true)), ["s-1", "s-2", "s-3", "s-4", "s-5"],
+		"and a read that reaches back still announces the other 5")
+
 	t.test("ids announced ahead of the cutoff are bounded, oldest dropped first")
 	var capped := FlockNotificationWatermark.new()
 	capped.observe([seed_row], 50, true)

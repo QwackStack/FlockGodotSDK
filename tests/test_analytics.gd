@@ -372,6 +372,19 @@ func _spool_on_disk(t) -> void:
 		"draining one stream must not touch the other")
 
 	_cleanup()
+	t.test("C2 — an entry from before the launch counts whichever way its time is written")
+	# The launch's time is written with a space; a session end recovered from an earlier
+	# launch carries `T` and `Z`. Compared as written, `T` sorts after the space, so an end
+	# from earlier the same day never counted as waiting from before.
+	var dated := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 10)
+	dated.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"timestamp": "2026-12-10T08:00:00Z"}))
+	dated.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"timestamp": "2026-12-10 08:30:00"}))
+	dated.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"timestamp": "2026-12-10T10:00:00Z"}))
+	var waiting := dated.waiting_from_before("2026-12-10 09:00:00")
+	t.equal(waiting["events"], 2, "the recovered end at 08:00 and the event at 08:30, not the one at 10:00")
+	t.equal(waiting["oldest_at"], "2026-12-10T08:00:00Z", "and the oldest is the recovered end, as it was written")
+
+	_cleanup()
 	t.test("C2 — the spool survives a fresh instance over the same files")
 	var written := FlockEventSpool.new(_cache(), SPOOL_SCOPE, 10)
 	written.add(FlockSpooledEvent.make(FlockSpooledEvent.KIND_EVENT, {"event_name": "persisted"}))
@@ -1539,6 +1552,22 @@ func _heartbeat_makes_no_call(t) -> void:
 	_teardown(ok_kit)
 	_cleanup()
 
+	t.test("C3 — a session end answered by an empty 200 keeps the marker")
+	# A proxy or a captive portal can answer for the server; the server itself always
+	# sends {"ok": true}, so an empty success says nothing about whether the end arrived.
+	var empty_kit := _kit(t)
+	empty_kit["http"].routes = {
+		SESSIONS: [{"status": 200, "text": '{"session_id":"s-empty"}'},
+			{"status": 200, "text": ""}],
+	}
+	await t.await_request(empty_kit["provider"].start_session())
+	var empty_end = await t.await_request(empty_kit["provider"].end_session())
+	t.equal(empty_end.error_code(), FlockError.INVALID_RESPONSE, "the end is not reported as delivered")
+	t.equal(str(_next_launch_marker_after_kit(empty_kit, 5152).get("session_id")), "s-empty",
+		"and it is left for the next launch to deliver")
+	_teardown(empty_kit)
+	_cleanup()
+
 	t.test("C3 — backgrounding drains the spool")
 	# The last reliable chance on a platform that can kill a backgrounded app
 	# without giving it another frame.
@@ -1959,6 +1988,23 @@ func _queue_correctness(t) -> void:
 	t.equal(key["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 1)[0].attempts, 0,
 		"a 401 is about the key or the sign-in, not the server failing")
 	_teardown(key)
+	_cleanup()
+
+	t.test("G3 — a 200 or a 204 with an empty body keeps the batch")
+	# A proxy or a captive portal answering for the server: nothing says the events arrived.
+	var empty := _kit(t)
+	empty["http"].routes = {EVENTS_BATCH: [{"status": 200, "text": ""}, {"status": 204, "text": ""},
+		{"status": 200, "text": '{"ok":true,"count":1}'}]}
+	empty["provider"].record_event("kept_through_an_empty_answer")
+	var empty_report: FlockFlushResult = (await t.await_request(empty["provider"].flush())).value
+	t.equal(empty_report.sent, 0, "an empty 200 is not a delivery")
+	t.equal(empty["provider"].waiting_event_count(), 1, "and the event is still waiting")
+	await t.await_request(empty["provider"].flush())
+	t.equal(empty["provider"].waiting_event_count(), 1, "an empty 204 keeps it too")
+	var real_report: FlockFlushResult = (await t.await_request(empty["provider"].flush())).value
+	t.equal(real_report.sent, 1, "the server's own answer delivers it")
+	t.equal(empty["provider"].waiting_event_count(), 0)
+	_teardown(empty)
 	_cleanup()
 
 	t.test("G3 — the periodic flush waits longer after each failure the server answered")

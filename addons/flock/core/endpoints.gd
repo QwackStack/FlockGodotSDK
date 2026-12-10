@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 109 rows — 108 distinct `/v1` operations plus the one documented alias row
+## 110 rows — 109 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 63, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
+## EMPTY 0, ENVELOPED 64, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -77,10 +77,10 @@ const ALL_SHAPES := [
 ## declares is required, nullable ones included[/b]. So stripping would make a
 ## row holding an authored null impossible to write at all.
 ##
-## [b]The six analytics and log_event routes are ROOT, and the spec says they
-## declare no 200 schema at all.[/b] That is the one place this table knowingly
-## disagrees with the document it was seeded from, so it is recorded here rather
-## than left to look like a mistake. Measured against the running backend on
+## [b]The six analytics and log_event routes are ROOT: the spec declares each
+## 200 body as an inline object of any members, not a named model.[/b] The table
+## was first seeded as EMPTY from them, because the seeding read only a named
+## model, so it is recorded here. Measured against the running backend on
 ## 2026-09-09, every one of them answers a real body:
 ## [codeblock]
 ## POST /v1/analytics/events         -> {"ok": true, "count": 1}
@@ -101,10 +101,8 @@ const ALL_SHAPES := [
 ## does declare no schema is still a thing the API can add; the assertion exists
 ## so the next one is added deliberately instead of drifting back in.
 ##
-## `python Tooling/generate_endpoints.py --diff` will report these six as
-## disagreeing with the spec. That is expected and is the same class as the
-## `retryable` divergences above: the tool derives a guess from the document,
-## and the document understates what the server sends.
+## `python Tooling/generate_endpoints.py --diff` reads such an inline body as
+## ROOT, so it agrees with the table on these six.
 const ALL := {
 	"add_game_funds": {"method": "POST", "path": "/v1/game_command/add_game_funds", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"cancel_scheduled_notification": {"method": "DELETE", "path": "/v1/notification/schedule/{scheduled_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
@@ -207,6 +205,8 @@ const ALL := {
 	"player_unlink": {"method": "POST", "path": "/v1/player/unlink/{provider}", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	# Retryable: a second send replaces the first with the same values (measured; players read the connection again).
 	"publish_multiplayer_session_connection": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/connection-info", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	# Retryable for the same reason: a seated player's second send replaces its first.
+	"publish_seat_connection_info": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/participants/me/connection-info", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	# Not retryable: every send records a transaction, so a re-send after a reply
 	# lost in transit records one purchase twice.

@@ -68,7 +68,13 @@ var _data_by_id: Dictionary = {}
 
 ## The ids in [member _data_by_id] a write put there (see [method _apply_server_player_data]),
 ## which a reconnect must not drop: a queued write's change would vanish before it is sent.
+## Each maps to the [member _row_changes] count the write made.
 var _rows_from_writes: Dictionary = {}
+
+## Counts every write, eviction and clear of player rows. A walk of a player's rows that
+## sees it move while its pages are on the way holds rows from before the change, so it
+## answers its caller but does not keep them for the launch.
+var _row_changes: int = 0
 
 ## Player id -> { template id -> [FlockPlayerData] }.
 ##
@@ -496,6 +502,7 @@ func clear_cache() -> void:
 	_data_by_id.clear()
 	_rows_from_writes.clear()
 	_rows_by_player.clear()
+	_row_changes += 1
 
 
 ## Forgets the per-player rows only, keeping the templates.
@@ -506,6 +513,7 @@ func clear_player_data_cache() -> void:
 	_rows_by_player.clear()
 	_data_by_id.clear()
 	_rows_from_writes.clear()
+	_row_changes += 1
 	_forget_in_flight(_KEY_MY_ROWS)
 
 
@@ -527,8 +535,9 @@ func clear_player_data_cache() -> void:
 func _apply_server_player_data(row: FlockPlayerData) -> void:
 	if row == null or row.id.is_empty():
 		return
+	_row_changes += 1
 	_data_by_id[row.id] = row
-	_rows_from_writes[row.id] = true
+	_rows_from_writes[row.id] = _row_changes
 
 	# Only when that player's rows have already been walked. The map is
 	# all-or-nothing — a hit means every row is present — so seeding it with a
@@ -565,6 +574,7 @@ func _evict_player_cache_by_row(player_data_id: String) -> void:
 		return
 	_data_by_id.erase(player_data_id)
 	_rows_from_writes.erase(player_data_id)
+	_row_changes += 1
 	_forget_in_flight(_KEY_DATA + player_data_id)
 
 	# The walked map cannot lose one row and stay all-or-nothing, so the player
@@ -602,12 +612,14 @@ func _my_rows() -> FlockRequest:
 
 	var out := FlockRequest.new()
 	_share(key, out)
-	_walk_pages(out, player, 1, {})
+	_walk_pages(out, player, 1, {}, _row_changes)
 	return out
 
 
-## One page of the walk, recursing until the total is covered.
-func _walk_pages(out: FlockRequest, player: String, page: int, collected: Dictionary) -> void:
+## One page of the walk, recursing until the total is covered. [param changes_at_start]
+## is [member _row_changes] when the walk began.
+func _walk_pages(out: FlockRequest, player: String, page: int, collected: Dictionary,
+		changes_at_start: int) -> void:
 	_when_done(get_player_data(player, page, DEFAULT_PAGE_SIZE),
 		func(result: FlockResult) -> void:
 			if not result.ok:
@@ -619,9 +631,20 @@ func _walk_pages(out: FlockRequest, player: String, page: int, collected: Dictio
 				# creates one row per template per player.
 				collected[(row as FlockPlayerData).player_template_id] = row
 			if answer.has_more() and page < _MAX_PAGES:
-				_walk_pages(out, player, page + 1, collected)
+				_walk_pages(out, player, page + 1, collected, changes_at_start)
 				return
-			_rows_by_player[player] = collected
+			if _row_changes != changes_at_start:
+				# A write, eviction or clear landed while the pages were on the way: these
+				# rows may predate it, so they are not kept, and a row written meanwhile
+				# replaces the one the server sent before the write.
+				for row_id in _rows_from_writes:
+					var written: FlockPlayerData = _data_by_id.get(row_id)
+					if written != null and written.player_id == player \
+							and int(_rows_from_writes[row_id]) > changes_at_start \
+							and not written.player_template_id.is_empty():
+						collected[written.player_template_id] = written
+			else:
+				_rows_by_player[player] = collected
 			out._complete(FlockResult.success(collected)))
 
 

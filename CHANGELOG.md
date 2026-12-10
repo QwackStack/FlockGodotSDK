@@ -5,6 +5,90 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-10
+
+Playing through Flock's relay: `start_multiplayer()` reaches a host on another network through Flock's relay, so
+players on different networks play together with no port forwarded, and the game's networking code is the same as for
+a direct connection.
+
+### Added
+
+- **Godot's networking through the relay**: the game's `ENetMultiplayerPeer` talks to sockets on the player's own device,
+  and the SDK carries their packets through the player's address on Flock's relay (over UDP, TCP or TLS, whichever the
+  network allows). `@rpc`, `MultiplayerSpawner`, `MultiplayerSynchronizer` and `player_id_of_peer()` work as for a
+  direct connection, and a relayed player is held until Flock has verified its join token, like anyone else. The host
+  keeps up to 64 relay addresses at once, counting ones it never let in; one never let in gives its place up after 30
+  seconds once that is full. A player's game receives packets from the host's relay address alone.
+- **`FlockMultiplayerSession.use_relay`** (C# `UseRelay`), set before `start_multiplayer()`:
+  - `RELAY_WHEN_NEEDED` (the default): the host publishes its direct addresses and its relay address; a player on the
+    host's network tries its LAN address, and the relay when the host does not answer there within 3 seconds, and a
+    player on another network goes through the relay, or, when its own relay cannot open, to the host's public address
+    (failing with the relay's code, naming that address, when it does not answer either). A host whose relay cannot
+    open hosts directly, with a warning (none when the relay is off for the game).
+  - `RELAY_ALWAYS`: the host listens on its own device alone and publishes its relay address only; a player goes through
+    the relay, and is refused with `flock.relay_not_offered` when the host published none.
+  - `RELAY_NEVER`: direct only, as before; a player is refused with `flock.could_not_connect` when the host is reached
+    through the relay alone.
+- **`relay_lost(error)`** on the session (C# `RelayLost`): the relay stopped working mid-game, once per start,
+  with `flock.relay_lost` saying why. A relay that stops while a player is still joining fails its `start_multiplayer()`
+  with `flock.relay_lost` instead.
+- A player going through the relay publishes its relay address on its seat, and the host lets it in through its own
+  relay (a relay may give each player an address of its own).
+
+### Changed
+
+- **`start_multiplayer()` opens the relay by default**: a host now also asks Flock for its relay logins and publishes
+  mode `relay`, and a player on another network connects through the relay rather than to the host's public address.
+  Set `use_relay` to `RELAY_NEVER` for the earlier behaviour. Every player going through the relay runs 1.11.0 or later,
+  the host included; an earlier player connects to a 1.11.0 host's public address as before (which needs the host's
+  port forwarded across networks), and cannot reach a `RELAY_ALWAYS` host.
+- The relay address is given back when the session ends, hosting moves, or the game closes or replaces its peer.
+
+### Fixed
+
+- A wrong relay login on a relay that answers it with 400 (where others answer 401) now reads as the login refused,
+  with the fix to start again for a fresh login, rather than "refused an address (400)". A 400 before the relay's
+  challenge still reads as an address refused.
+- A relay that stops while a player joins fails `start_multiplayer()` with `flock.relay_lost` only; the session no
+  longer also raises `relay_lost`. Over TLS, the relay keeps up with a busy host (it read one TLS record per pass).
+- A party member who left or was removed from the party's last match no longer hears it again when the party's search
+  is read again, and a search reading asked for just as another player signed in is still sent.
+- A host whose public address cannot be found is warned correctly: with `RELAY_NEVER` only players on its own network
+  can join. A relay answer the SDK cannot read fails with `flock.invalid_response` and a fix, rather than reading as
+  the relay switched off.
+- Cancelling a host's `start_multiplayer()` while its relay opens frees the port at once.
+- Through the relay: a player the host dropped who comes back is heard at once, not after up to ten minutes; a host stops
+  keeping the relay open for players who left; an address the relay reserved but answered too late for is given back;
+  a player's bridge carries only the game's own networking socket.
+- `restore_sign_in()` answers true when the saved token has expired and the server cannot be reached: the player plays
+  offline and the token is renewed later. Only the server refusing the token answers false (it answered false before
+  while leaving the player signed in).
+- `sign_out()` deletes the saved sign-in before anything else, so a game that quits right after signing out starts
+  signed out on the next launch.
+- A 403 on a token renewal (from a proxy or a firewall) no longer signs the player out; the token is kept and renewed later.
+- A redirect is no longer followed, so the player's token and the API key never go to another address: the call fails
+  with the new code `flock.redirected`, naming the address, and the fix says to set `api_url` to the final https address.
+- A player's saves (`update_player_data`, `update_player_data_field`, `unlock_achievement`) go out one at a time, so a
+  retried older save can no longer overwrite a newer one.
+- `Flock.set_token_store(null)` after initializing goes back to the default saved sign-in instead of leaving none.
+- Reading your own player data while an update, a shop purchase or a player-data cache clear lands no longer keeps the
+  old value for the rest of the launch.
+- An asset bigger than the whole asset cache budget is still downloaded and readable; `get_file_path` answered a path
+  that had already been deleted.
+- After a read served from the cache while offline, notifications already announced are not raised again through
+  `notification_received` once back online.
+- A 200 or 204 with an empty body (from a proxy) no longer deletes queued analytics events or a session end; they are
+  kept and sent again.
+- A session end recovered from an earlier launch the same day now counts in the tracking-health pending counts.
+- Content code: a dashboard name carrying an invisible text-direction mark (common in Arabic names) no longer breaks
+  the generated GDScript, and a name starting with an Arabic-Indic digit makes a valid class or constant name.
+  `--check` reports generated files the dashboard no longer has, and renaming only a name's capitals no longer leaves
+  the old C# file on a case-sensitive disk.
+- In the Flock window, changing the API address, the API key or the game version name clears the resolved game and version and looks
+  them up again at once; until then the checklist, Play and export say the version is not resolved. Open-ended number
+  settings (the hitch threshold) accept values past their usual maximum, and the Generated code path field no longer
+  suggests leaving it empty.
+
 ## [1.10.0] - 2026-12-10
 
 The relay client: the SDK reaches Flock's relay (a TURN relay) and keeps an address on it, the part that lets players on

@@ -219,6 +219,7 @@ func _hold() -> void:
 ## Sends one held call. Overridden by the tests, which answer through [method _on_hold_answered].
 func _send_hold(url: String, headers: PackedStringArray, hold_number: int, token_change_count: int) -> void:
 	var request := HTTPRequest.new()
+	request.max_redirects = 0  # it carries the player's token and the API key
 	request.timeout = TIMEOUT_SECONDS
 	add_child(request)
 	_request = request
