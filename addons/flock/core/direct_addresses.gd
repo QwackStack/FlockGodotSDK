@@ -210,6 +210,12 @@ static func stun_request(transaction: PackedByteArray) -> PackedByteArray:
 ## The IPv4 address a binding success answering [param transaction] names (the
 ## XOR-MAPPED-ADDRESS, else the older MAPPED-ADDRESS); empty for anything else.
 static func public_address_in_stun_answer(answer: PackedByteArray, transaction: PackedByteArray) -> String:
+	var seen_at := public_endpoint_in_stun_answer(answer, transaction)
+	return seen_at.left(seen_at.rfind(":")) if not seen_at.is_empty() else ""
+
+
+## The same answer's IPv4 address and port, "a.b.c.d:port"; empty for anything else.
+static func public_endpoint_in_stun_answer(answer: PackedByteArray, transaction: PackedByteArray) -> String:
 	if answer.size() < 20 or _u16(answer, 0) != _BINDING_SUCCESS or _u32(answer, 4) != _MAGIC_COOKIE:
 		return ""
 	for i in 12:
@@ -227,10 +233,10 @@ static func public_address_in_stun_answer(answer: PackedByteArray, transaction: 
 		# Family 0x01 is IPv4: a reserved byte, the family, the port, then four address bytes.
 		if length >= 8 and answer[value + 1] == 0x01:
 			if kind == _XOR_MAPPED_ADDRESS:
-				var masked := _u32(answer, value + 4) ^ _MAGIC_COOKIE
-				return "%d.%d.%d.%d" % [(masked >> 24) & 0xFF, (masked >> 16) & 0xFF, (masked >> 8) & 0xFF, masked & 0xFF]
+				var seen := FlockRelayWire.read_xor_address(answer.slice(value, value + length), transaction)
+				return "%s:%d" % [seen["address"], seen["port"]]
 			if kind == _MAPPED_ADDRESS and plain.is_empty():
-				plain = "%d.%d.%d.%d" % [answer[value + 4], answer[value + 5], answer[value + 6], answer[value + 7]]
+				plain = "%d.%d.%d.%d:%d" % [answer[value + 4], answer[value + 5], answer[value + 6], answer[value + 7], _u16(answer, value + 2)]
 		position = value + length + ((4 - length % 4) % 4)
 	return plain
 
@@ -268,6 +274,20 @@ static func find_public_address(servers: Array, wait_seconds: float = STUN_WAIT_
 		if not found.is_empty():
 			return found
 	return ""
+
+
+## [param servers] ({host, port} each) with each name looked up to its IPv4
+## address, a server whose name cannot be looked up left out. Runs over frames.
+static func servers_looked_up(servers: Array) -> Array:
+	var tree := Engine.get_main_loop() as SceneTree
+	var found: Array = []
+	if tree == null:
+		return found
+	for server in servers:
+		var address: String = await _look_up(tree, str(server["host"]), STUN_WAIT_SECONDS)
+		if not address.is_empty():
+			found.append({"host": address, "port": int(server["port"])})
+	return found
 
 
 ## [param host]'s IPv4 address, looked up without blocking the game; empty when

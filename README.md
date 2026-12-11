@@ -281,7 +281,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Multiplayer sessions — host, join by code, my seat after a restart, heartbeats, host's calls, change signals | ✅ | ✅ |
 | Matchmaking — search a queue alone or as a party, cancel, the match's session, signals | ✅ | ✅ |
 | Connecting players directly — the host listens and publishes its addresses, players connect, Godot's own networking | ✅ | ✅ |
-| Playing through Flock's relay — players on any network with no port forwarded (unless the game sets RELAY_NEVER), UDP, TCP or TLS, Godot's own networking | ✅ | ✅ |
+| Playing through Flock's relay — players on any network with no port forwarded (unless the game sets RELAY_NEVER), UDP, TCP or TLS, Godot's own networking, moving to a direct path once one opens | ✅ | ✅ |
 | Analytics — sessions, events, transactions, crash reports, logs | ✅ | ✅ |
 | Analytics defaults — launch events, standard parameters, tracking-plan calls, performance windows | ✅ | ✅ |
 | Errors the game did not handle, reported automatically (Godot 4.5 and later) | ✅ | ✅ |

@@ -1021,9 +1021,13 @@ func _minting_for_the_seat(t) -> void:
 
 	t.test("the logins are asked for with the session, and the relay Flock lists is opened")
 	kit["http"].routes[MINT] = [answer.call(["turn:127.0.0.1:%d?transport=udp" % port])]
+	var stun_servers_before: Variant = provider._stun_servers
+	provider._stun_servers = null
 	var result: FlockResult = await t.await_request(provider._open_relay(held, _quick()))
 	t.check(result.ok, str(result))
 	t.equal(JSON.parse_string(kit["http"].bodies[MINT]), {"session_id": held.id})
+	t.equal(provider._stun_servers, [{"host": "127.0.0.1", "port": port}], "the STUN servers it lists kept, for a direct path")
+	provider._stun_servers = stun_servers_before
 	if result.ok:
 		await _close(t, result.value)
 

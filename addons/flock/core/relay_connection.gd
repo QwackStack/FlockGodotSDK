@@ -130,10 +130,10 @@ var _bridge: FlockRelayBridge
 
 ## Starts reserving an address on the relay by [param way_in]; [signal opened]
 ## says how it went.
-static func start(way_in: Dictionary, p_timing: Timing = null) -> FlockRelayConnection:
+static func start(way_in: Dictionary, timing_to_use: Timing = null) -> FlockRelayConnection:
 	var connection := FlockRelayConnection.new()
 	connection.login = way_in
-	connection.timing = p_timing if p_timing != null else Timing.new()
+	connection.timing = timing_to_use if timing_to_use != null else Timing.new()
 	connection._thread = Thread.new()
 	connection._keep_alive = connection
 	_running.append(connection)
