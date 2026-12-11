@@ -52,6 +52,8 @@ class StunServer extends Node:
 	var answered := 0
 	## How many requests it receives and leaves unanswered first, as a lost packet would be.
 	var ignore := 0
+	## Answers with the address and port the request came from, as a real STUN server does.
+	var answers_with_sender := false
 
 	func open() -> int:
 		udp.bind(0, "127.0.0.1")
@@ -66,7 +68,8 @@ class StunServer extends Node:
 				ignore -= 1
 				continue
 			udp.set_dest_address(udp.get_packet_ip(), udp.get_packet_port())
-			udp.put_packet(binding_success(request.slice(8, 20), public_address, 50123))
+			udp.put_packet(binding_success(request.slice(8, 20), udp.get_packet_ip() if answers_with_sender else public_address,
+				udp.get_packet_port() if answers_with_sender else 50123))
 			answered += 1
 
 	func _exit_tree() -> void:

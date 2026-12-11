@@ -33,7 +33,8 @@ class RecordingConnection extends FlockRelayConnection:
 	var let_go: Array = []
 
 	func _send_to_peer(address: String, port: int, payload: PackedByteArray) -> void:
-		sent.append([address, port, payload.get_string_from_utf8()])
+		# The links' own messages are bytes, not text: kept as they are.
+		sent.append([address, port, payload if FlockRelayDirectLink.is_message(payload) else payload.get_string_from_utf8()])
 
 	func _let_go(address: String, port: int) -> void:
 		let_go.append("%s:%d" % [address, port])

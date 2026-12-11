@@ -277,11 +277,26 @@ session.use_relay = FlockMultiplayerSession.RELAY_WHEN_NEEDED  # the default
 | `RELAY_ALWAYS` | Listens on this device alone and publishes no direct address: nobody reaches it except through the relay | Goes through the relay; refused with `flock.relay_not_offered` when the host published no relay address |
 | `RELAY_NEVER` | Publishes its direct addresses only, as without a relay | Connects directly; refused with `flock.could_not_connect` when the host is reached through the relay alone |
 
+**Moving off the relay.** When the host and a player it let in through the relay both use `RELAY_WHEN_NEEDED`, the two
+try to reach each other directly, with no setup: through the relay, each offers the addresses it can be reached at (its
+LAN addresses, and its internet address as a public server Flock lists, or the relay server when reached over UDP, sees
+it), then each sends small test messages to the other's. Once an end's test message is answered, its game packets go
+directly, which is faster and spares the relay; the relay stays open, and the direct path lasts only while it does. When
+the direct path hears nothing for 4 seconds, the packets go through the relay again, and that connection does not try
+again until the game starts multiplayer again. The game's connection carries on through both, so its code sees no
+change. Players on one network usually end up direct (not on a network that keeps its devices apart); across networks it
+depends on the routers in between (when both ends' routers give each destination its own port, as many mobile carriers
+do, the two stay on the relay). Each move prints one line (`[Flock] Packets to the host now go directly; ...`, and the
+way back); so does an attempt that finds no direct path within about half a minute, after which the packets stay on the
+relay for that connection. `RELAY_ALWAYS`, on either end, never moves: it keeps the device's addresses hidden. An end on
+1.12.0 or earlier stays on the relay. A host opens one UDP port for every player's direct path, so the work of checking
+it each moment does not grow with the number of players.
+
 The relay is on for every game until it is switched off in the Flock dashboard, under **Multiplayer settings**; it is
 also paused while the studio's bill is unpaid. Each player's address on it is kept while the game's peer runs,
 and given back when the session ends, hosting moves, or the game closes or replaces its peer. If the relay stops
 working mid-game, the session raises `relay_lost(error)` once (`flock.relay_lost`, saying why), and the game's peer then
-sees its players drop:
+sees its players drop, those on a direct path too:
 
 ```gdscript
 session.relay_lost.connect(func(error: FlockError) -> void: push_warning(error.describe()))

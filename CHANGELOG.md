@@ -5,6 +5,30 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.13.0] - 2026-12-11
+
+Direct paths for relayed players: a player that reached the host through Flock's relay moves its packets to a direct path
+once the two reach each other, and back to the relay when that path goes quiet.
+
+### Added
+
+- **Moving off the relay**: when the host and a player it let in through the relay both use `RELAY_WHEN_NEEDED` (the
+  default), the two offer each other their addresses through the relay (their LAN addresses, and their internet address
+  as a public server Flock lists sees it), send small test messages to the other's, and once an end's test message is
+  answered, its game packets go directly. The relay stays open, and the direct path lasts only while it does; when the
+  direct path hears nothing for 4 seconds, the packets go through the relay again for the rest of that connection. The
+  game's `ENetMultiplayerPeer` carries on through both, so no game code changes. Players on one network usually end up
+  direct; across networks it depends on the routers between them. Each move prints one line, and so does an attempt
+  that finds no direct path. No new API: `RELAY_ALWAYS` never moves, on either end, as it keeps the device's addresses
+  hidden, and an end on an earlier version stays on the relay (Godot's networking drops the other end's offers without
+  a word). A host opens one UDP port for every player's direct path, so the relay thread checks one port however many
+  players went direct (measured with 64: idle, about as much work as 64 players on the relay alone).
+
+### Fixed
+
+- While background updates wait out a pause the server asked for, a listener is read again when its interval comes
+  due. Before, a timer ending a frame early could miss it, and the listener was not read again until the pause ended.
+
 ## [1.12.0] - 2026-12-11
 
 A host change through Flock's relay: when the host leaves or its game stops, the player seated longest hosts on a relay

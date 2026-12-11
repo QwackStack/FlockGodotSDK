@@ -375,14 +375,20 @@ func _pause(seconds: float) -> void:
 	_tick_later()
 
 
-## Ticks once a second, or at the end of the pause when that comes sooner. A
-## stop or a new hold moves the hold number, which ends the ticking.
+## Ticks once a second, or sooner at the end of the pause or when a listener is
+## due to read again. A timer can end a frame early, so a tick that finds a
+## listener not quite due comes back for it rather than skipping it until the
+## pause ends. A stop or a new hold moves the hold number, which ends the ticking.
 func _tick_later() -> void:
 	if not is_inside_tree():
 		return
 	_ticking_for_hold = _hold_number
 	var hold_number := _hold_number
-	var remaining := (_paused_until_milliseconds - Time.get_ticks_msec()) / 1000.0
+	var now := Time.get_ticks_msec()
+	var remaining := (_paused_until_milliseconds - now) / 1000.0
+	for listener: Dictionary in _listeners.values():
+		if float(listener["read_again_every_seconds"]) > 0.0:
+			remaining = minf(remaining, (int(listener["next_read_again_milliseconds"]) - now) / 1000.0)
 	# Real time: a game paused with a time scale of 0 keeps hearing its party.
 	get_tree().create_timer(clampf(remaining, 0.01, 1.0), true, false, true).timeout.connect(func() -> void:
 		if hold_number != _hold_number:

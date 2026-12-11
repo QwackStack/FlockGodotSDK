@@ -1114,6 +1114,8 @@ func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerA
 		relay.carry_through(bridge)
 		# Lets the seats' relay addresses and the relay's own IP in (FlockMultiplayerSession._let_relayed_players_in).
 		FlockRelayPlay.keep(held, relay, bridge, peer, api, host_epoch)
+		if choice == FlockMultiplayerSession.RELAY_WHEN_NEEDED:
+			_go_direct(bridge)
 	var publishing := _session_publish_connection(held, values)
 	# A start replaced meanwhile sends these addresses no more (no retry after the newer start's publish).
 	out.completed.connect(func(_result: FlockResult) -> void: publishing.cancel(), CONNECT_ONE_SHOT)
@@ -1253,10 +1255,21 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 	# Once the player is let in, FlockRelayPlay.keep gives the relay back when the peer stops; a start that failed, here.
 	if held._relay != relay:
 		relay.close()
+	elif choice == FlockMultiplayerSession.RELAY_WHEN_NEEDED:
+		_go_direct(bridge)
 	if never_answered:
 		out._complete(_could_not_connect("No answer from the host through Flock's relay at %s (its relay address %s)." % [
 			relay.way(), connection[FlockRelayPlay.RELAY_ADDRESS]],
 			"Check the host's game still runs, then call start_multiplayer() again; if it keeps happening, the host calls start_multiplayer() again, which opens its relay afresh."))
+
+
+## Has [param bridge] try a direct path to each relayed peer the game lets in
+## (RELAY_ALWAYS never does: it keeps both ends' addresses hidden). The STUN
+## servers' names are looked up here, once, not by every link on the relay thread.
+func _go_direct(bridge: FlockRelayBridge) -> void:
+	var _keep_alive := self  # a coroutine does not keep its object alive across an await
+	var servers: Array = await FlockDirectAddresses.servers_looked_up(_stun_servers if _stun_servers != null else [])
+	bridge.go_direct(servers, FlockDirectAddresses.lan_addresses(_local_addresses.call()))
 
 
 ## Connects Godot's networking to [param address]:[param port] with a fresh join
@@ -1441,6 +1454,8 @@ func _open_relay(held: FlockMultiplayerSession, timing: FlockRelayConnection.Tim
 		if held.has_ended():
 			out._complete(_refuse_if_session_ended(held).result)
 			return
+		if _stun_servers == null:  # the same answer lists them: a relayed player asks them for its direct path
+			_stun_servers = FlockDirectAddresses.stun_servers_in(read.value)
 		var logins := FlockRelayWire.logins_in(read.value)
 		if logins.is_empty():
 			var paused: bool = read.value is Dictionary and read.value.get("relay_paused") == true
