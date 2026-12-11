@@ -1025,7 +1025,7 @@ func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: M
 	if (api as SceneMultiplayer).auth_callback.is_valid() and not FlockJoinChecks.is_ours(api):
 		return _refuse_games_own_auth_callback()
 	var starting: FlockRequest = held._multiplayer_start.get_ref() if held._multiplayer_start != null else null
-	if starting != null and not starting.is_done():
+	if starting != null and not starting.is_done() and held._multiplayer_start_host_epoch == held._host_epoch:
 		return _refuse("start_multiplayer() is already starting this session's networking.",
 			"Wait for the first call's result; call it again only once that one failed.")
 	var running := api.multiplayer_peer
@@ -1033,8 +1033,17 @@ func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: M
 			and running.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED:
 		return _refuse("start_multiplayer() found a peer already running on this MultiplayerAPI.",
 			"Close it first (multiplayer.multiplayer_peer.close()), then call start_multiplayer() again.")
+	if starting != null and not starting.is_done():
+		# Hosting moved since that start began: the game's start after host_changed replaces it. A host's
+		# listening port is let go now (its peer may not be on the API yet); the rest it gives back when it resumes.
+		var listening: ENetMultiplayerPeer = held._multiplayer_start_peer.get_ref() if held._multiplayer_start_peer != null else null
+		_start_stopped(held, starting, listening, api, held._multiplayer_start_host_epoch, false,
+			FlockError.COULD_NOT_START if held._multiplayer_start_as_host else FlockError.COULD_NOT_CONNECT)
 	var out := FlockRequest.new()
 	held._multiplayer_start = weakref(out)
+	held._multiplayer_start_host_epoch = held._host_epoch
+	held._multiplayer_start_as_host = held.is_host()
+	held._multiplayer_start_peer = null
 	if held.is_host():
 		_listen_as_host(held, port, api, out)
 	else:
@@ -1058,6 +1067,7 @@ func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerA
 			"Godot's networking could not listen on port %d (%s): another program, or another copy of the game, may listen on it." % [port, error_string(made)],
 			"Pass start_multiplayer() another port, or close what listens on %d." % port))
 		return
+	held._multiplayer_start_peer = weakref(peer)
 	var opening: FlockRequest = _open_relay(held, _relay_timing) if choice != FlockMultiplayerSession.RELAY_NEVER else null
 	if opening != null:
 		# A start cancelled while the relay opens stops it opening, so the port is let go at once.
@@ -1104,7 +1114,10 @@ func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerA
 		relay.carry_through(bridge)
 		# Lets the seats' relay addresses and the relay's own IP in (FlockMultiplayerSession._let_relayed_players_in).
 		FlockRelayPlay.keep(held, relay, bridge, peer, api, host_epoch)
-	var published: FlockResult = await _result_of(_session_publish_connection(held, values))
+	var publishing := _session_publish_connection(held, values)
+	# A start replaced meanwhile sends these addresses no more (no retry after the newer start's publish).
+	out.completed.connect(func(_result: FlockResult) -> void: publishing.cancel(), CONNECT_ONE_SHOT)
+	var published: FlockResult = await _result_of(publishing)
 	if _start_stopped(held, out, peer, api, host_epoch, true, FlockError.COULD_NOT_START):
 		return
 	if not published.ok:
@@ -1197,8 +1210,10 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 		if host_relay.is_empty():
 			_tell_no_answer(out, connection, target)
 			return
-	var opened: FlockResult = await _relay_opened(_open_relay(held, _relay_timing,
-		str(connection.get(FlockRelayPlay.RELAY_SERVER, ""))))
+	var opening := _open_relay(held, _relay_timing, str(connection.get(FlockRelayPlay.RELAY_SERVER, "")))
+	# A start replaced or cancelled while the relay opens stops it opening.
+	out.completed.connect(func(_result: FlockResult) -> void: opening.cancel(), CONNECT_ONE_SHOT)
+	var opened: FlockResult = await _relay_opened(opening)
 	if _start_stopped(held, out, null, api, host_epoch):
 		if opened.ok:
 			(opened.value as FlockRelayConnection).close()
@@ -1215,8 +1230,10 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 		return
 	var relay: FlockRelayConnection = opened.value
 	# The host lets this player's relay address in once it reads it on the seat.
-	var seated: FlockResult = await _result_of(_change_session(held, "publish_seat_connection_info",
-		{"connection_info": FlockRelayPlay.seat_values(relay)}))
+	var seating := _change_session(held, "publish_seat_connection_info", {"connection_info": FlockRelayPlay.seat_values(relay)})
+	# A start replaced meanwhile sends this relay address no more (no retry after the newer start's publish).
+	out.completed.connect(func(_result: FlockResult) -> void: seating.cancel(), CONNECT_ONE_SHOT)
+	var seated: FlockResult = await _result_of(seating)
 	if _start_stopped(held, out, null, api, host_epoch) or not seated.ok:
 		relay.close()
 		if not out.is_done():

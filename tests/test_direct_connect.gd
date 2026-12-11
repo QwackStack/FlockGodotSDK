@@ -564,7 +564,85 @@ func _hosting(t) -> void:
 	var freed := ENetMultiplayerPeer.new()
 	t.equal(freed.create_server(moving_port), OK, "the port was let go")
 	freed.close()
-	held._take(JSON.parse_string(_session([HOST, FRIEND], HOST, {}, 2, 3))["result"])
+
+	t.test("a start under way when hosting moves gives way to the game's start after host_changed, and ends as hosting moved")
+	var retry_delay_before: float = http.retry_base_delay_seconds
+	http.retry_base_delay_seconds = 0.05
+	http.routes[PUBLISH] = [PartySuite._refusal(503, "", "Busy").merged({"held": true}),
+		{"text": _session([HOST, FRIEND], HOST, {"mode": "direct"}, 2, 2)}]
+	var publishes_before := http.count(PUBLISH)
+	held._take(JSON.parse_string(_session([HOST, FRIEND], HOST, {}, 2, 2))["result"])
+	var replaced_port := _free_port()
+	starting = held.start_multiplayer(replaced_port, other_api)
+	while http.held.is_empty():
+		await t.process_frame
+	held._take(JSON.parse_string(_session([HOST, FRIEND], FRIEND, {}, 2, 3))["result"])
+	var not_closed: FlockResult = await t.await_request(held.start_multiplayer(7777, other_api, 30.0))
+	t.check(not_closed.error.message.contains("peer already running"), "a restart that did not close the peer is refused: %s" % not_closed.error.message)
+	t.check(not starting.is_done(), "and the refused call leaves the earlier start alone")
+	# The game's host_changed handler: close the peer, start again (as a player now, waiting for the new host).
+	other_api.multiplayer_peer.close()
+	var restarted := held.start_multiplayer(7777, other_api, 30.0)
+	t.check(not restarted.is_done(), "the restart is not refused while the earlier start is still waiting on its publish")
+	var replaced: FlockResult = await t.await_request(starting, 1.0)
+	t.equal(replaced.error_code(), FlockError.COULD_NOT_START, replaced.error.describe())
+	t.check(replaced.error.message.contains("Hosting moved"), replaced.error.message)
+	http.release()
+	var settle_until := Time.get_ticks_msec() + 600
+	while Time.get_ticks_msec() < settle_until:
+		await t.process_frame
+	t.equal(http.count(PUBLISH) - publishes_before, 1, "the replaced start's publish was not sent again after the server's 503")
+	t.check(not restarted.is_done(), "the earlier start's publish answer does not end the restart")
+	http.retry_base_delay_seconds = retry_delay_before
+
+	t.test("a player's start still waiting for the host gives way when hosting moves again, as could_not_connect")
+	# The same host, a later host epoch (moved away and back): the epoch decides, not who hosts.
+	held._take(JSON.parse_string(_session([HOST, FRIEND], FRIEND, {}, 2, 4))["result"])
+	var player_restart := held.start_multiplayer(7777, other_api, 30.0)
+	t.check(not player_restart.is_done(), "the player's restart is not refused")
+	replaced = await t.await_request(restarted, 1.0)
+	t.equal(replaced.error_code(), FlockError.COULD_NOT_CONNECT, replaced.error.describe())
+	t.check(replaced.error.message.contains("Hosting moved"), replaced.error.message)
+	player_restart.cancel()
+	await t.await_request(player_restart)
+
+	t.test("a host start replaced while it looks up its address lets its port go at once, so the restart can listen on it")
+	var stun_servers_before: Variant = kit["provider"]._stun_servers
+	kit["provider"]._stun_servers = null
+	http.routes[STUN] = [{"text": _stun_answer(["stun:127.0.0.1:%d" % _free_port()]), "held": true}]
+	held._take(JSON.parse_string(_session([HOST, FRIEND], HOST, {}, 2, 5))["result"])
+	other_api.multiplayer_peer = OfflineMultiplayerPeer.new()
+	var looking_port := _free_port()
+	var looking := held.start_multiplayer(looking_port, other_api)
+	while http.held.is_empty():
+		await t.process_frame
+	held._take(JSON.parse_string(_session([HOST, FRIEND], HOST, {}, 2, 6))["result"])
+	var relistening := held.start_multiplayer(looking_port, other_api)
+	t.check(not relistening.is_done(), "the restart listens on the same port (a port still held fails it at once)")
+	replaced = await t.await_request(looking, 1.0)
+	t.equal(replaced.error_code(), FlockError.COULD_NOT_START, replaced.error.describe())
+	relistening.cancel()
+	await t.await_request(relistening)
+	http.release()
+	for i in 3:
+		await t.process_frame
+	kit["provider"]._stun_servers = stun_servers_before
+
+	t.test("a second start under the same host is still refused while one runs")
+	http.routes[PUBLISH] = [{"text": _session([HOST, FRIEND], HOST, {"mode": "direct"}, 2, 7), "held": true}]
+	held._take(JSON.parse_string(_session([HOST, FRIEND], HOST, {}, 2, 7))["result"])
+	other_api.multiplayer_peer = OfflineMultiplayerPeer.new()
+	starting = held.start_multiplayer(_free_port(), other_api)
+	while http.held.is_empty():
+		await t.process_frame
+	var refused_again: FlockResult = await t.await_request(held.start_multiplayer(_free_port(), other_api))
+	t.equal(refused_again.error_code(), FlockError.INVALID_ARGUMENT)
+	http.release()
+	first = await t.await_request(starting, 5.0)
+	t.check(first.ok, "the first start is not disturbed")
+	other_api.multiplayer_peer.close()
+	other_api.multiplayer_peer = OfflineMultiplayerPeer.new()
+	held._take(JSON.parse_string(_session([HOST, FRIEND], HOST, {}, 2, 8))["result"])
 
 	t.test("a device with no address at all is refused with could_not_start, and nothing is published")
 	kit["provider"]._local_addresses = func() -> PackedStringArray: return PackedStringArray(["127.0.0.1"])
