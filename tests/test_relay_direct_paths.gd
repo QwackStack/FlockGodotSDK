@@ -118,6 +118,22 @@ func _tick_until(t, pair: Dictionary, done: Callable, seconds: float) -> bool:
 	return done.call()
 
 
+# Sends 300 packets to the socket in batches, asking after each how many are waiting: that moves them from the
+# system's receive buffer into Godot's own queue, so a system buffer smaller than 300 packets (Linux's default
+# holds about 170 this small) does not drop the flood before the pass under test reads it.
+func _flood(t, target: PacketPeerUDP) -> PacketPeerUDP:
+	var flood := PacketPeerUDP.new()
+	flood.bind(0, "127.0.0.1")
+	flood.set_dest_address("127.0.0.1", target.get_local_port())
+	for batch in 6:
+		for i in 50:
+			flood.put_packet("flood".to_utf8_buffer())
+		await t.wait(0.05)
+		target.get_available_packet_count()
+	t.equal(target.get_available_packet_count(), 300, "the whole flood is waiting before the pass")
+	return flood
+
+
 static func _close(pair: Dictionary) -> void:
 	pair["a"].close()
 	pair["b"].close()
@@ -270,12 +286,7 @@ func _two_links(t) -> void:
 
 	t.test("a link reads at most a pass's worth of packets, so a flood cannot hold the relay thread")
 	pair = _pair(_quick())
-	var flood := PacketPeerUDP.new()
-	flood.bind(0, "127.0.0.1")
-	flood.set_dest_address("127.0.0.1", pair["a"]._socket.udp.get_local_port())
-	for i in 300:
-		flood.put_packet("flood".to_utf8_buffer())
-	await t.wait(0.2)
+	var flood := await _flood(t, pair["a"]._socket.udp)
 	pair["a"].tick()
 	var left: int = pair["a"]._socket.udp.get_available_packet_count()
 	t.check(left >= 300 - FlockRelayDirectLink._MOST_READ_A_PASS and left < 300, "%d left for the next pass, and some read" % left)
@@ -541,12 +552,7 @@ func _one_socket_for_every_player(t) -> void:
 
 	t.test("the shared socket reads at most a pass's worth of packets, so a flood cannot hold the relay thread")
 	var socket := FlockRelayDirectLink.LinkSocket.open(true)
-	var flood := PacketPeerUDP.new()
-	flood.bind(0, "127.0.0.1")
-	flood.set_dest_address("127.0.0.1", socket.udp.get_local_port())
-	for i in 300:
-		flood.put_packet("flood".to_utf8_buffer())
-	await t.wait(0.2)
+	var flood := await _flood(t, socket.udp)
 	socket.hear()
 	var left := socket.udp.get_available_packet_count()
 	t.check(left >= 300 - FlockRelayDirectLink._MOST_READ_A_PASS and left < 300, "%d left for the next pass, and some read" % left)

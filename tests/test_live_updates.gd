@@ -435,6 +435,19 @@ func _when_the_server_cannot_hold(t) -> void:
 	t.equal(loop.sent.size(), 2, "and holds once the pause is over")
 	_free(kit)
 
+	t.test("a tick that comes before a listener is due comes back for it, rather than skipping it until the pause ends")
+	kit = _kit(t)
+	loop = kit["loop"]
+	heard = Heard.new()
+	id = _listen(loop, heard, 1.0)
+	loop.answer(503, _DISABLED, PackedStringArray(["Retry-After: 3"]))
+	loop._listeners[id]["next_read_again_milliseconds"] = Time.get_ticks_msec() + 300
+	loop._tick()  # as a timer ending early would: nothing is due yet
+	t.equal(heard.read_again, 0, "not read before it is due")
+	await t.create_timer(0.7).timeout
+	t.equal(heard.read_again, 1, "read about 300 ms later, not at the next whole second or the pause's end")
+	_free(kit)
+
 	t.test("Retry-After: missing or not seconds falls back to the defaults, and is kept from 1 s to an hour")
 	t.equal(FlockLiveUpdates._retry_after_seconds(PackedStringArray(), 300.0), 300.0)
 	t.equal(FlockLiveUpdates._retry_after_seconds(PackedStringArray(["Retry-After: soon"]), 60.0), 60.0)

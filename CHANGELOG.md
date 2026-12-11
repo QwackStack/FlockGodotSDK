@@ -24,6 +24,11 @@ once the two reach each other, and back to the relay when that path goes quiet.
   a word). A host opens one UDP port for every player's direct path, so the relay thread checks one port however many
   players went direct (measured with 64: idle, about as much work as 64 players on the relay alone).
 
+### Fixed
+
+- While background updates wait out a pause the server asked for, a listener is read again when its interval comes
+  due. Before, a timer ending a frame early could miss it, and the listener was not read again until the pause ended.
+
 ## [1.12.0] - 2026-12-11
 
 A host change through Flock's relay: when the host leaves or its game stops, the player seated longest hosts on a relay
