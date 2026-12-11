@@ -167,9 +167,14 @@ var _heartbeat_seconds: float = 20.0
 var _host_epoch: int = 0
 ## Grows each time the host publishes: a reading with a lower one is older.
 var _connection_epoch: int = 0
-## The [method start_multiplayer] call running, if any: a second start is refused meanwhile.
-## Weak, so a finished one (whose result holds the peer) is not kept.
+## The [method start_multiplayer] call running, if any: a second start is refused meanwhile,
+## unless hosting moved since it began. Weak, so a finished one (whose result holds the peer) is not kept.
 var _multiplayer_start: WeakRef
+## [member _host_epoch] when the running start began, and whether it began as the host.
+var _multiplayer_start_host_epoch: int = 0
+var _multiplayer_start_as_host: bool = false
+## The listening peer of the running start, when it hosts: let go at once when a newer start replaces it.
+var _multiplayer_start_peer: WeakRef
 ## The relay address the running start holds, or null; closed when the session
 ## ends, hosting moves or the game's peer stops.
 var _relay: FlockRelayConnection
@@ -241,7 +246,8 @@ func make_host(player_id: String) -> FlockRequest:
 ## Refused with `flock.host_never_published`, `flock.could_not_start` (the port is
 ## taken, no network address, or a web build, which cannot open the connection),
 ## `flock.could_not_connect`, a `flock.relay_` code, or `flock.invalid_argument`
-## while a start runs or a peer already runs on the API; each failure says why
+## while a start runs (unless hosting moved since it began: this call then ends
+## it, "Hosting moved") or a peer already runs on the API; each failure says why
 ## and what to do. The relay is given back when the session ends, hosting moves,
 ## or the game's peer stops; [signal relay_lost] says when it stopped by itself. After [signal host_changed], the game
 ## closes its peer ([method MultiplayerPeer.close]) and calls this again.

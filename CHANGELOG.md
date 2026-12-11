@@ -5,6 +5,28 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-11
+
+A host change through Flock's relay: when the host leaves or its game stops, the player seated longest hosts on a relay
+address of its own, and the other players reach it, through the relay or directly, as on the first start.
+
+### Fixed
+
+- **Starting again on `host_changed` while a start is still under way**: `start_multiplayer()` refused the call with
+  `flock.invalid_argument` ("already starting") until the earlier start had finished, which could take as long as that
+  start's request to Flock or to the relay. A start begun before hosting moved now ends at once, with
+  `flock.could_not_start` (it was the host's) or `flock.could_not_connect` and "Hosting moved" in its message, and the new
+  start goes ahead: a host start lets its port go at once and does not send its addresses again, and a player's start
+  stops opening its relay and does not send its seat's relay address again.
+  A second start under the same host is still refused, and so is a call made before the game closed its peer (which
+  leaves the earlier start running).
+
+### Changed
+
+- The multiplayer guide shows the game's part when hosting moves (close the peer, call `start_multiplayer()` again), says
+  that a host whose game stopped without leaving is replaced about a minute later (the game's host timeout), and
+  that a start made before then goes to the old host and fails with `flock.could_not_connect`.
+
 ## [1.11.0] - 2026-12-10
 
 Playing through Flock's relay: `start_multiplayer()` reaches a host on another network through Flock's relay, so

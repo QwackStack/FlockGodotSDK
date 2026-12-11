@@ -296,10 +296,26 @@ Every start that opens the relay asks Flock for this seat's relay logins, so sta
 runs into Flock's limits (`multiplayer.mint_rate_limited`, `multiplayer.seat_mint_limit`).
 
 **When hosting moves** (`host_changed`), the old host's connection is gone: close the peer
-(`multiplayer.multiplayer_peer.close()`) and call `start_multiplayer()` again. The new host then listens and publishes,
-and the others connect to it. After `ended`, close the peer too: once `start_multiplayer()` has completed, the SDK
-leaves the peer to the game. (While it is still starting, it closes its own peer when the session ends or hosting moves,
-and completes with an error.)
+(`multiplayer.multiplayer_peer.close()`) and call `start_multiplayer()` again. The new host then listens and publishes
+(its relay address too, as its `use_relay` says), and the others connect to it, each its own way, as on the first start:
+
+```gdscript
+session.host_changed.connect(func() -> void:
+    multiplayer.multiplayer_peer.close()
+    var started: FlockResult = await session.start_multiplayer(7777).completed
+    if not started.ok:
+        push_warning(started.error.describe()))
+```
+
+A host that leaves or hands hosting over moves it at once. A host whose game stopped without leaving (it crashed, or
+lost its network) is replaced about a minute after it went silent (the game's host timeout, 60 seconds by default, and the server's next check);
+meanwhile the players' peers see the host drop (`server_disconnected`), and a start made
+then still goes to the old host and fails with `flock.could_not_connect`. Wait for `host_changed` instead. A start still
+under way when hosting moves does not hold up the next call: calling `start_multiplayer()` again ends it, with
+"Hosting moved" in its error.
+
+After `ended`, close the peer too: once `start_multiplayer()` has completed, the SDK leaves the peer to the game. (While
+it is still starting, it closes its own peer when the session ends or hosting moves, and completes with an error.)
 
 ### Who gets in
 

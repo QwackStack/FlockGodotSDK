@@ -492,6 +492,10 @@ func _playing_through_the_relay(t) -> void:
 	t.equal(JSON.parse_string(player["http"].bodies.get(SEAT, "{}")).get("connection_info", {}).keys(), ["mode", "relay_address"],
 		"the player published its relay address on its seat")
 	t.equal(host["http"].count(VERIFY), 1, "the host verified the player's token first")
+	# The player's start completes on its own side; the host's peer_connected can come some frames later on a busy machine.
+	var seen_by := Time.get_ticks_msec() + 2000
+	while host["joined"].is_empty() and Time.get_ticks_msec() < seen_by:
+		await t.process_frame
 	await t.settle()
 	t.equal(host["joined"].size(), 1, "the host's game saw one player")
 	if result.ok and host["joined"].size() == 1:
@@ -502,6 +506,50 @@ func _playing_through_the_relay(t) -> void:
 	t.check(player["held"]._relay != null and host["held"]._relay != null, "each holds its relay while it plays")
 	await _drop(t, player)
 	await _drop(t, host)
+
+	t.test("a start replaced while it publishes its seat (hosting moved, the game started again) sends that relay address no more")
+	var mover := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, [], "relay_host_moving")
+	var hosted: FlockResult = await t.await_request(mover["held"].start_multiplayer(mover["port"], mover["api"]), 5.0)
+	t.check(hosted.ok, hosted.error.describe() if not hosted.ok else "")
+	var seating := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, _published(mover), "relay_player_moving")
+	seating["http"].retry_base_delay_seconds = 0.05
+	seating["http"].retry_use_jitter = false
+	seating["http"].routes[SEAT] = [PartySuite._refusal(503, "", "Busy").merged({"held": true}),
+		{"text": DirectSuite._session([HOST, FRIEND], HOST, _published(mover), 1)}]
+	var earlier: FlockRequest = seating["held"].start_multiplayer(7777, seating["api"], 5.0)
+	while seating["http"].held.is_empty():
+		await t.process_frame
+	seating["held"]._take(JSON.parse_string(DirectSuite._session([HOST, FRIEND], HOST, {}, 1, 2))["result"])
+	var later: FlockRequest = seating["held"].start_multiplayer(7777, seating["api"], 5.0)
+	t.equal((await t.await_request(earlier, 1.0)).error_code(), FlockError.COULD_NOT_CONNECT)
+	seating["http"].release()
+	var settle_until := Time.get_ticks_msec() + 600
+	while Time.get_ticks_msec() < settle_until:
+		await t.process_frame
+	t.equal(seating["http"].count(SEAT), 1, "the replaced start's seat publish was not sent again")
+	later.cancel()
+	await t.await_request(later)
+	await _drop(t, seating)
+
+	t.test("a start replaced while its relay logins are read stops its relay opening: the relay is asked for no address for it")
+	var opener := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, _published(mover), "relay_player_opening")
+	opener["http"].routes[CREDENTIALS] = [_credentials(relay_port).merged({"held": true})]
+	var allocations_before: int = fake.received.get(FlockRelayWire.ALLOCATE, 0)
+	var opening_start: FlockRequest = opener["held"].start_multiplayer(7777, opener["api"], 5.0)
+	while opener["http"].held.is_empty():
+		await t.process_frame
+	opener["held"]._take(JSON.parse_string(DirectSuite._session([HOST, FRIEND], HOST, {}, 1, 2))["result"])
+	var opening_restart: FlockRequest = opener["held"].start_multiplayer(7777, opener["api"], 5.0)
+	t.equal((await t.await_request(opening_start, 1.0)).error_code(), FlockError.COULD_NOT_CONNECT)
+	opener["http"].release()
+	settle_until = Time.get_ticks_msec() + 600
+	while Time.get_ticks_msec() < settle_until:
+		await t.process_frame
+	t.equal(fake.received.get(FlockRelayWire.ALLOCATE, 0), allocations_before, "the replaced start opened no relay address")
+	opening_restart.cancel()
+	await t.await_request(opening_restart)
+	await _drop(t, opener)
+	await _drop(t, mover)
 
 	t.test("counter-case: a player the host's Flock check refuses through the relay is told join_refused, and the game never sees it")
 	both = await _start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_ALWAYS,
