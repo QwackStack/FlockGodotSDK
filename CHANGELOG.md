@@ -5,6 +5,19 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.16.1] - 2026-12-13
+
+A Web export downloads assets again, and the tests import on Godot 4.4.
+
+### Fixed
+
+- **Assets on the Web**: every download failed as `flock.invalid_response` ("The download reported success but wrote no
+  file"), because Godot's `HTTPRequest.download_file` receives the bytes and writes no file in a Web export (measured on
+  Godot 4.7.1). On the Web the bytes now arrive in memory and the SDK writes them itself; elsewhere downloads still stream
+  to disk.
+- The unit tests failed to import on Godot 4.4, which cannot make a constant from a formatted string; the addon itself
+  was not affected.
+
 ## [1.16.0] - 2026-12-12
 
 Matchmaking by region and skill, teams on each seat, and replacement players: the host of a session a match made has

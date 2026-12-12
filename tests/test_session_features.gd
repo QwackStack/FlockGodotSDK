@@ -272,7 +272,8 @@ func _joining_by_id(t) -> void:
 
 # ── The list of public sessions ──────────────────────────────────────────────
 
-const _LISTED := ('{"items":[{"id":"%s","status":"open","host_player_id":"%s","max_players":4,"seated_count":3,'
+# A variable, not a constant: Godot 4.4 cannot fold a % format into a constant.
+var _listed := ('{"items":[{"id":"%s","status":"open","host_player_id":"%s","max_players":4,"seated_count":3,'
 	+ '"free_seats":1,"mode":"duel","map":null,"data":{"round":2},"game_version_id":null,"same_version_only":false,'
 	+ '"visibility":"public","joinable":true,"created_at":"2026-12-12T10:00:00Z","expires_at":null}],'
 	+ '"total":3,"page":1,"limit":1}') % [SESSION, HOST]
@@ -282,7 +283,7 @@ func _browsing(t) -> void:
 	t.section("Session features: the list of public sessions")
 	var kit: Dictionary = _sessions._kit(t)
 	var http: AuthSuite.RouteFake = kit["http"]
-	http.routes = {BROWSE: [{"text": _LISTED}]}
+	http.routes = {BROWSE: [{"text": _listed}]}
 
 	t.test("browse_sessions() with its defaults reads the first page of 20, with no label")
 	var result: FlockResult = await t.await_request(kit["provider"].browse_sessions())
