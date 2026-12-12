@@ -928,6 +928,12 @@ func _end_session(held: FlockMultiplayerSession, reason: String) -> void:
 			_live_updates._stop_listening(held._listener_id)
 	held._listener_id = 0
 	held._end(reason)
+	# A host start still under way lets its listening port go now, so the game can host again on it at once;
+	# the rest it gives back when it resumes.
+	var starting: FlockRequest = held._multiplayer_start.get_ref() if held._multiplayer_start != null else null
+	var listening: ENetMultiplayerPeer = held._multiplayer_start_peer.get_ref() if held._multiplayer_start_peer != null else null
+	if starting != null and not starting.is_done() and listening != null:
+		listening.close()
 
 
 func _end_session_of_an_ended_sign_in() -> void:
