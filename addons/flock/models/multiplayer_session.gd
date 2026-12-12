@@ -125,8 +125,10 @@ var players: Array[FlockMultiplayerSessionPlayer] = []
 var max_players: int = 0
 ## The game's own data on the session, as the host set it.
 var data: Dictionary = {}
-## How to reach the host, as it published it: its `mode` ("direct" for
-## [method start_multiplayer]'s; "direct" and "relay" are Flock's own, so a game
+## How to reach the host, as it published it: its `mode` ("relay" for
+## [method start_multiplayer]'s when it holds an address on Flock's relay, with
+## its direct addresses too unless [member use_relay] is [constant RELAY_ALWAYS];
+## "direct" when it holds none; "direct" and "relay" are Flock's own, so a game
 ## names its own mode anything else with [method publish_connection]) and the
 ## values that mode needs. Empty until the
 ## host publishes, and again when hosting moves, until the new host does.

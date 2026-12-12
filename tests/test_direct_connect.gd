@@ -675,21 +675,27 @@ func _hosting(t) -> void:
 	t.check(result.ok, "the LAN address is still published")
 	t.equal(kit["provider"]._stun_servers, null)
 
-	t.test("the session ending while the host looks up its address closes the peer and publishes nothing")
+	t.test("the session ending while the host looks up its address lets its port go at once, and publishes nothing")
 	var stopping_port := _free_port()
 	_drop_api(t, other_api, "direct_host_two")
 	other_api = _api(t, "direct_host_two")
 	http.calls.clear()
+	kit["provider"]._stun_servers = null
+	http.routes[STUN] = [{"text": _stun_answer(["stun:127.0.0.1:%d" % _free_port()]), "held": true}]
 	var untouched: MultiplayerPeer = other_api.multiplayer_peer
 	var stopping := held.start_multiplayer(stopping_port, other_api)
+	while http.held.is_empty():
+		await t.process_frame
 	kit["provider"]._end_session(held, FlockMultiplayerSession.END_LEFT)
+	# A game that hosts another session at once listens on the same port while this start still waits.
+	var reopened := ENetMultiplayerPeer.new()
+	t.equal(reopened.create_server(stopping_port), OK, "the port was let go before the lookup answered")
+	reopened.close()
+	http.release()
 	var stopped: FlockResult = await t.await_request(stopping, 5.0)
 	t.equal(stopped.error_code(), FlockError.COULD_NOT_START)
 	t.check(other_api.multiplayer_peer == untouched, "the peer was never set on the API")
 	t.equal(http.count(PUBLISH), 0)
-	var reopened := ENetMultiplayerPeer.new()
-	t.equal(reopened.create_server(stopping_port), OK, "the port was let go")
-	reopened.close()
 	_drop_api(t, api, "direct_host")
 	_drop_api(t, other_api, "direct_host_two")
 	_free(kit)

@@ -5,6 +5,31 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.14.0] - 2026-12-12
+
+A multiplayer sample; a session that ends while its host start is under way lets its port go at once.
+
+### Added
+
+- **A multiplayer sample**, in the repository's `samples/multiplayer/` (not part of the addon download, so a game installs
+  nothing new): one scene that signs in, hosts a session and shows its join code, joins with a friend's code, finds a
+  match in one of the game's queues, waves to every player through Godot's own multiplayer (naming the sender by the
+  player Flock verified for that connection) and leaves. It starts again when hosting moves or the relay stops (a player
+  the host dropped reconnects once the host publishes again), gives its seat up when a start fails, and cancels a
+  search with Leave. Copy the folder to `res://samples/multiplayer/` in a project that has the addon enabled and Flock
+  initialized (the scene finds its script there).
+
+### Fixed
+
+- **A session that ends while its host's `start_multiplayer()` is under way lets the UDP port go at once.** Before, the
+  port stayed held until the start's address lookup or relay answered (seconds), so hosting another session at once on
+  the same port failed as `flock.could_not_start`. The start still completes with `flock.could_not_start` ("The
+  session ended while its networking started").
+- **`FlockMultiplayerSession.connection`'s documentation** said `start_multiplayer()` publishes mode `"direct"`. Since
+  1.11.0 it publishes `"relay"` whenever the host holds an address on Flock's relay (with its direct addresses too,
+  unless `use_relay` is `RELAY_ALWAYS`), and `"direct"` only when it holds none, as with `RELAY_NEVER`. No behaviour
+  changed.
+
 ## [1.13.0] - 2026-12-11
 
 Direct paths for relayed players: a player that reached the host through Flock's relay moves its packets to a direct path
