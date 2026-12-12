@@ -14,8 +14,8 @@ namespace Flock
 {
     /// <summary>The session the signed-in player holds a seat in: who is seated, who hosts, its seats and the game's own data, kept up to date while the seat is the player's.</summary>
     /// <remarks>
-    /// <para><b>Private by default.</b> A session is joined with its <c>join_code</c> alone, and only the host reads the code: the other players read an empty one. The host hands it out (a lobby screen, a party's chat).</para>
-    /// <para><b>The SDK keeps it.</b> A player holds one seat at a time per game, and <c>FlockMultiplayerProvider.host_session</c>, <c>FlockMultiplayerProvider.join_session</c> and <c>FlockMultiplayerProvider.get_my_session</c> hand back this same object for as long as the seat is the player's. The SDK keeps the seat with heartbeats at the interval the server sets (20 seconds with the server's default timeouts), and hears every change in the background: a player joining, leaving or being dropped, hosting moving. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.multiplayer_read_again_seconds</c>.</para>
+    /// <para><b>Private by default.</b> A session is joined with its <c>join_code</c> alone, and only the host reads the code: the other players read an empty one. The host hands it out (a lobby screen, a party's chat). A <c>public</c> session is also listed by <c>FlockMultiplayerProvider.browse_sessions</c> and joined by its id or with <c>FlockMultiplayerProvider.quick_join</c>.</para>
+    /// <para><b>The SDK keeps it.</b> A player holds one seat at a time per game, and <c>FlockMultiplayerProvider.host_session</c>, <c>FlockMultiplayerProvider.join_session</c>, <c>FlockMultiplayerProvider.join_session_by_id</c>, <c>FlockMultiplayerProvider.quick_join</c> and <c>FlockMultiplayerProvider.get_my_session</c> hand back this same object for as long as the seat is the player's. The SDK keeps the seat with heartbeats at the interval the server sets (20 seconds with the server's default timeouts), and hears every change in the background: a player joining, leaving or being dropped, hosting moving. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.multiplayer_read_again_seconds</c>.</para>
     /// <para><b>A seat outlives the game.</b> Quitting does not leave the session: a restart finds the seat again with <c>FlockMultiplayerProvider.get_my_session</c>. Once heartbeats stop, the server gives the seat up after the game's timeout (90 seconds by default), and a silent host's session moves to another player after 60. Call <c>leave</c> when the player chooses to go, so the others see it at once.</para>
     /// <para><b>Playing together.</b> <c>start_multiplayer</c> starts the game's own Godot networking for the session: the host listens and publishes how to reach it, and every other player connects to it.</para>
     /// <para><b>Only the session's players get in.</b> The host holds each player that connects until Flock has verified the join token the player's <c>start_multiplayer</c> sent, then asks the game's own <c>approve_joining_player</c>; anyone else is refused and told why, before Godot's <c>MultiplayerAPI.peer_connected</c> fires. <c>player_id_of_peer</c> says which Flock player a peer is.</para>
@@ -40,7 +40,7 @@ namespace Flock
         public const string END_DROPPED = "dropped";
         /// <summary>The host removed the player, who cannot rejoin this session.</summary>
         public const string END_KICKED = "kicked";
-        /// <summary>The player hosted or joined another session, which gives this seat up.</summary>
+        /// <summary>The player hosted, joined or quick-joined another session, or their party's leader hosted one for the party, which gives this seat up.</summary>
         public const string END_MOVED_TO_ANOTHER_SESSION = "moved_to_another_session";
         /// <summary>The sign-in the session belonged to ended: a sign-out, another player signing in, the sign-in expiring, or <c>FlockClient.initialize</c> running again. The player still holds the seat on the server until it times out; <c>FlockMultiplayerProvider.get_my_session</c> after signing in finds it.</summary>
         public const string END_SIGNED_OUT = "signed_out";
@@ -54,7 +54,7 @@ namespace Flock
         /// <summary>The session's id.</summary>
         public string Id => _handle.Get("id").AsString();
 
-        /// <summary>The code other players join with, through <c>FlockMultiplayerProvider.join_session</c>; letter case does not matter. <b>Empty unless the signed-in player hosts</b>: sessions are private, so only the host reads the code. When hosting moves to this player, the code arrives with that change, before <c>host_changed</c>.</summary>
+        /// <summary>The code other players join with, through <c>FlockMultiplayerProvider.join_session</c>; letter case does not matter. <b>Empty unless the signed-in player hosts</b> while the session is private: only the host reads a private session's code. When hosting moves to this player, the code arrives with that change, before <c>host_changed</c>. <c>new_join_code</c> replaces it.</summary>
         public string JoinCode => _handle.Get("join_code").AsString();
 
         /// <summary>The player who hosts the session. Only the host can end it or hand hosting over; when the host leaves or goes silent, the player seated longest hosts.</summary>
@@ -68,6 +68,21 @@ namespace Flock
 
         /// <summary>The game's own data on the session, as the host set it.</summary>
         public Godot.Collections.Dictionary Data => _handle.Get("data").AsGodotDictionary();
+
+        /// <summary>True when anyone may find the session with <c>FlockMultiplayerProvider.browse_sessions</c> and join it by its id or with <c>FlockMultiplayerProvider.quick_join</c>, and every seated player reads <c>join_code</c>. False (the default when hosting) keeps it private. The host changes it with <c>update</c>.</summary>
+        public bool Public => _handle.Get("public").AsBool();
+
+        /// <summary>False once the host closed the session to new players: no one joins it then, by code, by id or with quick_join(). The host changes it with <c>update</c>.</summary>
+        public bool OpenToNewPlayers => _handle.Get("open_to_new_players").AsBool();
+
+        /// <summary>The label players filter on (the game's mode, say), or empty. The host changes it with <c>update</c>.</summary>
+        public string Mode => _handle.Get("mode").AsString();
+
+        /// <summary>The second label players filter on (the map, say), or empty. The host changes it with <c>update</c>.</summary>
+        public string Map => _handle.Get("map").AsString();
+
+        /// <summary>The newest search for players to fill the session's free seats (<c>find_replacement_players</c>), whatever became of it; null when none was started. A new object each time the session is read; <c>replacement_search_changed</c> says when it changed.</summary>
+        public FlockReplacementSearch ReplacementSearch => FlockConvert.Model(_handle.Get("replacement_search"), o => new FlockReplacementSearch(o));
 
         /// <summary>How to reach the host, as it published it: its <c>mode</c> ("relay" for <c>start_multiplayer</c>'s when it holds an address on Flock's relay, with its direct addresses too unless <c>use_relay</c> is <c>RELAY_ALWAYS</c>; "direct" when it holds none; "direct" and "relay" are Flock's own, so a game names its own mode anything else with <c>publish_connection</c>) and the values that mode needs. Empty until the host publishes, and again when hosting moves, until the new host does.</summary>
         public Godot.Collections.Dictionary Connection => _handle.Get("connection").AsGodotDictionary();
@@ -95,6 +110,12 @@ namespace Flock
         /// <summary>The host published how to reach it again, or hosting moved and the old host's way is gone: <c>connection</c> is up to date.</summary>
         public event Action ConnectionChanged;
 
+        /// <summary>The host changed how the session is found and joined: <c>public</c>, <c>open_to_new_players</c>, <c>mode</c>, <c>map</c>, <c>max_players</c>, <c>data</c> and <c>join_code</c> are up to date.</summary>
+        public event Action SettingsChanged;
+
+        /// <summary>The search for replacement players changed (opened, filled a seat, filled, stopped, ran out or ended): <paramref name="search"/> is <c>replacement_search</c>, up to date.</summary>
+        public event Action<FlockReplacementSearch> ReplacementSearchChanged;
+
         /// <summary>The session stopped being the player's, raised once, with <paramref name="reason"/> one of the <c>END_</c> constants or a reason the server added. Its calls are refused from then on.</summary>
         public event Action<string> Ended;
 
@@ -111,6 +132,8 @@ namespace Flock
             handle.Connect("players_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.PlayersChanged, handler => handler())));
             handle.Connect("host_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.HostChanged, handler => handler())));
             handle.Connect("connection_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.ConnectionChanged, handler => handler())));
+            handle.Connect("settings_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.SettingsChanged, handler => handler())));
+            handle.Connect("replacement_search_changed", FlockConvert.Weakly(this, (FlockMultiplayerSession self, Variant search) => FlockConvert.Raise(ref self.ReplacementSearchChanged, handler => handler(FlockConvert.Model(search, o => new FlockReplacementSearch(o))))));
             handle.Connect("ended", FlockConvert.Weakly(this, (FlockMultiplayerSession self, Variant reason) => FlockConvert.Raise(ref self.Ended, handler => handler(reason.AsString()))));
             handle.Connect("relay_lost", FlockConvert.Weakly(this, (FlockMultiplayerSession self, Variant error) => FlockConvert.Raise(ref self.RelayLost, handler => handler(FlockConvert.Model(error, o => new FlockError(o))))));
         }
@@ -154,9 +177,54 @@ namespace Flock
                 v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
+        /// <summary>Changes what <paramref name="settings"/> sets: whether the session is <c>public</c> and <c>open_to_new_players</c>, its <c>mode</c> and <c>map</c> (an empty one clears it), <c>max_players</c> (never below the players seated) and <c>data</c> (replaced whole). Members left null stay as they are. Host only. Completes with this <see cref="FlockMultiplayerSession"/>, up to date; the other players read the change in the background, with <c>settings_changed</c>. A host whose <c>start_multiplayer</c> runs needs no restart for more seats.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> UpdateAsync(FlockSessionSettings settings, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("update", FlockSessionSettings.ToVariant(settings)).AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
+        }
+
+        /// <summary>Removes <paramref name="playerId"/> from the session; a removed player cannot rejoin it, and their session ends as <c>END_KICKED</c>. On the host, a running <c>start_multiplayer</c> disconnects them at once. Host only; the host cannot remove themselves. Completes with this <see cref="FlockMultiplayerSession"/>, <c>players</c> up to date.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> KickAsync(string playerId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("kick", playerId).AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
+        }
+
+        /// <summary>Replaces the <c>join_code</c>: the old code stops working at once, and players already seated keep their seats. Host only. Completes with this <see cref="FlockMultiplayerSession"/>, the new code in <c>join_code</c>.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> NewJoinCodeAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("new_join_code").AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
+        }
+
+        /// <summary>Fills the session's free seats with players searching in the matchmaking queue that made the session (a seat counts as free up to the queue's match size, not <c>max_players</c>), searching for <paramref name="timeLimitSeconds"/> (15 to 3600; 0 takes the queue's search timeout), never past the session's own end. The session must be open to new players. Host only, on a session a match made. Completes with this <see cref="FlockMultiplayerSession"/>, its <c>replacement_search</c> open; asking again while one is open changes nothing. Each player it seats arrives as a joining player does (<c>players_changed</c>).</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> FindReplacementPlayersAsync(long timeLimitSeconds = 0, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("find_replacement_players", timeLimitSeconds).AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
+        }
+
+        /// <summary>Stops the search <c>find_replacement_players</c> started; players it already seated keep their seats. Host only (a player hosting moved to can stop the old host's search). Completes with this <see cref="FlockMultiplayerSession"/>, its <c>replacement_search</c> up to date; a search that had already ended (or none at all) counts as stopped.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> StopFindingReplacementPlayersAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("stop_finding_replacement_players").AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
+        }
+
         /// <summary>Starts the game's own Godot networking for this session on <paramref name="multiplayerApi"/> (the scene tree's when null). Completes with an <c>ENetMultiplayerPeer</c>, already set as the API's multiplayer peer.</summary>
         /// <remarks>
-        /// <para><b>The host</b> listens on <paramref name="port"/> (UDP) for up to <c>max_players</c> minus one players, then publishes its addresses: those on its network, its public address from one request to a STUN server Flock lists, and its address on Flock's relay. <b>Every other player</b> waits up to <paramref name="waitForHostSeconds"/> for the host to publish, then connects: to the host's address on its network when the two share a public address, else through Flock's relay (or at the host's public address when it published no relay address), and completes once connected. <c>use_relay</c> changes that (through the relay always, or never); the relay needs no port forwarded.</para>
+        /// <para><b>The host</b> listens on <paramref name="port"/> (UDP) with room for 15 other players (the most a session seats, so <c>update</c> needs no restart), letting in only the seated, then publishes its addresses: those on its network, its public address from one request to a STUN server Flock lists, and its address on Flock's relay. <b>Every other player</b> waits up to <paramref name="waitForHostSeconds"/> for the host to publish, then connects: to the host's address on its network when the two share a public address, else through Flock's relay (or at the host's public address when it published no relay address), and completes once connected. <c>use_relay</c> changes that (through the relay always, or never); the relay needs no port forwarded.</para>
         /// <para>Refused with <c>flock.host_never_published</c>, <c>flock.could_not_start</c> (the port is taken, no network address, or a web build, which cannot open the connection), <c>flock.could_not_connect</c>, a <c>flock.relay_</c> code, or <c>flock.invalid_argument</c> while a start runs (unless hosting moved since it began: this call then ends it, "Hosting moved") or a peer already runs on the API; each failure says why and what to do. The relay is given back when the session ends, hosting moves, or the game's peer stops; <c>relay_lost</c> says when it stopped by itself. After <c>host_changed</c>, the game closes its peer (<c>MultiplayerPeer.close</c>) and calls this again.</para>
         /// <para>Only the session's players get in: a player sends a join token Flock gives it, and the host lets it in once Flock has verified the token and <c>approve_joining_player</c> agrees. A refused player's start fails with <c>flock.join_refused</c>, saying why. <paramref name="multiplayerApi"/> must be a <c>SceneMultiplayer</c> with no <c>SceneMultiplayer.auth_callback</c> of the game's own: the SDK sets it, and its <c>SceneMultiplayer.auth_timeout</c> to 10 seconds, until the peer stops running on it, then puts back what was there.</para>
         /// </remarks>

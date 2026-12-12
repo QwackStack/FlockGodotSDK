@@ -144,6 +144,7 @@ func run(t) -> void:
 	await _download_file_trap(t)
 	await _downloader_queue(t)
 	await _download_idle_timeout(t)
+	await _download_on_the_web(t)
 	await _provider_caching(t)
 	await _expiry_retry(t)
 	await _coalescing(t)
@@ -646,6 +647,10 @@ func _download_file_trap(t) -> void:
 class SteadyHost extends RefCounted:
 	const BODY_SIZE := 1000
 
+	## What the host answers instead of 200 and BODY_SIZE bytes of "x", when set.
+	var status_line := "200 OK"
+	var body := ""
+
 	var _server := TCPServer.new()
 	var _thread := Thread.new()
 	var _stopping := false
@@ -671,14 +676,53 @@ class SteadyHost extends RefCounted:
 				peer.poll()
 				if sent < 0 and peer.get_available_bytes() > 0:
 					peer.get_data(peer.get_available_bytes())
-					peer.put_data(("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % [BODY_SIZE]).to_utf8_buffer())
-					sent = 0
+					var size := body.length() if not body.is_empty() else BODY_SIZE
+					peer.put_data(("HTTP/1.1 %s\r\nContent-Length: %d\r\n\r\n%s" % [status_line, size, body]).to_utf8_buffer())
+					sent = 0 if body.is_empty() else BODY_SIZE
 				elif sent >= 0 and sent < BODY_SIZE:
 					peer.put_data("x".repeat(20).to_utf8_buffer())
 					sent += 20
 			OS.delay_msec(50)
 		if peer != null:
 			peer.disconnect_from_host()
+
+
+## On the Web, download_file writes no file (measured on 4.7.1), so the downloader takes the bytes
+## in memory and writes the part file itself; the asset lands whole, and a 200 is not "wrote no file".
+func _download_on_the_web(t) -> void:
+	t.section("an asset download on the Web writes its bytes itself")
+	var downloader := FlockAssetDownloader.new()
+	downloader._on_the_web = true
+	downloader.max_attempts = 1
+	t.root.add_child(downloader)
+	DirAccess.make_dir_recursive_absolute(BYTES_ROOT + "/web")
+	var host := SteadyHost.new()
+	var port := host.start()
+
+	t.test("a 200 lands whole in the destination, written from memory")
+	var request := downloader.download("http://127.0.0.1:%d/a" % [port], BYTES_ROOT + "/web/asset.bin")
+	var transfers := downloader.find_children("", "HTTPRequest", false, false)
+	t.check(transfers.size() == 1 and (transfers[0] as HTTPRequest).download_file.is_empty(),
+		"on the Web the transfer must not use download_file, which writes no file there")
+	var result: FlockResult = await t.await_request(request, 10.0)
+	host.finish()
+	t.check(result.ok, "the download failed: %s" % [result.error_code()])
+	if result.ok:
+		t.equal(FileAccess.get_file_as_string(str(result.value)), "x".repeat(SteadyHost.BODY_SIZE))
+
+	t.test("a 403 whose body says the link expired is read from memory as an expired link")
+	var refusing := SteadyHost.new()
+	refusing.status_line = "403 Forbidden"
+	refusing.body = _EXPIRED_XML
+	var refused: FlockResult = await t.await_request(downloader.download(
+		"http://127.0.0.1:%d/b" % [refusing.start()], BYTES_ROOT + "/web/expired.bin"), 10.0)
+	refusing.finish()
+	t.equal(refused.error_code(), FlockError.ASSET_URL_EXPIRED)
+
+	t.test("a part file that cannot be opened reports what download_file would")
+	t.equal(FlockAssetDownloader._write_part(BYTES_ROOT + "/web/no such folder/asset.part", PackedByteArray([1])),
+		HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN)
+	downloader.queue_free()
 
 
 ## A download fails as a timeout once it has received nothing for

@@ -49,8 +49,9 @@ const END_CANCELLED := "cancelled"
 ## No match formed within the queue's search timeout, set in the Flock dashboard
 ## (300 seconds by default).
 const END_EXPIRED := "expired"
-## The party changed while it searched: a player joined, left or was removed, or
-## the party was disbanded or ended here. Its leader can search again.
+## The party changed while it searched: a player joined, left or was removed, the
+## leader hosted a session for the party, or the party was disbanded or ended here.
+## Its leader can search again.
 const END_PARTY_CHANGED := "party_changed"
 ## The sign-in the search belonged to ended: a sign-out, another player signing
 ## in, the sign-in expiring, or [method FlockClient.initialize] running again.

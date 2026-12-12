@@ -40,7 +40,7 @@ namespace Flock
         /// <summary>The code other players join with, through <c>FlockMultiplayerProvider.join_party</c>. Letter case does not matter.</summary>
         public string InviteCode => _handle.Get("invite_code").AsString();
 
-        /// <summary>The player who leads the party. Only the leader can remove players, hand over leadership, update or disband it.</summary>
+        /// <summary>The player who leads the party. Only the leader can remove players, hand over leadership, update or disband it, search for a match or host a session for it.</summary>
         public string LeaderPlayerId => _handle.Get("leader_player_id").AsString();
 
         /// <summary>The players in the party, in the order they joined. When the leader leaves, the first of the others leads. A new array on every change.</summary>
@@ -67,6 +67,9 @@ namespace Flock
         /// <summary>The leader put the party in a queue: <paramref name="search"/> is this player's part of it, which every member's game follows to the same match. Raised in every member's game, the leader's too.</summary>
         public event Action<FlockMatchSearch> SearchStarted;
 
+        /// <summary>The leader hosted a session for the party (<c>host_session</c>): the server seated every member in <paramref name="session"/>, which the SDK now holds, as <c>FlockMultiplayerProvider.get_my_session</c> answers. Raised in every member's game, the leader's too.</summary>
+        public event Action<FlockMultiplayerSession> SessionHosted;
+
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GodotObject, FlockParty> Wrappers = new();
 
         internal static FlockParty For(GodotObject handle) => Wrappers.GetValue(handle, h => new FlockParty(h));
@@ -79,6 +82,7 @@ namespace Flock
             handle.Connect("settings_changed", FlockConvert.Weakly(this, self => FlockConvert.Raise(ref self.SettingsChanged, handler => handler())));
             handle.Connect("ended", FlockConvert.Weakly(this, (FlockParty self, Variant reason) => FlockConvert.Raise(ref self.Ended, handler => handler(reason.AsString()))));
             handle.Connect("search_started", FlockConvert.Weakly(this, (FlockParty self, Variant search) => FlockConvert.Raise(ref self.SearchStarted, handler => handler(FlockConvert.Model(search, o => FlockMatchSearch.For(o))))));
+            handle.Connect("session_hosted", FlockConvert.Weakly(this, (FlockParty self, Variant session) => FlockConvert.Raise(ref self.SessionHosted, handler => handler(FlockConvert.Model(session, o => FlockMultiplayerSession.For(o))))));
         }
 
         /// <summary>True when the signed-in player leads the party.</summary>
@@ -129,13 +133,22 @@ namespace Flock
                 v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
-        /// <summary>Searches for a match with the whole party, in the queue named <paramref name="queueName"/> (as it is named in the Flock dashboard, letter case included), carrying <paramref name="attributes"/>, the game's own data, which the server keeps with the search and never reads. Leader only: a member is refused with <c>matchmaking.not_party_leader</c>. Completes with a <see cref="FlockMatchSearch"/> (the leader's own) once the server has queued it; every member's game hears <c>search_started</c>. The party is matched together, never split.</summary>
-        public async Task<FlockResult<FlockMatchSearch>> FindMatchAsync(string queueName, Godot.Collections.Dictionary attributes = null, CancellationToken cancellationToken = default)
+        /// <summary>Searches for a match with the whole party, in the queue named <paramref name="queueName"/> (as it is named in the Flock dashboard, letter case included), carrying <paramref name="attributes"/>, the game's own data, which the server keeps with the search and never reads. Leader only: a member is refused with <c>matchmaking.not_party_leader</c>. Completes with a <see cref="FlockMatchSearch"/> (the leader's own) once the server has queued it; every member's game hears <c>search_started</c>. The party is matched together, never split. <paramref name="rules"/> carries what the queue matches on: the leader's region, skill and pings count for every member, and <c>FlockMatchRules.set_for_member</c> gives a member their own.</summary>
+        public async Task<FlockResult<FlockMatchSearch>> FindMatchAsync(string queueName, Godot.Collections.Dictionary attributes = null, FlockMatchRules rules = null, CancellationToken cancellationToken = default)
         {
-            GodotObject handle = _handle.Call("find_match", queueName, attributes ?? new Godot.Collections.Dictionary()).AsGodotObject();
+            GodotObject handle = _handle.Call("find_match", queueName, attributes ?? new Godot.Collections.Dictionary(), FlockMatchRules.ToVariant(rules)).AsGodotObject();
             return new FlockResult<FlockMatchSearch>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => FlockMatchSearch.For(o)));
+        }
+
+        /// <summary>Hosts a session for the whole party, taking the arguments <c>FlockMultiplayerProvider.host_session</c> takes: the leader hosts and every member is seated at once (a member seated in another session is moved out of it), and a search the party had queued is cancelled. The seats must hold every member. Leader only: a member is refused with <c>party.not_party_leader</c>. Completes with a <see cref="FlockMultiplayerSession"/>. Every member's game that holds the party (or a session) holds the new session too, through its background updates; another finds it with <c>FlockMultiplayerProvider.get_my_session</c>.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> HostSessionAsync(long maxPlayers = 0, Godot.Collections.Dictionary data = null, bool sameVersionOnly = true, FlockSessionSettings settings = null, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _handle.Call("host_session", maxPlayers, data ?? new Godot.Collections.Dictionary(), sameVersionOnly, FlockSessionSettings.ToVariant(settings)).AsGodotObject();
+            return new FlockResult<FlockMultiplayerSession>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));
         }
 
         /// <summary>Disbands the party, so every player in it is free to make or join another. Leader only. Completes with this <see cref="FlockParty"/>, ended.</summary>

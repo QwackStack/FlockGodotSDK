@@ -106,6 +106,20 @@ static func player_id_of_peer(held: FlockMultiplayerSession, peer_id: int) -> St
 	return ""
 
 
+## On the host of [param held], disconnects every peer Flock let in as
+## [param player_id] (a player the host kicked).
+static func disconnect_player(held: FlockMultiplayerSession, player_id: String) -> void:
+	for checks: FlockJoinChecks in _running.values():
+		if checks._session.get_ref() != held or checks._removed or not checks._as_host:
+			continue
+		var peer: MultiplayerPeer = checks._peer.get_ref()
+		if peer == null or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+			continue
+		for peer_id in checks._players.keys():
+			if str(checks._players[peer_id]) == player_id:
+				peer.disconnect_peer(int(peer_id))
+
+
 ## Takes the checks off the API, putting back what the game had, unless the game
 ## set an auth_callback of its own since.
 func remove() -> void:

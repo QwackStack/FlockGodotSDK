@@ -60,6 +60,11 @@ signal ended(reason: String)
 ## it, which every member's game follows to the same match. Raised in every
 ## member's game, the leader's too.
 signal search_started(search: FlockMatchSearch)
+## The leader hosted a session for the party ([method host_session]): the server
+## seated every member in [param session], which the SDK now holds, as
+## [method FlockMultiplayerProvider.get_my_session] answers. Raised in every
+## member's game, the leader's too.
+signal session_hosted(session: FlockMultiplayerSession)
 
 ## The party's id.
 var id: String = ""
@@ -67,7 +72,7 @@ var id: String = ""
 ## [method FlockMultiplayerProvider.join_party]. Letter case does not matter.
 var invite_code: String = ""
 ## The player who leads the party. Only the leader can remove players, hand over
-## leadership, update or disband it.
+## leadership, update or disband it, search for a match or host a session for it.
 var leader_player_id: String = ""
 ## The players in the party, in the order they joined. When the leader leaves,
 ## the first of the others leads. A new array on every change.
@@ -150,8 +155,24 @@ func update(max_size: int = 0, settings: Variant = null) -> FlockRequest:
 ## refused with `matchmaking.not_party_leader`. Completes with a [FlockMatchSearch]
 ## (the leader's own) once the server has queued it; every member's game hears
 ## [signal search_started]. The party is matched together, never split.
-func find_match(queue_name: String, attributes: Dictionary = {}) -> FlockRequest:
-	return _call("find_match", [queue_name, attributes])
+## [param rules] carries what the queue matches on: the leader's region, skill and
+## pings count for every member, and [method FlockMatchRules.set_for_member] gives a
+## member their own.
+func find_match(queue_name: String, attributes: Dictionary = {}, rules: FlockMatchRules = null) -> FlockRequest:
+	return _call("find_match", [queue_name, attributes, rules])
+
+
+## Hosts a session for the whole party, taking the arguments
+## [method FlockMultiplayerProvider.host_session] takes: the leader hosts and every
+## member is seated at once (a member seated in another session is moved out of
+## it), and a search the party had queued is cancelled. The seats must hold every
+## member. Leader only: a member is refused with `party.not_party_leader`.
+## Completes with a [FlockMultiplayerSession]. Every member's game that holds the
+## party (or a session) holds the new session too, through its background updates;
+## another finds it with [method FlockMultiplayerProvider.get_my_session].
+func host_session(max_players: int = 0, data: Dictionary = {}, same_version_only: bool = true,
+		settings: FlockSessionSettings = null) -> FlockRequest:
+	return _call("host_session", [max_players, data, same_version_only, settings])
 
 
 ## Disbands the party, so every player in it is free to make or join another.

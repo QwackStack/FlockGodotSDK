@@ -20,6 +20,9 @@ namespace Flock
         /// <summary>One player seated in a <see cref="FlockMultiplayerSession"/>.</summary>
         public string PlayerId { get; }
 
+        /// <summary>The team a matchmaking queue with teams put the player on, from 1 (team 1 holds the player who waited longest); 0 when the session has no teams, or the player took the seat by its join code, its id or a quick join.</summary>
+        public long Team { get; }
+
         internal FlockMultiplayerSessionPlayer(GodotObject handle)
         {
             _handle = handle;
@@ -28,6 +31,7 @@ namespace Flock
                 return;
             }
             PlayerId = handle.Get("player_id").AsString();
+            Team = handle.Get("team").AsInt64();
         }
     }
 }

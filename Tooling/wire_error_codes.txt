@@ -181,9 +181,11 @@ player.invalid_link_request POST /v1/player/unlink/{provider}
 # routes that look the version up answer it instead).
 game_version.game_version_not_found *
 # flock/main_fastapi.py (integrity errors): two writes racing on a unique index. A join code two new
-# sessions drew at once (otherwise a 500 from multiplayer/services/_common.py), a player seated twice.
-multiplayer.join_code_unavailable POST /v1/multiplayer/sessions, POST /v1/multiplayer/sessions/{session_id}/join-code
-multiplayer.already_in_session POST /v1/multiplayer/sessions, POST /v1/multiplayer/sessions/join, POST /v1/multiplayer/sessions/{session_id}/join
+# sessions drew at once (otherwise a 500 from multiplayer/services/_common.py), a player seated twice. Quick join
+# (multiplayer/services/quick_join_session.py) declares no codes: it skips a candidate's own refusals and passes on
+# the rest of joining and hosting, which are these two.
+multiplayer.join_code_unavailable POST /v1/multiplayer/sessions, POST /v1/multiplayer/sessions/{session_id}/join-code, POST /v1/multiplayer/sessions/quick-join
+multiplayer.already_in_session POST /v1/multiplayer/sessions, POST /v1/multiplayer/sessions/join, POST /v1/multiplayer/sessions/{session_id}/join, POST /v1/multiplayer/sessions/quick-join
 # flock/packages/party/services/update_party.py: a size below the members (400, the spec lists 409 on join
 # only); party/services/_common.py: no free invite code on creating a party (a 500).
 party.full PATCH /v1/party/{party_id}

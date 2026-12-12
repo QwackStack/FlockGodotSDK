@@ -1,8 +1,8 @@
 # Multiplayer: parties, sessions, matchmaking and playing together
 
 Group players before they play together (a party, joined by an invite code), and seat them in a session to play in
-(joined by a join code, which only the host reads), or let matchmaking find them a match: alone or as a party, the
-match seats them in a session. Then `start_multiplayer()` connects the session's players with Godot's own networking.
+(joined by a join code, which only the host reads, or, when the host makes it public, from the list of public sessions
+or with a quick join), or let matchmaking find them a match: alone or as a party, the match seats them in a session. Then `start_multiplayer()` connects the session's players with Godot's own networking.
 
 ← [Back to the README](../README.md)
 
@@ -49,7 +49,7 @@ own variable to keep hearing it.
 |---|---|
 | `id`, `invite_code` | The party, and the code others join with |
 | `members` | `Array[FlockPartyMember]` (each a `player_id`), in the order they joined |
-| `leader_player_id`, `is_leader()` | Who leads; only the leader can remove players, hand over leadership, update, disband or search for a match |
+| `leader_player_id`, `is_leader()` | Who leads; only the leader can remove players, hand over leadership, update, disband, search for a match or host a session for the party |
 | `max_size`, `settings` | The size, and the game's own data on the party |
 | `has_ended()`, `end_reason()` | Whether it is still the player's, and why not |
 
@@ -59,6 +59,7 @@ own variable to keep hearing it.
 | `leader_changed` | Another player leads now (the leader handed over, or left: the first of the others leads) |
 | `settings_changed` | The leader changed the size, the settings or both |
 | `search_started(search)` | The leader put the party in a queue: see [Searching as a party](#searching-as-a-party) |
+| `session_hosted(session)` | The leader hosted a session for the party: every member is seated in `session`, which the SDK holds |
 | `ended(reason)` | The party stopped being the player's; raised once |
 
 Signals arrive on a later frame, with the party already up to date. **Every process in the party hears every change**,
@@ -108,8 +109,8 @@ An ended party refuses its calls with `flock.invalid_argument`; read the player'
 ## Sessions
 
 A session is where players sit to play together: up to 16 seats, a host, and the game's own data. Sessions are
-**private**: a player joins with the session's join code, and **only the host reads the code** — the other players read
-an empty `join_code`. The host hands it out (a lobby screen, a party's chat).
+**private** unless the host makes them public (below): a player joins with the session's join code, and **only the host
+reads the code** — the other players read an empty `join_code`. The host hands it out (a lobby screen, a party's chat).
 
 ```gdscript
 # The host
@@ -126,10 +127,11 @@ if joined.ok:
         print(player.player_id)
 ```
 
-`host_session(max_players = 0, data = {}, same_version_only = true)`: `max_players` is 2 to 16, and `0` takes the
+`host_session(max_players = 0, data = {}, same_version_only = true, settings = null)`: `max_players` is 2 to 16, and `0` takes the
 game's default from its multiplayer settings in the Flock dashboard. `data` is the game's own (comfortably under 4 KB as JSON; what
 JSON cannot carry, such as a `Vector2`, is refused before sending). With `same_version_only`, players on another game
-version (`FlockConfig.game_version_id`) cannot join.
+version (`FlockConfig.game_version_id`) cannot join. `settings`, a `FlockSessionSettings`, sets the rest; a member it
+sets wins over the argument.
 
 A player holds **one seat at a time** per game: hosting or joining another session gives the old seat up, and the old
 session ends here as `END_MOVED_TO_ANOTHER_SESSION`. Joining the session the player already sits in answers it again.
@@ -141,6 +143,54 @@ var mine: FlockResult = await Flock.multiplayer_service.get_my_session().complet
 if mine.ok and mine.value != null:
     back_to_the_game(mine.value)
 ```
+
+## Public sessions, quick join and a party's session
+
+`FlockSessionSettings` sets how a session is found and joined. Every member starts as `null` (the server's default):
+
+| Member | What it sets |
+|---|---|
+| `public` | `true` lists the session, lets any player join it by its id or with a quick join, and lets every seated player read its join code. `false` (the default) keeps it private |
+| `open_to_new_players` | `false` closes it to new players, by code, by id or quick join; `true` (the default) opens it again |
+| `mode`, `map` | Two labels players filter on, such as the game mode (up to 32 characters) and the map (up to 64) |
+| `max_players`, `data` | As `host_session()`'s arguments |
+
+```gdscript
+# The host
+var settings := FlockSessionSettings.new()
+settings.public = true
+settings.mode = "duel"
+var hosted: FlockResult = await Flock.multiplayer_service.host_session(4, {}, true, settings).completed
+
+# A player picks one from the list...
+var listed: FlockResult = await Flock.multiplayer_service.browse_sessions("duel").completed
+if listed.ok and not listed.value.items.is_empty():
+    var first: FlockSessionListing = listed.value.items[0]
+    await Flock.multiplayer_service.join_session_by_id(first.id).completed
+
+# ...or lets the server pick: the fullest public session with these labels, or a new one it hosts
+var quick := FlockSessionSettings.new()
+quick.mode = "duel"
+var joined: FlockResult = await Flock.multiplayer_service.quick_join(quick).completed
+if joined.ok and joined.value.is_host():
+    print("this player hosts: nothing else matched, or it already hosted a public session that did")
+```
+
+`browse_sessions(mode = "", map = "", page = 1, limit = 20)` lists the public sessions open to new players with a free
+seat, on a game version this player may join, newest first: a `FlockSessionListPage` of `FlockSessionListing` (`id`,
+`host_player_id`, `max_players`, `players_seated`, `free_seats`, `mode`, `map`, `data`, `game_version_id`,
+`same_version_only`), with `has_more()`. A label
+matches exactly, letter case included. The server limits how often a player lists (30 times a minute by default):
+refresh when the player asks. `join_session_by_id(session_id)` also brings a player back to a private session they
+held a seat in and lost. `quick_join(settings = null)` matches `mode` and `map` exactly where set (a label left null
+matches any), takes the fullest session first, passes over sessions the player was removed from, and hosts with `max_players` and `data` when
+nothing fits; the session it hosts is always public and open, so setting `public` or `open_to_new_players` to `false`
+is refused before sending.
+
+**A party's leader hosts for the party** with `party.host_session(...)`, which takes `host_session()`'s arguments: every
+member is seated at once (moved out of any other session) and a search the party had queued is cancelled. The seats
+must hold every member. Every member's game that holds the party picks the session up through its background updates
+and raises `session_hosted(session)`, the leader's too; another finds it with `get_my_session()`.
 
 ## Keeping the seat
 
@@ -157,14 +207,17 @@ go, so the others see it at once.
 ## The session object
 
 `FlockMultiplayerSession` stays up to date while the seat is the player's, and the SDK keeps it: `host_session()`,
-`join_session()` and `get_my_session()` hand back **the same object** for as long as the player sits in that session.
+`join_session()`, `join_session_by_id()`, `quick_join()`, `FlockParty.host_session()` and `get_my_session()` hand back
+**the same object** for as long as the player sits in that session.
 
 | Member | What it is |
 |---|---|
-| `id`, `join_code` | The session, and the code others join with — **empty unless this player hosts** |
-| `players` | `Array[FlockMultiplayerSessionPlayer]` (each a `player_id`), seated now, longest seated first |
+| `id`, `join_code` | The session, and the code others join with — **empty unless this player hosts or the session is public** |
+| `players` | `Array[FlockMultiplayerSessionPlayer]` (each a `player_id`, and the `team` a matchmaking queue with teams put the player on, from 1; 0 without teams), seated now, longest seated first |
 | `host_player_id`, `is_host()` | Who hosts; only the host can end the session or hand hosting over |
 | `max_players`, `data` | The seats, and the game's own data as the host set it |
+| `public`, `open_to_new_players`, `mode`, `map` | As the host set them (`mode` and `map` empty when not set) |
+| `replacement_search` | The newest search for replacement players (see [Filling free seats](#filling-free-seats-replacement-players)), or `null` |
 | `has_ended()`, `end_reason()` | Whether the seat is still the player's, and why not |
 | `connection` | How to reach the host, as the host published it (see "Playing together" below); empty until it does |
 
@@ -173,6 +226,8 @@ go, so the others see it at once.
 | `players_changed` | A player took a seat, left, was dropped or removed |
 | `connection_changed` | The host published how to reach it again, or hosting moved and the old host's way is gone |
 | `host_changed` | Another player hosts now: the host handed over, left or went silent (the player seated longest hosts). A player who becomes the host reads the join code from then on |
+| `settings_changed` | The host changed `public`, `open_to_new_players`, `mode`, `map`, `max_players` or `data`, or the join code changed |
+| `replacement_search_changed(search)` | The search for replacement players opened, filled a seat, filled, stopped, ran out or ended |
 | `ended(reason)` | The session stopped being the player's; raised once |
 
 As for a party, signals arrive on a later frame with the session already up to date, every process seated hears every
@@ -183,11 +238,18 @@ change through the background updates, and while those are down the session is r
 
 ```gdscript
 await session.make_host(player_id).completed   # host only: hand hosting to a seated player
+await session.update(settings).completed       # host only: change what a FlockSessionSettings sets
+await session.kick(player_id).completed        # host only: remove a player, who cannot rejoin, and drop them from the game
+await session.new_join_code().completed        # host only: the old code stops working
+await session.find_replacement_players().completed          # host only, a match's session: fill free seats
+await session.stop_finding_replacement_players().completed  # host only: players already seated stay
 await session.end().completed                  # host only: ends it for everyone, frees every seat
 await session.leave().completed                # anyone; when the host leaves, the player seated longest hosts
 ```
 
-Each completes with the session: up to date after `make_host`, ended after `end` and `leave`. A leave the server
+`update(settings)` sends only the members set: the rest stay as they are. An empty `mode` or `map` clears it, and
+`data` replaces all of the old data (an empty one clears it). Each call completes with the session: up to date after
+`make_host`, `update`, `kick`, `new_join_code` and the two replacement calls, ended after `end` and `leave`. A leave the server
 answers "not a participant", "session not found" or "kicked" counts as leaving.
 
 | Refused with | Because |
@@ -195,14 +257,50 @@ answers "not a participant", "session not found" or "kicked" counts as leaving.
 | `multiplayer.invalid_join_code` | No live session has that code: ask the host for the current one |
 | `multiplayer.session_full` | Every seat is taken |
 | `multiplayer.version_mismatch` | The session keeps to the host's game version, and this player runs another |
-| `multiplayer.session_closed` | The host closed the session to new players |
+| `multiplayer.session_closed` | The host closed the session to new players (and `find_replacement_players()` fills no seat until it is open again: a search already open stays `STATUS_OPEN` meanwhile, its time running) |
 | `multiplayer.kicked` | The host removed this player, who cannot rejoin this session |
 | `multiplayer.not_host` | Only the host can do this, and hosting may have moved: check `is_host()` |
-| `multiplayer.target_not_a_participant` | `make_host()` named a player who is not seated: use a `player_id` from `players` |
+| `multiplayer.target_not_a_participant` | `make_host()` or `kick()` named a player who is not seated: use a `player_id` from `players` |
+| `multiplayer.cannot_kick_host` | The host tried to remove themselves: hand hosting over and leave, or end the session |
+| `multiplayer.max_players_below_seated` | `update()` asked for fewer seats than players seated |
+| `multiplayer.backfill_unavailable` | `find_replacement_players()` on a session no matchmaking queue made, or whose queue is gone |
+| `multiplayer.no_open_seats` | `find_replacement_players()` on a session that already holds the queue's full match |
+| `party.not_party_leader` | `FlockParty.host_session()` from a member: only the leader hosts for the party |
+| `request.rate_limited` | `browse_sessions()` was called too often: refresh when the player asks |
 | `multiplayer.session_not_found` | The session ended or the seat was lost: the session ends here too, with its reason |
 | `multiplayer.already_in_session` | Two calls tried to seat the player at once: make the call again |
-| `multiplayer.join_code_unavailable` | The server found no free code at that moment: host again |
-| `flock.invalid_argument` | Refused before sending: seats outside 2 to 16, an empty code or player id, data JSON cannot carry, or a session that has ended |
+| `multiplayer.join_code_unavailable` | The server found no free code at that moment: make the call again |
+| `flock.invalid_argument` | Refused before sending: seats outside 2 to 16, an empty code, id or player id, data JSON cannot carry, a settings member of the wrong type or a label too long, `update()` with nothing set, a page below 1 or a limit outside 1 to 50, a replacement time limit outside 15 to 3600 seconds, or a session that has ended |
+
+## Filling free seats: replacement players
+
+When players leave a session a matchmaking queue made, its host can have Flock fill the free seats with players
+searching in that same queue, judged by the queue's rules as a new match would be:
+
+```gdscript
+var asked: FlockResult = await session.find_replacement_players(120).completed   # 0: the queue's search timeout
+if asked.ok:
+    print(session.replacement_search.seats_open, " seats to fill")
+# Later, to stop it; players it already seated keep their seats
+await session.stop_finding_replacement_players().completed
+```
+
+`find_replacement_players(time_limit_seconds = 0)` searches for 15 to 3600 seconds (0 takes the queue's search
+timeout), never past the session's own end. A seat counts as free up to the queue's match size, not `max_players`. The
+session must be open to new players (`multiplayer.session_closed` otherwise); asking again while a search is open
+changes nothing. Each replacement arrives like any joining player, with `players_changed`, on the team with the most
+room in a queue with teams. `stop_finding_replacement_players()` counts a search that already ended as stopped.
+
+`replacement_search` (a `FlockReplacementSearch`, `null` when none was started) is the session's newest search, read
+again with the session: `status` (`STATUS_OPEN`, `STATUS_FILLED`, `STATUS_CANCELLED` when stopped, `STATUS_EXPIRED`,
+`STATUS_ENDED`; an open set, so keep a default), `seats_open`, `seats_filled` and `expires_at`, with
+`replacement_search_changed(search)` when any of them changes. A search that has
+filled, run out or been stopped stays readable until the next one. A search fills no seat while the session is closed
+to new players (it stays open, its time running), and none past `max_players`: lowering `max_players` below the
+queue's match size leaves it open until it runs out.
+
+**The player picked** is a player searching with `find_match()` (or a party, kept whole): their search ends matched,
+and `matched(session)` hands over the running session, already hosted and played in, exactly as a new match would.
 
 ## How a session ends
 
@@ -218,7 +316,7 @@ reasons, so keep a default.
 | `END_EXPIRED` | It reached the longest a session may last (the game's multiplayer settings) |
 | `END_DROPPED` | The server stopped hearing the player's heartbeats and gave the seat up |
 | `END_KICKED` | The host removed the player |
-| `END_MOVED_TO_ANOTHER_SESSION` | The player hosted or joined another session |
+| `END_MOVED_TO_ANOTHER_SESSION` | The player hosted or joined another session, or their party's leader hosted one for the party |
 | `END_SIGNED_OUT` | The sign-in ended: a sign-out, another player signing in, the sign-in expiring, or `Flock.initialize()` again. The seat stays on the server until it times out; `get_my_session()` after signing in finds it |
 
 An ended session refuses its calls with `flock.invalid_argument`; read the player's session again with
@@ -415,7 +513,7 @@ if result.ok:
     await search.cancel().completed
 ```
 
-`find_match(queue_name, attributes)` takes the queue's name as it is in the dashboard, **letter case included**; spaces
+`find_match(queue_name, attributes = {}, rules = null)` takes the queue's name as it is in the dashboard, **letter case included**; spaces
 around it are dropped. `attributes` is the game's own data, kept with the search; the server does not read it. The call
 completes once the server has queued the search.
 
@@ -430,6 +528,31 @@ object `get_my_session()` answers, already seated and kept up to date: everythin
 dashboard turn off creating a session on a match, or the seat was lost before the SDK could read it,
 `ended(END_MATCHED)` comes alone: `matched` is not raised and `session` stays `null`.
 
+### Region, skill and teams
+
+A queue can match players by **region** or **skill**, set on the queue in the Flock dashboard. Its searches then carry
+a `FlockMatchRules`, as `find_match()`'s third argument:
+
+```gdscript
+var rules := FlockMatchRules.new()
+rules.region = "eu-west"                         # up to 32 characters, letter case included
+rules.skill = 1450                               # the game's own scale: an int or a float
+rules.pings = {"eu-west": 32, "us-east": 95}     # milliseconds the game measured to each region
+var result: FlockResult = await Flock.multiplayer_service.find_match("ranked", {}, rules).completed
+```
+
+Only what is set is sent: an empty `region`, a `null` `skill` and empty `pings` stay off the search. A queue that
+matches by region needs a region for every player, and one that matches by skill a skill; a search without it is
+refused with `matchmaking.search_input_required`. Pings are never required: they let a player whose ping to the
+match's region is low enough count as being in it, when the queue allows that. A region over 32 characters, a skill
+that is not a finite number within 1,000,000,000 either way, more than 32 pings, a ping's region name empty or over 32
+characters, or a ping that is not a whole number of milliseconds from 0 to 60,000 is refused before sending.
+
+A queue with **teams** deals the players into them, keeping a party together, and balances the teams' average skill:
+send `skill` for that even when the queue has no skill rule (a player without one counts as the average).
+Each seat's `team` (`FlockMultiplayerSessionPlayer.team`) says which: 1 holds the player who waited longest, and 0 means
+the session has no teams (or the player joined by code, by id or a quick join).
+
 ## Searching as a party
 
 The party's leader searches for the whole party, and every member is matched into the same session:
@@ -443,10 +566,25 @@ party.search_started.connect(func(search: FlockMatchSearch) -> void:
 var result: FlockResult = await party.find_match("squad").completed
 ```
 
+For a queue that matches by region or skill, the leader's `FlockMatchRules` count for every member, and
+`set_for_member(player_id, rules)` gives a member values of their own, value by value (what it leaves unset stays the
+leader's; `null` takes the member back to the leader's). Rules for other players are refused on a search alone, as are
+rules for more than 16 members, or a member's rules that set members themselves.
+
+```gdscript
+var rules := FlockMatchRules.new()
+rules.region = "eu-west"
+rules.skill = 1450
+var friends := FlockMatchRules.new()
+friends.skill = 1720
+rules.set_for_member(friend_id, friends)
+var result: FlockResult = await party.find_match("squad", {}, rules).completed
+```
+
 `search_started(search)` reaches every member's game, so each follows the same search to the same match. A member
 calling `find_match()` on the party is refused with `matchmaking.not_party_leader`. Any member's `cancel()` stops the
-search for the whole party, and **the party changing stops it**: a player joining, leaving or removed, or the party
-disbanded, ends it as `END_PARTY_CHANGED`. The leader can search again at once.
+search for the whole party, and **the party changing stops it**: a player joining, leaving or removed, the party
+disbanded, or its leader hosting a session for the party (`party.host_session()`), ends it as `END_PARTY_CHANGED`. The leader can search again at once.
 
 ## The search object
 
@@ -480,9 +618,9 @@ While the server cannot send changes (busy, or out of reach), the search is read
 | `matchmaking.party_too_large` | The party has more players than the queue's matches hold |
 | `matchmaking.player_not_eligible` | The queue only takes some players (the dashboard's segments) |
 | `matchmaking.version_mismatch` | A party member runs another game version than the leader, or reported none, on a queue that matches the same version only |
-| `matchmaking.search_input_required` | The queue matches by region or skill, which `find_match()` does not send in this version: use a queue without those rules |
+| `matchmaking.search_input_required` | The queue matches by region or skill, and the player the message names sent none: pass a `FlockMatchRules` with it, for every member of a party |
 | `party.not_found` | The party searching no longer exists |
-| `flock.invalid_argument` | Refused before sending: an empty queue name, attributes JSON cannot carry, a second `find_match()` before the first answered, or a search that has ended |
+| `flock.invalid_argument` | Refused before sending: an empty queue name, attributes JSON cannot carry, a rule out of range (see above), rules for other players on a search alone, a second `find_match()` before the first answered, or a search that has ended |
 
 ## How a search ends
 
@@ -494,7 +632,7 @@ reasons, so keep a default.
 | `FlockMatchSearch.END_MATCHED` | The server matched it; `session` holds the session |
 | `END_CANCELLED` | This game or, in a party, another member's game cancelled it |
 | `END_EXPIRED` | No match formed within the queue's search timeout |
-| `END_PARTY_CHANGED` | The party changed while it searched, or ended here |
+| `END_PARTY_CHANGED` | The party changed while it searched (its leader hosting a session for it included), or ended here |
 | `END_SIGNED_OUT` | The sign-in ended: a sign-out, another player signing in, the sign-in expiring, or `Flock.initialize()` again |
 
 ## In C#
@@ -527,4 +665,7 @@ dropped, and a handler that throws is logged without stopping the others. A list
 (`Players`, `Members`) builds a new array on each read, so read it once per change rather than every frame. The host's own check is a `Callable`:
 `session.ApproveJoiningPlayer = Callable.From((long peerId, string playerId) => Variant.From(true));`. The relay's
 choice is a string property, `session.UseRelay = FlockMultiplayerSession.RELAY_ALWAYS;`, and its loss an event,
-`session.RelayLost += error => GD.Print(error.Message);`.
+`session.RelayLost += error => GD.Print(error.Message);`. Settings are a plain C# object:
+`new FlockSessionSettings { Public = true, Mode = "duel" }`, where a member left null is not set, and so are a search's
+rules: `new FlockMatchRules { Region = "eu-west", Skill = 1450 }`, with `rules.SetForMember(friendId, friendsRules)` for a
+party and `Pings` a `Godot.Collections.Dictionary`.

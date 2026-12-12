@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 110 rows — 109 distinct `/v1` operations plus the one documented alias row
+## 118 rows — 117 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 64, ENVELOPED_NULLABLE 2, PAGINATED 5, ROOT 39.
+## EMPTY 0, ENVELOPED 71, ENVELOPED_NULLABLE 2, PAGINATED 6, ROOT 39.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -105,12 +105,14 @@ const ALL_SHAPES := [
 ## ROOT, so it agrees with the table on these six.
 const ALL := {
 	"add_game_funds": {"method": "POST", "path": "/v1/game_command/add_game_funds", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	# A list read: metered, and limited per player (30 a minute by default; request.rate_limited past it).
+	"browse_multiplayer_sessions": {"method": "GET", "path": "/v1/multiplayer/sessions", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": true},
 	"cancel_scheduled_notification": {"method": "DELETE", "path": "/v1/notification/schedule/{scheduled_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"cancel_ticket": {"method": "DELETE", "path": "/v1/matchmaking/ticket/{ticket_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"create_log_event": {"method": "POST", "path": "/v1/log_event/single", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"create_log_events": {"method": "POST", "path": "/v1/log_event", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	# Not retryable: a second send hosts a second session and ends the first (measured).
-	"create_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
+	"create_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true, "strip_nulls": false},
 	"create_party": {"method": "POST", "path": "/v1/party", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"create_ticket": {"method": "POST", "path": "/v1/matchmaking/ticket", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# Not retryable: consuming grants currency, so a re-send after an ambiguous
@@ -122,6 +124,8 @@ const ALL := {
 	# Not retryable: a second send after the first worked is refused (multiplayer.session_not_found).
 	"end_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/end", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"end_session": {"method": "PATCH", "path": "/v1/analytics/sessions/{session_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
+	# Retryable: asking while a search for replacement players is open answers the session unchanged.
+	"find_session_replacement_players": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/backfill", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_around_me": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/around-me", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_asset": {"method": "GET", "path": "/v1/asset/{asset_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_assets": {"method": "GET", "path": "/v1/asset", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
@@ -170,7 +174,11 @@ const ALL := {
 	"heartbeat_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/heartbeat", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# Retryable: joining the session the player sits in answers it again (measured).
 	"join_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions/join", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	# Retryable: joining the session the player sits in answers it again, with no change.
+	"join_multiplayer_session_by_id": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/join", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"join_party": {"method": "POST", "path": "/v1/party/join", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	# Not retryable: a second send after the first worked is refused (multiplayer.target_not_a_participant).
+	"kick_multiplayer_session_player": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/kick", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"kick_party_member": {"method": "POST", "path": "/v1/party/{party_id}/kick", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	# Retryable: a second send answers multiplayer.not_a_participant, which the SDK counts as left.
 	"leave_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/leave", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
@@ -188,6 +196,8 @@ const ALL := {
 	"mark_player_notification_read": {"method": "POST", "path": "/v1/notification/{notification_id}/read", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"mint_join_token": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/join-token", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"mint_relay_credentials": {"method": "POST", "path": "/v1/multiplayer/relay-credentials", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	# Retryable: a second send issues yet another code, which its answer carries; the first one stops either way.
+	"new_multiplayer_session_join_code": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/join-code", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"perform_transaction": {"method": "POST", "path": "/v1/shop/transaction", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
 	"player_auth_test": {"method": "GET", "path": "/v1/player/auth-test", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"player_link_device": {"method": "POST", "path": "/v1/player/link/device", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
@@ -208,6 +218,9 @@ const ALL := {
 	# Retryable for the same reason: a seated player's second send replaces its first.
 	"publish_seat_connection_info": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/participants/me/connection-info", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"player_verify_email": {"method": "POST", "path": "/v1/player/email/verify", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
+	# Not retryable: the first send may have seated the player in a session that is now full, which is then no
+	# longer a candidate, so a second send would move them out of it into another.
+	"quick_join_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions/quick-join", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true, "strip_nulls": false},
 	# Not retryable: every send records a transaction, so a re-send after a reply
 	# lost in transit records one purchase twice.
 	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
@@ -236,6 +249,8 @@ const ALL := {
 	# the server. shortcut: such a later try can still open a second session after a
 	# lost reply; a start the server can recognise when sent again would end it.
 	"start_session": {"method": "POST", "path": "/v1/analytics/sessions", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	# Retryable: a second send is refused as multiplayer.backfill_not_found, which the SDK counts as stopped.
+	"stop_finding_session_replacement_players": {"method": "DELETE", "path": "/v1/multiplayer/sessions/{session_id}/backfill", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"track_event": {"method": "POST", "path": "/v1/analytics/events/single", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"track_events": {"method": "POST", "path": "/v1/analytics/events", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"transfer_party_leadership": {"method": "POST", "path": "/v1/party/{party_id}/transfer", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
@@ -243,6 +258,9 @@ const ALL := {
 	"transfer_session_host": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/host", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
 	"unlock_achievement": {"method": "POST", "path": "/v1/game_command/unlock_achievement", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"unregister_device_token": {"method": "POST", "path": "/v1/device_token/unregister", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	# Retryable: the same values again change nothing. strip_nulls off on the three
+	# that carry `data` (with create and quick join): a null in it is the game's own value.
+	"update_multiplayer_session": {"method": "PATCH", "path": "/v1/multiplayer/sessions/{session_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true, "strip_nulls": false},
 	"update_party": {"method": "PATCH", "path": "/v1/party/{party_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# strip_nulls off on both: `data`'s members and `value` are the player's own
 	# saved values, where a null is what the field holds rather than a member the

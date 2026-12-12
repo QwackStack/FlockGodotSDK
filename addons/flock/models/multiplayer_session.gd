@@ -16,10 +16,14 @@ extends RefCounted
 ##
 ## [b]Private by default.[/b] A session is joined with its
 ## [member join_code] alone, and only the host reads the code: the other players
-## read an empty one. The host hands it out (a lobby screen, a party's chat).
+## read an empty one. The host hands it out (a lobby screen, a party's chat). A
+## [member public] session is also listed by
+## [method FlockMultiplayerProvider.browse_sessions] and joined by its id or with
+## [method FlockMultiplayerProvider.quick_join].
 ##
 ## [b]The SDK keeps it.[/b] A player holds one seat at a time per game, and
-## [method FlockMultiplayerProvider.host_session], [method FlockMultiplayerProvider.join_session]
+## [method FlockMultiplayerProvider.host_session], [method FlockMultiplayerProvider.join_session],
+## [method FlockMultiplayerProvider.join_session_by_id], [method FlockMultiplayerProvider.quick_join]
 ## and [method FlockMultiplayerProvider.get_my_session] hand back this same object
 ## for as long as the seat is the player's. The SDK keeps the seat with
 ## heartbeats at the interval the server sets (20 seconds with the server's
@@ -73,7 +77,8 @@ const END_EXPIRED := "expired"
 const END_DROPPED := "dropped"
 ## The host removed the player, who cannot rejoin this session.
 const END_KICKED := "kicked"
-## The player hosted or joined another session, which gives this seat up.
+## The player hosted, joined or quick-joined another session, or their party's
+## leader hosted one for the party, which gives this seat up.
 const END_MOVED_TO_ANOTHER_SESSION := "moved_to_another_session"
 ## The sign-in the session belonged to ended: a sign-out, another player signing
 ## in, the sign-in expiring, or [method FlockClient.initialize] running again.
@@ -99,6 +104,14 @@ signal host_changed
 ## The host published how to reach it again, or hosting moved and the old
 ## host's way is gone: [member connection] is up to date.
 signal connection_changed
+## The host changed how the session is found and joined: [member public],
+## [member open_to_new_players], [member mode], [member map], [member max_players],
+## [member data] and [member join_code] are up to date.
+signal settings_changed
+## The search for replacement players changed (opened, filled a seat, filled,
+## stopped, ran out or ended): [param search] is [member replacement_search], up
+## to date.
+signal replacement_search_changed(search: FlockReplacementSearch)
 ## The session stopped being the player's, raised once, with [param reason] one
 ## of the `END_` constants or a reason the server added. Its calls are refused
 ## from then on.
@@ -112,9 +125,10 @@ signal relay_lost(error: FlockError)
 var id: String = ""
 ## The code other players join with, through
 ## [method FlockMultiplayerProvider.join_session]; letter case does not matter.
-## [b]Empty unless the signed-in player hosts[/b]: sessions are private, so only
-## the host reads the code. When hosting moves to this player, the code arrives
-## with that change, before [signal host_changed].
+## [b]Empty unless the signed-in player hosts[/b] while the session is private: only
+## the host reads a private session's code. When hosting moves to this player, the
+## code arrives with that change, before [signal host_changed].
+## [method new_join_code] replaces it.
 var join_code: String = ""
 ## The player who hosts the session. Only the host can end it or hand hosting
 ## over; when the host leaves or goes silent, the player seated longest hosts.
@@ -125,6 +139,26 @@ var players: Array[FlockMultiplayerSessionPlayer] = []
 var max_players: int = 0
 ## The game's own data on the session, as the host set it.
 var data: Dictionary = {}
+## True when anyone may find the session with
+## [method FlockMultiplayerProvider.browse_sessions] and join it by its id or with
+## [method FlockMultiplayerProvider.quick_join], and every seated player reads
+## [member join_code]. False (the default when hosting) keeps it private.
+## The host changes it with [method update].
+var public: bool = false
+## False once the host closed the session to new players: no one joins it then,
+## by code, by id or with quick_join(). The host changes it with [method update].
+var open_to_new_players: bool = true
+## The label players filter on (the game's mode, say), or empty. The host changes
+## it with [method update].
+var mode: String = ""
+## The second label players filter on (the map, say), or empty. The host changes
+## it with [method update].
+var map: String = ""
+## The newest search for players to fill the session's free seats
+## ([method find_replacement_players]), whatever became of it; null when none was
+## started. A new object each time the session is read; [signal replacement_search_changed]
+## says when it changed.
+var replacement_search: FlockReplacementSearch = null
 ## How to reach the host, as it published it: its `mode` ("relay" for
 ## [method start_multiplayer]'s when it holds an address on Flock's relay, with
 ## its direct addresses too unless [member use_relay] is [constant RELAY_ALWAYS];
@@ -161,6 +195,8 @@ var _session: FlockSession
 var _sign_in_number: int = 0
 ## Set once, when the session ends.
 var _end_reason: String = ""
+## The match that made the session, or empty: hosted, joined or quick-joined.
+var _match_id: String = ""
 ## The loop's id for this session's listener, or 0.
 var _listener_id: int = 0
 ## How often to heartbeat, as the server says for the game's timeouts.
@@ -231,14 +267,61 @@ func make_host(player_id: String) -> FlockRequest:
 	return _call("make_host", [player_id])
 
 
+## Changes what [param settings] sets: whether the session is [member public] and
+## [member open_to_new_players], its [member mode] and [member map] (an empty one
+## clears it), [member max_players] (never below the players seated) and [member data]
+## (replaced whole). Members left null stay as they are. Host only.
+## Completes with this [FlockMultiplayerSession], up to date; the other players
+## read the change in the background, with [signal settings_changed]. A host whose
+## [method start_multiplayer] runs needs no restart for more seats.
+func update(settings: FlockSessionSettings) -> FlockRequest:
+	return _call("update", [settings])
+
+
+## Removes [param player_id] from the session; a removed player cannot rejoin it,
+## and their session ends as [constant END_KICKED]. On the host, a running
+## [method start_multiplayer] disconnects them at once. Host only; the host cannot
+## remove themselves. Completes with this [FlockMultiplayerSession], [member players] up to date.
+func kick(player_id: String) -> FlockRequest:
+	return _call("kick", [player_id])
+
+
+## Replaces the [member join_code]: the old code stops working at once, and players
+## already seated keep their seats. Host only. Completes with this
+## [FlockMultiplayerSession], the new code in [member join_code].
+func new_join_code() -> FlockRequest:
+	return _call("new_join_code", [])
+
+
+## Fills the session's free seats with players searching in the matchmaking queue
+## that made the session (a seat counts as free up to the queue's match size, not
+## [member max_players]), searching for [param time_limit_seconds] (15 to 3600; 0
+## takes the queue's search timeout), never past the session's own end. The session
+## must be open to new players. Host only, on a session a match made.
+## Completes with this [FlockMultiplayerSession], its [member replacement_search]
+## open; asking again while one is open changes nothing. Each player it seats
+## arrives as a joining player does ([signal players_changed]).
+func find_replacement_players(time_limit_seconds: int = 0) -> FlockRequest:
+	return _call("find_replacement_players", [time_limit_seconds])
+
+
+## Stops the search [method find_replacement_players] started; players it already
+## seated keep their seats. Host only (a player hosting moved to can stop the old
+## host's search). Completes with this [FlockMultiplayerSession], its
+## [member replacement_search] up to date; a search that had already ended (or none
+## at all) counts as stopped.
+func stop_finding_replacement_players() -> FlockRequest:
+	return _call("stop_finding_replacement_players", [])
+
+
 ## Starts the game's own Godot networking for this session on
 ## [param multiplayer_api] (the scene tree's when null). Completes with an
 ## [ENetMultiplayerPeer], already set as the API's multiplayer peer.
 ##
-## [b]The host[/b] listens on [param port] (UDP) for up to [member max_players]
-## minus one players, then publishes its addresses: those on its network, its
-## public address from one request to a STUN server Flock lists, and its address
-## on Flock's relay. [b]Every other player[/b] waits up to
+## [b]The host[/b] listens on [param port] (UDP) with room for 15 other players (the
+## most a session seats, so [method update] needs no restart), letting in only the
+## seated, then publishes its addresses: those on its network, its public address
+## from one request to a STUN server Flock lists, and its address on Flock's relay. [b]Every other player[/b] waits up to
 ## [param wait_for_host_seconds] for the host to publish, then connects: to the
 ## host's address on its network when the two share a public address, else
 ## through Flock's relay (or at the host's public address when it published no
@@ -325,12 +408,24 @@ func _take(answer: Dictionary, raise_changes: bool = true) -> void:
 	var epoch_before := _host_epoch
 	var connection_epoch_before := _connection_epoch
 	var connection_before := connection
+	var settings_before := _settings_state()
+	var search_before := _search_state()
 	join_code = str(answer["join_code"]) if answer.get("join_code") is String else ""
 	host_player_id = str(answer.get("host_player_id", host_player_id))
 	max_players = int(answer.get("max_players", max_players))
 	_host_epoch = int(answer.get("host_epoch", _host_epoch))
 	var new_data: Variant = answer.get("data")
 	data = (new_data as Dictionary).duplicate(true) if new_data is Dictionary else {}
+	if answer.get("visibility") is String:
+		public = answer["visibility"] == "public"
+	if answer.get("joinable") is bool:
+		open_to_new_players = answer["joinable"]
+	mode = str(answer["mode"]) if answer.get("mode") is String else ""
+	map = str(answer["map"]) if answer.get("map") is String else ""
+	if answer.has("match_id"):
+		_match_id = str(answer["match_id"]) if answer["match_id"] is String else ""
+	var search: Variant = answer.get("backfill")
+	replacement_search = FlockReplacementSearch.from_dict(search) if search is Dictionary else null
 	var new_connection: Variant = answer.get("connection_info")
 	connection = (new_connection as Dictionary).duplicate(true) if new_connection is Dictionary else {}
 	_connection_epoch = int(answer.get("connection_epoch", _connection_epoch))
@@ -354,6 +449,21 @@ func _take(answer: Dictionary, raise_changes: bool = true) -> void:
 		_raise(host_changed)
 	if _connection_epoch != connection_epoch_before or connection != connection_before:
 		_raise(connection_changed)
+	if _settings_state() != settings_before:
+		_raise(settings_changed)
+	if _search_state() != search_before:
+		_raise(replacement_search_changed, [replacement_search])
+
+
+func _settings_state() -> Array:
+	return [public, open_to_new_players, mode, map, max_players, data, join_code]
+
+
+func _search_state() -> Array:
+	if replacement_search == null:
+		return []
+	return [replacement_search.status, replacement_search.seats_open, replacement_search.seats_filled,
+		replacement_search.expires_at]
 
 
 ## Ends the session once, with [param reason]; a sign-in that ended reads as
