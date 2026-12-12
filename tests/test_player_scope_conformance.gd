@@ -71,6 +71,9 @@ const METHOD_EXEMPT := {
 	"multiplayer_service.host_session": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G32 sessions suite)",
 	"multiplayer_service.join_session": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G32 sessions suite)",
 	"multiplayer_service.find_match": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G33 matchmaking suite)",
+	"multiplayer_service.quick_join": "a write: never cached, queued or coalesced; it holds its answer as host_session does (the G45 session features suite)",
+	"multiplayer_service.join_session_by_id": "a write: never cached, queued or coalesced; it holds its answer as join_session does (the G45 session features suite)",
+	"multiplayer_service.browse_sessions": "not the player's own data: the game's public sessions, read fresh each call, never cached or coalesced (the G45 session features suite)",
 }
 
 

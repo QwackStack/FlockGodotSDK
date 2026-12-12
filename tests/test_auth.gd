@@ -26,6 +26,10 @@ class RouteFake extends FlockHttpClient:
 	## The bearer each call carried, in the order of [member calls].
 	var bearers: Array[String] = []
 
+	## The HTTP method of each call, in the order of [member calls]: a route's key
+	## cannot tell a PATCH from a GET of the same address.
+	var methods: Array[String] = []
+
 	## Route key -> the JSON body last sent to it.
 	var bodies: Dictionary = {}
 
@@ -46,6 +50,7 @@ class RouteFake extends FlockHttpClient:
 		var key := _match(str(state["url"]))
 		calls.append(key)
 		bearers.append(str(state.get("bearer", "")))
+		methods.append(str((state["endpoint"] as Dictionary).get("method", "")))
 		bodies[key] = str(state["body"])
 		last_url = str(state["url"])
 

@@ -135,9 +135,11 @@ const HINTS := {
 		+ "into several.",
 	"request.rate_limited":
 		"The server turned the request away for volume; the message says which kind. Too many calls "
-		+ "in a short time: send writes less often, several values together. A limit on how many of a "
-		+ "thing a player may hold, such as pending scheduled notifications: cancel some, as waiting "
-		+ "will not help.",
+		+ "in a short time: send writes less often, several values together. Listing sessions "
+		+ "(`Flock.multiplayer_service.browse_sessions()`) is limited per player, 30 times a minute by "
+		+ "default: refresh the list when the player asks, not every frame. A limit on "
+		+ "how many of a thing a player may hold, such as pending scheduled notifications: cancel "
+		+ "some, as waiting will not help.",
 	# ── The studio's plan ───────────────────────────────────────────────────
 	"API_CALLS_LIMIT_EXCEEDED":
 		"The studio has made every API call its Flock plan allows for this period, so the server "
@@ -563,34 +565,44 @@ const HINTS := {
 		+ "so a game paused or closed past the session's timeout (90 seconds by default) loses it; "
 		+ "the session then ends here with its reason (`FlockMultiplayerSession.end_reason()`). Call "
 		+ "`Flock.multiplayer_service.get_my_session()` for the seat the player holds now, or join "
-		+ "again with `join_session()` and the code from the host.",
+		+ "again with `join_session()` and the code from the host. `join_session_by_id()` finds a "
+		+ "public session only while it is live, and a private one only for a player who held a seat "
+		+ "in it and lost it (never one the host removed): refresh the list with `browse_sessions()`.",
 	"multiplayer.not_a_participant":
 		"The signed-in player holds no seat in this session, so there is nothing to leave: "
 		+ "`FlockMultiplayerSession.leave()` counts this as left. Nothing more to do.",
 	"multiplayer.not_host":
-		"Only the session's current host can do this (`end()`, `make_host()`, `publish_connection()`), and hosting may have "
+		"Only the session's current host can do this (`end()`, `make_host()`, `update()`, `kick()`, "
+		+ "`new_join_code()`, `find_replacement_players()`, `stop_finding_replacement_players()`, "
+		+ "`publish_connection()`), and hosting may have "
 		+ "moved to another player. Check `FlockMultiplayerSession.is_host()` (kept up to date, with "
 		+ "`host_changed` when it moves) and make the call from the host's game.",
 	"multiplayer.kicked":
 		"The host removed this player from the session, and a removed player cannot rejoin it: a "
 		+ "session the player held ends here as `FlockMultiplayerSession.END_KICKED`, and a refused "
-		+ "`join_session()` holds nothing. Host one with "
-		+ "`Flock.multiplayer_service.host_session()` or join another with `join_session()`.",
+		+ "`join_session()` or `join_session_by_id()` holds nothing. Host one with "
+		+ "`Flock.multiplayer_service.host_session()`, join another with `join_session()`, or let "
+		+ "`quick_join()` pick one (it passes over sessions the player was removed from).",
 	"multiplayer.session_full":
-		"The session has no free seats. Join another session, or ask the host to host one with more "
-		+ "seats (`Flock.multiplayer_service.host_session(max_players)`, 16 at most).",
+		"The session has no free seats. Join another session, or ask the host for more seats "
+		+ "(`FlockMultiplayerSession.update()` with a larger `max_players`, 16 at most). From "
+		+ "`FlockParty.host_session()`, the party has more members than the seats asked for (the "
+		+ "message says how many): pass a `max_players` of at least the party's size.",
 	"multiplayer.session_closed":
-		"The host has closed this session to new players. Join another session with "
-		+ "`join_session()`, or ask the host to host a new one with `host_session()`.",
+		"The host has closed this session to new players. Join another session, or ask the host to "
+		+ "open it again: `FlockMultiplayerSession.update()` with `open_to_new_players` set to true. "
+		+ "From `find_replacement_players()`, a closed session takes no replacements: the host opens it "
+		+ "to new players that way first, then asks again.",
 	"multiplayer.version_mismatch":
-		"The session is kept to the game version it was hosted on, and this player runs another "
-		+ "or sets none (`FlockConfig.game_version_id`). Put every player on the same build, or host the session "
+		"The session is kept to the game version it was hosted on, and this player (from "
+		+ "`FlockParty.host_session()`, the member the message names) runs another or sets none "
+		+ "(`FlockConfig.game_version_id`). Put every player on the same build, or host the session "
 		+ "open to every version: `host_session(max_players, data, false)`.",
 	"multiplayer.invalid_join_code":
 		"No open session has that join code. Codes are 6 characters, not case sensitive, and stop "
-		+ "working once the session ends; ask the host for the current one "
-		+ "(`FlockMultiplayerSession.join_code`, which only the host reads) and pass it to "
-		+ "`Flock.multiplayer_service.join_session()`.",
+		+ "working once the session ends or the host replaces the code (`new_join_code()`); ask the "
+		+ "host for the current one (`FlockMultiplayerSession.join_code`, which only the host reads "
+		+ "while the session is private) and pass it to `Flock.multiplayer_service.join_session()`.",
 	"multiplayer.invalid_join_token":
 		"The join token is wrong, expired (tokens last 60 seconds), meant for another session, or "
 		+ "its player no longer holds a seat. The joining player asks for a new token and connects "
@@ -599,22 +611,27 @@ const HINTS := {
 		"That player holds no seat in this session, so they cannot be removed or made host. Pick one "
 		+ "from `FlockMultiplayerSession.players`, which is kept up to date.",
 	"multiplayer.cannot_kick_host":
-		"The host cannot remove themselves. Hand hosting to another player and then leave, or end the "
-		+ "session.",
+		"The host cannot remove themselves. Hand hosting to another player with `make_host()` and "
+		+ "then `leave()`, or `end()` the session.",
 	"multiplayer.max_players_below_seated":
 		"A session's seat count cannot go below the number of players already seated in it (the "
-		+ "message says how many). Remove players first, or keep the seat count at least that high.",
+		+ "message says how many). Remove players first with `FlockMultiplayerSession.kick()`, or "
+		+ "pass `update()` a `max_players` at least that high.",
 	"multiplayer.backfill_unavailable":
-		"Only a session formed by a matchmaking queue that still exists can ask for replacement "
-		+ "players; the message says which is missing. Invite players to any other session with its "
-		+ "join code. When two requests for the same session raced, the first is open and nothing "
-		+ "more is needed.",
+		"`FlockMultiplayerSession.find_replacement_players()` fills seats only in a session a "
+		+ "matchmaking queue made, while that queue still exists; the message says which is missing. "
+		+ "Bring players into any other session with its join code, or make it public "
+		+ "(`update()`) for `browse_sessions()` and `quick_join()`. When two requests for the same "
+		+ "session raced, the first is open (`replacement_search`) and nothing more is needed.",
 	"multiplayer.no_open_seats":
 		"The session already holds as many players as its matchmaking queue matches (the message "
-		+ "says how many), so there is no seat to fill. No request is needed.",
+		+ "says how many), so `find_replacement_players()` has no seat to fill and started nothing. "
+		+ "Ask again once a player has left.",
 	"multiplayer.backfill_not_found":
-		"No request for replacement players is open for this session: it was filled, cancelled, "
-		+ "ran out of time, ended with its session, or was never opened. Nothing needs cancelling.",
+		"No search for replacement players is open for this session: it filled its seats, was "
+		+ "stopped, ran out of time, ended with its session, or was never started "
+		+ "(`FlockMultiplayerSession.replacement_search` says which). "
+		+ "`stop_finding_replacement_players()` counts this as stopped; nothing more to do.",
 	"multiplayer.mint_rate_limited":
 		"Relay credentials were asked for too often (by default at most 12 a minute per player). Ask "
 		+ "once per session and reuse them until they expire.",
@@ -624,11 +641,12 @@ const HINTS := {
 		+ "starting the game's networking again and again in one session. Nothing more is given for "
 		+ "this seat, even after leaving and rejoining it; another session gives a seat of its own.",
 	"multiplayer.join_code_unavailable":
-		"The server found no free join code at that moment. It passes: call "
-		+ "`Flock.multiplayer_service.host_session()` again.",
+		"The server found no free join code at that moment. It passes: make the same call again "
+		+ "(`host_session()`, `quick_join()`, `FlockParty.host_session()` or `new_join_code()`).",
 	"multiplayer.already_in_session":
 		"Two requests tried to seat this player at the same moment, and a player holds one seat per "
-		+ "game. Nothing from this call was kept: call `host_session()` or `join_session()` again.",
+		+ "game. Nothing from this call was kept: make the same call again (`host_session()`, "
+		+ "`join_session()`, `join_session_by_id()`, `quick_join()` or `FlockParty.host_session()`).",
 
 	# ── Parties ─────────────────────────────────────────────────────────────
 	"party.not_found":
@@ -688,9 +706,11 @@ const HINTS := {
 		+ "the queue's player count or team size in the Flock dashboard, or search with a smaller "
 		+ "party.",
 	"matchmaking.search_input_required":
-		"This queue matches players by region or skill, and the search did not carry the value "
-		+ "the message names. `find_match()` sends no region or skill in this version: search in a "
-		+ "queue without those rules, or remove them from the queue in the Flock dashboard.",
+		"This queue matches players by region or skill (its rules in the Flock dashboard), and the "
+		+ "search carried no value for the player the message names. Pass a `FlockMatchRules` with "
+		+ "`region` (or `skill`) set to `find_match()`, for every player: in "
+		+ "`FlockParty.find_match()` the leader's values count for every member, and "
+		+ "`set_for_member()` gives a member their own.",
 	"matchmaking.version_mismatch":
 		"A party member runs another game version than the leader, or has not reported one yet (a "
 		+ "member's game reports it on signing in, or on reading the party), and this queue matches "

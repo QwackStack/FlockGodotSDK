@@ -130,7 +130,13 @@ SCALARS = {
 # as unreachable), even though its statics alone would be emitted as C# statics on the script.
 #
 # Hand-written is also the better C# here: a static class with static methods, no interop at all.
-HAND_WRITTEN_MODELS = {"leaderboard_window.gd"}
+HAND_WRITTEN_MODELS = {"leaderboard_window.gd", "session_settings.gd", "match_rules.gd"}
+
+# Models the GAME builds and passes in, rather than ones a response hands out. A wrapper around a
+# handle cannot be constructed from C#, so each is a hand-written plain C# class whose static
+# ToVariant builds the GDScript object (a null stays null); a parameter of the type is passed
+# through it. Each one's file is in HAND_WRITTEN_MODELS too.
+INPUT_MODELS = {"FlockSessionSettings", "FlockMatchRules"}
 
 # Providers, in the order the client declares them. The member name is the C# property name's source.
 PROVIDERS = [
@@ -443,10 +449,10 @@ def params_of(raw, consts):
             default = consts.get(default, global_constants().get(default, default))
         pname, _, ptype = part.partition(":")
         pname, ptype = pname.strip(), ptype.strip()
-        cs, _ = SCALARS.get(ptype, ("Variant", ""))
+        cs, _ = (ptype, "") if ptype in INPUT_MODELS else SCALARS.get(ptype, ("Variant", ""))
         name = camel(pname)
         entry = f"{cs} {name}"
-        arg = name
+        arg = f"{ptype}.ToVariant({name})" if ptype in INPUT_MODELS else name
         if default is not None:
             dotted = re.match(r"^([A-Za-z_]\w*)(\.\w+)+$", str(default))
             not_a_number = cs in (SCALARS["int"][0], SCALARS["float"][0]) and not dotted and \

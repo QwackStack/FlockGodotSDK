@@ -205,6 +205,21 @@ func _letting_in(t) -> void:
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 	t.equal(player["http"].count(MINT), 2, "a new token for each start")
 
+	t.test("counter-case: a kick the server refuses disconnects no one")
+	var kicked_peer: int = player["api"].get_unique_id()
+	host["http"].routes["/kick"] = [_refused(403, "multiplayer.not_host", "Only the host can perform this action")]
+	result = await t.await_request(host["held"].kick(FRIEND))
+	t.equal(result.error_code(), "multiplayer.not_host")
+	await t.wait(0.3)
+	t.check(host["api"].get_peers().has(kicked_peer), "still connected")
+
+	t.test("a player the host kicks is disconnected from the host's game at once, not only from the seat")
+	host["http"].routes["/kick"] = [{"text": DirectSuite._session([HOST], HOST, {"mode": "direct"}, 1)}]
+	result = await t.await_request(host["held"].kick(FRIEND))
+	t.check(result.ok, str(result.error_code()))
+	t.check(await _wait_until(t, func() -> bool: return not host["api"].get_peers().has(kicked_peer), 3.0), "the host let it go")
+	t.check(await _wait_until(t, func() -> bool: return player["api"].get_peers().is_empty(), 3.0), "and the player saw the host go")
+
 	t.test("a peer the game swapped out names no one, in the same frame")
 	var swapped: MultiplayerPeer = player["api"].multiplayer_peer
 	player["api"].multiplayer_peer = OfflineMultiplayerPeer.new()
@@ -453,6 +468,17 @@ func _impostors(t) -> void:
 	t.equal(host["joined"].size(), 0)
 	t.equal(host["http"].count(VERIFY), 0)
 	DirectSuite.new()._drop_api(t, plain, "join_plain")
+
+	t.test("the host has room for more connections than the session's seats, so raising max_players needs no restart")
+	t.equal(host["held"].max_players, 3, "a session of three seats: two other players")
+	var crowd: Array[SceneMultiplayer] = []
+	for i in 4:
+		crowd.append(_stranger(t, host["port"], "join_crowd_%d" % i))
+	t.check(await _wait_until(t, func() -> bool: return host["api"].get_authenticating_peers().size() == 4, 3.0),
+		"four reach the join checks: %s" % [host["api"].get_authenticating_peers()])
+	for i in 4:
+		DirectSuite.new()._drop_api(t, crowd[i], "join_crowd_%d" % i)
+	t.check(await _wait_until(t, func() -> bool: return host["api"].get_authenticating_peers().is_empty(), 3.0), "and gone")
 
 	t.test("a client sending no join token is refused at once, told why, and Flock is never asked")
 	var garbage := _stranger(t, host["port"], "join_garbage", "hello".to_utf8_buffer())

@@ -31,7 +31,7 @@ namespace Flock
         public const string END_CANCELLED = "cancelled";
         /// <summary>No match formed within the queue's search timeout, set in the Flock dashboard (300 seconds by default).</summary>
         public const string END_EXPIRED = "expired";
-        /// <summary>The party changed while it searched: a player joined, left or was removed, or the party was disbanded or ended here. Its leader can search again.</summary>
+        /// <summary>The party changed while it searched: a player joined, left or was removed, the leader hosted a session for the party, or the party was disbanded or ended here. Its leader can search again.</summary>
         public const string END_PARTY_CHANGED = "party_changed";
         /// <summary>The sign-in the search belonged to ended: a sign-out, another player signing in, the sign-in expiring, or <c>FlockClient.initialize</c> running again.</summary>
         public const string END_SIGNED_OUT = "signed_out";

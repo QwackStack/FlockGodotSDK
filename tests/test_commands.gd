@@ -157,13 +157,14 @@ func _endpoint_table(t) -> void:
 		t.check(bool(FlockEndpoints.get_endpoint(key)["retryable"]),
 			"%s writes a value; a second identical send is a no-op" % [key])
 
-	t.test("only the two player-data writes opt out of null stripping")
+	t.test("only the writes of the game's own data opt out of null stripping: player data, and a session's data")
 	var opted: Array = []
 	for key in FlockEndpoints.ALL:
 		if not bool((FlockEndpoints.ALL[key] as Dictionary).get("strip_nulls", true)):
 			opted.append(key)
 	opted.sort()
-	t.equal(opted, ["update_player_data", "update_player_data_key"],
+	t.equal(opted, ["create_multiplayer_session", "quick_join_multiplayer_session", "update_multiplayer_session",
+		"update_player_data", "update_player_data_key"],
 		"a route opting out sends nulls the API may read as values")
 
 

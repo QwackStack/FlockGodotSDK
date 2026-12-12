@@ -207,11 +207,12 @@ class LongLivedObjects(unittest.TestCase):
         files, _ = importlib.reload(generate_facade).build()
         party = files["FlockParty.g.cs"]
         for event in ("Action MembersChanged;", "Action LeaderChanged;", "Action SettingsChanged;",
-                      "Action<string> Ended;", "Action<FlockMatchSearch> SearchStarted;"):
+                      "Action<string> Ended;", "Action<FlockMatchSearch> SearchStarted;",
+                      "Action<FlockMultiplayerSession> SessionHosted;"):
             self.assertIn(f"public event {event}", party)
-        self.assertEqual(party.count("handle.Connect("), 5, "one connection per signal")
-        self.assertEqual(party.count("FlockConvert.Weakly(this, "), 5, "every one through a weak reference")
-        self.assertEqual(party.count("FlockConvert.Raise(ref self."), 5,
+        self.assertEqual(party.count("handle.Connect("), 6, "one connection per signal")
+        self.assertEqual(party.count("FlockConvert.Weakly(this, "), 6, "every one through a weak reference")
+        self.assertEqual(party.count("FlockConvert.Raise(ref self."), 6,
                          "every one raising each handler on its own, a freed node's dropped")
         self.assertEqual(files["FlockEvents.g.cs"].count("FlockConvert.Raise(ref "), 17, "the events hub too")
         self.assertIn("public event Action<FlockMultiplayerSession> Matched;", files["FlockMatchSearch.g.cs"])

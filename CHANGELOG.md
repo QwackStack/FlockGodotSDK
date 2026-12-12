@@ -5,6 +5,84 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.16.0] - 2026-12-12
+
+Matchmaking by region and skill, teams on each seat, and replacement players: the host of a session a match made has
+Flock fill its free seats from the same queue.
+
+### Added
+
+- **`FlockMatchRules`**: a search's `region`, `skill` and `pings`, for a queue that matches by region or skill; only what
+  is set is sent. `find_match()` and `FlockParty.find_match()` take it as a third argument; on a party's search the
+  leader's values count for every member and `set_for_member(player_id, rules)` gives a member their own. A value the
+  server would refuse (a region over 32 characters, a skill beyond 1,000,000,000 either way or not finite, more than 32
+  pings, a ping that is not a whole number of milliseconds from 0 to 60,000), rules for other players on a search alone,
+  and rules for more than 16 members are refused before sending.
+- **`FlockMultiplayerSessionPlayer.team`**: the team a queue with teams put the player on, from 1; 0 without teams.
+- **`FlockMultiplayerSession.find_replacement_players(time_limit_seconds)`** and **`stop_finding_replacement_players()`**,
+  host only, on a session a match made: Flock fills its free seats with players searching in the same queue, for 15 to
+  3600 seconds (0 takes the queue's search timeout). Stopping a search that already ended counts as stopped. The
+  session's **`replacement_search`** (`FlockReplacementSearch`: `status`, `seats_open`, `seats_filled`, `expires_at`) is
+  its newest search, kept up to date with the session; **`replacement_search_changed(search)`** says when it opened,
+  filled a seat, filled, stopped, ran out or ended.
+- A searching player picked as a replacement ends their search matched, and `matched(session)` hands over the running
+  session, as for a new match.
+- The C# surface carries all of it; `FlockMatchRules` is a plain C# object
+  (`new FlockMatchRules { Region = "eu-west", Skill = 1450 }`, `SetForMember()` for a party).
+
+### Changed
+
+- The hint for `matchmaking.search_input_required` says to pass `FlockMatchRules` for every player; the hints for
+  `multiplayer.backfill_unavailable`, `no_open_seats`, `backfill_not_found`, `session_closed` and `not_host` name the
+  replacement calls.
+- **C#, a break:** `FindMatchAsync()` on `Flock.MultiplayerService` and on `FlockParty` takes `rules` before its
+  `CancellationToken`. A call that passed the token by position names it instead (`cancellationToken: token`).
+
+## [1.15.0] - 2026-12-12
+
+Public sessions: the host sets how a session is found and joined, players list the public ones, join one by its id or
+let quick join pick, and a party's leader hosts a session for the whole party.
+
+### Added
+
+- **`FlockSessionSettings`**: whether a session is `public`, `open_to_new_players`, its `mode` and `map` labels, its
+  `max_players` and `data`; every member starts as `null`. `host_session()` takes it as a fourth argument, and a member
+  it sets wins over the argument. Sessions stay private unless it makes them public.
+- **`Flock.multiplayer_service.browse_sessions(mode, map, page, limit)`**: the public sessions open to new players with a
+  free seat, on a game version this player may join, newest first, as a `FlockSessionListPage` of
+  `FlockSessionListing`. The server limits a player to 30 lists a minute by default (`request.rate_limited`).
+- **`join_session_by_id(session_id)`**, for a listed session (or a private one the player held a seat in and lost), and
+  **`quick_join(settings)`**: the fullest public session whose labels match, or a new public one the player hosts.
+  Both hand back the same kept session object as `join_session()`, with its heartbeats.
+- **`FlockParty.host_session(...)`**: the party's leader hosts, every member is seated at once and a queued search is
+  cancelled. A member's game that holds the party, or a session, picks the new session up in the background, and
+  **`FlockParty.session_hosted(session)`** is raised in every member's game, the leader's too.
+- **The host's `update(settings)`, `kick(player_id)` and `new_join_code()`** on `FlockMultiplayerSession`, each
+  completing with the session up to date. `update()` sends only the members set; an empty `mode` or `map` clears it,
+  and `data` replaces all of the old data.
+- **`public`, `open_to_new_players`, `mode` and `map` on `FlockMultiplayerSession`**, read from every answer and kept up to
+  date when the host changes them, with **`settings_changed`** (also for `max_players`, `data` and the join code). A
+  public session's `join_code` reaches every seated player.
+- `kick()` also disconnects the removed player from the host's running game (`start_multiplayer()`), so a game that
+  ignores `END_KICKED` cannot keep playing.
+- The C# surface carries all of it; `FlockSessionSettings` is a plain C# object
+  (`new FlockSessionSettings { Public = true }`).
+
+### Changed
+
+- The hints for `multiplayer.session_not_found`, `not_host`, `kicked`, `session_full`, `session_closed`,
+  `max_players_below_seated`, `cannot_kick_host`, `version_mismatch`, `invalid_join_code`, `join_code_unavailable`,
+  `already_in_session` and `request.rate_limited` name the new calls where they apply: a closed session is opened again
+  with `update()`, a full one given more seats with it, a party too large for its seats is named.
+- The host's `start_multiplayer()` makes room for 15 other players (the most a session seats) whatever `max_players`
+  is, so raising it with `update()` needs no restart; only seated players are let in, as before.
+- **C#, a break:** `HostSessionAsync()` takes `settings` before its `CancellationToken`. A call that passed the token by
+  position names it instead (`cancellationToken: token`).
+
+### Fixed
+
+- A `null` inside a session's `data` is sent as the game's own value when hosting; it was dropped before.
+
 ## [1.14.0] - 2026-12-12
 
 A multiplayer sample; a session that ends while its host start is under way lets its port go at once.

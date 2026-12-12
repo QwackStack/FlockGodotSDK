@@ -50,7 +50,7 @@ static func _session(seats: Array, host: String = HOST, options: Dictionary = {}
 	return ('{"id":"%s","game_id":"01KVCSANMD9V0CRW85ADE1WJA1","match_id":null,"status":"%s","ended_reason":%s,'
 		+ '"host_player_id":"%s","host_epoch":%d,"join_code":%s,"max_players":%d,"connection_info":{},'
 		+ '"connection_epoch":0,"data":%s,"game_version_id":"01KVCSB5ND68QBATA4468M0APS","same_version_only":true,'
-		+ '"visibility":"private","joinable":true,"mode":null,"map":null,"participant_timeout_seconds":90,'
+		+ '"visibility":%s,"joinable":%s,"mode":%s,"map":%s,"participant_timeout_seconds":90,'
 		+ '"host_timeout_seconds":60,"heartbeat_interval_seconds":%d,"backfill":null,'
 		+ '"last_host_seen_at":"2026-12-07T13:02:17.923910Z","expires_at":"2026-12-07T17:02:17.923910Z",'
 		+ '"ended_at":null,"created_at":"2026-12-07T13:02:17.934036Z","updated_at":"2026-12-07T13:02:17.934039Z",'
@@ -59,6 +59,8 @@ static func _session(seats: Array, host: String = HOST, options: Dictionary = {}
 			JSON.stringify(options["ended_reason"]) if options.has("ended_reason") else "null",
 			host, int(options.get("host_epoch", 1)), JSON.stringify(code) if code != null else "null",
 			int(options.get("max_players", 3)), options.get("data", '{"mode":"duo"}'),
+			JSON.stringify(options.get("visibility", "private")), JSON.stringify(options.get("joinable", true)),
+			JSON.stringify(options.get("mode")), JSON.stringify(options.get("map")),
 			int(options.get("interval", 20)), ",".join(rows)]
 
 
@@ -368,7 +370,7 @@ func _hearing_changes(t) -> void:
 
 	t.test("an update about another session is not read")
 	http.calls.clear()
-	loop.answer(200, _update("session.seated", "party_session", OTHER_SESSION))
+	loop.answer(200, _update("session.changed", "player_joined", OTHER_SESSION))
 	await t.wait(0.1)
 	t.equal(http.calls.size(), 0)
 

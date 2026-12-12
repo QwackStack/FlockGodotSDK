@@ -24,6 +24,8 @@ const ME := "/v1/party/me"
 const JOIN := "/v1/party/join"
 ## The player's own search, read whenever a party is held (G33).
 const SEARCH := "/v1/matchmaking/ticket/current"
+## The player's current session: a resync looks for a seat the leader gave.
+const CURRENT_SESSION := "/v1/multiplayer/sessions/current"
 const NO_SEARCH := '{"detail":{"code":"matchmaking.ticket_not_found","message":"No matchmaking ticket found"}}'
 const KICK := "/kick"
 const TRANSFER := "/transfer"
@@ -72,6 +74,7 @@ class Heard extends RefCounted:
 		party.members_changed.connect(func() -> void: raised.append("members"))
 		party.leader_changed.connect(func() -> void: raised.append("leader"))
 		party.settings_changed.connect(func() -> void: raised.append("settings"))
+		party.session_hosted.connect(func(session: FlockMultiplayerSession) -> void: raised.append("session_hosted:" + session.id))
 		party.ended.connect(func(reason: String) -> void:
 			raised.append("ended")
 			reasons.append(reason))
@@ -356,11 +359,12 @@ func _hearing_changes(t) -> void:
 	await t.wait(0.1)
 	t.equal(http.calls.size(), 0)
 
-	t.test("a resync reads the party again, and the player's search while none is held")
+	t.test("a resync reads the party again, the player's search while none is held, and the seat a leader may have given")
 	http.routes[SEARCH] = [{"status": 404, "text": NO_SEARCH}]
+	http.routes[CURRENT_SESSION] = [_refusal(404, "multiplayer.session_not_found", "You are not seated in a live session")]
 	loop.answer(200, LiveSuite._FIRST)
 	await t.wait(0.1)
-	t.equal(http.calls, [ME, SEARCH] as Array[String])
+	t.equal(http.calls, [ME, SEARCH, CURRENT_SESSION] as Array[String])
 
 	t.test("updates arriving while a reading is out send one more reading, not one each")
 	http.calls.clear()
