@@ -650,6 +650,9 @@ disbanded, or its leader hosting a session for the party (`party.host_session()`
 | `has_ended()`, `end_reason()` | Whether, and why, the search ended |
 | `cancel()` | Stops searching; in a party, for every member. Completes with the search, ended |
 
+`id`, `queue_id`, `party_id` and `session` are read-only: the server sets them, and assigning one changes nothing and logs
+an error.
+
 **`cancel()` always wins.** A match the server formed a moment before the cancel gives its seat up, so a player who
 cancelled is not put in a game, and `matched` is not raised. If giving the seat up fails, a warning is logged and the
 server frees the seat after the game's timeout (90 seconds by default).

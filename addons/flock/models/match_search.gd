@@ -65,14 +65,27 @@ signal matched(session: FlockMultiplayerSession)
 signal ended(reason: String)
 
 ## The search's id, one per player (in a party, each member's search has its own).
-var id: String = ""
+var id: String:
+	get: return _id
+	set(_value): _refuse_change("id")
 ## The queue it searches in.
-var queue_id: String = ""
+var queue_id: String:
+	get: return _queue_id
+	set(_value): _refuse_change("queue_id")
 ## The party searching together, or empty for a search alone.
-var party_id: String = ""
+var party_id: String:
+	get: return _party_id
+	set(_value): _refuse_change("party_id")
 ## The session the match seated the player in, once matched; null until then,
 ## and when no session was read (see the class description).
-var session: FlockMultiplayerSession = null
+var session: FlockMultiplayerSession:
+	get: return _session
+	set(_value): _refuse_change("session")
+
+var _id: String = ""
+var _queue_id: String = ""
+var _party_id: String = ""
+var _session: FlockMultiplayerSession = null
 
 var _owner: WeakRef
 ## The signed-in player's sign-in when the search became theirs.
@@ -124,9 +137,9 @@ static func _from_ticket(owner: FlockMultiplayerProvider, session: FlockSession,
 	made._owner = weakref(owner)
 	made._sign_in = session
 	made._sign_in_number = session._sign_in_number()
-	made.id = str(ticket.get("id", ""))
-	made.queue_id = str(ticket.get("queue_id", ""))
-	made.party_id = str(ticket["party_id"]) if ticket.get("party_id") is String else ""
+	made._id = str(ticket.get("id", ""))
+	made._queue_id = str(ticket.get("queue_id", ""))
+	made._party_id = str(ticket["party_id"]) if ticket.get("party_id") is String else ""
 	return made
 
 
@@ -151,9 +164,14 @@ func _end(reason: String, seated_in: FlockMultiplayerSession = null) -> void:
 	var signed_out := end_reason() == END_SIGNED_OUT
 	_end_reason = END_SIGNED_OUT if signed_out else reason
 	if _end_reason == END_MATCHED and seated_in != null:
-		session = seated_in
+		_session = seated_in
 	_keep_alive_until_raised = self
 	_raise_ending.call_deferred()
+
+
+## A game that assigns a member the server sets is told it changes nothing.
+func _refuse_change(member: String) -> void:
+	push_error("[Flock] FlockMatchSearch.%s is read-only: the server sets it and the SDK keeps it up to date. The search changes only with cancel(), or ends on its own." % member)
 
 
 func _raise_ending() -> void:
