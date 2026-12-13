@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,13 +12,17 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One storefront and everything it sells.</summary>
+    /// <remarks>
+    /// <para><b><c>ShopItems</c> arrives inline and is kept whole.</b> Every route that answers with a shop sends its items nested inside it, and the API declares the member required. The content code generator reads a shop's items from here rather than making a second call per shop, so this list must not be normalized away into a side lookup.</para>
+    /// </remarks>
     public sealed partial class FlockShop
     {
         private readonly GodotObject _handle;
 
         /// <summary>One storefront and everything it sells.</summary>
         /// <remarks>
-        /// <para><b><c>shop_items</c> arrives inline and is kept whole.</b> Every route that answers with a shop sends its items nested inside it, and the API declares the member required. The content code generator reads a shop's items from here rather than making a second call per shop, so this list must not be normalized away into a side lookup.</para>
+        /// <para><b><c>ShopItems</c> arrives inline and is kept whole.</b> Every route that answers with a shop sends its items nested inside it, and the API declares the member required. The content code generator reads a shop's items from here rather than making a second call per shop, so this list must not be normalized away into a side lookup.</para>
         /// </remarks>
         public string Id { get; }
 
@@ -29,11 +33,11 @@ namespace Flock
 
         public string GameId { get; }
 
-        /// <summary>Which game version this shop belongs to. Shop names are unique per version rather than per game, which is why looking one up by name needs the version header — see <c>FlockShopProvider.get_by_name</c>.</summary>
+        /// <summary>Which game version this shop belongs to. Shop names are unique per version rather than per game, which is why looking one up by name needs the version header — see <c>FlockShopProvider.GetByNameAsync</c>.</summary>
         public string GameVersionId { get; }
 
         /// <summary>Storefront settings. Never null; an empty <see cref="FlockShopData"/> when the server sent none.</summary>
-        public FlockShopData Data { get; }
+        public FlockShopData? Data { get; }
 
         /// <summary>Everything this shop sells, as sent. Empty when the shop lists nothing.</summary>
         public FlockShopItem[] ShopItems { get; }
@@ -62,16 +66,16 @@ namespace Flock
 
         /// <summary>The item with this id, or null when this shop does not sell it.</summary>
         /// <remarks>
-        /// <para>A local lookup over <c>shop_items</c> — no request. Returning null rather than failing keeps "does this shop carry X" a question a caller can ask.</para>
+        /// <para>A local lookup over <c>ShopItems</c> — no request. Returning null rather than failing keeps "does this shop carry X" a question a caller can ask.</para>
         /// </remarks>
-        public FlockShopItem FindItem(string shopItemId) =>
+        public FlockShopItem? FindItem(string shopItemId) =>
             _handle == null ? null : FlockConvert.Model(_handle.Call("find_item", shopItemId), o => new FlockShopItem(o));
 
         /// <summary>The first item with this name, or null when this shop sells nothing by it.</summary>
         /// <remarks>
         /// <para>Names are author-chosen and the API does not promise they are unique within a shop, so this answers the first match rather than pretending there is only one.</para>
         /// </remarks>
-        public FlockShopItem FindItemByName(string itemName) =>
+        public FlockShopItem? FindItemByName(string itemName) =>
             _handle == null ? null : FlockConvert.Model(_handle.Call("find_item_by_name", itemName), o => new FlockShopItem(o));
     }
 }

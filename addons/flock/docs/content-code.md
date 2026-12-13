@@ -93,7 +93,7 @@ renamed, and that list differs between Godot versions.
 | Exit | Meaning |
 |---|---|
 | 0 | The generated files match the dashboard |
-| 2 | They do not: generate again (never generated, another game version, the content changed, or a generated file was edited or deleted by hand) |
+| 2 | They do not: generate again (never generated, another game version, the content changed, a generated file was edited or deleted by hand, or a generated file the dashboard no longer has is still there) |
 | 1 | It could not tell: no `flock_config.tres`, no game version set, or the server could not be read |
 
 `-- --write` generates without the editor. A dashboard change to a price or a value is not a change: no price or

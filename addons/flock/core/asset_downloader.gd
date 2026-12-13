@@ -12,7 +12,8 @@ extends Node
 ##
 ## [b]Downloads stream to disk rather than buffering into memory.[/b]
 ## [member HTTPRequest.download_file] writes as bytes arrive, so a 200 MB asset
-## costs a file handle instead of 200 MB of RAM.
+## costs a file handle instead of 200 MB of RAM. Not on the Web, where `download_file` writes no
+## file: there the bytes arrive in memory and are written once the transfer ends.
 ##
 ## [b]The trap this class exists to absorb, measured on 4.7.1.[/b] When
 ## `download_file` is set and the server answers a non-2xx, [HTTPRequest] reports
@@ -57,6 +58,9 @@ var max_attempts: int = 3
 var max_concurrent_downloads: int = 3
 
 var verbose_logging: bool = false
+
+## Whether this is a Web build; a test sets it to drive the Web's path on a desktop.
+var _on_the_web: bool = OS.has_feature("web")
 
 var _in_flight: int = 0
 var _queue: Array[Dictionary] = []
@@ -138,15 +142,20 @@ func _start(state: Dictionary) -> void:
 	FlockTemporaryFiles.delete_left_over(str(state["dest"]).get_base_dir(), false)
 
 	var http := HTTPRequest.new()
-	http.download_file = part
+	# On the Web, download_file receives every byte and writes no file (measured on 4.7.1), so
+	# the bytes arrive in memory and are written to the part file here, error bodies included.
+	if not _on_the_web:
+		http.download_file = part
 	add_child(http)
 	var running := {"http": http, "state": state, "bytes": 0, "silent_msec": 0}
 	_running.append(running)
 
 	http.request_completed.connect(
-		func(result_code: int, status: int, _headers: PackedStringArray, _raw: PackedByteArray) -> void:
+		func(result_code: int, status: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 			_running.erase(running)
 			http.queue_free()
+			if _on_the_web and result_code == HTTPRequest.RESULT_SUCCESS:
+				result_code = _write_part(part, body)
 			_handle(state, result_code, status),
 		CONNECT_ONE_SHOT)
 
@@ -158,6 +167,17 @@ func _start(state: Dictionary) -> void:
 		# HTTPRequest that returns non-OK never emits request_completed, so
 		# awaiting it here would hang forever rather than fail.
 		_handle(state, HTTPRequest.RESULT_CANT_CONNECT, 0)
+
+
+## Writes a transfer's bytes to its part file, as download_file does off the Web; answers the
+## HTTPRequest result download_file would have reported.
+static func _write_part(part: String, body: PackedByteArray) -> int:
+	var file := FileAccess.open(part, FileAccess.WRITE)
+	if file == null:
+		return HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN
+	var failed := not file.store_buffer(body)
+	file.close()
+	return HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR if failed else HTTPRequest.RESULT_SUCCESS
 
 
 ## Abandons, as a timeout, every transfer that has received nothing for
@@ -233,8 +253,8 @@ func _handle(state: Dictionary, result_code: int, status: int) -> void:
 		_complete(state, FlockResult.success(state["dest"]))
 		return
 
-	# Non-2xx with download_file set: the error body is in the part file and
-	# nowhere else, so it is read back before being deleted.
+	# Non-2xx: the error body is in the part file and nowhere else, so it is
+	# read back before being deleted.
 	var body := _read_head(part)
 	_cleanup(part)
 

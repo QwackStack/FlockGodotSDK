@@ -135,9 +135,11 @@ const HINTS := {
 		+ "into several.",
 	"request.rate_limited":
 		"The server turned the request away for volume; the message says which kind. Too many calls "
-		+ "in a short time: send writes less often, several values together. A limit on how many of a "
-		+ "thing a player may hold, such as pending scheduled notifications: cancel some, as waiting "
-		+ "will not help.",
+		+ "in a short time: send writes less often, several values together. Listing sessions "
+		+ "(`Flock.multiplayer_service.browse_sessions()`) is limited per player, 30 times a minute by "
+		+ "default: refresh the list when the player asks, not every frame. A limit on "
+		+ "how many of a thing a player may hold, such as pending scheduled notifications: cancel "
+		+ "some, as waiting will not help.",
 	# ── The studio's plan ───────────────────────────────────────────────────
 	"API_CALLS_LIMIT_EXCEEDED":
 		"The studio has made every API call its Flock plan allows for this period, so the server "
@@ -174,6 +176,10 @@ const HINTS := {
 	FlockError.INVALID_RESPONSE:
 		NOT_FLOCKS_ANSWER + " If the address is right and the answer is Flock's, this SDK and the "
 		+ "server are on different Flock versions.",
+	FlockError.REDIRECTED:
+		"Set `FlockConfig.api_url` to the final https address the server answers on, the one the "
+		+ "message names when the server gave it: an http address the server moves to https, or an "
+		+ "old host that forwards to a new one, answers every call with a redirect. " + API_URL_ALONE,
 	FlockError.INVALID_ARGUMENT:
 		"Change the argument the message names, then make the call again.",
 	FlockError.CANCELLED:
@@ -497,9 +503,240 @@ const HINTS := {
 		+ "`FlockPlayerInventory.STATUS_UNUSED`, read fresh with `Flock.shop.get_my_inventory()`. A "
 		+ "consume that failed with no answer may still have gone through, so read the inventory "
 		+ "before calling `Flock.shop.consume()` again.",
+	# ── Connecting players (FlockMultiplayerSession.start_multiplayer) ──────
+	"flock.host_never_published":
+		"The session's host published no way to reach it while this player waited: the host's game "
+		+ "has not called `start_multiplayer()` (or `publish_connection()`), it is not running, the "
+		+ "session ended, or hosting moved to this player. Make sure the host's game starts its "
+		+ "networking, then call `start_multiplayer()` again, with a longer `wait_for_host_seconds` "
+		+ "when the host starts slowly. When this player hosts now, calling it again makes it listen.",
+	"flock.could_not_start":
+		"Godot's networking could not start on this device; the message says which way. The port is "
+		+ "taken (another program, or another copy of the game, listens on it): pass "
+		+ "`start_multiplayer()` another port, or close the other one. The device has no network "
+		+ "address: connect it to a network. A web build cannot open the UDP connection a direct "
+		+ "connection needs: host from a desktop or phone build, or connect with the game's own "
+		+ "networking (such as a `WebSocketMultiplayerPeer` to a server the game runs) and share it "
+		+ "with `publish_connection()`.",
+	"flock.could_not_connect":
+		"This player could not reach the host at the address it published. Players on the host's "
+		+ "network connect to its LAN address once the host's firewall lets the game in; players on "
+		+ "another network go through Flock's relay, or, without it (`relay_mode` set to `RelayMode.NEVER`, or "
+		+ "the relay off for the game), reach the host only when its router forwards the port (UDP) to it. When the "
+		+ "host published a connection of the game's own (`FlockMultiplayerSession.connection`'s "
+		+ "`mode` is neither \"direct\" nor \"relay\"), connect with the game's own networking instead. "
+		+ "When the host published a new way to reach it, call `start_multiplayer()` again.",
+	"flock.join_refused":
+		"The host reached by `start_multiplayer()` did not let this player in; the message says why. "
+		+ "A join token Flock refused, or a host that could not reach Flock in time: call "
+		+ "`start_multiplayer()` again, which asks for a new token (a player who lost the seat joins the "
+		+ "session again first). The same player already connected: close the other copy of the game. "
+		+ "The host's game refused the player: its reason is quoted. A host that held the player "
+		+ "without answering: the host runs Flock SDK 1.8.0 or later.",
+
+	"flock.relay_not_offered":
+		"Flock gave this player no relay to connect through. Turn the relay on for the game in the "
+		+ "Flock dashboard; when the message says the relay is paused, settle "
+		+ "the studio's bill there. Meanwhile players connect directly.",
+	"flock.relay_unreachable":
+		"This device reached Flock's relay by none of the ways Flock lists (UDP, TCP and TLS; the "
+		+ "message names each way tried and why it failed). Check the device is online and that its "
+		+ "network, firewall or VPN lets the game reach the relay; then start the game's networking "
+		+ "again. Players on the host's network still connect directly.",
+	"flock.relay_refused":
+		"Flock's relay said no; the message says why. A refused login: start the game's networking "
+		+ "again so Flock mints a fresh one. No room for another address: try again shortly. An "
+		+ "address the relay would not let in: that player connects directly, or joins the session "
+		+ "again. Another code: start again, and connect players directly if it keeps refusing.",
+	"flock.relay_lost":
+		"This device's address on Flock's relay stopped working (the message says how: the relay "
+		+ "went silent, closed the connection, or let the address go), so connections through it are "
+		+ "gone. Start the game's networking again, which opens a new address on the relay.",
+
 	"player_inventory.player_not_found":
 		"No player has that id in this game. Call `Flock.shop.get_my_inventory()` to read the "
 		+ "signed-in player's; a player id from another game or another backend is not found.",
+
+	# ── Multiplayer sessions ────────────────────────────────────────────────
+	# A 404 here usually means "not yours, or no longer live", not "never existed".
+	"multiplayer.session_not_found":
+		"The session is not there for this player: the session ended, the seat was lost, or the "
+		+ "player never held a seat in it. The SDK keeps a seat with heartbeats while the game runs, "
+		+ "so a game paused or closed past the session's timeout (90 seconds by default) loses it; "
+		+ "the session then ends here with its reason (`FlockMultiplayerSession.end_reason()`). Call "
+		+ "`Flock.multiplayer_service.get_my_session()` for the seat the player holds now, or join "
+		+ "again with `join_session()` and the code from the host. `join_session_by_id()` finds a "
+		+ "public session only while it is live, and a private one only for a player who held a seat "
+		+ "in it and lost it (never one the host removed): refresh the list with `browse_sessions()`.",
+	"multiplayer.not_a_participant":
+		"The signed-in player holds no seat in this session, so there is nothing to leave: "
+		+ "`FlockMultiplayerSession.leave()` counts this as left. Nothing more to do.",
+	"multiplayer.not_host":
+		"Only the session's current host can do this (`end()`, `make_host()`, `update()`, `kick()`, "
+		+ "`new_join_code()`, `find_replacement_players()`, `stop_finding_replacement_players()`, "
+		+ "`publish_connection()`), and hosting may have "
+		+ "moved to another player. Check `FlockMultiplayerSession.is_host()` (kept up to date, with "
+		+ "`host_changed` when it moves) and make the call from the host's game.",
+	"multiplayer.kicked":
+		"The host removed this player from the session, and a removed player cannot rejoin it: a "
+		+ "session the player held ends here as `FlockMultiplayerSession.END_KICKED`, and a refused "
+		+ "`join_session()` or `join_session_by_id()` holds nothing. Host one with "
+		+ "`Flock.multiplayer_service.host_session()`, join another with `join_session()`, or let "
+		+ "`quick_join()` pick one (it passes over sessions the player was removed from).",
+	"multiplayer.session_full":
+		"The session has no free seats. Join another session, or ask the host for more seats "
+		+ "(`FlockMultiplayerSession.update()` with a larger `max_players`, 16 at most). From "
+		+ "`FlockParty.host_session()`, the party has more members than the seats asked for (the "
+		+ "message says how many): pass a `max_players` of at least the party's size.",
+	"multiplayer.session_closed":
+		"The host has closed this session to new players. Join another session, or ask the host to "
+		+ "open it again: `FlockMultiplayerSession.update()` with `open_to_new_players` set to true. "
+		+ "From `find_replacement_players()`, a closed session takes no replacements: the host opens it "
+		+ "to new players that way first, then asks again.",
+	"multiplayer.version_mismatch":
+		"The session is kept to the game version it was hosted on, and this player (from "
+		+ "`FlockParty.host_session()`, the member the message names) runs another or sets none "
+		+ "(`FlockConfig.game_version_id`). Put every player on the same build, or host the session "
+		+ "open to every version: `host_session(max_players, data, false)`.",
+	"multiplayer.invalid_join_code":
+		"No open session has that join code. Codes are 6 characters, not case sensitive, and stop "
+		+ "working once the session ends or the host replaces the code (`new_join_code()`); ask the "
+		+ "host for the current one (`FlockMultiplayerSession.join_code`, which only the host reads "
+		+ "while the session is private) and pass it to `Flock.multiplayer_service.join_session()`.",
+	"multiplayer.invalid_join_token":
+		"The join token is wrong, expired (tokens last 60 seconds), meant for another session, or "
+		+ "its player no longer holds a seat. The joining player asks for a new token and connects "
+		+ "again; a player who lost the seat joins the session again first.",
+	"multiplayer.target_not_a_participant":
+		"That player holds no seat in this session, so they cannot be removed or made host. Pick one "
+		+ "from `FlockMultiplayerSession.players`, which is kept up to date.",
+	"multiplayer.cannot_kick_host":
+		"The host cannot remove themselves. Hand hosting to another player with `make_host()` and "
+		+ "then `leave()`, or `end()` the session.",
+	"multiplayer.max_players_below_seated":
+		"A session's seat count cannot go below the number of players already seated in it (the "
+		+ "message says how many). Remove players first with `FlockMultiplayerSession.kick()`, or "
+		+ "pass `update()` a `max_players` at least that high.",
+	"multiplayer.backfill_unavailable":
+		"`FlockMultiplayerSession.find_replacement_players()` fills seats only in a session a "
+		+ "matchmaking queue made, while that queue still exists; the message says which is missing. "
+		+ "Bring players into any other session with its join code, or make it public "
+		+ "(`update()`) for `browse_sessions()` and `quick_join()`. When two requests for the same "
+		+ "session raced, the first is open (`replacement_search`) and nothing more is needed.",
+	"multiplayer.no_open_seats":
+		"The session already holds as many players as its matchmaking queue matches (the message "
+		+ "says how many), so `find_replacement_players()` has no seat to fill and started nothing. "
+		+ "Ask again once a player has left.",
+	"multiplayer.backfill_not_found":
+		"No search for replacement players is open for this session: it filled its seats, was "
+		+ "stopped, ran out of time, ended with its session, or was never started "
+		+ "(`FlockMultiplayerSession.replacement_search` says which). "
+		+ "`stop_finding_replacement_players()` counts this as stopped; nothing more to do.",
+	"multiplayer.mint_rate_limited":
+		"Relay credentials were asked for too often (by default at most 12 a minute per player). Ask "
+		+ "once per session and reuse them until they expire.",
+	"multiplayer.seat_mint_limit":
+		"This player's seat has drawn the most relay credentials one seat may (the message says how "
+		+ "many), usually from "
+		+ "starting the game's networking again and again in one session. Nothing more is given for "
+		+ "this seat, even after leaving and rejoining it; another session gives a seat of its own.",
+	"multiplayer.join_code_unavailable":
+		"The server found no free join code at that moment. It passes: make the same call again "
+		+ "(`host_session()`, `quick_join()`, `FlockParty.host_session()` or `new_join_code()`).",
+	"multiplayer.already_in_session":
+		"Two requests tried to seat this player at the same moment, and a player holds one seat per "
+		+ "game. Nothing from this call was kept: make the same call again (`host_session()`, "
+		+ "`join_session()`, `join_session_by_id()`, `quick_join()` or `FlockParty.host_session()`).",
+
+	# ── Parties ─────────────────────────────────────────────────────────────
+	"party.not_found":
+		"No open party has that id: it was disbanded. Read the player's current party again with "
+		+ "`get_my_party()`. On `create_party()` "
+		+ "(a 500), the server found no free invite code at that moment: create it again.",
+	"party.not_party_leader":
+		"Only the party leader can do this, and leadership may have moved to another member. Check "
+		+ "`FlockParty.is_leader()` (or `leader_player_id`) and make the call from the leader's game.",
+	"party.already_in_party":
+		"The signed-in player is already in a party in this game, and a player is in one at a time. "
+		+ "Call `leave()` on the party `get_my_party()` returns before `create_party()` or "
+		+ "`join_party()`.",
+	"party.invalid_invite_code":
+		"No open party has that invite code. Codes are not case sensitive; ask the party leader for "
+		+ "the current one (`FlockParty.invite_code`).",
+	"party.full":
+		"The party has no free places, or `FlockParty.update()` set its size below the number of "
+		+ "players already in it. Join another party, or remove members with `kick()` before making "
+		+ "it smaller.",
+	"party.not_a_member":
+		"The signed-in player is not in that party, so there is nothing to leave. Nothing more to "
+		+ "do: `FlockParty.leave()` counts this, and a party that is gone, as left.",
+	"party.cannot_kick_leader":
+		"The leader cannot remove themselves. Hand leadership to another member with "
+		+ "`FlockParty.make_leader()` and then `leave()`, or `disband()` the party.",
+	"party.target_not_a_member":
+		"That player is not in the party, so `kick()` and `make_leader()` cannot act on them. Use a "
+		+ "player_id from `FlockParty.members`, which the SDK keeps up to date.",
+
+	# ── Matchmaking ─────────────────────────────────────────────────────────
+	"matchmaking.queue_not_found":
+		"No matchmaking queue by that name or id in this game. Queues are made in the Flock "
+		+ "dashboard; check the name there, letter case included, and `FlockConfig.api_key`.",
+	"matchmaking.ticket_not_found":
+		"No search by that id for the signed-in player: a player reads or cancels only their own "
+		+ "searches. `FlockMatchSearch.cancel()` counts this as cancelled; search again with "
+		+ "`find_match()`.",
+	"matchmaking.match_not_found":
+		"No match by that id has the signed-in player in it; only the players in a match can read "
+		+ "it.",
+	"matchmaking.already_queued":
+		"A player in this search is already searching, and a player searches once at a time per "
+		+ "game. `find_match()` replaces a search left from an earlier launch by itself; a search "
+		+ "this game holds is cancelled with `FlockMatchSearch.cancel()` first, and a party's is "
+		+ "followed through `FlockParty.search_started` instead. When the message names another "
+		+ "member of the party, that member's game cancels its own search first.",
+	"matchmaking.not_party_leader":
+		"Only the party leader can put the party in a queue (`FlockParty.find_match()`), and "
+		+ "leadership may have moved: check `FlockParty.is_leader()`. A member's game follows the "
+		+ "leader's search through `FlockParty.search_started`.",
+	"matchmaking.player_not_eligible":
+		"A player in this search is outside the player segments the queue allows. Check the queue's "
+		+ "allowed segments in the Flock dashboard.",
+	"matchmaking.party_too_large":
+		"The party has more players than the queue matches, or than one of its teams holds. Raise "
+		+ "the queue's player count or team size in the Flock dashboard, or search with a smaller "
+		+ "party.",
+	"matchmaking.search_input_required":
+		"This queue matches players by region or skill (its rules in the Flock dashboard), and the "
+		+ "search carried no value for the player the message names. Pass a `FlockMatchRules` with "
+		+ "`region` (or `skill`) set to `find_match()`, for every player: in "
+		+ "`FlockParty.find_match()` the leader's values count for every member, and "
+		+ "`set_for_member()` gives a member their own.",
+	"matchmaking.version_mismatch":
+		"A party member runs another game version than the leader, or has not reported one yet (a "
+		+ "member's game reports it on signing in, or on reading the party), and this queue matches "
+		+ "one build at a time. Put every member on the same build (`FlockConfig.game_version_id`), "
+		+ "signed in, or turn off "
+		+ "\"Same game version only\" on the queue in the Flock dashboard.",
+	"matchmaking.queue_has_open_tickets":
+		"A matchmaking queue with players still searching cannot be deleted; only the dashboard's queue deletion "
+		+ "sends this, never a game's call. Wait for the searches to end or run out, then delete the queue.",
+	"matchmaking.ticket_not_cancelable":
+		"That search has already ended: matched, cancelled or out of time. "
+		+ "`FlockMatchSearch.cancel()` handles this by itself (a match gives its seat up); the "
+		+ "search's `ended` signal says which.",
+
+	# ── Background updates ──────────────────────────────────────────────────
+	"live_updates.disabled":
+		"The server has background updates switched off for a while (300 seconds by default). "
+		+ "Nothing needs doing: until then Flock reads the party, search and session again at "
+		+ "intervals by itself, then goes back to background updates.",
+
+	# ── Write races ─────────────────────────────────────────────────────────
+	# The server's code for two writes it could not tell apart (no feature prefix).
+	"conflict":
+		"Two requests raced on something the server keeps one of: the same player creating or "
+		+ "joining two parties at once, or two new parties drawing the same invite code. Read the "
+		+ "player's party again, then make the call again if it is still needed.",
 }
 
 

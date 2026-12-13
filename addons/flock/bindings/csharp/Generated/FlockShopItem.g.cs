@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One thing a shop sells.</summary>
+    /// <remarks>
+    /// <para><b>What buying it does depends on <c>Type</c>.</b> A plain item creates a row the player then owns and can consume later; an item that grants its contents outright hands them over during the purchase and creates no row. <c>FlockPurchaseResult.HasInventoryRow</c> is how a caller tells those apart without guessing from the type string.</para>
+    /// </remarks>
     public sealed partial class FlockShopItem
     {
         private readonly GodotObject _handle;
@@ -34,10 +38,10 @@ namespace Flock
         /// <summary>The config patch this item's pricing came from, when one applied. Empty when the item is priced as authored.</summary>
         public string PatchId { get; }
 
-        /// <summary>What it costs, in whole units of <c>currency</c>.</summary>
+        /// <summary>What it costs, in whole units of <c>Currency</c>.</summary>
         public long Price { get; }
 
-        /// <summary>Which currency pays for it, as the game version's currency configuration names it. Not the same namespace a reward's <c>FlockShopItemReward.code</c> is drawn from — an item is normally bought with a game currency and may grant a real one.</summary>
+        /// <summary>Which currency pays for it, as the game version's currency configuration names it. Not the same namespace a reward's <c>FlockShopItemReward.Code</c> is drawn from — an item is normally bought with a game currency and may grant a real one.</summary>
         public string Currency { get; }
 
         /// <summary>What kind of item this is. See <c>ITEM_TYPE_STANDARD</c> and <c>ITEM_TYPE_CURRENCY_PACK</c>.</summary>

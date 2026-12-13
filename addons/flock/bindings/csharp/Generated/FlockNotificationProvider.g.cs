@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -24,11 +24,11 @@ namespace Flock
         internal bool Wraps(GodotObject provider) =>
             GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
 
-        /// <summary>The page size <c>get_inbox</c> asks for when none is given. Sent explicitly, because the server's own default is 10.</summary>
+        /// <summary>The page size <c>GetInboxAsync</c> asks for when none is given. Sent explicitly, because the server's own default is 10.</summary>
         public const long DEFAULT_PAGE_SIZE = 50;
-        /// <summary>How many notifications <c>get_summary</c> previews when no limit is given.</summary>
+        /// <summary>How many notifications <c>GetSummaryAsync</c> previews when no limit is given.</summary>
         public const long DEFAULT_SUMMARY_SIZE = 10;
-        /// <summary>The most schedules one <c>get_scheduled</c> page may hold — the server's own ceiling, so a larger limit is refused locally rather than spending a request on a <c>request.validation_failed</c>.</summary>
+        /// <summary>The most schedules one <c>GetScheduledAsync</c> page may hold — the server's own ceiling, so a larger limit is refused locally rather than spending a request on a <c>request.validation_failed</c>.</summary>
         public const long MAX_SCHEDULE_PAGE = 100;
         /// <summary>The most push tokens remembered for release at sign-out, <b>per player</b>. A token the platform has rotated away is dead anyway, so a player's own oldest goes first — never another player's, which nothing could unregister without that player's session.</summary>
         public const long MAX_TOKENS_PER_PLAYER = 8;
@@ -74,7 +74,7 @@ namespace Flock
         /// <summary>Marks one notification read.</summary>
         /// <remarks>
         /// <para><b>Already read is a success, not an error</b>, and the server keeps the original <c>read_at</c> rather than restamping it — so this is safe to retry.</para>
-        /// <para>Does not report a new unread count: the server does not send one here, so refresh with <c>get_unread_count</c> or <c>get_summary</c>. The cached count and summaries are dropped, since they now overstate what is unread, and a count or summary already on its way is overtaken.</para>
+        /// <para>Does not report a new unread count: the server does not send one here, so refresh with <c>GetUnreadCountAsync</c> or <c>GetSummaryAsync</c>. The cached count and summaries are dropped, since they now overstate what is unread, and a count or summary already on its way is overtaken.</para>
         /// <para>An id this player does not own answers <c>request.not_found</c>.</para>
         /// <para>Completes with the updated <see cref="FlockNotification"/>.</para>
         /// </remarks>
@@ -88,7 +88,7 @@ namespace Flock
 
         /// <summary>Marks every unread notification read.</summary>
         /// <remarks>
-        /// <para>Reports <c>FlockEvents.unread_count_changed</c> with 0 on success, since that is the only possible outcome, and caches that 0 — so an offline read after it cannot bring the old number back.</para>
+        /// <para>Reports <c>FlockEvents.UnreadCountChanged</c> with 0 on success, since that is the only possible outcome, and caches that 0 — so an offline read after it cannot bring the old number back.</para>
         /// <para><b>The count is informational.</b> A retry after a reply that was lost in transit answers 0, because the first attempt had already marked everything — the inbox ends up in the same state either way.</para>
         /// <para>Completes with an <c>long</c> — how many notifications were marked. A success whose body carries no such number still clears the badge, because the server did mark everything, but completes with <c>flock.invalid_response</c>.</para>
         /// </remarks>
@@ -103,7 +103,7 @@ namespace Flock
         /// <summary>Every active notification template this game can schedule.</summary>
         /// <remarks>
         /// <para><b>No sign-in needed</b>: the catalogue belongs to the game, which the API key identifies. A template switched off in the dashboard never appears.</para>
-        /// <para>Kept in memory for the launch once the server has answered. It is snapshotted too, and the snapshot is served only while the server cannot be reached — <b>and never kept</b>, so the first read after connectivity returns asks the server rather than answering the offline copy for the rest of the launch. <b>A template authored in several locales appears once per locale</b>, sharing a name — the server sends nothing to tell them apart, so use <c>get_template_by_name</c> when the locale matters.</para>
+        /// <para>Kept in memory for the launch once the server has answered. It is snapshotted too, and the snapshot is served only while the server cannot be reached — <b>and never kept</b>, so the first read after connectivity returns asks the server rather than answering the offline copy for the rest of the launch. <b>A template authored in several locales appears once per locale</b>, sharing a name — the server sends nothing to tell them apart, so use <c>GetTemplateByNameAsync</c> when the locale matters.</para>
         /// <para>Completes with an <c>Array</c> of <see cref="FlockNotificationTemplate"/>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockNotificationTemplate[]>> GetTemplatesAsync(CancellationToken cancellationToken = default)
@@ -117,7 +117,7 @@ namespace Flock
         /// <summary>One active template, by its exact name.</summary>
         /// <remarks>
         /// <para><b>The match is exact</b>: case and whitespace count and nothing is trimmed — measured, <c>" GameplayTest"</c> and <c>"GAMEPLAYTEST"</c> are both refused where <c>"GameplayTest"</c> is found. <paramref name="locale"/> picks one localisation; left empty, the server prefers English and otherwise the first locale on file.</para>
-        /// <para>Kept in memory and snapshotted like <c>get_templates</c> — only a live answer is kept. A name this game does not have fails with <c>notification_template.not_found</c>.</para>
+        /// <para>Kept in memory and snapshotted like <c>GetTemplatesAsync</c> — only a live answer is kept. A name this game does not have fails with <c>notification_template.not_found</c>.</para>
         /// <para>Completes with a <see cref="FlockNotificationTemplate"/>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockNotificationTemplate>> GetTemplateByNameAsync(string templateName, string locale = "", CancellationToken cancellationToken = default)
@@ -130,10 +130,10 @@ namespace Flock
 
         /// <summary>Schedules <paramref name="templateName"/> to reach the signed-in player after <paramref name="delaySeconds"/> — the shape most reminders take, "energy is full in four hours".</summary>
         /// <remarks>
-        /// <para>The same as <c>schedule_at</c>, measured from this device's clock at the moment of the call. Zero delivers on the server's next sweep; a negative delay is refused.</para>
+        /// <para>The same as <c>ScheduleAtAsync</c>, measured from this device's clock at the moment of the call. Zero delivers on the server's next sweep; a negative delay is refused.</para>
         /// <para>Completes with a <see cref="FlockScheduledNotification"/> — the one the server created.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockScheduledNotification>> ScheduleInAsync(string templateName, double delaySeconds, Godot.Collections.Dictionary variables = null, string[] channels = null, string locale = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockScheduledNotification>> ScheduleInAsync(string templateName, double delaySeconds, Godot.Collections.Dictionary? variables = null, string[]? channels = null, string locale = "", CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("schedule_in", templateName, delaySeconds, variables ?? new Godot.Collections.Dictionary(), channels ?? System.Array.Empty<string>(), locale).AsGodotObject();
             return new FlockResult<FlockScheduledNotification>(
@@ -145,11 +145,11 @@ namespace Flock
         /// <remarks>
         /// <para><paramref name="variables"/> fill the template's placeholders; a whole number read back from JSON is sent as an integer, so it renders as <c>5</c> rather than <c>5.0</c>. Anything JSON cannot carry — an object, a vector, a number that is not finite — is refused locally. <paramref name="channels"/> picks from <c>FlockScheduledNotification.CHANNEL_IN_APP</c>, <c>FlockScheduledNotification.CHANNEL_EMAIL</c> and <c>FlockScheduledNotification.CHANNEL_PUSH</c>; left empty, the template's own channels apply. <paramref name="locale"/> picks one localisation of the template.</para>
         /// <para><b>The name is resolved to an id first</b>, so a name this game does not have fails with <c>notification_template.not_found</c> and schedules nothing. The id is remembered for the launch; if the template has since been deleted and recreated, the server's <c>request.not_found</c> makes the SDK look the name up again and send once more — safe, because nothing was created.</para>
-        /// <para><b>Never re-sent after an ambiguous failure</b>: a second send is a second reminder, and the game only ever learns one id to cancel. After a timeout, read <c>get_scheduled</c> to see whether it landed. Never queued while offline either — a reminder replayed later is a reminder at the wrong time.</para>
+        /// <para><b>Never re-sent after an ambiguous failure</b>: a second send is a second reminder, and the game only ever learns one id to cancel. After a timeout, read <c>GetScheduledAsync</c> to see whether it landed. Never queued while offline either — a reminder replayed later is a reminder at the wrong time.</para>
         /// <para>A time in the past is accepted and delivers on the server's next sweep. A player holds at most 100 pending schedules by default; past that, scheduling fails with <c>flock.rate_limited</c>.</para>
         /// <para>Completes with a <see cref="FlockScheduledNotification"/> — the one the server created.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockScheduledNotification>> ScheduleAtAsync(string templateName, string deliverAtUtc, Godot.Collections.Dictionary variables = null, string[] channels = null, string locale = "", CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockScheduledNotification>> ScheduleAtAsync(string templateName, string deliverAtUtc, Godot.Collections.Dictionary? variables = null, string[]? channels = null, string locale = "", CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("schedule_at", templateName, deliverAtUtc, variables ?? new Godot.Collections.Dictionary(), channels ?? System.Array.Empty<string>(), locale).AsGodotObject();
             return new FlockResult<FlockScheduledNotification>(
@@ -173,7 +173,7 @@ namespace Flock
 
         /// <summary>Cancels one pending schedule.</summary>
         /// <remarks>
-        /// <para><b><c>request.conflict</c> means it was no longer pending</b> — already cancelled, already delivered, never issued, or another player's: the server answers all four the same way. A cancel retried after its reply was lost lands there too, because the first attempt had already cancelled it, so read <c>get_scheduled</c> before reporting that one as a failure.</para>
+        /// <para><b><c>request.conflict</c> means it was no longer pending</b> — already cancelled, already delivered, never issued, or another player's: the server answers all four the same way. A cancel retried after its reply was lost lands there too, because the first attempt had already cancelled it, so read <c>GetScheduledAsync</c> before reporting that one as a failure.</para>
         /// <para>Completes with the cancelled <see cref="FlockScheduledNotification"/>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockScheduledNotification>> CancelScheduledAsync(string scheduledId, CancellationToken cancellationToken = default)
@@ -202,7 +202,7 @@ namespace Flock
         /// <para><paramref name="token"/> is what the platform issued: the FCM registration token on Android or web, or the APNs device token on iOS as a hex string. <b>An iOS token that is not hex is refused locally</b> — an FCM token filed under iOS is accepted by the server and then fails on every send without ever being retired. So is a token carrying any whitespace: the server would store the stray newline too, and it would never deliver.</para>
         /// <para><paramref name="platform"/> is <c>FlockDeviceToken.PLATFORM_ANDROID</c>, <c>FlockDeviceToken.PLATFORM_IOS</c> or <c>FlockDeviceToken.PLATFORM_WEB</c>. Left empty it is taken from the running build, and refused on desktop and in the editor: a token filed under a guessed platform fails silently at delivery.</para>
         /// <para>Safe to repeat — the server keeps one row per token, and a token another player registered on this device moves to this one. Register again whenever the platform issues a new token. This SDK does not obtain tokens itself yet; pass the one your platform plugin gives you.</para>
-        /// <para><b>Signing out unregisters every token registered through the SDK for that player</b>, before the session is revoked. The SDK remembers them in the offline cache's state directory, so that survives a restart; with <c>FlockConfig.offline_cache_enabled</c> off it lasts until the game closes. A session that expires rather than being signed out cannot unregister anything — the server needs the player's token to do it. Registering while that player's sign-out is under way is refused with <c>flock.not_signed_in</c>, because the token could not be released. Tokens are remembered per backend and API key, so a game switching environment never sends one environment's tokens to another.</para>
+        /// <para><b>Signing out unregisters every token registered through the SDK for that player</b>, before the session is revoked. The SDK remembers them in the offline cache's state directory, so that survives a restart; with <c>FlockConfig.OfflineCacheEnabled</c> off it lasts until the game closes. A session that expires rather than being signed out cannot unregister anything — the server needs the player's token to do it. Registering while that player's sign-out is under way is refused with <c>flock.not_signed_in</c>, because the token could not be released. Tokens are remembered per backend and API key, so a game switching environment never sends one environment's tokens to another.</para>
         /// <para>Completes with the <see cref="FlockDeviceToken"/> the server stored.</para>
         /// </remarks>
         public async Task<FlockResult<FlockDeviceToken>> RegisterDeviceTokenAsync(string token, string platform = "", CancellationToken cancellationToken = default)

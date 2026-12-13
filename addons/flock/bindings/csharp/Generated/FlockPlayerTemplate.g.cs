@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The shape one kind of player record takes — authored in the dashboard.</summary>
+    /// <remarks>
+    /// <para>A template describes what a player's saved row looks like and what it starts out holding; <see cref="FlockPlayerData"/> is one player's actual row against it.</para>
+    /// <para>Read-only from a game. Templates are authored in the dashboard, and the only client route that changes anything is the update command that writes a <i>row</i>, never the template behind it.</para>
+    /// </remarks>
     public sealed partial class FlockPlayerTemplate
     {
         private readonly GodotObject _handle;
@@ -23,22 +28,22 @@ namespace Flock
         /// </remarks>
         public string Id { get; }
 
-        /// <summary>Unique within a game version rather than within the game — which is why looking one up by name needs <c>FlockConfig.game_version_id</c> set.</summary>
+        /// <summary>Unique within a game version rather than within the game — which is why looking one up by name needs <c>FlockConfig.GameVersionId</c> set.</summary>
         public string Name { get; }
 
         /// <summary>The version this template belongs to. Empty when the dashboard left it unset.</summary>
         public string GameVersionId { get; }
 
-        /// <summary>What kind of template this is, as the dashboard spells it. A plain String rather than an enum: the vocabulary is the dashboard's and can widen, and <c>FlockPlayerProvider.get_template_by_tag</c> matches on it.</summary>
+        /// <summary>What kind of template this is, as the dashboard spells it. A plain String rather than an enum: the vocabulary is the dashboard's and can widen, and <c>FlockPlayerProvider.GetTemplateByTagAsync</c> matches on it.</summary>
         public string Tag { get; }
 
         /// <summary>The template's own default values, already flattened. Never null.</summary>
         /// <remarks>
-        /// <para>These are the defaults, not a player's data — a player's row is a <see cref="FlockPlayerData"/>, reached through <c>FlockPlayerProvider.get_my_data_by_template</c>.</para>
+        /// <para>These are the defaults, not a player's data — a player's row is a <see cref="FlockPlayerData"/>, reached through <c>FlockPlayerProvider.GetMyDataByTemplateAsync</c>.</para>
         /// </remarks>
-        public FlockStructuredData Data { get; }
+        public FlockStructuredData? Data { get; }
 
-        /// <summary>The field declarations behind <c>data</c>, exactly as the server sent them.</summary>
+        /// <summary>The field declarations behind <c>Data</c>, exactly as the server sent them.</summary>
         /// <remarks>
         /// <para><b>Deliberately unparsed.</b> Nothing reads it at runtime: the editor's content code generator (<b>Project &gt; Tools &gt; Flock &gt; Generate content code</b>) turns it into a typed class per template. It is kept verbatim because any normalizing pass would rename author-chosen fields and destroy the only description of them there is.</para>
         /// <para>An <c>Array</c> of field declarations on current templates, a <c>Dictionary</c> on older ones, and null when the template declares no schema at all.</para>

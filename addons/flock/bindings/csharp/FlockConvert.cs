@@ -1,10 +1,11 @@
 using Godot;
 using System;
+using System.Threading;
 
 namespace Flock
 {
     /// <summary>
-    /// The two conversions every generated accessor needs.
+    /// The conversions every generated accessor needs.
     /// </summary>
     /// <remarks>
     /// Hand-written on purpose: the generator emits call sites, not policy, and what "absent" means is
@@ -52,6 +53,81 @@ namespace Flock
                 output[i] = handle == null ? null : build(handle);
             }
             return output;
+        }
+
+        /// <summary>
+        /// A signal handler that raises <paramref name="raise"/> on <paramref name="owner"/> while it lives,
+        /// and never keeps it alive.
+        /// </summary>
+        /// <remarks>
+        /// A long-lived object's signal holds its handler. A handler holding the wrapper, which holds the
+        /// object, is a loop the garbage collector cannot see across: the object would never be freed,
+        /// and a session the game dropped would keep its seat. GDScript signals do not keep their object
+        /// alive either.
+        /// </remarks>
+        internal static Callable Weakly<T>(T owner, Action<T> raise) where T : class
+        {
+            WeakReference<T> weak = new WeakReference<T>(owner);
+            return Callable.From(() =>
+            {
+                if (weak.TryGetTarget(out T target))
+                {
+                    raise(target);
+                }
+            });
+        }
+
+        /// <summary>
+        /// Raises an event's handlers one at a time, as Godot runs each connection of a signal: a handler that
+        /// throws is logged and the others still run, and a handler that is a method of a node (or another Godot
+        /// object) that was freed is dropped from the event for good.
+        /// </summary>
+        /// <remarks>
+        /// The SDK's objects outlive scenes: a lobby screen's handler would otherwise run on a freed node, throw,
+        /// and stop every handler after it. Godot drops a freed object's methods from its own signals the same way.
+        /// </remarks>
+        internal static void Raise<T>(ref T handlers, Action<T> call) where T : Delegate
+        {
+            T original = handlers;
+            if (original == null)
+            {
+                return;
+            }
+            Delegate live = original;
+            foreach (Delegate handler in original.GetInvocationList())
+            {
+                if (handler.Target is GodotObject target && !GodotObject.IsInstanceValid(target))
+                {
+                    live = Delegate.Remove(live, handler);
+                    continue;
+                }
+                try
+                {
+                    call((T)handler);
+                }
+                catch (Exception exception)
+                {
+                    GD.PushError(exception.ToString());
+                }
+            }
+            if (!ReferenceEquals(live, original))
+            {
+                // As `-=` does, so a handler added meanwhile on another thread is kept.
+                Interlocked.CompareExchange(ref handlers, (T)live, original);
+            }
+        }
+
+        /// <summary>As <see cref="Weakly{T}(T, Action{T})"/>, for a signal carrying one value.</summary>
+        internal static Callable Weakly<T>(T owner, Action<T, Variant> raise) where T : class
+        {
+            WeakReference<T> weak = new WeakReference<T>(owner);
+            return Callable.From((Variant value) =>
+            {
+                if (weak.TryGetTarget(out T target))
+                {
+                    raise(target, value);
+                }
+            });
         }
     }
 }

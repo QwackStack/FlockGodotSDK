@@ -391,6 +391,40 @@ func _hints(t) -> void:
 	t.check(err.describe().begins_with("OAuth authentication failed"))
 	t.check(err.describe().contains("Fix:"))
 
+	t.test("a server code is compared through its named constant")
+	# A game writes `result.error_code() == FlockError.MULTIPLAYER_SESSION_FULL`; the constant
+	# must be the string the server sends, and a typo in it fails to compile rather than never matching.
+	var full := FlockError.make("multiplayer.session_full", "Session is full", 409, "Session is full")
+	t.equal(full.code, FlockError.MULTIPLAYER_SESSION_FULL)
+	t.equal(FlockResult.failure(full).error_code(), FlockError.MULTIPLAYER_SESSION_FULL)
+	t.check(full.hint().contains("no free seats"), "the constant's code reaches its own fix")
+	t.check(FlockError.from_status(409, "x").code != FlockError.MULTIPLAYER_SESSION_FULL,
+		"the counter-case: a 409 with no code is not read as the server's code")
+
+	t.test("every multiplayer, party, matchmaking and background-update code has a fix of its own")
+	# No call reaches these routes yet; the hints are written first so the first call to fail is explained.
+	# Walked from FlockError's constants, which a game compares with, not from the table's own keys:
+	# a key misspelt in the table would otherwise count itself.
+	var written := 0
+	for code in (FlockError as Script).get_script_constant_map().values():
+		if code is String and (code.begins_with("multiplayer.") or code.begins_with("party.") \
+				or code.begins_with("matchmaking.") or code.begins_with("live_updates.")):
+			written += 1
+			var e := FlockError.make(code, "x", 409)
+			t.check(not e.hint().contains("has no advice"), code + " falls back to the shrug")
+	t.equal(written, 39, "19 session, 8 party, 11 matchmaking and 1 background-update code")
+	t.check(FlockError.make("multiplayer.brand_new", "x", 409).hint().contains("has no advice"),
+		"the counter-case: a code with no entry does fall back")
+
+	t.test("a write race the server could not name has a fix")
+	# One player creating or joining two parties at once answers the bare `conflict`, with no feature prefix.
+	t.check(not FlockError.make("conflict", "x", 409).hint().contains("has no advice"))
+
+	t.test("background updates switched off is waited out, never a refusal")
+	var off := FlockError.make(FlockError.LIVE_UPDATES_DISABLED, "x", 503)
+	t.check(off.is_transient(), "a 503 clears once the server switches the channel back on")
+	t.check(not off.is_permanently_refused())
+
 	t.test("an error whose code has no advice of its own still says how to fix it")
 	# Every failure says what is wrong and how to fix it. A code newer than this
 	# SDK has no table entry, so the fix names it rather than going silent.

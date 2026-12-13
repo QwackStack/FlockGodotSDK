@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -26,7 +26,7 @@ namespace Flock
 
         /// <summary>The game this build's API key belongs to.</summary>
         /// <remarks>
-        /// <para>There is no game id on the wire — the key identifies the game — so this takes no argument and answers for whatever <c>FlockConfig.api_key</c> was initialized with.</para>
+        /// <para>There is no game id on the wire — the key identifies the game — so this takes no argument and answers for whatever <c>FlockConfig.ApiKey</c> was initialized with.</para>
         /// </remarks>
         public async Task<FlockResult<FlockGame>> GetGameAsync(CancellationToken cancellationToken = default)
         {
@@ -36,7 +36,7 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockGame(o)));
         }
 
-        /// <summary>The version named by <c>FlockConfig.game_version_id</c>.</summary>
+        /// <summary>The version named by <c>FlockConfig.GameVersionId</c>.</summary>
         /// <remarks>
         /// <para><b>Answers the server's view, not the config's.</b> The config carries an id; this is how a build learns the name, environment and release type behind it — which is what a game actually branches on.</para>
         /// </remarks>
@@ -50,7 +50,7 @@ namespace Flock
 
         /// <summary>Looks a version up by its dashboard name.</summary>
         /// <remarks>
-        /// <para>For a build that knows which version it wants but not its id — resolving one to put in <c>FlockConfig.game_version_id</c>, or reading a sibling version's settings. Each name is cached separately.</para>
+        /// <para>For a build that knows which version it wants but not its id — resolving one to put in <c>FlockConfig.GameVersionId</c>, or reading a sibling version's settings. Each name is cached separately.</para>
         /// </remarks>
         public async Task<FlockResult<FlockGameVersion>> GetGameVersionByNameAsync(string name, CancellationToken cancellationToken = default)
         {

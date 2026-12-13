@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -72,7 +72,7 @@ namespace Flock
 
         /// <summary>The game's name, as it appears in the Flock dashboard.</summary>
         /// <remarks>
-        /// <para><b>Edit-time metadata — never sent on the wire.</b> It is what the setup window resolves <c>game_id</c> from, and it is the only thing that can catch an API key pointing at the wrong game: every call succeeds against the wrong project, and neither the key nor <c>game_version_id</c> says which game it belongs to. Leaving it empty does not block initialization.</para>
+        /// <para><b>Edit-time metadata — never sent on the wire.</b> It is what the setup window resolves <c>GameId</c> from, and it is the only thing that can catch an API key pointing at the wrong game: every call succeeds against the wrong project, and neither the key nor <c>GameVersionId</c> says which game it belongs to. Leaving it empty does not block initialization.</para>
         /// </remarks>
         public string GameName
         {
@@ -82,7 +82,7 @@ namespace Flock
 
         /// <summary>The resolved game id.</summary>
         /// <remarks>
-        /// <para><b>Edit-time metadata — never sent on the wire.</b> No API operation takes a game id — the API key is what identifies the game — so this is bookkeeping: the id the dashboard addresses this game by, resolved from the key in the setup window and written here. Leaving it empty does not block initialization. The game's name is <c>game_name</c>.</para>
+        /// <para><b>Edit-time metadata — never sent on the wire.</b> No API operation takes a game id — the API key is what identifies the game — so this is bookkeeping: the id the dashboard addresses this game by, resolved from the key in the setup window and written here. Leaving it empty does not block initialization. The game's name is <c>GameName</c>.</para>
         /// </remarks>
         public string GameId
         {
@@ -92,7 +92,7 @@ namespace Flock
 
         /// <summary>Human-readable game version name, e.g. <c>"1.4.0"</c>.</summary>
         /// <remarks>
-        /// <para><b>Edit-time metadata — never sent on the wire.</b> Editor tooling resolves it to <c>game_version_id</c>, which is what actually travels. Leaving it empty does not block initialization.</para>
+        /// <para><b>Edit-time metadata — never sent on the wire.</b> Editor tooling resolves it to <c>GameVersionId</c>, which is what actually travels. Leaving it empty does not block initialization.</para>
         /// </remarks>
         public string GameVersion
         {
@@ -102,7 +102,7 @@ namespace Flock
 
         /// <summary>The resolved game version id.</summary>
         /// <remarks>
-        /// <para><b>Required.</b> This is the only one of the three identity fields that reaches the server, sent as <c>X-Game-Version-ID</c> on <b>every</b> request, and <c>validation_error</c> refuses without it. Resolved from <c>game_version</c> at edit time and baked here; runtime initialization never contacts the server to find it.</para>
+        /// <para><b>Required.</b> This is the only one of the three identity fields that reaches the server, sent as <c>X-Game-Version-ID</c> on <b>every</b> request, and <c>ValidationError</c> refuses without it. Resolved from <c>GameVersion</c> at edit time and baked here; runtime initialization never contacts the server to find it.</para>
         /// <para><b>The spec calls this header optional, and the server does not agree.</b> Measured against a live backend: all six OAuth routes reject a request without it outright, and the by-name lookups for configs, player templates and shops answer the same "not found" they give a name that genuinely does not exist — so a missing version reads as missing content, on three surfaces, with nothing to distinguish the two. Requiring it once here is what keeps every route honest, rather than guarding each one and hoping the next feature remembers to.</para>
         /// </remarks>
         public string GameVersionId
@@ -128,7 +128,7 @@ namespace Flock
             set => Resource.Set("max_attempts", Variant.From(value));
         }
 
-        /// <summary>Delay before the first retry. Each subsequent attempt multiplies it by <c>retry_backoff_multiplier</c>.</summary>
+        /// <summary>Delay before the first retry. Each subsequent attempt multiplies it by <c>RetryBackoffMultiplier</c>.</summary>
         public double RetryBaseDelaySeconds
         {
             get => Resource.Get("retry_base_delay_seconds").AsDouble();
@@ -161,7 +161,7 @@ namespace Flock
 
         /// <summary>API requests allowed in flight at once. Beyond this, requests queue.</summary>
         /// <remarks>
-        /// <para>Distinct from <c>asset_max_concurrent_downloads</c>, which governs asset transfers only — a large download should not be able to starve API calls.</para>
+        /// <para>Distinct from <c>AssetMaxConcurrentDownloads</c>, which governs asset transfers only — a large download should not be able to starve API calls.</para>
         /// </remarks>
         public long MaxConcurrentRequests
         {
@@ -226,7 +226,7 @@ namespace Flock
 
         /// <summary>How long an asset download may go without receiving anything, in seconds, before it fails as a timeout. <c>0</c> means no limit.</summary>
         /// <remarks>
-        /// <para><b>Not a limit on the whole download.</b> A large asset on a slow connection keeps receiving and is never cut off, however long it takes; a download that has stopped receiving is. This is intentionally different from <c>request_timeout_seconds</c>: an API call that hangs for 30s is broken, a 200 MB download that takes longer is not. Time the game did not run (a long load, the app in the background) is not counted.</para>
+        /// <para><b>Not a limit on the whole download.</b> A large asset on a slow connection keeps receiving and is never cut off, however long it takes; a download that has stopped receiving is. This is intentionally different from <c>RequestTimeoutSeconds</c>: an API call that hangs for 30s is broken, a 200 MB download that takes longer is not. Time the game did not run (a long load, the app in the background) is not counted.</para>
         /// </remarks>
         public long AssetDownloadTimeoutSeconds
         {
@@ -234,7 +234,7 @@ namespace Flock
             set => Resource.Set("asset_download_timeout_seconds", Variant.From(value));
         }
 
-        /// <summary>Attempts for an asset download, <b>including the first</b>, as <c>max_attempts</c> counts them. <c>1</c> means try once and report.</summary>
+        /// <summary>Attempts for an asset download, <b>including the first</b>, as <c>MaxAttempts</c> counts them. <c>1</c> means try once and report.</summary>
         /// <remarks>
         /// <para>Independent of the API retry policy, because the failure modes differ: only transient failures retry, while a permanent 4xx such as an expired presigned URL fails immediately so the record can be refetched — see <c>FlockError.ASSET_URL_EXPIRED</c>, which the asset provider handles by re-reading the record for a freshly signed URL and retrying once.</para>
         /// </remarks>
@@ -265,7 +265,7 @@ namespace Flock
             set => Resource.Set("analytics_auto_start_session", Variant.From(value));
         }
 
-        /// <summary>End the current session when the application quits; with <c>analytics_persist_session</c> on, the next launch sends the end. Off, a quit ends nothing and reports nothing: the session stays open on the server. A crash is still reported.</summary>
+        /// <summary>End the current session when the application quits; with <c>AnalyticsPersistSession</c> on, the next launch sends the end. Off, a quit ends nothing and reports nothing: the session stays open on the server. A crash is still reported.</summary>
         public bool AnalyticsAutoEndOnQuit
         {
             get => Resource.Get("analytics_auto_end_on_quit").AsBool();
@@ -328,14 +328,14 @@ namespace Flock
             set => Resource.Set("analytics_track_performance", Variant.From(value));
         }
 
-        /// <summary>With <c>analytics_track_performance</c> on, a frame that takes this many milliseconds or longer is counted as a hitch in <c>performance_window</c>. Read when each window closes; under 1 it counts as 1.</summary>
+        /// <summary>With <c>AnalyticsTrackPerformance</c> on, a frame that takes this many milliseconds or longer is counted as a hitch in <c>performance_window</c>. Read when each window closes; under 1 it counts as 1.</summary>
         public double AnalyticsHitchFrameTimeMs
         {
             get => Resource.Get("analytics_hitch_frame_time_ms").AsDouble();
             set => Resource.Set("analytics_hitch_frame_time_ms", Variant.From(value));
         }
 
-        /// <summary>Report the game's script and engine errors as exception log events, without a call to <c>FlockAnalyticsProvider.log_exception</c>. Needs Godot 4.5 or later; on 4.4 it reports nothing and says so once.</summary>
+        /// <summary>Report the game's script and engine errors as exception log events, without a call to <c>FlockAnalyticsProvider.LogException</c>. Needs Godot 4.5 or later; on 4.4 it reports nothing and says so once.</summary>
         public bool AnalyticsCaptureExceptions
         {
             get => Resource.Get("analytics_capture_exceptions").AsBool();
@@ -387,6 +387,13 @@ namespace Flock
             set => Resource.Set("analytics_event_buffer_flush_interval_seconds", Variant.From(value));
         }
 
+        /// <summary>How often, in seconds, the player's party, session or search is read again while the server cannot send its changes in the background (busy, rate limited, or out of reach); at least 1. At other times changes arrive as they happen and this is not used. <c>0</c> never reads at intervals: the party, session or search is then read again only after each call this game makes and when the background updates come back.</summary>
+        public double MultiplayerReadAgainSeconds
+        {
+            get => Resource.Get("multiplayer_read_again_seconds").AsDouble();
+            set => Resource.Set("multiplayer_read_again_seconds", Variant.From(value));
+        }
+
         /// <summary>Where generated typed accessors are written.</summary>
         /// <remarks>
         /// <para><b>Deliberately outside <c>addons/flock/</c>.</b> The addon folder is replaced wholesale when the plugin is updated, which would silently delete generated code living inside it.</para>
@@ -405,7 +412,7 @@ namespace Flock
             set => Resource.Set("play_mode_guard_enabled", Variant.From(value));
         }
 
-        /// <summary>Report an export as failed when <c>game_version_id</c> has not been resolved, or differs from the version the content code in <c>generated_code_path</c> was generated for, so a build that cannot initialize, or reads another version's content, is not shipped unnoticed. Editor-only.</summary>
+        /// <summary>Report an export as failed when <c>GameVersionId</c> has not been resolved, or differs from the version the content code in <c>GeneratedCodePath</c> was generated for, so a build that cannot initialize, or reads another version's content, is not shipped unnoticed. Editor-only.</summary>
         /// <remarks>
         /// <para><b>Godot gives an export plugin no way to stop an export</b>, so the export still writes its files: the problem is an error in the export's result, and in the output of a command-line export.</para>
         /// </remarks>
@@ -417,7 +424,7 @@ namespace Flock
 
         /// <summary>Keep the player's sign-in across launches, in an encrypted file under <c>user://</c>.</summary>
         /// <remarks>
-        /// <para>On by default: a player who signed in last time expects to still be signed in, and <c>Flock.auth.restore_sign_in()</c> has nothing to restore without it.</para>
+        /// <para>On by default: a player who signed in last time expects to still be signed in, and <c>FlockClient.Auth.RestoreSignInAsync()</c> has nothing to restore without it.</para>
         /// <para><b>Encryption at rest, not platform-secure storage.</b> The file is real ciphertext and is bound to the device and the game, so a copy is useless elsewhere — but anyone able to run code on the device can derive the same key. See <see cref="FlockEncryptedTokenStore"/> for the full statement of the guarantee.</para>
         /// <para>Turn off to keep the sign-in in memory only, which means signing in every launch. Either way, nothing is written until a player actually signs in.</para>
         /// </remarks>
@@ -436,7 +443,7 @@ namespace Flock
 
         /// <summary>Initialize the SDK automatically when the autoload enters the tree, using this resource if it is found at <c>res://flock_config.tres</c>.</summary>
         /// <remarks>
-        /// <para>Turn off to call <c>FlockClient.initialize</c> yourself — after a splash screen or a consent prompt, for instance.</para>
+        /// <para>Turn off to call <c>FlockClient.Initialize</c> yourself — after a splash screen or a consent prompt, for instance.</para>
         /// </remarks>
         public bool AutoInitialize
         {

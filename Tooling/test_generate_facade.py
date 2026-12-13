@@ -98,11 +98,14 @@ class StrictGate(unittest.TestCase):
         import re
         here = os.path.dirname(os.path.abspath(__file__))
         addon = os.path.join(here, "..", "addons", "flock")
-        gd = re.findall(r'^const ([A-Z_]+) := "(flock\.[a-z_]+)"',
+        # The SDK's own codes and the server's, every string constant FlockError has.
+        gd = re.findall(r'^const ([A-Z][A-Z0-9_]*) := "([A-Za-z0-9_.]+)"',
                         open(os.path.join(addon, "core", "errors.gd"), encoding="utf-8").read(), re.M)
-        cs = re.findall(r'public const string ([A-Z_]+) = "(flock\.[a-z_]+)";',
+        cs = re.findall(r'public const string ([A-Z][A-Z0-9_]*) = "([A-Za-z0-9_.]+)";',
                         open(os.path.join(addon, "bindings", "csharp", "FlockResult.cs"), encoding="utf-8").read())
         self.assertTrue(gd, "the counter-case: errors.gd's codes were found at all")
+        self.assertIn(("MULTIPLAYER_SESSION_FULL", "multiplayer.session_full"), gd,
+                      "the counter-case: the server's codes were found, not only the SDK's")
         self.assertEqual(sorted(cs), sorted(gd), "FlockError's codes in C# drifted from core/errors.gd")
 
     def test_a_call_that_builds_a_list_completes_with_a_list(self):
@@ -151,6 +154,22 @@ class StrictGate(unittest.TestCase):
         self.assertFalse(g.NULLABLE_NUMBER.match("The value, or null when there is none."),
                          "the counter-case: only a doc naming the number makes it one")
 
+    def test_a_call_on_a_model_is_awaited_like_a_providers(self):
+        files, _ = importlib.reload(generate_facade).build()
+        party = files["FlockParty.g.cs"]
+        self.assertIn("public async Task<FlockResult<FlockParty>> LeaveAsync(CancellationToken cancellationToken = default)", party)
+        self.assertIn("public async Task<FlockResult<FlockParty>> KickAsync(string playerId, CancellationToken", party)
+        for name, text in files.items():
+            self.assertNotIn("new FlockRequest(", text, f"{name}: C# has no FlockRequest type")
+
+    def test_a_call_on_a_model_with_no_completion_type_is_refused(self):
+        def strip_completion(g):
+            read = g.read
+            g.read = lambda path: read(path).replace("Completes with this [FlockParty]", "Then done")                 if path.endswith("party.gd") else read(path)
+        code, out = strict(strip_completion)
+        self.assertEqual(code, 1)
+        self.assertIn("func leave", out)
+
     def test_a_conversion_is_a_method_and_a_reader_a_property(self):
         files, _ = importlib.reload(generate_facade).build()
         data = files["FlockStructuredData.g.cs"]
@@ -160,7 +179,7 @@ class StrictGate(unittest.TestCase):
     def test_an_empty_string_list_default_reaches_gdscript_as_one(self):
         files, _ = importlib.reload(generate_facade).build()
         notifications = files["FlockNotificationProvider.g.cs"]
-        self.assertIn("string[] channels = null", notifications)
+        self.assertIn("string[]? channels = null", notifications)
         self.assertIn("channels ?? System.Array.Empty<string>()", notifications)
 
     def test_the_command_provider_is_internal_and_its_calls_are_the_players(self):
@@ -173,5 +192,167 @@ class StrictGate(unittest.TestCase):
                       files["FlockPlayerProvider.g.cs"])
 
 
+class LongLivedObjects(unittest.TestCase):
+    """A model with signals (a party, a session, a search) is an object the SDK keeps up to date."""
+
+    def test_its_properties_read_the_object_as_it_is_now(self):
+        files, _ = importlib.reload(generate_facade).build()
+        session = files["FlockMultiplayerSession.g.cs"]
+        self.assertIn('public string HostPlayerId => _handle.Get("host_player_id").AsString();', session)
+        self.assertNotIn("HostPlayerId { get; }", session)
+        self.assertIn("public string PlayerId { get; }", files["FlockMultiplayerSessionPlayer.g.cs"],
+                      "the counter-case: a snapshot with no signals is still copied once")
+
+    def test_its_signals_are_events_that_never_keep_it_alive(self):
+        files, _ = importlib.reload(generate_facade).build()
+        party = files["FlockParty.g.cs"]
+        for event in ("Action MembersChanged;", "Action LeaderChanged;", "Action SettingsChanged;",
+                      "Action<string> Ended;", "Action<FlockMatchSearch> SearchStarted;",
+                      "Action<FlockMultiplayerSession> SessionHosted;"):
+            self.assertIn(f"public event {event}", party)
+        self.assertEqual(party.count("handle.Connect("), 6, "one connection per signal")
+        self.assertEqual(party.count("FlockConvert.Weakly(this, "), 6, "every one through a weak reference")
+        self.assertEqual(party.count("FlockConvert.Raise(ref self."), 6,
+                         "every one raising each handler on its own, a freed node's dropped")
+        self.assertEqual(files["FlockEvents.g.cs"].count("FlockConvert.Raise(ref "), 17, "the events hub too")
+        self.assertIn("public event Action<FlockMultiplayerSession> Matched;", files["FlockMatchSearch.g.cs"])
+
+    def test_every_call_answers_the_one_wrapper(self):
+        files, _ = importlib.reload(generate_facade).build()
+        for cls in ("FlockParty", "FlockMultiplayerSession", "FlockMatchSearch"):
+            self.assertIn(f"private {cls}(GodotObject handle)", files[f"{cls}.g.cs"])
+            self.assertIn(f"For(GodotObject handle) => Wrappers.GetValue(handle, h => new {cls}(h));", files[f"{cls}.g.cs"])
+            for name, text in files.items():
+                self.assertEqual(text.count(f"new {cls}("), 1 if name == f"{cls}.g.cs" else 0,
+                                 f"{name}: {cls} built outside its For()")
+        self.assertIn("o => FlockMatchSearch.For(o)", files["FlockMultiplayerProvider.g.cs"])
+        self.assertIn("o => new FlockShop(o)", files["FlockShopProvider.g.cs"],
+                      "the counter-case: a snapshot gets a new wrapper per answer")
+
+    def test_an_object_signal_csharp_sees_as_variant_is_refused(self):
+        real_read = generate_facade.read
+
+        def untyped(g):
+            def read(path):
+                text = real_read(path)
+                if path.endswith("party.gd"):
+                    text = text.replace("signal ended(reason: String)", "signal ended(reason)")
+                return text
+            g.read = read
+        code, out = strict(untyped)
+        self.assertEqual(code, 1, out)
+        self.assertIn("ended(reason: (untyped))", out)
+
+
+    def test_a_signal_declaration_the_generator_cannot_read_is_refused(self):
+        real_read = generate_facade.read
+
+        def commented(g):
+            def read(path):
+                text = real_read(path)
+                if path.endswith("party.gd"):
+                    text = text.replace("signal leader_changed\n", "signal leader_changed  # who leads\n")
+                return text
+            g.read = read
+        code, out = strict(commented)
+        self.assertEqual(code, 1, out)
+        self.assertIn("signal leader_changed  # who leads", out)
+
+
+class MembersTheReadersCannotRead(unittest.TestCase):
+    """A public member a reader's pattern misses is ledgered, so --strict fails instead of C# losing it."""
+
+    def strict_with(self, filename, change):
+        def mutate(g):
+            real_read = g.read  # the freshly reloaded one, not an earlier test's replacement
+
+            def read(path):
+                text = real_read(path)
+                return change(text) if path.replace("\\", "/").endswith(filename) else text
+            g.read = read
+        return strict(mutate)
+
+    def test_a_static_with_a_typed_array_return_or_a_call_in_a_default_is_refused(self):
+        code, out = self.strict_with("models/device_token.gd", lambda text: text + (
+            "\n\nstatic func every_platform() -> Array[FlockShopItem]:\n\treturn []\n"
+            "\n\nstatic func joined(names: PackedStringArray = PackedStringArray()) -> String:\n\treturn \"\"\n"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("static func every_platform", out)
+        self.assertIn("static func joined", out)
+
+    def test_a_setting_the_config_reader_cannot_read_is_refused(self):
+        code, out = self.strict_with("core/config.gd", lambda text: text + (
+            '\n@export_enum("a", "b") var mode: String = "a"\n'
+            "@export_global_dir var shared_folder: String = \"\"\n"
+            "@export_multiline var notes: String = \"\"\n"
+            "@export var tint: Color = Color.WHITE\n"))
+        self.assertEqual(code, 1, out)
+        for member in ("@export_enum", "@export_global_dir", "@export_multiline", "var tint"):
+            self.assertIn(member, out)
+
+    def test_a_model_var_with_no_declared_type_is_refused(self):
+        code, out = self.strict_with("models/device_token.gd", lambda text: text + "\nvar loose := 1\nvar bare\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("var loose", out)
+        self.assertIn("var bare", out)
+
+    def test_counter_case_a_private_one_is_not_surface(self):
+        code, out = self.strict_with("models/device_token.gd", lambda text: text + (
+            "\nvar _loose := 1\n\nstatic func _joined(names := PackedStringArray()) -> String:\n\treturn \"\"\n"))
+        self.assertEqual(code, 0, out)
+
+
+class ClassDocs(unittest.TestCase):
+    def test_the_block_under_extends_documents_the_class(self):
+        files, _ = importlib.reload(generate_facade).build()
+        self.assertIn("    /// <summary>One credential attached to the signed-in player.</summary>\n    /// <remarks>",
+                      files["FlockLinkedAccount.g.cs"])
+
+    def test_a_block_running_into_a_definition_is_not_the_class_doc(self):
+        g = importlib.reload(generate_facade)
+        src = "class_name FlockThing\nextends RefCounted\n\n## The id.\nvar id: String = \"\"\n"
+        self.assertEqual(g.class_doc(src, g.CLASS_NAME.search(src)), "")
+        src = "class_name FlockThing\nextends RefCounted\n\n## A thing.\n\n## The id.\nvar id: String = \"\"\n"
+        self.assertEqual(g.class_doc(src, g.CLASS_NAME.search(src)), "A thing.", "the counter-case")
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class EndpointsReference(unittest.TestCase):
+    """generate_endpoints.py, the reference tool for endpoints.gd, which shares this test file."""
+
+    def test_an_inline_object_or_array_body_is_root_and_no_schema_is_empty(self):
+        import generate_endpoints as e
+
+        def answer(schema):
+            return {"responses": {"200": {"content": {"application/json": {"schema": schema}}}}}
+        self.assertEqual(e.response_shape(answer({"type": "object", "additionalProperties": True})), "ROOT")
+        self.assertEqual(e.response_shape(answer({"type": "array", "items": {}})), "ROOT")
+        self.assertEqual(e.response_shape(answer({})), "EMPTY", "counter-case: no schema at all")
+        self.assertEqual(e.response_shape({}), "EMPTY")
+        self.assertEqual(e.response_shape(answer({"$ref": "#/components/schemas/GenericResponse_X_"})), "ENVELOPED")
+
+    def test_diff_lists_a_table_row_the_spec_no_longer_has(self):
+        import tempfile
+        from pathlib import Path
+        import generate_endpoints as e
+        kept = {"key": "kept", "method": "GET", "path": "/v1/kept", "shape": "ROOT", "retryable": True, "bearer": False}
+        gone = '\t"gone": {"method": "POST", "path": "/v1/gone", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},'
+        with tempfile.TemporaryDirectory() as folder:
+            table = Path(folder) / "endpoints.gd"
+            table.write_text("const ALL := {\n" + e.entry_line(kept) + "\n" + gone + "\n}\n", encoding="utf-8")
+            real, e.OUTPUT = e.OUTPUT, table
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    e.diff([kept])
+                self.assertIn("/v1/gone", out.getvalue())
+                self.assertIn("no longer has", out.getvalue())
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    e.diff([kept, {**kept, "key": "gone", "method": "POST", "path": "/v1/gone"}])
+                self.assertNotIn("no longer has", out.getvalue(), "counter-case: a row the spec has is not listed")
+            finally:
+                e.OUTPUT = real

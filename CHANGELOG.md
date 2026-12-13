@@ -5,6 +5,564 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.17.1] - 2026-12-13
+
+### Changed
+
+- `FlockMatchSearch`'s `id`, `queue_id`, `party_id` and `session` are read-only, like the session's and the party's
+  members the server sets: assigning one changes nothing and logs an error saying the search changes only with
+  `cancel()`. Code that assigned them needs the line removed; reading them is unchanged.
+
+## [1.17.0] - 2026-12-13
+
+The multiplayer calls take one settings object each, the party and the session use the same words, and a game can stop
+its networking and find a player's peer in one call. Multiplayer has not been on a released version before, so these
+changes break no released game; code written against the multiplayer versions before this one needs the changes below.
+
+### Changed (breaking for code written against the earlier multiplayer versions)
+
+- `host_session()` and `FlockParty.host_session()` take one `FlockMultiplayerSessionSettings`: the seats
+  (`max_players`), the game's data (`data`) and `same_version_only` moved into it, so nothing is set in two places.
+  `quick_join()` sends `same_version_only` too; `update()` refuses it, as a session keeps the choice it was hosted with.
+- `find_match()` and `FlockParty.find_match()` take the queue's name and one `FlockMatchRules`: the game's own data on
+  the search moved into `FlockMatchRules.attributes`. A member's own rules carrying attributes are refused.
+- `FlockSessionSettings`, `FlockSessionListing` and `FlockSessionListPage` are now `FlockMultiplayerSessionSettings`,
+  `FlockMultiplayerSessionListing` and `FlockMultiplayerSessionListPage`, so "session" names one thing in multiplayer.
+- A party uses the session's words: `FlockParty.max_size` is `max_players`, `FlockParty.settings` is `data`, and
+  `create_party()` and `FlockParty.update()` take `max_players` and `data`.
+- What the server sets on a session and a party is read-only: assigning `session.public` or `party.members`, say,
+  changes nothing and logs an error saying how to change it, and the data, players, members and connection they hand
+  out are read-only in place (`duplicate()` one to send it changed).
+- `use_relay` and its `RELAY_` constants are `relay_mode`, a `FlockMultiplayerSession.RelayMode` enum
+  (`WHEN_NEEDED`, `ALWAYS`, `NEVER`); in C#, `FlockRelayMode`.
+- C#: `ApproveJoiningPlayer` is a typed function that may await, as the GDScript check can: it answers null to let the
+  player in or a reason to refuse. `FlockMatchRules.Pings` is an `IDictionary<string, long>`. The generated code marks
+  what can be null, for games that turn nullable warnings on, and its documentation names the C# members.
+
+### Added
+
+- `FlockMultiplayerSession.stop_multiplayer()`: closes the peer `start_multiplayer()` started, puts Godot's offline peer
+  and the API's own authentication settings back and gives the relay back; the seat stays. A game restarts its networking
+  after hosting moves with `stop_multiplayer()`, then `start_multiplayer()`.
+- `FlockMultiplayerSession.peer_id_of_player()`: the peer of a Flock player, for `rpc_id()`.
+
+## [1.16.1] - 2026-12-13
+
+A Web export downloads assets again, and the tests import on Godot 4.4.
+
+### Fixed
+
+- **Assets on the Web**: every download failed as `flock.invalid_response` ("The download reported success but wrote no
+  file"), because Godot's `HTTPRequest.download_file` receives the bytes and writes no file in a Web export (measured on
+  Godot 4.7.1). On the Web the bytes now arrive in memory and the SDK writes them itself; elsewhere downloads still stream
+  to disk.
+- The unit tests failed to import on Godot 4.4, which cannot make a constant from a formatted string; the addon itself
+  was not affected.
+
+## [1.16.0] - 2026-12-12
+
+Matchmaking by region and skill, teams on each seat, and replacement players: the host of a session a match made has
+Flock fill its free seats from the same queue.
+
+### Added
+
+- **`FlockMatchRules`**: a search's `region`, `skill` and `pings`, for a queue that matches by region or skill; only what
+  is set is sent. `find_match()` and `FlockParty.find_match()` take it as a third argument; on a party's search the
+  leader's values count for every member and `set_for_member(player_id, rules)` gives a member their own. A value the
+  server would refuse (a region over 32 characters, a skill beyond 1,000,000,000 either way or not finite, more than 32
+  pings, a ping that is not a whole number of milliseconds from 0 to 60,000), rules for other players on a search alone,
+  and rules for more than 16 members are refused before sending.
+- **`FlockMultiplayerSessionPlayer.team`**: the team a queue with teams put the player on, from 1; 0 without teams.
+- **`FlockMultiplayerSession.find_replacement_players(time_limit_seconds)`** and **`stop_finding_replacement_players()`**,
+  host only, on a session a match made: Flock fills its free seats with players searching in the same queue, for 15 to
+  3600 seconds (0 takes the queue's search timeout). Stopping a search that already ended counts as stopped. The
+  session's **`replacement_search`** (`FlockReplacementSearch`: `status`, `seats_open`, `seats_filled`, `expires_at`) is
+  its newest search, kept up to date with the session; **`replacement_search_changed(search)`** says when it opened,
+  filled a seat, filled, stopped, ran out or ended.
+- A searching player picked as a replacement ends their search matched, and `matched(session)` hands over the running
+  session, as for a new match.
+- The C# surface carries all of it; `FlockMatchRules` is a plain C# object
+  (`new FlockMatchRules { Region = "eu-west", Skill = 1450 }`, `SetForMember()` for a party).
+
+### Changed
+
+- The hint for `matchmaking.search_input_required` says to pass `FlockMatchRules` for every player; the hints for
+  `multiplayer.backfill_unavailable`, `no_open_seats`, `backfill_not_found`, `session_closed` and `not_host` name the
+  replacement calls.
+- **C#, a break:** `FindMatchAsync()` on `Flock.MultiplayerService` and on `FlockParty` takes `rules` before its
+  `CancellationToken`. A call that passed the token by position names it instead (`cancellationToken: token`).
+
+## [1.15.0] - 2026-12-12
+
+Public sessions: the host sets how a session is found and joined, players list the public ones, join one by its id or
+let quick join pick, and a party's leader hosts a session for the whole party.
+
+### Added
+
+- **`FlockSessionSettings`**: whether a session is `public`, `open_to_new_players`, its `mode` and `map` labels, its
+  `max_players` and `data`; every member starts as `null`. `host_session()` takes it as a fourth argument, and a member
+  it sets wins over the argument. Sessions stay private unless it makes them public.
+- **`Flock.multiplayer_service.browse_sessions(mode, map, page, limit)`**: the public sessions open to new players with a
+  free seat, on a game version this player may join, newest first, as a `FlockSessionListPage` of
+  `FlockSessionListing`. The server limits a player to 30 lists a minute by default (`request.rate_limited`).
+- **`join_session_by_id(session_id)`**, for a listed session (or a private one the player held a seat in and lost), and
+  **`quick_join(settings)`**: the fullest public session whose labels match, or a new public one the player hosts.
+  Both hand back the same kept session object as `join_session()`, with its heartbeats.
+- **`FlockParty.host_session(...)`**: the party's leader hosts, every member is seated at once and a queued search is
+  cancelled. A member's game that holds the party, or a session, picks the new session up in the background, and
+  **`FlockParty.session_hosted(session)`** is raised in every member's game, the leader's too.
+- **The host's `update(settings)`, `kick(player_id)` and `new_join_code()`** on `FlockMultiplayerSession`, each
+  completing with the session up to date. `update()` sends only the members set; an empty `mode` or `map` clears it,
+  and `data` replaces all of the old data.
+- **`public`, `open_to_new_players`, `mode` and `map` on `FlockMultiplayerSession`**, read from every answer and kept up to
+  date when the host changes them, with **`settings_changed`** (also for `max_players`, `data` and the join code). A
+  public session's `join_code` reaches every seated player.
+- `kick()` also disconnects the removed player from the host's running game (`start_multiplayer()`), so a game that
+  ignores `END_KICKED` cannot keep playing.
+- The C# surface carries all of it; `FlockSessionSettings` is a plain C# object
+  (`new FlockSessionSettings { Public = true }`).
+
+### Changed
+
+- The hints for `multiplayer.session_not_found`, `not_host`, `kicked`, `session_full`, `session_closed`,
+  `max_players_below_seated`, `cannot_kick_host`, `version_mismatch`, `invalid_join_code`, `join_code_unavailable`,
+  `already_in_session` and `request.rate_limited` name the new calls where they apply: a closed session is opened again
+  with `update()`, a full one given more seats with it, a party too large for its seats is named.
+- The host's `start_multiplayer()` makes room for 15 other players (the most a session seats) whatever `max_players`
+  is, so raising it with `update()` needs no restart; only seated players are let in, as before.
+- **C#, a break:** `HostSessionAsync()` takes `settings` before its `CancellationToken`. A call that passed the token by
+  position names it instead (`cancellationToken: token`).
+
+### Fixed
+
+- A `null` inside a session's `data` is sent as the game's own value when hosting; it was dropped before.
+
+## [1.14.0] - 2026-12-12
+
+A multiplayer sample; a session that ends while its host start is under way lets its port go at once.
+
+### Added
+
+- **A multiplayer sample**, in the repository's `samples/multiplayer/` (not part of the addon download, so a game installs
+  nothing new): one scene that signs in, hosts a session and shows its join code, joins with a friend's code, finds a
+  match in one of the game's queues, waves to every player through Godot's own multiplayer (naming the sender by the
+  player Flock verified for that connection) and leaves. It starts again when hosting moves or the relay stops (a player
+  the host dropped reconnects once the host publishes again), gives its seat up when a start fails, and cancels a
+  search with Leave. Copy the folder to `res://samples/multiplayer/` in a project that has the addon enabled and Flock
+  initialized (the scene finds its script there).
+
+### Fixed
+
+- **A session that ends while its host's `start_multiplayer()` is under way lets the UDP port go at once.** Before, the
+  port stayed held until the start's address lookup or relay answered (seconds), so hosting another session at once on
+  the same port failed as `flock.could_not_start`. The start still completes with `flock.could_not_start` ("The
+  session ended while its networking started").
+- **`FlockMultiplayerSession.connection`'s documentation** said `start_multiplayer()` publishes mode `"direct"`. Since
+  1.11.0 it publishes `"relay"` whenever the host holds an address on Flock's relay (with its direct addresses too,
+  unless `use_relay` is `RELAY_ALWAYS`), and `"direct"` only when it holds none, as with `RELAY_NEVER`. No behaviour
+  changed.
+
+## [1.13.0] - 2026-12-11
+
+Direct paths for relayed players: a player that reached the host through Flock's relay moves its packets to a direct path
+once the two reach each other, and back to the relay when that path goes quiet.
+
+### Added
+
+- **Moving off the relay**: when the host and a player it let in through the relay both use `RELAY_WHEN_NEEDED` (the
+  default), the two offer each other their addresses through the relay (their LAN addresses, and their internet address
+  as a public server Flock lists sees it), send small test messages to the other's, and once an end's test message is
+  answered, its game packets go directly. The relay stays open, and the direct path lasts only while it does; when the
+  direct path hears nothing for 4 seconds, the packets go through the relay again for the rest of that connection. The
+  game's `ENetMultiplayerPeer` carries on through both, so no game code changes. Players on one network usually end up
+  direct; across networks it depends on the routers between them. Each move prints one line, and so does an attempt
+  that finds no direct path. No new API: `RELAY_ALWAYS` never moves, on either end, as it keeps the device's addresses
+  hidden, and an end on an earlier version stays on the relay (Godot's networking drops the other end's offers without
+  a word). A host opens one UDP port for every player's direct path, so the relay thread checks one port however many
+  players went direct (measured with 64: idle, about as much work as 64 players on the relay alone).
+
+### Fixed
+
+- While background updates wait out a pause the server asked for, a listener is read again when its interval comes
+  due. Before, a timer ending a frame early could miss it, and the listener was not read again until the pause ended.
+
+## [1.12.0] - 2026-12-11
+
+A host change through Flock's relay: when the host leaves or its game stops, the player seated longest hosts on a relay
+address of its own, and the other players reach it, through the relay or directly, as on the first start.
+
+### Fixed
+
+- **Starting again on `host_changed` while a start is still under way**: `start_multiplayer()` refused the call with
+  `flock.invalid_argument` ("already starting") until the earlier start had finished, which could take as long as that
+  start's request to Flock or to the relay. A start begun before hosting moved now ends at once, with
+  `flock.could_not_start` (it was the host's) or `flock.could_not_connect` and "Hosting moved" in its message, and the new
+  start goes ahead: a host start lets its port go at once and does not send its addresses again, and a player's start
+  stops opening its relay and does not send its seat's relay address again.
+  A second start under the same host is still refused, and so is a call made before the game closed its peer (which
+  leaves the earlier start running).
+
+### Changed
+
+- The multiplayer guide shows the game's part when hosting moves (close the peer, call `start_multiplayer()` again), says
+  that a host whose game stopped without leaving is replaced about a minute later (the game's host timeout), and
+  that a start made before then goes to the old host and fails with `flock.could_not_connect`.
+
+## [1.11.0] - 2026-12-10
+
+Playing through Flock's relay: `start_multiplayer()` reaches a host on another network through Flock's relay, so
+players on different networks play together with no port forwarded, and the game's networking code is the same as for
+a direct connection.
+
+### Added
+
+- **Godot's networking through the relay**: the game's `ENetMultiplayerPeer` talks to sockets on the player's own device,
+  and the SDK carries their packets through the player's address on Flock's relay (over UDP, TCP or TLS, whichever the
+  network allows). `@rpc`, `MultiplayerSpawner`, `MultiplayerSynchronizer` and `player_id_of_peer()` work as for a
+  direct connection, and a relayed player is held until Flock has verified its join token, like anyone else. The host
+  keeps up to 64 relay addresses at once, counting ones it never let in; one never let in gives its place up after 30
+  seconds once that is full. A player's game receives packets from the host's relay address alone.
+- **`FlockMultiplayerSession.use_relay`** (C# `UseRelay`), set before `start_multiplayer()`:
+  - `RELAY_WHEN_NEEDED` (the default): the host publishes its direct addresses and its relay address; a player on the
+    host's network tries its LAN address, and the relay when the host does not answer there within 3 seconds, and a
+    player on another network goes through the relay, or, when its own relay cannot open, to the host's public address
+    (failing with the relay's code, naming that address, when it does not answer either). A host whose relay cannot
+    open hosts directly, with a warning (none when the relay is off for the game).
+  - `RELAY_ALWAYS`: the host listens on its own device alone and publishes its relay address only; a player goes through
+    the relay, and is refused with `flock.relay_not_offered` when the host published none.
+  - `RELAY_NEVER`: direct only, as before; a player is refused with `flock.could_not_connect` when the host is reached
+    through the relay alone.
+- **`relay_lost(error)`** on the session (C# `RelayLost`): the relay stopped working mid-game, once per start,
+  with `flock.relay_lost` saying why. A relay that stops while a player is still joining fails its `start_multiplayer()`
+  with `flock.relay_lost` instead.
+- A player going through the relay publishes its relay address on its seat, and the host lets it in through its own
+  relay (a relay may give each player an address of its own).
+
+### Changed
+
+- **`start_multiplayer()` opens the relay by default**: a host now also asks Flock for its relay logins and publishes
+  mode `relay`, and a player on another network connects through the relay rather than to the host's public address.
+  Set `use_relay` to `RELAY_NEVER` for the earlier behaviour. Every player going through the relay runs 1.11.0 or later,
+  the host included; an earlier player connects to a 1.11.0 host's public address as before (which needs the host's
+  port forwarded across networks), and cannot reach a `RELAY_ALWAYS` host.
+- The relay address is given back when the session ends, hosting moves, or the game closes or replaces its peer.
+
+### Fixed
+
+- A wrong relay login on a relay that answers it with 400 (where others answer 401) now reads as the login refused,
+  with the fix to start again for a fresh login, rather than "refused an address (400)". A 400 before the relay's
+  challenge still reads as an address refused.
+- A relay that stops while a player joins fails `start_multiplayer()` with `flock.relay_lost` only; the session no
+  longer also raises `relay_lost`. Over TLS, the relay keeps up with a busy host (it read one TLS record per pass).
+- A party member who left or was removed from the party's last match no longer hears it again when the party's search
+  is read again, and a search reading asked for just as another player signed in is still sent.
+- A host whose public address cannot be found is warned correctly: with `RELAY_NEVER` only players on its own network
+  can join. A relay answer the SDK cannot read fails with `flock.invalid_response` and a fix, rather than reading as
+  the relay switched off.
+- Cancelling a host's `start_multiplayer()` while its relay opens frees the port at once.
+- Through the relay: a player the host dropped who comes back is heard at once, not after up to ten minutes; a host stops
+  keeping the relay open for players who left; an address the relay reserved but answered too late for is given back;
+  a player's bridge carries only the game's own networking socket.
+- `restore_sign_in()` answers true when the saved token has expired and the server cannot be reached: the player plays
+  offline and the token is renewed later. Only the server refusing the token answers false (it answered false before
+  while leaving the player signed in).
+- `sign_out()` deletes the saved sign-in before anything else, so a game that quits right after signing out starts
+  signed out on the next launch.
+- A 403 on a token renewal (from a proxy or a firewall) no longer signs the player out; the token is kept and renewed later.
+- A redirect is no longer followed, so the player's token and the API key never go to another address: the call fails
+  with the new code `flock.redirected`, naming the address, and the fix says to set `api_url` to the final https address.
+- A player's saves (`update_player_data`, `update_player_data_field`, `unlock_achievement`) go out one at a time, so a
+  retried older save can no longer overwrite a newer one.
+- `Flock.set_token_store(null)` after initializing goes back to the default saved sign-in instead of leaving none.
+- Reading your own player data while an update, a shop purchase or a player-data cache clear lands no longer keeps the
+  old value for the rest of the launch.
+- An asset bigger than the whole asset cache budget is still downloaded and readable; `get_file_path` answered a path
+  that had already been deleted.
+- After a read served from the cache while offline, notifications already announced are not raised again through
+  `notification_received` once back online.
+- A 200 or 204 with an empty body (from a proxy) no longer deletes queued analytics events or a session end; they are
+  kept and sent again.
+- A session end recovered from an earlier launch the same day now counts in the tracking-health pending counts.
+- Content code: a dashboard name carrying an invisible text-direction mark (common in Arabic names) no longer breaks
+  the generated GDScript, and a name starting with an Arabic-Indic digit makes a valid class or constant name.
+  `--check` reports generated files the dashboard no longer has, and renaming only a name's capitals no longer leaves
+  the old C# file on a case-sensitive disk.
+- In the Flock window, changing the API address, the API key or the game version name clears the resolved game and version and looks
+  them up again at once; until then the checklist, Play and export say the version is not resolved. Open-ended number
+  settings (the hitch threshold) accept values past their usual maximum, and the Generated code path field no longer
+  suggests leaving it empty.
+
+## [1.10.0] - 2026-12-10
+
+The relay client: the SDK reaches Flock's relay (a TURN relay) and keeps an address on it, the part that lets players on
+different networks play together. A game cannot use it yet: the next version starts Godot's own networking through it.
+
+### Added
+
+- **An address on Flock's relay for a player's seat**: the SDK asks Flock for the relay logins of the player's seat in the
+  session, looks up the relay's name, reserves the address and keeps it on a thread of its own (the relay is asked every
+  15 seconds, the address renewed at half its lifetime and at least every 4 minutes, openings and channels renewed
+  before they lapse), and gives it back when it is closed. A session that ends while the relay opens gives its address
+  back at once. Packets to and from other players' relay addresses go through it.
+- **Every way in to the relay Flock lists is tried**: UDP over IPv4, then over IPv6, then TCP and TLS over IPv4, then over
+  IPv6, each starting once the one before it failed or has had 2 seconds (half a second for another port of the same
+  transport and family), so a network that blocks UDP (some phone
+  hotspots, offices and schools) still gets in. The first way that opens is kept and every other given back. When it is
+  not UDP over IPv4, one line says which way it took.
+- **Four error codes** on `FlockError` (and `FlockError` in C#), each with its fix:
+  - `flock.relay_not_offered`: Flock lists no relay for the game (switched off in the dashboard, or paused for the bill);
+  - `flock.relay_unreachable`: no way in answered, naming every way tried and why each failed;
+  - `flock.relay_refused`: the relay said no (the login, no room, an address it would not let in, or a code of its own);
+  - `flock.relay_lost`: the relay, having answered, answered nothing for 45 seconds; it closed the connection; or it let
+    the address go.
+
+## [1.9.0] - 2026-12-09
+
+The C# surface for multiplayer: a C# game hosts, joins, hears every change and plays, with the same objects a GDScript
+game has.
+
+### Added
+
+- **The party's, session's and search's signals are C# events**: `FlockParty.MembersChanged`, `LeaderChanged`,
+  `SettingsChanged`, `Ended` and `SearchStarted`; `FlockMultiplayerSession.PlayersChanged`, `HostChanged`,
+  `ConnectionChanged` and `Ended`; `FlockMatchSearch.Matched` and `Ended`. A handler does not keep its object alive,
+  as in GDScript, and a handler that is a method of a node that was freed is dropped, as Godot does for its own signals.
+- **A C# handler that throws no longer stops the others**, on these events and on `FlockClient.Events`: each handler
+  runs on its own, as each connection of a GDScript signal does, and the exception is logged. Before, the first handler
+  that threw (one left behind by a scene that was freed, for example) kept every handler after it from running.
+- Every C# model now carries its class description in its documentation comment; the description of 43 of them was
+  missing.
+
+### Changed
+
+- **In C#, a party, a session and a search are one object each**: every call that answers one (`HostSessionAsync`,
+  `GetMySessionAsync`, `MakeHostAsync`, a search's `Matched`) answers the same C# object, so a handler attached once
+  hears every change. Before, each answer was a new C# object.
+- **Their properties read the object as it is now.** Before, they held what the call answered, so a session's
+  `HostPlayerId` stayed the old host after hosting moved. Every other model still holds what its call answered.
+
+## [1.8.0] - 2026-12-09
+
+Join verification: only the session's players get into the host's game, each checked by Flock and then by the game.
+
+### Added
+
+- **`start_multiplayer()` lets only the session's players in.** A player asks Flock for a join token (it lasts 60
+  seconds) and sends it in Godot's authentication step; the host holds the player there until Flock has verified the
+  token, then lets it in. Anyone else (no token, a made-up or expired one, one for another session, a player no longer
+  seated, the same player connected twice) is told why and dropped before `peer_connected` fires, so none of its
+  traffic reaches the game. A host that cannot get Flock's answer within 8 seconds refuses the player rather than let
+  it in unchecked, and logs a warning for each player it refuses because Flock could not check the token.
+- **`FlockMultiplayerSession.approve_joining_player`**, the host game's own check, run once Flock has verified a
+  player: called with the peer id and the Flock player id, it returns `true` to let the player in, or `false` or a
+  reason to refuse, which the player reads. It may `await`, for up to 9 seconds from the player connecting; a check
+  that has not answered by then, answers something else, or whose object was freed refuses the player, with a
+  warning on the host.
+- **`FlockMultiplayerSession.player_id_of_peer(peer_id)`**, the Flock player of a peer while the started peer runs:
+  peer 1 is the host, this device's own peer is the signed-in player, and on the host every peer it let in.
+- The error code **`flock.join_refused`**, with its fix: a refused player's `start_multiplayer()` completes with it,
+  its message saying why the host refused (the game's own reason quoted) and its fix what to do.
+
+### Changed
+
+- `start_multiplayer()` needs a `SceneMultiplayer` with no `auth_callback` of the game's own: it sets that callback,
+  and `auth_timeout` to 10 seconds (Godot's 3 seconds can be too short for Flock's check on a slow network), until its
+  peer stops running there, then puts back what the game had. Another `MultiplayerAPI`, or a game's own
+  `auth_callback`, is refused with `flock.invalid_argument`; for a game's own callback, the fix names
+  `approve_joining_player`.
+- A player and its host must both run 1.8.0 or later: a host before it never answers the player's join token, so the
+  player is refused once Godot's 10 seconds pass.
+
+## [1.7.0] - 2026-12-08
+
+Connecting players: one call starts Godot's own networking for a session, the host listening and every other player
+connecting to it.
+
+### Added
+
+- **`FlockMultiplayerSession.start_multiplayer(port = 7777, multiplayer_api = null, wait_for_host_seconds = 60.0)`**
+  completes with the `ENetMultiplayerPeer` it set on `multiplayer_api` (the scene tree's when `null`). The host listens
+  on the port (UDP) and publishes its addresses on its own network (LAN) and its public internet address, which it
+  learns from a public server Flock lists (a STUN server); a player waits for that, connects to the host's LAN address
+  when the two share a public address (the one nearest its own when the host has several) and to its public address
+  otherwise, and completes once the connection is up. When no STUN server answers, the host publishes its LAN addresses
+  alone, which only players on its network reach. Once it has completed, the game closes the peer after `host_changed`
+  or `ended`: the SDK leaves it to the game.
+- **`FlockMultiplayerSession.connection`**, how to reach the host as the host published it, and the signal
+  **`connection_changed`**, raised when the host publishes again or hosting moves and the old host's way is gone.
+- **`FlockMultiplayerSession.publish_connection(values)`**, for a connection the game makes itself (Steam, a WebSocket
+  server, a web build): the host publishes values with a `mode` of the game's own naming (anything but `direct` and
+  `relay`, which are Flock's own), and every player reads them from `connection`.
+- Three error codes, each with its fix: **`flock.host_never_published`** (the host published nothing in time, the
+  session ended first, or hosting moved to this player), **`flock.could_not_start`** (the port is taken, the device has
+  no network address, the session ended while the host started, or a web build) and **`flock.could_not_connect`** (the
+  host did not answer at the address it published, which names the firewall or the port forwarding it needs, or the
+  host published no usable address or a connection of the game's own). A start is also refused while another start
+  of the session runs, or while a peer already runs on the API, and it stops (closing its peer and putting Godot's
+  offline peer back) when the session ends, hosting moves, the host publishes anew or the game sets another peer.
+- In C#: `Connection`, `StartMultiplayerAsync()` completing with the `ENetMultiplayerPeer`, and
+  `PublishConnectionAsync()`.
+
+### Changed
+
+- The fix for `multiplayer.not_host` also names `publish_connection()`.
+- The guide, now [Multiplayer: parties, sessions, matchmaking and playing together](addons/flock/docs/multiplayer.md),
+  has a section on playing together.
+
+## [1.6.0] - 2026-12-08
+
+Matchmaking: a player searches a queue alone or with their party, and the match hands back its session.
+
+### Added
+
+- **`Flock.multiplayer_service.find_match(queue_name, attributes)`** searches the queue named in the Flock dashboard
+  (letter case included; spaces around the name are dropped), carrying the game's own `attributes`, and completes with
+  a **`FlockMatchSearch`** once the server has queued it. A player searches once at a time per game: a search left from
+  an earlier launch is cancelled and this one made in its place, and another running search is refused with
+  `matchmaking.already_queued` at once, without sending, so a search the server matched a moment before keeps its match.
+- **A party searches as one**: its leader calls `FlockParty.find_match(queue_name, attributes)`, and every member's game,
+  the leader's too, hears the search through the new `FlockParty.search_started(search)` signal and follows it to the
+  same match.
+- **`FlockMatchSearch`**: `id`, `queue_id`, `party_id`, `session`, `has_ended()`, `end_reason()` and `cancel()`, with the
+  signals `matched(session)` and `ended(reason)`. The reason is one of `END_MATCHED`, `END_CANCELLED`, `END_EXPIRED`,
+  `END_PARTY_CHANGED` or `END_SIGNED_OUT`, or a reason the server added.
+- **The match hands back its session**: `matched` carries the `FlockMultiplayerSession` the SDK keeps (the one
+  `get_my_session()` answers), kept up to date and seated from then on. A game whose multiplayer settings create no
+  session on a match gets `ended(END_MATCHED)` alone, with `session` null.
+- **The server's search is cancelled when the player goes**: signing out sends the cancel first (the search ends as
+  `END_SIGNED_OUT`); quitting sends it as the game
+  closes, waiting at most one second (a Web export cannot send it; the server lets the search run out instead). Any member's
+  `cancel()` stops a party's search for the whole party, and the party changing (a player joining, leaving or removed,
+  or the party disbanded) ends it as `END_PARTY_CHANGED`.
+- **A party member's game follows a search that matched before it read it**, and a failed reading of the search or of
+  the match's session is read again after `FlockConfig.multiplayer_read_again_seconds`, so one failed reading does not lose the match.
+- **`cancel()` always wins here**: a match the server formed a moment before the cancel gives its seat up, so a player
+  who cancelled is not put in a game, and `matched` is not raised (if giving the seat up fails, a warning is logged
+  and the server frees it after the game's timeout).
+- In C#: `FindMatchAsync()` on the provider and on the party, and on the search `CancelAsync()`, each completing with
+  the `FlockMatchSearch`.
+
+### Changed
+
+- A search whose answer was lost is sent again: the server refuses the second as `matchmaking.already_queued`, and
+  `find_match()` cancels the search the first one made and makes it once more, so no search is left running unheld.
+  A second `find_match()` while one is still on its way is refused before sending.
+- The fixes for the matchmaking error codes now name the calls they are about (`find_match()`,
+  `FlockMatchSearch.cancel()`, `FlockParty.search_started`, `FlockParty.is_leader()`).
+- The background updates also follow the player's search, and `FlockConfig.multiplayer_read_again_seconds` reads it
+  again as it does the party and the session.
+- The guide, now [Multiplayer: parties, sessions and matchmaking](addons/flock/docs/multiplayer.md).
+
+## [1.5.0] - 2026-12-07
+
+Sessions: a host seats up to 16 players, who join by a code only the host reads, and every seated game hears each change.
+
+### Added
+
+- **Sessions on `Flock.multiplayer_service`**: `host_session(max_players, data, same_version_only)` opens one the player
+  hosts (2 to 16 seats, `0` for the game's default; the game's own `data`; players on another game version kept out by
+  default), `join_session(join_code)` takes a seat by its code in any letter case, and `get_my_session()` finds the
+  player's seat after a restart (or answers `null`). A player holds one seat at a time per game.
+- **Sessions are private**: only the host reads `join_code`; every other player reads it empty. A player who becomes the
+  host reads it from then on.
+- **`FlockMultiplayerSession`**, the player's session, kept up to date while the seat is theirs: `players`
+  (`FlockMultiplayerSessionPlayer`, longest seated first), `host_player_id` and `is_host()`, `join_code`, `max_players`
+  and the game's own `data`. Its calls: `leave()`, and for the host `end()` and `make_host(player_id)`. The SDK keeps it:
+  the three calls above hand back the same object for as long as the player sits in it.
+- **Heartbeats keep the seat**: the first as soon as the session is held (after a restart too), then one per interval
+  the server sets (20 seconds with the default timeouts), each sent once. A failing
+  heartbeat logs one warning for the run of failures, and the heartbeats carry on. Quitting does not leave the session,
+  so a restart finds the seat; the server gives up a silent seat after the game's timeout (90 seconds by default).
+- **Signals for each change**, whoever made it: `players_changed`, `host_changed` and `ended(reason)`, with the reason one
+  of `END_LEFT`, `END_ENDED_BY_HOST`, `END_HOST_LEFT`, `END_EMPTY`, `END_EXPIRED`, `END_DROPPED`, `END_KICKED`,
+  `END_MOVED_TO_ANOTHER_SESSION` or `END_SIGNED_OUT`, or a reason the server added. When the host leaves or goes silent,
+  the player seated longest hosts.
+- The guide, now [Multiplayer: parties and sessions](addons/flock/docs/multiplayer.md).
+- In C#: `HostSessionAsync()`, `JoinSessionAsync()`, `GetMySessionAsync()`, and on the session `LeaveAsync()`,
+  `EndAsync()` and `MakeHostAsync()`, each completing with the `FlockMultiplayerSession`.
+
+### Changed
+
+- The fixes for the session error codes now name the calls they are about (`get_my_session()`, `join_session()`,
+  `host_session()`, `FlockMultiplayerSession.leave()`, `end()` and `make_host()`).
+- The background updates now also run while the player holds a session, and
+  `FlockConfig.multiplayer_read_again_seconds` reads the held session again as it does the party.
+- Hosting, ending and handing hosting over are never sent a second time after a lost answer: measured against the
+  server, a second host opens a second session and ends the first, and a second end or hand-over is refused.
+- `join_party()` drops spaces and line breaks around the invite code before sending it, as `join_session()` does with
+  the join code: a code pasted from a chat window with a trailing line break was refused as not found.
+- A party call answered after the player made or joined another party no longer makes the new party's readings wait for
+  the next change.
+
+## [1.4.0] - 2026-12-07
+
+Parties: players group up by invite code, and every player's game hears each change.
+
+### Added
+
+- **Parties on `Flock.multiplayer_service`**: `create_party(max_size, settings)` makes one the player leads,
+  `join_party(invite_code)` joins one by its code in any letter case, and `get_my_party()` finds the player's party after
+  a restart (or answers `null`). A player is in one party at a time per game.
+- **`FlockParty`**, the player's party, kept up to date while it is theirs: `members` (`FlockPartyMember`, in the order
+  they joined), `leader_player_id` and `is_leader()`, `invite_code`, `max_size` and the game's own `settings`. Its calls:
+  `leave()`, and for the leader `kick(player_id)`, `make_leader(player_id)`, `update(max_size, settings)` and
+  `disband()`. The SDK keeps it: the three calls above hand back the same object for as long as the player is in it.
+- **Signals for each change**, whoever made it: `members_changed`, `leader_changed`, `settings_changed` and
+  `ended(reason)`, with the reason one of `FlockParty.END_LEFT`, `END_DISBANDED`, `END_KICKED`, `END_REMOVED` or
+  `END_SIGNED_OUT`. Changes arrive through the background updates of 1.3.0, which now run while the player holds a party.
+- Settings are the game's own JSON: values JSON cannot carry (a `Vector2`, an infinite number) are refused before
+  sending, with `flock.invalid_argument` and a fix.
+- **`FlockConfig.multiplayer_read_again_seconds`** (10 by default): how often the party is read again while the server
+  cannot send its changes. `0` never reads at intervals.
+- A guide, [Multiplayer: parties](addons/flock/docs/multiplayer.md).
+- In C#, the party's calls are awaitable like every other call: `LeaveAsync()`, `KickAsync()`, `MakeLeaderAsync()`,
+  `UpdateAsync()` and `DisbandAsync()`, each completing with the `FlockParty`.
+
+### Changed
+
+- The fixes for the party error codes now name the calls they are about (`get_my_party()`, `FlockParty.leave()`,
+  `make_leader()`, `kick()` and `update()`).
+- Creating a party, removing a player, handing over leadership and disbanding are never sent a second time after a lost
+  answer: measured against the server, a second send after the first one worked is refused.
+
+## [1.3.0] - 2026-12-06
+
+Multiplayer setup: `Flock.multiplayer_service`, and the background updates parties, sessions and searches will use.
+
+### Added
+
+- **`Flock.multiplayer_service`** (C#: `Flock.MultiplayerService`), where parties, sessions and matchmaking will live.
+  It is not called `Flock.multiplayer` because every Godot node, the `Flock` autoload included, already has the
+  engine's own `multiplayer` property. It has no calls of its own in this version.
+- **Background updates**: while the player holds a party, a search or a session, the SDK hears their changes through
+  one call the server holds until something changes (under 0.1 s, measured, from another player joining the party
+  to the change reaching this game). Nothing is sent while the player holds none of them. A quiet hold never marks the game offline. When the
+  server switches background updates off (`live_updates.disabled`) or answers too many calls a minute, the SDK reads
+  the party, search or session again at intervals until the server's `Retry-After`, then goes back. A sign-out,
+  another player signing in, `Flock.initialize()` and the SDK's teardown stop it, and an answer that arrives after one
+  of them is dropped. No call in this version holds a party, a search or a session yet.
+
+### Changed
+
+- The fix for `live_updates.disabled` now says nothing needs doing: the SDK reads again at intervals by itself.
+
+## [1.2.0] - 2026-12-06
+
+Error codes as named constants, and the fixes for the multiplayer, party and matchmaking codes ahead of those features.
+
+### Added
+
+- **Every feature code the server sends that this SDK knows is a constant on `FlockError`**, in GDScript and C#, named after the code:
+  `multiplayer.session_full` is `FlockError.MULTIPLAYER_SESSION_FULL`, `player.invalid_login_credentials` is
+  `FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS`. Compare `error_code()` (`ErrorCode`) with these instead of a typed
+  string. Comparing strings still works; a code newer than the SDK has no constant and arrives as the server's string.
+- **A fix for each code the session, party, matchmaking and background-update routes can send**: 19 session codes
+  (among them `multiplayer.kicked`, `multiplayer.session_closed`, `multiplayer.cannot_kick_host`,
+  `multiplayer.max_players_below_seated` and the three requests for replacement players), 8 party codes, 11
+  matchmaking codes and `live_updates.disabled`, plus `conflict`, the server's code for two requests racing on one thing. `conflict` has no constant: compare it as
+  `"conflict"`, since `FlockError.CONFLICT` is the SDK's own code for a 409 that carried no code.
+  No call in this version reaches these routes yet.
+
 ## [1.1.0] - 2026-12-02
 
 Analytics: the session record, the default events and their parameters, the tracking plan, performance windows and

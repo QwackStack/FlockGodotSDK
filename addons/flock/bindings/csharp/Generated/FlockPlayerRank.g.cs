@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>Where the signed-in player stands on one board.</summary>
     public sealed partial class FlockPlayerRank
     {
         private readonly GodotObject _handle;
@@ -19,13 +20,13 @@ namespace Flock
         /// <summary>Who this is about — the signed-in player, echoed back.</summary>
         public string PlayerId { get; }
 
-        /// <summary>The window the server resolved and answered for. See <c>FlockStandings.window</c>.</summary>
+        /// <summary>The window the server resolved and answered for. See <c>FlockStandings.Window</c>.</summary>
         public string Window { get; }
 
-        /// <summary>Position on the board, 1-based. <b>Meaningless unless <c>is_ranked</c></b>.</summary>
+        /// <summary>Position on the board, 1-based. <b>Meaningless unless <c>IsRanked</c></b>.</summary>
         public long Rank { get; }
 
-        /// <summary>The player's score for this window. <b>Meaningless unless <c>is_ranked</c></b>. Render it with <c>FlockLeaderboard.format_score</c>, which answers empty for a player who has none.</summary>
+        /// <summary>The player's score for this window. <b>Meaningless unless <c>IsRanked</c></b>. Render it with <c>FlockLeaderboard.FormatScore</c>, which answers empty for a player who has none.</summary>
         public double Score { get; }
 
         internal FlockPlayerRank(GodotObject handle)
@@ -43,7 +44,7 @@ namespace Flock
 
         /// <summary>Whether the player has an entry on this board for this window.</summary>
         /// <remarks>
-        /// <para><b>The only test.</b> There is no safe sentinel to check instead: a score of exactly 0 is legitimate on any board, and negative scores are legitimate on a lower-is-better one, so neither <c>rank</c> nor <c>score</c> can carry its own absence. Same reasoning as <c>FlockPlayerBan.is_banned</c> and <c>FlockPurchaseResult.has_wallet</c>.</para>
+        /// <para><b>The only test.</b> There is no safe sentinel to check instead: a score of exactly 0 is legitimate on any board, and negative scores are legitimate on a lower-is-better one, so neither <c>Rank</c> nor <c>Score</c> can carry its own absence. Same reasoning as <c>FlockPlayerBan.IsBanned</c> and <c>FlockPurchaseResult.HasWallet</c>.</para>
         /// </remarks>
         public bool IsRanked =>
             _handle == null ? default : _handle.Call("is_ranked").AsBool();

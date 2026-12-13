@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,13 +12,21 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>A bag of typed values off the wire, ready to read.</summary>
+    /// <remarks>
+    /// <para><b>Shared, not config-specific.</b> A game config's values, a patch's overrides, a player template's defaults and a player's own saved row all arrive in the identical typed-field shape, so they all read through this one handle. That is a property of the API rather than a convenience: the server builds every one of them from the same field type.</para>
+    /// <para><b>The wire shape is not a dictionary, and this is what hides that.</b> The server sends a flattened list of typed fields — each carrying its own <c>type</c>, <c>field_name</c> and <c>value</c>, recursing through <c>value</c> for lists, dicts and objects. Older configs still answer with a plain key/value dictionary. Both arrive here and both come out the same way, so a call site never learns which one it got.</para>
+    /// <para><b>Flattened once, at parse.</b> Walking the tree on every read would pay the expensive part — telling an object's field names apart from a dictionary's author-supplied keys — over and over, for an answer that cannot change.</para>
+    /// <para><b>Nothing is renamed, at any depth.</b> Field names are authored in the dashboard and follow no convention: a real config carries <c>Level</c> and <c>QuestModel</c> beside <c>download_url</c> and <c>size_bytes</c>. There is no casing rule to normalize toward, so a transform could only mangle what the author chose — and it would be unable to tell a dictionary's keys from an object's fields while doing it.</para>
+    /// <para><b>Reads never fail.</b> A missing field and a field of the wrong type both answer with the fallback the caller supplied, because a config value that has not been authored yet must not break a running game. The fallback lives at the call site: the schema can say a field may be absent, but only the game knows what to use instead.</para>
+    /// </remarks>
     public sealed partial class FlockStructuredData
     {
         private readonly GodotObject _handle;
 
         /// <summary>The eight types the server declares, as string constants rather than an enum: the vocabulary is the server's and can widen, and an unfamiliar type must reach a call site as itself rather than be rejected or collapsed onto a known one.</summary>
         /// <remarks>
-        /// <para>A type may also arrive with a <c>?</c> suffix (<c>"integer?"</c>), meaning the value is allowed to be null. <c>base_type</c> strips it.</para>
+        /// <para>A type may also arrive with a <c>?</c> suffix (<c>"integer?"</c>), meaning the value is allowed to be null. <c>BaseType</c> strips it.</para>
         /// <para><b>Prefixed <c>FIELD_</c> because the obvious names are taken.</b> <c>TYPE_STRING</c>, <c>TYPE_FLOAT</c> and <c>TYPE_OBJECT</c> are global [enum Variant.Type] values, and a class constant shadows a global — so a bare <c>TYPE_STRING</c> here would silently mean <c>"string"</c> in a <c>typeof()</c> comparison that expects an int, and every such test would be false forever.</para>
         /// </remarks>
         public const string FIELD_TYPE_STRING = "string";
@@ -29,7 +37,7 @@ namespace Flock
         public const string FIELD_TYPE_LIST = "list";
         public const string FIELD_TYPE_DICT = "dict";
         public const string FIELD_TYPE_OBJECT = "object";
-        /// <summary>Separator for the paths <c>get_value</c> and friends accept.</summary>
+        /// <summary>Separator for the paths <c>GetValue</c> and friends accept.</summary>
         public const string PATH_SEPARATOR = ".";
 
         internal FlockStructuredData(GodotObject handle)
@@ -44,7 +52,7 @@ namespace Flock
         /// <summary>The value at <paramref name="path"/>, or <paramref name="fallback"/> when nothing is there.</summary>
         /// <remarks>
         /// <para><paramref name="path"/> walks nested objects and dictionaries by name and arrays by index — <c>"Quest.key_1.Level"</c>, <c>"assets.0.name"</c>.</para>
-        /// <para><b>A stored null is returned as null, not as the fallback.</b> Nullable fields are declared that way on purpose, so their null is an authored answer rather than an absence. Use <c>has_field</c> to tell the two apart; the typed getters below return the fallback for a null, since null is not an int.</para>
+        /// <para><b>A stored null is returned as null, not as the fallback.</b> Nullable fields are declared that way on purpose, so their null is an authored answer rather than an absence. Use <c>HasField</c> to tell the two apart; the typed getters below return the fallback for a null, since null is not an int.</para>
         /// </remarks>
         public Variant GetValue(string path, Variant fallback = default) =>
             _handle == null ? default : _handle.Call("get_value", path, fallback);
@@ -68,7 +76,7 @@ namespace Flock
         public bool IsEmpty =>
             _handle == null ? default : _handle.Call("is_empty").AsBool();
 
-        /// <summary><b>Every JSON number reaches GDScript as a float</b> — <c>1</c> parses to <c>1.0</c> — so an <c>integer</c> field never arrives as an int and this is where that is absorbed. Reading one through <c>get_value</c> would hand a call site a float where its schema promised an int.</summary>
+        /// <summary><b>Every JSON number reaches GDScript as a float</b> — <c>1</c> parses to <c>1.0</c> — so an <c>integer</c> field never arrives as an int and this is where that is absorbed. Reading one through <c>GetValue</c> would hand a call site a float where its schema promised an int.</summary>
         public long GetInt(string path, long fallback = 0) =>
             _handle == null ? default : _handle.Call("get_int", path, fallback).AsInt64();
 
@@ -82,10 +90,10 @@ namespace Flock
         public bool GetBool(string path, bool fallback = false) =>
             _handle == null ? default : _handle.Call("get_bool", path, fallback).AsBool();
 
-        public Godot.Collections.Array GetArray(string path, Godot.Collections.Array fallback = null) =>
+        public Godot.Collections.Array GetArray(string path, Godot.Collections.Array? fallback = null) =>
             _handle == null ? default : _handle.Call("get_array", path, fallback ?? new Godot.Collections.Array()).AsGodotArray();
 
-        public Godot.Collections.Dictionary GetDictionary(string path, Godot.Collections.Dictionary fallback = null) =>
+        public Godot.Collections.Dictionary GetDictionary(string path, Godot.Collections.Dictionary? fallback = null) =>
             _handle == null ? default : _handle.Call("get_dictionary", path, fallback ?? new Godot.Collections.Dictionary()).AsGodotDictionary();
 
         /// <summary>Strips the nullable marker and normalizes the spellings the server accepts.</summary>

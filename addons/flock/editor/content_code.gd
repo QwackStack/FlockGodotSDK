@@ -79,6 +79,7 @@ static func _changed_message(status: String, folder: String) -> String:
 		FlockContentCodeGenerator.STATUS_VERSION_CHANGED: "was generated for another game version",
 		FlockContentCodeGenerator.STATUS_CONTENT_CHANGED: "no longer matches the dashboard",
 		FlockContentCodeGenerator.STATUS_FILES_CHANGED: "has files that were edited or deleted by hand",
+		FlockContentCodeGenerator.STATUS_FILES_LEFT_OVER: "has generated files the dashboard no longer has",
 	}[status]
 	return "Flock content code in %s %s. Generate it again: Project > Tools > Flock > Generate content code." \
 		% [folder, why]

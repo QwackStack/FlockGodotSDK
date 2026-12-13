@@ -44,11 +44,9 @@ const _KEY_ITEM := "item_"
 ## error, just a short list.
 const DEFAULT_PAGE_SIZE := 100
 
-## The refusal of a purchase whose item, or its shop, is set to Inactive in the dashboard.
-const _CODE_ITEM_NOT_FOR_SALE := "shop.item_not_for_sale"
 
 ## Refusals that say the wallet holds less than the SDK's copy of it may show.
-const _CODES_WALLET_OUT_OF_DATE := ["shop.insufficient_funds", "shop.currency_not_held"]
+const _CODES_WALLET_OUT_OF_DATE := [FlockError.SHOP_INSUFFICIENT_FUNDS, FlockError.SHOP_CURRENCY_NOT_HELD]
 
 ## The fix a purchase answers when it may have gone through: see [method _outcome_unknown].
 const _FIX_PURCHASE_OUTCOME_UNKNOWN := "The outcome is unknown: the purchase may have gone through, " \
@@ -322,7 +320,7 @@ func _purchase(shop_item_id: String, buyer: String, for_signed_in_player: bool) 
 				return bought),
 			func(result: FlockResult) -> void:
 				# Switched off in the dashboard: the cached shops still offer it, so forget them.
-				if result.error_code() == _CODE_ITEM_NOT_FOR_SALE:
+				if result.error_code() == FlockError.SHOP_ITEM_NOT_FOR_SALE:  # the item, or its shop, set to Inactive
 					clear_cache()
 				# Spent elsewhere (another device, the dashboard): the balance a game reads
 				# before offering the item must come from the server next time.

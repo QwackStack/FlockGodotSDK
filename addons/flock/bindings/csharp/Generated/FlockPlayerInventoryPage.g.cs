@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One page of a player's inventory, plus enough to know whether there are more.</summary>
+    /// <remarks>
+    /// <para><b>The rows here carry no rewards.</b> The listing route answers a plain record; only buying or consuming returns the detail record with its reward snapshot. See <see cref="FlockPlayerInventory"/>.</para>
+    /// <para><b>This route pages, and the server's own default page is 10.</b> A player with a long purchase history would otherwise appear to own only the first ten things they bought — silently, with no error. <c>HasMore</c> is the test.</para>
+    /// </remarks>
     public sealed partial class FlockPlayerInventoryPage
     {
         private readonly GodotObject _handle;
@@ -43,7 +48,7 @@ namespace Flock
 
         /// <summary>True when rows exist beyond this page.</summary>
         /// <remarks>
-        /// <para>Compares what has been seen against <c>total</c> rather than asking whether this page came back full — see <c>FlockShopPage.has_more</c> for why.</para>
+        /// <para>Compares what has been seen against <c>Total</c> rather than asking whether this page came back full — see <c>FlockShopPage.HasMore</c> for why.</para>
         /// </remarks>
         public bool HasMore =>
             _handle == null ? default : _handle.Call("has_more").AsBool();

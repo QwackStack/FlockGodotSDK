@@ -105,6 +105,7 @@ static func describe_game(game: Dictionary) -> String:
 static func request_once(parent: Node, url: String, headers: PackedStringArray,
 		timeout: float = 15.0) -> Dictionary:
 	var http := HTTPRequest.new()
+	http.max_redirects = 0  # it carries the API key
 	http.timeout = timeout
 	parent.add_child(http)
 	var started := http.request(url, headers, HTTPClient.METHOD_GET)

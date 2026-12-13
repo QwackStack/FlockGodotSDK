@@ -572,6 +572,50 @@ func _config_form(t) -> void:
 	t.equal(stepless["max"], 10.0)
 	t.equal(stepless["step"], 0.0, "no step declared — the panel supplies one")
 
+	t.test("a range open at one end lets a value past it, as the inspector does")
+	var open_ended := FlockConfigForm.range_of("1.0,1000.0,0.5,or_greater")
+	t.equal([open_ended["or_greater"], open_ended["or_less"]], [true, false])
+	t.equal([stepless["or_greater"], stepless["or_less"]], [false, false], "counter-case: a closed range stays closed")
+	var hitch := FlockConfigForm.for_tab(FlockConfig.new(), "Advanced").filter(
+		func(field): return field["name"] == "analytics_hitch_frame_time_ms")
+	t.check(hitch.size() == 1 and FlockConfigForm.range_of(hitch[0]["hint_string"])["or_greater"],
+		"the hitch threshold goes past 1000 ms")
+	var panel_text := FileAccess.get_file_as_string("res://addons/flock/editor/setup_panel.gd")
+	t.check(panel_text.contains('spin.allow_greater = limits["or_greater"]')
+		and panel_text.contains('spin.allow_lesser = limits["or_less"]'), "the panel's number field honours it")
+
+	t.test("only a folder that takes empty says to leave it empty")
+	t.check(FlockConfigForm.empty_is_default("offline_cache_directory"))
+	t.check(FlockConfigForm.empty_is_default("asset_cache_directory"))
+	t.check(not FlockConfigForm.empty_is_default("generated_code_path"),
+		"counter-case: the generated code folder refuses empty")
+	t.check(not FlockContentCodeGenerator.folder_error("").is_empty(), "which is why it must not say so")
+
+	t.test("a new API address, API key or version name clears the resolved ids, which then read as not resolved")
+	t.equal(FlockConfigForm.RESOLVED_FROM_FIELDS, ["api_url", "api_key", "game_version"], "another backend, game or version")
+	for property in FlockConfigForm.RESOLVED_FROM_FIELDS:
+		var resolved := FlockConfig.new()
+		resolved.api_url = "https://old.example"
+		resolved.api_key = "flock_old"
+		resolved.game_version = "1.0.0"
+		resolved.game_id = "game-1"
+		resolved.game_version_id = "version-1"
+		t.check(FlockConfigForm.set_setting(resolved, property, "changed"), property + " asks to resolve again")
+		t.equal([resolved.get(property), resolved.game_id, resolved.game_version_id], ["changed", "", ""], property)
+		var facts := _facts({"autoload_registered": true, "config_exists": true,
+			"config_error": resolved.validation_error(), "version_resolved": not resolved.game_version_id.is_empty()})
+		t.equal(_state_of(FlockSetupChecklist.build(facts), "version"), FlockSetupChecklist.REQUIRED)
+		var export_plugin: GDScript = load("res://addons/flock/editor/export_plugin.gd")
+		t.check(not export_plugin.version_problem(resolved.game_version_id, "", true).is_empty(),
+			"the export check says it is not resolved")
+	t.test("counter-case: the same value, spaces aside, or another setting, keeps them")
+	var kept := FlockConfig.new()
+	kept.api_key = "flock_old"
+	kept.game_version_id = "version-1"
+	t.check(not FlockConfigForm.set_setting(kept, "api_key", " flock_old "))
+	t.check(not FlockConfigForm.set_setting(kept, "request_timeout_seconds", 5.0))
+	t.equal(kept.game_version_id, "version-1")
+
 	t.test("labels read like the inspector's, so the two do not look like two settings")
 	t.equal(FlockConfigForm.label_for("retry_base_delay_seconds"), "Retry base delay seconds")
 	t.equal(FlockConfigForm.label_for("api_url"), "Api url")
@@ -867,6 +911,18 @@ func _purity(t) -> void:
 	t.check(write_at >= 0, "missing _write")
 	t.check(panel_source.substr(write_at, 900).contains("_mirror("),
 		"a saved setting must appear on the other tab without a manual refresh")
+
+	t.test("a write that clears the resolved ids looks them up again at once")
+	var write_body := panel_source.substr(write_at, 1400)
+	t.check(write_body.contains("var resolve_again := FlockConfigForm.set_setting(_config, property, value)")
+		and write_body.contains("if resolve_again:\n\t\tresolve_version()"), "_write must clear and resolve again")
+	t.check(panel_source.contains("FlockConfigForm.set_setting(_config, str(field[0]), typed)"),
+		"saving the Setup form clears them too")
+	var resolve_at := panel_source.find("func _resolve()")
+	var stale_check := panel_source.find("if _looked_up != [", resolve_at)
+	t.check(resolve_at >= 0 and stale_check >= 0
+		and stale_check < panel_source.find("_config.game_version_id = id", resolve_at),
+		"an answer for a key or name changed during the lookup must not be written")
 
 	t.test("a redraw never blanks a field the config has nothing for")
 	# The rule itself, not merely that a function with the right name exists —

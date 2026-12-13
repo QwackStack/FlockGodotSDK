@@ -249,8 +249,17 @@ static func _with_article(word: String) -> String:
 	return ("an " if word.substr(0, 1).to_lower() in ["a", "e", "i", "o", "u"] else "a ") + word
 
 
+## Characters that change the direction text is shown in. GDScript refuses
+## them in a string literal, and a name typed in Arabic often carries one.
+const TEXT_DIRECTION_CHARACTERS := [0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+	0x2066, 0x2067, 0x2068, 0x2069]
+
+
 static func _quote(text: String) -> String:
-	return var_to_str(text)
+	var out := var_to_str(text)
+	for code in TEXT_DIRECTION_CHARACTERS:
+		out = out.replace(String.chr(code), "\\u%04x" % [code])
+	return out
 
 
 ## Author-supplied text made safe for a one-line comment.

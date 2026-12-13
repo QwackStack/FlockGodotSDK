@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One page of the signed-in player's inbox, newest first — what <c>FlockNotificationProvider.GetInboxAsync</c> answers.</summary>
     public sealed partial class FlockNotificationPage
     {
         private readonly GodotObject _handle;
@@ -19,7 +20,7 @@ namespace Flock
         /// <summary>The notifications on this page, newest first. <c>Array</c> of <see cref="FlockNotification"/>.</summary>
         public FlockNotification[] Items { get; }
 
-        /// <summary>How many notifications the inbox holds for the filter that was read — across every page, not the size of <c>items</c>.</summary>
+        /// <summary>How many notifications the inbox holds for the filter that was read — across every page, not the size of <c>Items</c>.</summary>
         public long Total { get; }
 
         /// <summary>Which page this is, 1-based, as the server echoed it.</summary>
@@ -43,7 +44,7 @@ namespace Flock
 
         /// <summary>True when notifications exist beyond this page.</summary>
         /// <remarks>
-        /// <para>Counts against <c>total</c> rather than asking whether the page came back full: a final page that is exactly <c>limit</c> long would otherwise look like there is more, and a caller would spend an empty request finding out.</para>
+        /// <para>Counts against <c>Total</c> rather than asking whether the page came back full: a final page that is exactly <c>Limit</c> long would otherwise look like there is more, and a caller would spend an empty request finding out.</para>
         /// </remarks>
         public bool HasMore =>
             _handle == null ? default : _handle.Call("has_more").AsBool();

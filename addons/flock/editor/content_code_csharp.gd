@@ -224,7 +224,8 @@ static func _quote(text: String) -> String:
 				out += "\\\""
 			_:
 				var code := character.unicode_at(0)
-				out += "\\u%04x" % [code] if code < 0x20 or code in [0x85, 0x2028, 0x2029] else character
+				out += "\\u%04x" % [code] if code < 0x20 or code in [0x85, 0x2028, 0x2029] \
+					or code in FlockContentCodeGdscript.TEXT_DIRECTION_CHARACTERS else character
 	return out + "\""
 
 

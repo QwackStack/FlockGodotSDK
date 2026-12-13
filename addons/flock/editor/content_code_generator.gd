@@ -37,6 +37,7 @@ const STATUS_NEVER_GENERATED := "never_generated"
 const STATUS_VERSION_CHANGED := "version_changed"
 const STATUS_CONTENT_CHANGED := "content_changed"
 const STATUS_FILES_CHANGED := "files_changed"
+const STATUS_FILES_LEFT_OVER := "files_left_over"
 
 const _SCALAR_TYPES := ["string", "integer", "float", "boolean", "datetime"]
 
@@ -489,12 +490,12 @@ static func constant_case(text: String) -> String:
 	return _identifier("_".join(Array(words(text)).map(func(word): return word.to_upper())), "UNNAMED")
 
 
-## An empty name becomes [param fallback]; one starting with a digit gets a
-## leading underscore, since no identifier may start with one.
+## An empty name becomes [param fallback]; one starting with a character no
+## identifier may start with (a digit of any script) gets a leading underscore.
 static func _identifier(name: String, fallback: String) -> String:
 	if name.is_empty():
 		return fallback
-	return "_" + name if name.substr(0, 1).is_valid_int() else name
+	return name if name.substr(0, 1).is_valid_unicode_identifier() else "_" + name
 
 
 ## A GDScript member may not be a keyword, a built-in type or a member of
@@ -656,18 +657,19 @@ static func write(folder: String, files: Dictionary) -> Dictionary:
 		file.close()
 		written += 1
 
-	# Compared ignoring case: renaming "Xp Boost" to "XP Boost" writes into the
-	# file already there, which keeps its old spelling on Windows and macOS.
-	var kept := {}
-	for path in files:
-		kept[path.to_lower()] = true
 	var removed := 0
-	for target in _generated_files_in(root):
-		if not kept.has(target.trim_prefix(root + "/").to_lower()):
-			DirAccess.remove_absolute(target)
-			if FileAccess.file_exists(target + ".uid"):
-				DirAccess.remove_absolute(target + ".uid")
-			removed += 1
+	var not_removed: Array[String] = []
+	for target in _left_over(root, files):
+		if DirAccess.remove_absolute(target) != OK:
+			not_removed.append(target)
+			continue
+		if FileAccess.file_exists(target + ".uid"):
+			DirAccess.remove_absolute(target + ".uid")
+		removed += 1
+	if not not_removed.is_empty():
+		return {"error": ("Could not remove %s, which the dashboard no longer has. Check the folder can be "
+			+ "written to, or delete the file by hand, then generate again.") % [", ".join(not_removed)],
+			"written": written, "removed": removed}
 	return {"error": "", "written": written, "removed": removed}
 
 
@@ -687,6 +689,8 @@ static func compare(folder: String, version_id: String, files: Dictionary) -> St
 		if path != MANIFEST_FILE and (not FileAccess.file_exists(target)
 				or FileAccess.get_file_as_string(target) != files[path]):
 			return STATUS_FILES_CHANGED
+	if not _left_over(_folder(folder), files).is_empty():
+		return STATUS_FILES_LEFT_OVER
 	return STATUS_CURRENT
 
 
@@ -713,6 +717,29 @@ static func _is_generated(path: String) -> bool:
 		return false
 	var first := file.get_line()
 	return first == BANNER_GDSCRIPT or first == BANNER_CSHARP
+
+
+## The generated files in [param root] that [param files] no longer holds.
+static func _left_over(root: String, files: Dictionary) -> Array[String]:
+	var directory := DirAccess.open(root)
+	var case_sensitive := directory != null and directory.is_case_sensitive(ProjectSettings.globalize_path(root))
+	return left_over_of(_generated_files_in(root), root, files, case_sensitive)
+
+
+## [param present] less the paths [param files] holds. Compared ignoring case
+## where the file system ignores it: renaming "Xp Boost" to "XP Boost" writes
+## into the file already there, which keeps its old spelling.
+static func left_over_of(present: Array[String], root: String, files: Dictionary,
+		case_sensitive: bool) -> Array[String]:
+	var kept := {}
+	for path in files:
+		kept[path if case_sensitive else path.to_lower()] = true
+	var out: Array[String] = []
+	for target in present:
+		var path := target.trim_prefix(root + "/")
+		if not kept.has(path if case_sensitive else path.to_lower()):
+			out.append(target)
+	return out
 
 
 static func _generated_files_in(folder: String) -> Array[String]:

@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,14 +12,18 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>A notification template this game can schedule — what <c>FlockNotificationProvider.GetTemplatesAsync</c> and <c>FlockNotificationProvider.GetTemplateByNameAsync</c> answer.</summary>
+    /// <remarks>
+    /// <para>Only enough to pick one. The title, body and data stay on the server, and the notification a template renders reaches the player through the inbox.</para>
+    /// </remarks>
     public sealed partial class FlockNotificationTemplate
     {
         private readonly GodotObject _handle;
 
-        /// <summary>The template's id — what a schedule records as <c>FlockScheduledNotification.template_id</c>.</summary>
+        /// <summary>The template's id — what a schedule records as <c>FlockScheduledNotification.TemplateId</c>.</summary>
         public string Id { get; }
 
-        /// <summary>The name as authored in the dashboard. Matched exactly by <c>FlockNotificationProvider.get_template_by_name</c>: case and whitespace count.</summary>
+        /// <summary>The name as authored in the dashboard. Matched exactly by <c>FlockNotificationProvider.GetTemplateByNameAsync</c>: case and whitespace count.</summary>
         public string Name { get; }
 
         /// <summary>The category the template was authored under. An open set — whatever the dashboard allows — so it is kept as sent.</summary>

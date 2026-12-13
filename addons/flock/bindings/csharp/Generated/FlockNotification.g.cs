@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,13 +12,17 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One notification in the signed-in player's inbox.</summary>
+    /// <remarks>
+    /// <para><b><c>Type</c> and <c>Severity</c> are plain strings over open sets.</b> <c>type</c> is the dashboard template's own category, authored per game, so there is no vocabulary to hold constants for; <c>severity</c> is typed as a plain string by the API. An unfamiliar value passes through verbatim.</para>
+    /// </remarks>
     public sealed partial class FlockNotification
     {
         private readonly GodotObject _handle;
 
         /// <summary>One notification in the signed-in player's inbox.</summary>
         /// <remarks>
-        /// <para><b><c>type</c> and <c>severity</c> are plain strings over open sets.</b> <c>type</c> is the dashboard template's own category, authored per game, so there is no vocabulary to hold constants for; <c>severity</c> is typed as a plain string by the API. An unfamiliar value passes through verbatim.</para>
+        /// <para><b><c>Type</c> and <c>Severity</c> are plain strings over open sets.</b> <c>type</c> is the dashboard template's own category, authored per game, so there is no vocabulary to hold constants for; <c>severity</c> is typed as a plain string by the API. An unfamiliar value passes through verbatim.</para>
         /// </remarks>
         public string Id { get; }
 
@@ -47,10 +51,10 @@ namespace Flock
         /// </remarks>
         public Godot.Collections.Dictionary Data { get; }
 
-        /// <summary>When the player read it, as the server sent it, or empty while unread. Ask <c>is_read</c> rather than testing this.</summary>
+        /// <summary>When the player read it, as the server sent it, or empty while unread. Ask <c>IsRead</c> rather than testing this.</summary>
         public string ReadAt { get; }
 
-        /// <summary>The campaign that produced this notification, or empty when it came from a trigger or a scheduled reminder. See <c>has_campaign</c>.</summary>
+        /// <summary>The campaign that produced this notification, or empty when it came from a trigger or a scheduled reminder. See <c>HasCampaign</c>.</summary>
         public string CampaignId { get; }
 
         /// <summary>When the server created it, as sent — naive UTC with a microsecond fraction and no zone suffix, e.g. <c>2026-09-12T19:33:37.408567</c>.</summary>
@@ -92,26 +96,26 @@ namespace Flock
         public bool HasCampaign =>
             _handle == null ? default : _handle.Call("has_campaign").AsBool();
 
-        /// <summary>Whether <c>data</c> carries a non-null value under <paramref name="key"/>.</summary>
+        /// <summary>Whether <c>Data</c> carries a non-null value under <paramref name="key"/>.</summary>
         public bool HasData(string key) =>
             _handle == null ? default : _handle.Call("has_data", key).AsBool();
 
-        /// <summary>A <c>data</c> entry as a <c>String</c>, or <paramref name="fallback"/> when it is absent or not a string. Numbers are not converted: a float rendered as text would read <c>7.0</c> where the sender wrote <c>7</c>.</summary>
+        /// <summary>A <c>Data</c> entry as a <c>String</c>, or <paramref name="fallback"/> when it is absent or not a string. Numbers are not converted: a float rendered as text would read <c>7.0</c> where the sender wrote <c>7</c>.</summary>
         public string GetDataString(string key, string fallback = "") =>
             _handle == null ? default : _handle.Call("get_data_string", key, fallback).AsString();
 
-        /// <summary>A <c>data</c> entry as an <c>long</c>, or <paramref name="fallback"/> when it is absent or not a whole number.</summary>
+        /// <summary>A <c>Data</c> entry as an <c>long</c>, or <paramref name="fallback"/> when it is absent or not a whole number.</summary>
         /// <remarks>
         /// <para>A JSON integer arrives as a float here and is accepted when it is integral. A genuine fraction is <i>not</i> truncated — <c>2.5</c> is not a count of anything — and answers the fallback instead. A string holding a whole number is accepted.</para>
         /// </remarks>
         public long GetDataInt(string key, long fallback = 0) =>
             _handle == null ? default : _handle.Call("get_data_int", key, fallback).AsInt64();
 
-        /// <summary>A <c>data</c> entry as a <c>double</c>, or <paramref name="fallback"/> when it is absent or not numeric.</summary>
+        /// <summary>A <c>Data</c> entry as a <c>double</c>, or <paramref name="fallback"/> when it is absent or not numeric.</summary>
         public double GetDataFloat(string key, double fallback = 0.0) =>
             _handle == null ? default : _handle.Call("get_data_float", key, fallback).AsDouble();
 
-        /// <summary>A <c>data</c> entry as a <c>bool</c>, or <paramref name="fallback"/> when it is absent or not a boolean.</summary>
+        /// <summary>A <c>Data</c> entry as a <c>bool</c>, or <paramref name="fallback"/> when it is absent or not a boolean.</summary>
         public bool GetDataBool(string key, bool fallback = false) =>
             _handle == null ? default : _handle.Call("get_data_bool", key, fallback).AsBool();
     }

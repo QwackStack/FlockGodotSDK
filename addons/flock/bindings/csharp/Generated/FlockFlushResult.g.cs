@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>What a flush did with what was queued: <c>FlockAnalyticsProvider.FlushAsync</c> with the waiting events, <c>FlockPlayerProvider.FlushPendingWritesAsync</c> with the queued writes.</summary>
+    /// <remarks>
+    /// <para><b>Entries neither sent nor refused are still queued</b> — offline, or the server failing for now — and go on a later flush. So <c>NothingLost</c> does not mean the queue is empty.</para>
+    /// </remarks>
     public sealed partial class FlockFlushResult
     {
         private readonly GodotObject _handle;

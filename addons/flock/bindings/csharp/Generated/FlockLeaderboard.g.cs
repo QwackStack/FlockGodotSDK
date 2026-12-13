@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,6 +12,11 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One board's public configuration, looked up by name.</summary>
+    /// <remarks>
+    /// <para><b>Configuration only — no scores.</b> This says how a board measures and ranks; <c>FlockLeaderboardProvider.GetStandingsAsync</c> is what reads it.</para>
+    /// <para><b>The player-data field a board projects over is deliberately absent.</b> The client schema omits <c>source_template</c> and <c>source_field</c>, and which field feeds a board is authored in the dashboard rather than chosen by the game.</para>
+    /// </remarks>
     public sealed partial class FlockLeaderboard
     {
         private readonly GodotObject _handle;
@@ -19,7 +24,7 @@ namespace Flock
         /// <summary>What the board's scores measure, as the API's <c>LeaderboardValueType</c> spells it.</summary>
         /// <remarks>
         /// <para><b>String constants rather than an enum</b>, for the reason every other open set in this SDK uses them: the server can add a value type, and an enum would either throw or silently collapse an unknown one onto a wrong neighbour.</para>
-        /// <para><c>VALUE_TYPE_DURATION</c> is <b>in seconds</b> — the wire value does not say so, and a bare number has no other way to carry its unit. That is what <c>format_score</c> is for.</para>
+        /// <para><c>VALUE_TYPE_DURATION</c> is <b>in seconds</b> — the wire value does not say so, and a bare number has no other way to carry its unit. That is what <c>FormatScore</c> is for.</para>
         /// </remarks>
         public const string VALUE_TYPE_INTEGER = "integer";
         public const string VALUE_TYPE_FLOAT = "float";
@@ -39,7 +44,7 @@ namespace Flock
         public const string SCOPE_GLOBAL = "global";
         public const string SCOPE_COUNTRY = "country";
 
-        /// <summary>Stable id. Nothing on the client surface addresses a board by it — every read here takes <c>name</c> — so it is carried for logging and for matching a <see cref="FlockLeaderboardRefusal"/> back to the board that raised it.</summary>
+        /// <summary>Stable id. Nothing on the client surface addresses a board by it — every read here takes <c>Name</c> — so it is carried for logging and for matching a <see cref="FlockLeaderboardRefusal"/> back to the board that raised it.</summary>
         public string Id { get; }
 
         /// <summary>The name the dashboard shows, and the only way the client addresses a board.</summary>
@@ -78,15 +83,15 @@ namespace Flock
 
         /// <summary>True when a bigger number ranks better.</summary>
         /// <remarks>
-        /// <para><b>Deliberately not "not lower".</b> Same reasoning as <c>FlockGameVersion.is_production</c>: a direction this build predates would be read as lower-is-better by an inverted check, and a board labelled the wrong way round is a bug nobody sees.</para>
-        /// <para>The SDK never sorts by this — the server ranks entries and sends <c>FlockStandingEntry.rank</c> with each one — so an unfamiliar direction costs a label, never the order of a board.</para>
+        /// <para><b>Deliberately not "not lower".</b> Same reasoning as <c>FlockGameVersion.IsProduction</c>: a direction this build predates would be read as lower-is-better by an inverted check, and a board labelled the wrong way round is a bug nobody sees.</para>
+        /// <para>The SDK never sorts by this — the server ranks entries and sends <c>FlockStandingEntry.Rank</c> with each one — so an unfamiliar direction costs a label, never the order of a board.</para>
         /// </remarks>
         public bool IsHigherBetter =>
             _handle == null ? default : _handle.Call("is_higher_better").AsBool();
 
-        /// <summary>True when <c>direction</c> is one this build knows how to describe.</summary>
+        /// <summary>True when <c>Direction</c> is one this build knows how to describe.</summary>
         /// <remarks>
-        /// <para>Worth checking before labelling a board "highest first" or "best time": both <c>is_higher_better</c> and its negation are wrong for a direction added after this build shipped.</para>
+        /// <para>Worth checking before labelling a board "highest first" or "best time": both <c>IsHigherBetter</c> and its negation are wrong for a direction added after this build shipped.</para>
         /// </remarks>
         public bool HasKnownDirection =>
             _handle == null ? default : _handle.Call("has_known_direction").AsBool();
@@ -94,7 +99,7 @@ namespace Flock
         /// <summary>Formats <paramref name="score"/> the way this board measures.</summary>
         /// <remarks>
         /// <para><b>This is the only place the SDK knows what a score means.</b> Every JSON number reaches GDScript as a <c>double</c>, so an <c>integer</c> board's 42 arrives as <c>42.0</c> and renders as "42.0" unless something knows better; and a <c>duration</c> board's 91.5 is ninety-one and a half <i>seconds</i>, which the wire never says.</para>
-        /// <para>Returns an empty string for a score that is not there — pass <c>FlockPlayerRank.score</c> straight in and an unranked player formats as nothing rather than as "0".</para>
+        /// <para>Returns an empty string for a score that is not there — pass <c>FlockPlayerRank.Score</c> straight in and an unranked player formats as nothing rather than as "0".</para>
         /// </remarks>
         public string FormatScore(Variant score) =>
             _handle == null ? default : _handle.Call("format_score", score).AsString();

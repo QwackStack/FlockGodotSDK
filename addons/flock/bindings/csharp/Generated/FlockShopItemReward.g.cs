@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>One thing a shop item grants — currency today, more later.</summary>
+    /// <remarks>
+    /// <para><b><c>Type</c> is an open set, not an enum.</b> The API declares this field's own vocabulary as <c>currency</c> alone, but the server already carries a wider one elsewhere — <c>currency</c>, <c>item</c> and <c>achievement</c> — so the field is expected to widen. A closed enum would throw or silently collapse onto a known value the first time a reward of a new kind arrives; an unfamiliar string simply passes through here.</para>
+    /// </remarks>
     public sealed partial class FlockShopItemReward
     {
         private readonly GodotObject _handle;

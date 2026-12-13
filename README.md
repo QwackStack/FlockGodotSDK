@@ -133,7 +133,7 @@ func _on_ready() -> void:
     if restored.value:
         return
     var signed_in: FlockResult = await Flock.auth.sign_in_with_device().completed
-    if signed_in.error_code() == "player.invalid_login_credentials":
+    if signed_in.error_code() == FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS:
         signed_in = await Flock.auth.register_with_device().completed
     if signed_in.ok:
         print("signed in as ", Flock.auth.player_id())
@@ -156,7 +156,7 @@ private async void OnFlockReady()
     if (restored.Value)
         return;
     var signedIn = await FlockClient.Auth.SignInWithDeviceAsync();
-    if (signedIn.ErrorCode == "player.invalid_login_credentials")
+    if (signedIn.ErrorCode == FlockError.PLAYER_INVALID_LOGIN_CREDENTIALS)
         signedIn = await FlockClient.Auth.RegisterWithDeviceAsync();
     if (signedIn.Ok)
         GD.Print($"signed in as {FlockClient.Auth.PlayerId}");
@@ -246,6 +246,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | [Shop and inventory](addons/flock/docs/shop.md) | Catalogue, purchases, consuming, inventory, the money rules |
 | [Leaderboards](addons/flock/docs/leaderboards.md) | Boards, standings, my rank, around-me, score formatting |
 | [Notifications](addons/flock/docs/notifications.md) | The inbox and its arrival signals, templates, scheduled reminders, and push tokens |
+| [Multiplayer: parties, sessions, matchmaking and playing together](addons/flock/docs/multiplayer.md) | Parties by invite code; sessions by join code, public ones listed, joined by id or with a quick join, a party's session, heartbeats, the host's calls; searching a queue alone or as a party, by region and skill, teams, replacement players for a match's free seats; connecting the players directly or through Flock's relay, letting only the session's players in; their signals and how each ends |
 | [Assets](addons/flock/docs/assets.md) | Library, streaming downloads, textures, audio, the binary cache |
 | [Analytics](addons/flock/docs/analytics.md) | Sessions, screens, gameplay events, transactions — what players did (Dashboards > Game Metrics) |
 | [Diagnostics](addons/flock/docs/diagnostics.md) | Exceptions, logic errors and debug entries — what went wrong (Diagnostics > Errors / Events) |
@@ -276,6 +277,13 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Notifications — inbox, unread count, mark read, arrival signals | ✅ | ✅ |
 | Notification templates, scheduling, push token registration | ✅ | ✅ |
 | Push token acquisition from the platform | not yet | not yet |
+| Multiplayer parties — create, join by invite code, leader's calls, change signals | ✅ | ✅ |
+| Multiplayer sessions — host, join by code, my seat after a restart, heartbeats, host's calls, change signals | ✅ | ✅ |
+| Public sessions — list them, join by id, quick join, host's settings, removing a player, a new join code, a party's session | ✅ | ✅ |
+| Matchmaking — search a queue alone or as a party, cancel, the match's session, signals | ✅ | ✅ |
+| Matchmaking rules, teams and replacement players — region, skill and pings for a queue's rules (a party member's own too), each seat's team, the host filling a match's free seats from its queue | ✅ | ✅ |
+| Connecting players directly — the host listens and publishes its addresses, players connect, Godot's own networking | ✅ | ✅ |
+| Playing through Flock's relay — players on any network with no port forwarded (unless the game sets `relay_mode` to `RelayMode.NEVER`), UDP, TCP or TLS, Godot's own networking, moving to a direct path once one opens | ✅ | ✅ |
 | Analytics — sessions, events, transactions, crash reports, logs | ✅ | ✅ |
 | Analytics defaults — launch events, standard parameters, tracking-plan calls, performance windows | ✅ | ✅ |
 | Errors the game did not handle, reported automatically (Godot 4.5 and later) | ✅ | ✅ |
@@ -289,7 +297,6 @@ each version is in the [CHANGELOG](CHANGELOG.md).
 
 Not in this release, and planned for the ones that follow:
 
-- **Multiplayer**: matchmaking, sessions, parties and the Flock relay.
 - **Payment validation**: store receipts checked by the server, real-money shop items, web checkout.
 - **Push tokens from the platform**: today the game passes the token its push plugin gives it.
 - **Assets**: lookup by name, preloading and download progress.

@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,11 +12,15 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>The game this build belongs to, as the dashboard describes it.</summary>
+    /// <remarks>
+    /// <para>Identified by the API key rather than by anything the game passes — there is no game id on the wire, so this is "the game whose key initialized the SDK".</para>
+    /// </remarks>
     public sealed partial class FlockGame
     {
         private readonly GodotObject _handle;
 
-        /// <summary>Stable id. This is the value the dashboard shows, and what <c>FlockConfig.game_id</c> records for bookkeeping — it is edit-time metadata, never sent on a request.</summary>
+        /// <summary>Stable id. This is the value the dashboard shows, and what <c>FlockConfig.GameId</c> records for bookkeeping — it is edit-time metadata, never sent on a request.</summary>
         public string Id { get; }
 
         public string Name { get; }
@@ -36,7 +40,7 @@ namespace Flock
 
         /// <summary>When the game was soft-deleted, or empty when it has not been.</summary>
         /// <remarks>
-        /// <para>Use <c>is_deleted</c> rather than comparing to "" at a call site — absence is the normal case here, so a bare emptiness check reads as defending against a malformed response rather than as handling the expected one.</para>
+        /// <para>Use <c>IsDeleted</c> rather than comparing to "" at a call site — absence is the normal case here, so a bare emptiness check reads as defending against a malformed response rather than as handling the expected one.</para>
         /// </remarks>
         public string DeletedAt { get; }
 

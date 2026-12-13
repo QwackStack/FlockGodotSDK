@@ -1151,7 +1151,8 @@ func _client_wiring(t) -> void:
 	t.test("a token-store swap rebuilds auth, and the step comes with it")
 	client.set_token_store(FlockTokenStore.new())
 	t.check(_has_release_step(client.auth, client.notifications), "a rebuilt auth lost the release step")
-	t.equal(client.auth._sign_out_steps.size(), 1, "the step was added more than once")
+	t.equal(client.auth._sign_out_steps.filter(func(step: Callable) -> bool:
+		return step.get_object() == client.notifications).size(), 1, "the step was added more than once")
 
 	client.free()
 

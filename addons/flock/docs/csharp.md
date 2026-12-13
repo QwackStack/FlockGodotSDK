@@ -84,5 +84,10 @@ FlockClient.Events.SignedIn += info => GD.Print($"signed in: {info.PlayerId}");
 FlockClient.Events.SignInExpired += () => ShowLogin();
 ```
 
+**A party, a session and a search are live objects.** Each call that answers one answers the same C# object, its
+properties read it as it is now, and its signals are C# events (`session.HostChanged += ...`). A handler does not keep
+it alive, as in GDScript. Every other model is a snapshot: its properties hold what the call answered. See
+[Multiplayer](multiplayer.md#in-c).
+
 **GDScript projects pay nothing for any of this.** The C# files are inert in a non-.NET project —
 Godot has no loader registered for them, so they are walked past rather than tolerated.

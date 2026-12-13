@@ -64,7 +64,7 @@ const _TAGS_RESOLVED_FOR_THE_PLAYER := [FlockGameConfig.TAG_GAMEPLAY, FlockGameC
 ## The refusals saying the player's read cannot answer a config: no such player, no
 ## game version to read it for, no config by that name.
 const _NOT_FOR_THE_PLAYERS_READ := [
-	"game_config.player_not_found", "game_config.player_no_game_version", "game_config.config_not_found"]
+	FlockError.GAME_CONFIG_PLAYER_NOT_FOUND, FlockError.GAME_CONFIG_PLAYER_NO_GAME_VERSION, FlockError.GAME_CONFIG_CONFIG_NOT_FOUND]
 
 const _NO_GAME_VERSION_WARNING := ("[Flock] Config values are the game's, not the signed-in player's: "
 	+ "the X-Game-Version-ID header the SDK sends did not reach the server, and none is recorded for this "
@@ -379,7 +379,7 @@ func _read_for_the_player_into(config_id: String, out: FlockRequest) -> void:
 			var code := result.error.code if result.error != null else ""
 			if clears == _clears:
 				_leave_to_the_games_read(config_id, key, code in _NOT_FOR_THE_PLAYERS_READ)
-			if code == "game_config.player_no_game_version" and _warned_of_no_game_version_sign_in != sign_in:
+			if code == FlockError.GAME_CONFIG_PLAYER_NO_GAME_VERSION and _warned_of_no_game_version_sign_in != sign_in:
 				_warned_of_no_game_version_sign_in = sign_in
 				_warn(_NO_GAME_VERSION_WARNING)
 			out._complete(FlockResult.success(null))

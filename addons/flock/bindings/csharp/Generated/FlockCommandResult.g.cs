@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,13 +12,19 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
+    /// <summary>What a game command answers: the row as it now stands, plus anything the server wants to say about applying it.</summary>
+    /// <remarks>
+    /// <para>All four commands complete with one of these, so a call site never has to remember which of them carries what. The asymmetries are named rather than implied:</para>
+    /// <para><b>Only the two player-data writes can report refusals.</b> The API declares <c>leaderboard_refusals</c> on <c>update_player_data</c> and <c>update_player_data_key</c> and on neither of the other two, so an empty <c>Refusals</c> after granting funds means "this route does not report them", not "no board refused". Same distinction the inventory listing draws about rewards.</para>
+    /// <para><b>A queued command answers before the server has seen it.</b> When the write was queued for later, <c>Row</c> is the locally overlaid copy and <c>HasRefusals</c> is false because nothing has been applied yet. Check <c>WasQueued</c> rather than assuming a successful result means the server agreed.</para>
+    /// </remarks>
     public sealed partial class FlockCommandResult
     {
         private readonly GodotObject _handle;
 
         /// <summary>The row after the command, as the server returned it.</summary>
         /// <remarks>
-        /// <para>When <c>was_queued</c> is true this is instead the cached row with the change overlaid onto it — or an empty row, if the SDK had nothing cached to overlay. The authoritative values arrive when the queue replays.</para>
+        /// <para>When <c>WasQueued</c> is true this is instead the cached row with the change overlaid onto it — or an empty row, if the SDK had nothing cached to overlay. The authoritative values arrive when the queue replays.</para>
         /// </remarks>
         public FlockPlayerData Row { get; }
 
@@ -48,7 +54,7 @@ namespace Flock
 
         /// <summary>Whether any board turned this write away.</summary>
         /// <remarks>
-        /// <para>Named on the type rather than left as an <c>is_empty()</c> at the call site, for the reason recorded across this SDK's other documented-absent cases: an emptiness a caller has to interpret reads like defending against a malformed response instead of handling a case the API describes.</para>
+        /// <para>Named on the type rather than left as an <c>IsEmpty()</c> at the call site, for the reason recorded across this SDK's other documented-absent cases: an emptiness a caller has to interpret reads like defending against a malformed response instead of handling a case the API describes.</para>
         /// </remarks>
         public bool HasRefusals =>
             _handle == null ? default : _handle.Call("has_refusals").AsBool();

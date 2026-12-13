@@ -134,6 +134,55 @@ class TheCheck(unittest.TestCase):
         self.assertIn("unknown section", run(codes="[mystery]\n")[0])
 
 
+ERRORS = 'const UNKNOWN := "flock.unknown"\nconst SHOP_ITEM_NOT_FOR_SALE := "shop.item_not_for_sale"\n' \
+         'const PLAYER_INVENTORY_ALREADY_USED := "player_inventory.already_used"\n' \
+         'const GAME_VERSION_GAME_VERSION_NOT_FOUND := "game_version.game_version_not_found"\n'
+
+
+class TheConstants(unittest.TestCase):
+    def test_the_real_tree_passes(self):
+        errors = c.ERRORS_FILE.read_text(encoding="utf-8")
+        self.assertEqual(c.constant_failures(real()[1], errors), [])
+        # The positive control: a reader that matched nothing would pass everything.
+        self.assertGreaterEqual(errors.count('const MULTIPLAYER_'), 19)
+
+    def test_consistent_constants_pass(self):
+        self.assertEqual(c.constant_failures(HINTS, ERRORS), [])
+
+    def test_a_hinted_code_with_no_constant_fails(self):
+        failures = c.constant_failures(HINTS, ERRORS.replace("const SHOP_ITEM_NOT_FOR_SALE", "# gone"))
+        self.assertEqual(len(failures), 1)
+        self.assertIn('const SHOP_ITEM_NOT_FOR_SALE := "shop.item_not_for_sale"', failures[0])
+
+    def test_a_constant_with_no_hint_fails(self):
+        failures = c.constant_failures(HINTS.replace('\t"shop.item_not_for_sale":', '\t# gone'), ERRORS)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("FlockError.SHOP_ITEM_NOT_FOR_SALE names shop.item_not_for_sale, which has no hint", failures[0])
+
+    def test_a_constant_named_off_the_rule_fails(self):
+        failures = c.constant_failures(HINTS, ERRORS.replace("SHOP_ITEM_NOT_FOR_SALE", "NOT_FOR_SALE"))
+        self.assertEqual(len(failures), 1)
+        self.assertIn("rename it SHOP_ITEM_NOT_FOR_SALE", failures[0])
+
+    def test_a_reader_that_matches_nothing_fails(self):
+        self.assertIn("No server code constant read", c.constant_failures(HINTS, "")[0])
+
+    def test_the_multiplayer_codes_are_written_before_their_calls(self):
+        # No provider calls these routes yet, so the check above does not ask for their codes; the hints were
+        # written ahead of the calls, and a code the server adds on these routes before then needs one too.
+        sections = c.read_codes_file(real()[0])
+        hinted = c.read_hinted(real()[1])
+        prefixes = ("/v1/multiplayer/", "/v1/party", "/v1/matchmaking/", "/v1/live/")
+        routes = {}
+        for section in (c.DOCUMENTED, c.UNDOCUMENTED):
+            for code, rest in sections[section].items():
+                routes.setdefault(code, set()).update(c.routes_of(rest))
+        on_these_routes = {code for code, rs in routes.items()
+                           if any(r.split(" ", 1)[-1].startswith(prefixes) for r in rs)}
+        self.assertIn("multiplayer.kicked", on_these_routes, "the counter-case: the prefixes match the real rows")
+        self.assertEqual(sorted(on_these_routes - hinted - sections[c.NOT_RECEIVED].keys()), [])
+
+
 SPEC = {"paths": {
     "/v1/shop/transaction": {"post": {"responses": {"409": {"content": {"application/json": {
         "example": {"detail": {"code": "shop.item_not_for_sale"}}}}}}}},

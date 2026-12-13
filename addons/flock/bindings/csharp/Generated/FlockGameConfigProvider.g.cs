@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -37,7 +37,7 @@ namespace Flock
                 v => FlockConvert.Array(v, o => new FlockGameConfig(o)));
         }
 
-        /// <summary>The configs belonging to <c>FlockConfig.game_version_id</c>.</summary>
+        /// <summary>The configs belonging to <c>FlockConfig.GameVersionId</c>.</summary>
         /// <remarks>
         /// <para><b>Answers nothing useful without a configured version.</b> The server replies 200 with an empty list — a silent, entirely plausible "this game has no configs" that is really a missing setting. Initialization refuses without one, so that answer cannot be reached.</para>
         /// <para>Completes with an <c>Array</c> of <see cref="FlockGameConfig"/>.</para>
@@ -61,7 +61,7 @@ namespace Flock
 
         /// <summary>One config by the name the dashboard shows.</summary>
         /// <remarks>
-        /// <para><b>Resolved against <c>FlockConfig.game_version_id</c>.</b> Names are unique per version rather than per game, so the server resolves this against the version header — and without one it answers <c>game_config.config_not_found</c>, which is indistinguishable from a genuinely wrong name. The SDK refuses to initialize without a version, so that ambiguity is unreachable rather than guarded here.</para>
+        /// <para><b>Resolved against <c>FlockConfig.GameVersionId</c>.</b> Names are unique per version rather than per game, so the server resolves this against the version header — and without one it answers <c>game_config.config_not_found</c>, which is indistinguishable from a genuinely wrong name. The SDK refuses to initialize without a version, so that ambiguity is unreachable rather than guarded here.</para>
         /// </remarks>
         public async Task<FlockResult<FlockGameConfig>> GetConfigByNameAsync(string name, CancellationToken cancellationToken = default)
         {

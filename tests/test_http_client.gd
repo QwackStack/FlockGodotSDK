@@ -29,7 +29,8 @@ class FakeClient extends FlockHttpClient:
 			state,
 			int(canned.get("result_code", HTTPRequest.RESULT_SUCCESS)),
 			int(canned.get("status", 200)),
-			str(canned.get("text", "")))
+			str(canned.get("text", "")),
+			PackedStringArray(canned.get("headers", [])))
 
 	func header_value(prefix: String) -> String:
 		for header in seen_headers:
@@ -64,6 +65,7 @@ func run(t) -> void:
 	await _offline_latch(t)
 	await _concurrency(t)
 	await _paused_game(t)
+	await _redirects(t)
 
 
 ## The engine errors and error messages printed while [param body] runs, through a Logger (Godot
@@ -767,6 +769,63 @@ func _paused_game(t) -> void:
 	proxied.queue_free()
 
 
+## A redirect is never followed: it would carry the API key and the player's token to
+## the address it names. Godot answers the five it would follow with
+## RESULT_REDIRECT_LIMIT_REACHED and any other 3xx as a success, so both are driven.
+func _redirects(t) -> void:
+	t.test("every request that carries a token or the API key follows no redirect (only asset downloads, which carry neither, may)")
+	for path in ["res://addons/flock/core/http_client.gd", "res://addons/flock/core/live_updates.gd",
+			"res://addons/flock/editor/version_resolver.gd", "res://addons/flock/core/asset_downloader.gd"]:
+		var source := FileAccess.get_file_as_string(path)
+		t.check(source.contains("HTTPRequest.new()"), "%s still makes its own request" % path)
+		if not path.ends_with("asset_downloader.gd"):
+			t.check(source.contains("max_redirects = 0"), "%s follows no redirect" % path)
+	for path in _files_making_requests("res://addons/flock"):
+		t.check(path in ["res://addons/flock/core/http_client.gd", "res://addons/flock/core/live_updates.gd",
+			"res://addons/flock/editor/version_resolver.gd", "res://addons/flock/core/asset_downloader.gd"],
+			"%s makes a request this check does not know about: decide whether it may follow redirects" % path)
+
+	t.section("FlockHttpClient (redirects)")
+
+	for answer in [{"result_code": HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED, "status": 307,
+				"headers": ["Content-Length: 0", "location: https://api.example.com/v1/assets"]},
+			{"status": 304, "text": ""}]:
+		t.test("an HTTP %d fails the call as a redirect, sent once" % [answer["status"]])
+		var client := _make(t, [answer])
+		var moved: FlockResult = await t.await_request(client.send("get_assets"))
+		t.equal(moved.error_code(), FlockError.REDIRECTED)
+		t.equal(moved.error.status, answer["status"])
+		t.equal(client.attempts, 1, "a redirect answers the same every time, so it is not retried")
+		t.check(moved.error.reached_server() and not client.is_likely_offline(), "the server answered")
+		t.check(moved.error.hint().contains("api_url"), "the fix names the setting: %s" % [moved.error.hint()])
+		if answer.has("headers"):
+			t.check(moved.error.message.contains("https://api.example.com/v1/assets"),
+				"the message names where it points: %s" % [moved.error.message])
+		client.queue_free()
+
+	t.test("a route that declares no answer is not a success on a redirect, nor on a 1xx")
+	t.equal(FlockEnvelope.decode(null, 302, FlockEndpoints.SHAPE_EMPTY).error_code(), FlockError.REDIRECTED)
+	t.equal(FlockEnvelope.decode(null, 101, FlockEndpoints.SHAPE_EMPTY).error_code(), FlockError.INVALID_RESPONSE)
+	t.check(FlockEnvelope.decode(null, 204, FlockEndpoints.SHAPE_EMPTY).ok, "the counter-case: a 2xx still is")
+
+	t.test("the real transport does not follow a redirect")
+	# Through the real _dispatch. Followed, this would go on to a port nothing listens on.
+	var host := OneAnswerHost.new()
+	var port := host.start(("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/v1/elsewhere\r\n"
+		+ "Content-Length: 0\r\nConnection: close\r\n\r\n").to_utf8_buffer())
+	var real := FlockHttpClient.new()
+	real.configure("http://127.0.0.1:%d" % [port], "key-123")
+	real.timeout_seconds = 2.0
+	real.max_attempts = 1
+	t.root.add_child(real)
+	var redirected: FlockResult = await t.await_request(real.send("get_assets"))
+	host.finish()
+	t.equal(redirected.error_code(), FlockError.REDIRECTED)
+	t.check(redirected.error != null and redirected.error.message.contains("http://127.0.0.1:9/v1/elsewhere"),
+		"the message names the Location: %s" % [redirected.error])
+	real.queue_free()
+
+
 ## A host on a thread of its own that sends one prepared answer to the first request.
 class OneAnswerHost extends RefCounted:
 	var _server := TCPServer.new()
@@ -815,3 +874,13 @@ class StalledClient extends FlockHttpClient:
 		if held.is_empty():
 			return
 		_complete(held.pop_front(), result)
+
+
+static func _files_making_requests(folder: String) -> Array[String]:
+	var found: Array[String] = []
+	for file in DirAccess.get_files_at(folder):
+		if file.ends_with(".gd") and FileAccess.get_file_as_string(folder + "/" + file).contains("HTTPRequest.new()"):
+			found.append(folder + "/" + file)
+	for sub in DirAccess.get_directories_at(folder):
+		found.append_array(_files_making_requests(folder + "/" + sub))
+	return found

@@ -92,6 +92,10 @@ var _connection_detail: String = ""
 ## a developer cannot get any other way without leaving the editor.
 var _game: Dictionary = {}
 
+## The API key and version name the running resolve looked up, to tell whether
+## either changed before its answer came back.
+var _looked_up: Array = []
+
 
 func _init() -> void:
 	title = "Flock"
@@ -224,7 +228,7 @@ func save_config() -> bool:
 			["game_name", _game_name], ["game_version", _game_version]]:
 		var typed: String = (field[1] as LineEdit).text.strip_edges()
 		if not typed.is_empty():
-			_config.set(str(field[0]), typed)
+			FlockConfigForm.set_setting(_config, str(field[0]), typed)
 
 	var error := ResourceSaver.save(_config, CONFIG_PATH)
 	if error != OK:
@@ -247,12 +251,23 @@ func save_config() -> bool:
 ## [method FlockVersionResolver.name_mismatch]. A name nobody typed yet is filled
 ## in from the answer instead of treated as a disagreement.
 func resolve_version() -> void:
-	if _busy:
+	if _busy or _config == null:
 		return
+	await _resolve()
+	# A new key or version name typed while the lookup ran was refused by the
+	# busy check above, and the answer was for the old one: look the new one up.
+	if not _looked_up.is_empty() \
+			and _looked_up != [_config.api_key.strip_edges(), _config.game_version.strip_edges()]:
+		await resolve_version()
+
+
+func _resolve() -> void:
+	_looked_up = []
 	# Persist before anything that ends in refresh(), or a value typed here and
 	# not yet saved is wiped off the screen by the redraw that follows.
 	if not save_config():
 		return
+	_looked_up = [_config.api_key.strip_edges(), _config.game_version.strip_edges()]
 
 	var api_url := _api_url.text.strip_edges()
 	var api_key := _api_key.text.strip_edges()
@@ -315,6 +330,12 @@ func resolve_version() -> void:
 			int(answer["result"]), int(answer["status"]), str(answer["body"])),
 			FlockSetupChecklist.REQUIRED)
 		refresh()
+		return
+
+	if _looked_up != [_config.api_key.strip_edges(), _config.game_version.strip_edges()]:
+		# The key or the version name changed while this lookup ran, so its answer
+		# is for the old one and is not written.
+		_config.game_id = ""
 		return
 
 	_config.game_version_id = id
@@ -674,6 +695,8 @@ func _add_config_row(form: GridContainer, field: Dictionary) -> void:
 			if step <= 0.0:
 				step = 1.0 if int(field["type"]) == TYPE_INT else 0.01
 			spin.step = step
+			spin.allow_greater = limits["or_greater"]
+			spin.allow_lesser = limits["or_less"]
 			spin.value = float(_config.get(property))
 			spin.editable = editable
 			spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -687,7 +710,7 @@ func _add_config_row(form: GridContainer, field: Dictionary) -> void:
 			edit.secret = kind == FlockConfigForm.SECRET
 			edit.editable = editable
 			edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			if kind == FlockConfigForm.DIRECTORY:
+			if kind == FlockConfigForm.DIRECTORY and FlockConfigForm.empty_is_default(property):
 				edit.placeholder_text = "leave empty for the default"
 			if not editable:
 				edit.placeholder_text = "resolved on the Setup tab"
@@ -708,7 +731,9 @@ func _add_config_row(form: GridContainer, field: Dictionary) -> void:
 func _write(property: String, value: Variant) -> void:
 	if _config == null or _config.get(property) == value:
 		return
-	_config.set(property, value)
+	# A new address, key or version name leaves the resolved ids naming what the old one
+	# found: they are cleared, so nothing reads as resolved, and looked up again.
+	var resolve_again := FlockConfigForm.set_setting(_config, property, value)
 	if ResourceSaver.save(_config, CONFIG_PATH) != OK:
 		_say("Could not save %s." % [CONFIG_PATH], FlockSetupChecklist.REQUIRED)
 		return
@@ -718,7 +743,13 @@ func _write(property: String, value: Variant) -> void:
 	_mirror(property)
 	# The checklist reads the config, so a setting that fixes a row should tick it
 	# without the developer having to press Refresh.
-	_draw_checklist(FlockSetupChecklist.build(gather_facts()))
+	var facts := gather_facts()
+	if resolve_again:
+		_mirror("game_version_id")
+		_sync_fields(facts)
+	_draw_checklist(FlockSetupChecklist.build(facts))
+	if resolve_again:
+		resolve_version()
 
 
 ## Shows one setting's saved value everywhere it appears, except where it is
