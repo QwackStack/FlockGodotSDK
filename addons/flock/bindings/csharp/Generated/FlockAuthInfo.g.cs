@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>Who signed in, and how: what every sign-in and registration completes with, and what <c>FlockEvents.signed_in</c> carries. It holds no tokens: those stay in the SDK.</summary>
+    /// <summary>Who signed in, and how: what every sign-in and registration completes with, and what <c>FlockEvents.SignedIn</c> carries. It holds no tokens: those stay in the SDK.</summary>
     public sealed partial class FlockAuthInfo
     {
         private readonly GodotObject _handle;

@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;

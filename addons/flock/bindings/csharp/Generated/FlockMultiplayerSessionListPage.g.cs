@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,13 +12,13 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>One page of the public sessions <c>FlockMultiplayerProvider.browse_sessions</c> lists, newest first, plus enough to know whether there are more.</summary>
-    public sealed partial class FlockSessionListPage
+    /// <summary>One page of the public sessions <c>FlockMultiplayerProvider.BrowseSessionsAsync</c> lists, newest first, plus enough to know whether there are more.</summary>
+    public sealed partial class FlockMultiplayerSessionListPage
     {
         private readonly GodotObject _handle;
 
         /// <summary>The sessions on this page, newest first.</summary>
-        public FlockSessionListing[] Items { get; }
+        public FlockMultiplayerSessionListing[] Items { get; }
 
         /// <summary>Which page this is, 1-based, as the server numbered it.</summary>
         public long Page { get; }
@@ -29,14 +29,14 @@ namespace Flock
         /// <summary>How many sessions are listed across every page, not just this one.</summary>
         public long Total { get; }
 
-        internal FlockSessionListPage(GodotObject handle)
+        internal FlockMultiplayerSessionListPage(GodotObject handle)
         {
             _handle = handle;
             if (handle == null)
             {
                 return;
             }
-            Items = FlockConvert.Array(handle.Get("items"), o => new FlockSessionListing(o));
+            Items = FlockConvert.Array(handle.Get("items"), o => new FlockMultiplayerSessionListing(o));
             Page = handle.Get("page").AsInt64();
             Limit = handle.Get("limit").AsInt64();
             Total = handle.Get("total").AsInt64();

@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -29,7 +29,7 @@ namespace Flock
 
         public string Id { get; }
 
-        /// <summary>Unique within a game version, not within the game — which is why looking one up by name needs <c>FlockConfig.game_version_id</c> to be set.</summary>
+        /// <summary>Unique within a game version, not within the game — which is why looking one up by name needs <c>FlockConfig.GameVersionId</c> to be set.</summary>
         public string Name { get; }
 
         public string GameId { get; }
@@ -41,9 +41,9 @@ namespace Flock
         public string Tag { get; }
 
         /// <summary>The values, already flattened. Never null; empty when none were authored.</summary>
-        public FlockStructuredData Data { get; }
+        public FlockStructuredData? Data { get; }
 
-        /// <summary>The field declarations behind <c>data</c>, exactly as the server sent them.</summary>
+        /// <summary>The field declarations behind <c>Data</c>, exactly as the server sent them.</summary>
         /// <remarks>
         /// <para><b>Deliberately unparsed.</b> Nothing reads it at runtime: the editor's content code generator (<b>Project &gt; Tools &gt; Flock &gt; Generate content code</b>) turns it into a typed class per config. It is kept verbatim because any normalizing pass over it would rename author-chosen fields and destroy the only description of them there is.</para>
         /// <para>An <c>Array</c> of field declarations on current configs, a <c>Dictionary</c> on older ones, and null when the config declares no schema at all.</para>
@@ -79,7 +79,7 @@ namespace Flock
         public bool HasSchema =>
             _handle == null ? default : _handle.Call("has_schema").AsBool();
 
-        /// <summary>True when <c>tag</c> marks this as an asset config.</summary>
+        /// <summary>True when <c>Tag</c> marks this as an asset config.</summary>
         /// <remarks>
         /// <para>Worth knowing at a call site, because an asset config's <c>download_url</c> values are signed and short-lived — minutes, not hours. One served from the offline snapshot may already have expired, so treat a download failure on a cached asset config as "refetch the config", not as "the asset is gone".</para>
         /// </remarks>

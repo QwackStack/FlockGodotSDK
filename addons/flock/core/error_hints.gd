@@ -521,7 +521,7 @@ const HINTS := {
 	"flock.could_not_connect":
 		"This player could not reach the host at the address it published. Players on the host's "
 		+ "network connect to its LAN address once the host's firewall lets the game in; players on "
-		+ "another network go through Flock's relay, or, without it (`use_relay` set to `RELAY_NEVER`, or "
+		+ "another network go through Flock's relay, or, without it (`relay_mode` set to `RelayMode.NEVER`, or "
 		+ "the relay off for the game), reach the host only when its router forwards the port (UDP) to it. When the "
 		+ "host published a connection of the game's own (`FlockMultiplayerSession.connection`'s "
 		+ "`mode` is neither \"direct\" nor \"relay\"), connect with the game's own networking instead. "

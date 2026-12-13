@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>The bell-icon payload: how many notifications are unread, plus the newest few — what <c>FlockNotificationProvider.get_summary</c> answers.</summary>
+    /// <summary>The bell-icon payload: how many notifications are unread, plus the newest few — what <c>FlockNotificationProvider.GetSummaryAsync</c> answers.</summary>
     /// <remarks>
     /// <para>One call instead of a count and a first page, which matters because the inbox routes are metered.</para>
     /// </remarks>
@@ -20,7 +20,7 @@ namespace Flock
     {
         private readonly GodotObject _handle;
 
-        /// <summary>How many notifications the player has not read — across the whole inbox, not within <c>items</c>. <c>FlockNotificationProvider.get_summary</c> refuses an answer that carries none, so a summary it completes with always holds a real one.</summary>
+        /// <summary>How many notifications the player has not read — across the whole inbox, not within <c>Items</c>. <c>FlockNotificationProvider.GetSummaryAsync</c> refuses an answer that carries none, so a summary it completes with always holds a real one.</summary>
         public long UnreadCount { get; }
 
         /// <summary>The newest notifications, read or not, up to the limit that was asked for. <c>Array</c> of <see cref="FlockNotification"/>.</summary>

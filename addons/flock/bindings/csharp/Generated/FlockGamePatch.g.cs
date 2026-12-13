@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>An override layered on one config — a balance change or an experiment that ships without a build.</summary>
     /// <remarks>
-    /// <para><b>Usually read through the config rather than directly.</b> <c>FlockGameConfigProvider.resolve_config_data</c> already answers with the patched values where a patch applies, which is what a game actually wants; these reads are for showing which patch is in force, or debugging why a value is not what the base config says.</para>
+    /// <para><b>Usually read through the config rather than directly.</b> <c>FlockGameConfigProvider.ResolveConfigDataAsync</c> already answers with the patched values where a patch applies, which is what a game actually wants; these reads are for showing which patch is in force, or debugging why a value is not what the base config says.</para>
     /// </remarks>
     public sealed partial class FlockGamePatch
     {
@@ -22,7 +22,7 @@ namespace Flock
 
         /// <summary>An override layered on one config — a balance change or an experiment that ships without a build.</summary>
         /// <remarks>
-        /// <para><b>Usually read through the config rather than directly.</b> <c>FlockGameConfigProvider.resolve_config_data</c> already answers with the patched values where a patch applies, which is what a game actually wants; these reads are for showing which patch is in force, or debugging why a value is not what the base config says.</para>
+        /// <para><b>Usually read through the config rather than directly.</b> <c>FlockGameConfigProvider.ResolveConfigDataAsync</c> already answers with the patched values where a patch applies, which is what a game actually wants; these reads are for showing which patch is in force, or debugging why a value is not what the base config says.</para>
         /// </remarks>
         public string Id { get; }
 
@@ -33,9 +33,9 @@ namespace Flock
 
         /// <summary>The overriding values, already flattened. Never null.</summary>
         /// <remarks>
-        /// <para>A patch carries no schema of its own — it borrows the shape of the config it patches, so <c>FlockGameConfig.schema</c> is the only declaration there is.</para>
+        /// <para>A patch carries no schema of its own — it borrows the shape of the config it patches, so <c>FlockGameConfig.Schema</c> is the only declaration there is.</para>
         /// </remarks>
-        public FlockStructuredData Data { get; }
+        public FlockStructuredData? Data { get; }
 
         public string CreatedAt { get; }
 

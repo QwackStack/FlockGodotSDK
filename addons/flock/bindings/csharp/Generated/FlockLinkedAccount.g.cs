@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -22,7 +22,7 @@ namespace Flock
 
         /// <summary>The credential's kind, as the API's own <c>LoginType</c> vocabulary spells it: <c>device_id</c>, <c>email</c>, <c>google</c>, <c>apple</c>, <c>facebook</c>, <c>steam</c>, <c>discord</c>.</summary>
         /// <remarks>
-        /// <para><b>A plain String rather than an enum</b>, for the same reason <c>FlockAuthInfo.method</c> is one: the server can widen this list, and an enum would have to be extended by hand before a game could even read a value the server had already started sending.</para>
+        /// <para><b>A plain String rather than an enum</b>, for the same reason <c>FlockAuthInfo.Method</c> is one: the server can widen this list, and an enum would have to be extended by hand before a game could even read a value the server had already started sending.</para>
         /// <para>Note <c>device_id</c> is the one value that is not simply the provider's lowercase name — <c>FlockAuthInfo.METHOD_DEVICE</c> carries it.</para>
         /// </remarks>
         public string Provider { get; }
@@ -32,11 +32,11 @@ namespace Flock
 
         /// <summary>The email this credential carries, or an empty String when it carries none.</summary>
         /// <remarks>
-        /// <para><b>Empty is a documented answer, not a malformed response.</b> A device credential has no email at all. Use <c>has_email</c> rather than comparing to "" at the call site, so the check reads as handling the expected case rather than as defending against a broken server.</para>
+        /// <para><b>Empty is a documented answer, not a malformed response.</b> A device credential has no email at all. Use <c>HasEmail</c> rather than comparing to "" at the call site, so the check reads as handling the expected case rather than as defending against a broken server.</para>
         /// </remarks>
         public string Email { get; }
 
-        /// <summary>Whether the provider has confirmed the address in <c>email</c>.</summary>
+        /// <summary>Whether the provider has confirmed the address in <c>Email</c>.</summary>
         /// <remarks>
         /// <para>Always false when there is no email. For an email credential this is what <c>/v1/player/email/verify</c> sets, so it is the field to read after a verification round trip rather than assuming success implies confirmation.</para>
         /// </remarks>

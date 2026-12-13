@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,12 +12,12 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>One public session <c>FlockMultiplayerProvider.browse_sessions</c> listed: enough to choose one, then join it with <c>FlockMultiplayerProvider.join_session_by_id</c>. It holds no join code and no players. It is the session as it was when listed: by the time the player joins it may be full, closed or private, and the join is refused saying which.</summary>
-    public sealed partial class FlockSessionListing
+    /// <summary>One public session <c>FlockMultiplayerProvider.BrowseSessionsAsync</c> listed: enough to choose one, then join it with <c>FlockMultiplayerProvider.JoinSessionByIdAsync</c>. It holds no join code and no players. It is the session as it was when listed: by the time the player joins it may be full, closed or private, and the join is refused saying which.</summary>
+    public sealed partial class FlockMultiplayerSessionListing
     {
         private readonly GodotObject _handle;
 
-        /// <summary>The session's id, for <c>FlockMultiplayerProvider.join_session_by_id</c>.</summary>
+        /// <summary>The session's id, for <c>FlockMultiplayerProvider.JoinSessionByIdAsync</c>.</summary>
         public string Id { get; }
 
         /// <summary>The player who hosts it.</summary>
@@ -44,10 +44,10 @@ namespace Flock
         /// <summary>The game version it was hosted on, or empty when the host's game set none.</summary>
         public string GameVersionId { get; }
 
-        /// <summary>Whether only players on <c>game_version_id</c> may join it. The list leaves out such a session when this player runs another version.</summary>
+        /// <summary>Whether only players on <c>GameVersionId</c> may join it. The list leaves out such a session when this player runs another version.</summary>
         public bool SameVersionOnly { get; }
 
-        internal FlockSessionListing(GodotObject handle)
+        internal FlockMultiplayerSessionListing(GodotObject handle)
         {
             _handle = handle;
             if (handle == null)

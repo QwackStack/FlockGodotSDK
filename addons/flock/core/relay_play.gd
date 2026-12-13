@@ -6,7 +6,7 @@ extends RefCounted
 ## the game's peer stops.
 
 ## The connection mode a host playing through the relay publishes; it carries the
-## host's direct addresses too unless it hosts with [constant FlockMultiplayerSession.RELAY_ALWAYS].
+## host's direct addresses too unless it hosts with [constant FlockMultiplayerSession.RelayMode.ALWAYS].
 const MODE_RELAY := "relay"
 ## The host's address on the relay, "a.b.c.d:port"; a player publishes its own on its seat.
 const RELAY_ADDRESS := "relay_address"

@@ -3,6 +3,8 @@ extends RefCounted
 
 ## One player seated in a [FlockMultiplayerSession].
 
+## The player's Flock player id, as [method FlockMultiplayerSession.peer_id_of_player] and
+## [method FlockMultiplayerSession.kick] take it.
 var player_id: String = ""
 ## The team a matchmaking queue with teams put the player on, from 1 (team 1 holds
 ## the player who waited longest); 0 when the session has no teams, or the player

@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>One page of the signed-in player's schedules — what <c>FlockNotificationProvider.get_scheduled</c> answers.</summary>
+    /// <summary>One page of the signed-in player's schedules — what <c>FlockNotificationProvider.GetScheduledAsync</c> answers.</summary>
     /// <remarks>
     /// <para>The server orders them by delivery time, latest first.</para>
     /// </remarks>
@@ -47,7 +47,7 @@ namespace Flock
 
         /// <summary>True when schedules exist beyond this page.</summary>
         /// <remarks>
-        /// <para>Counts against <c>total</c> rather than asking whether the page came back full, so a final page exactly <c>limit</c> long does not look like more.</para>
+        /// <para>Counts against <c>Total</c> rather than asking whether the page came back full, so a final page exactly <c>Limit</c> long does not look like more.</para>
         /// </remarks>
         public bool HasMore =>
             _handle == null ? default : _handle.Call("has_more").AsBool();

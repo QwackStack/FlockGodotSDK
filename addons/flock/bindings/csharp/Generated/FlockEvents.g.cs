@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -27,11 +27,11 @@ namespace Flock
 
         /// <summary>The SDK finished initializing and is usable.</summary>
         /// <remarks>
-        /// <para>Raised on every successful <c>FlockClient.initialize</c>, including re-initialization against a different environment. Prefer <c>when_initialized</c> over connecting to this: under auto-init the SDK is already up before any game script runs.</para>
+        /// <para>Raised on every successful <c>FlockClient.Initialize</c>, including re-initialization against a different environment. Prefer <c>WhenInitialized</c> over connecting to this: under auto-init the SDK is already up before any game script runs.</para>
         /// </remarks>
         public event Action Initialized;
 
-        /// <summary>An <c>FlockClient.initialize</c> attempt was rejected.</summary>
+        /// <summary>An <c>FlockClient.Initialize</c> attempt was rejected.</summary>
         /// <remarks>
         /// <para>Carries the same <see cref="FlockError"/> the call returned, so a handler and a direct caller see one failure, not two descriptions of it.</para>
         /// </remarks>
@@ -67,7 +67,7 @@ namespace Flock
         /// <summary>A gameplay session began. Carries the local session id.</summary>
         public event Action<string> SessionStarted;
 
-        /// <summary>A gameplay session ended: by the game, a sign-out, a timeout, a quit or a re-initialize. Carries what it accumulated, as <c>FlockAnalyticsProvider.session_summary</c> answered it last. A session erased by <c>FlockAnalyticsProvider.clear_local_data</c> or dropped by a consent withdrawal ends without it.</summary>
+        /// <summary>A gameplay session ended: by the game, a sign-out, a timeout, a quit or a re-initialize. Carries what it accumulated, as <c>FlockAnalyticsProvider.SessionSummary</c> answered it last. A session erased by <c>FlockAnalyticsProvider.ClearLocalData</c> or dropped by a consent withdrawal ends without it.</summary>
         public event Action<FlockSessionSummary> SessionEnded;
 
         /// <summary>The active session was paused — the application was backgrounded.</summary>

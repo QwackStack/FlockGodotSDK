@@ -1,7 +1,7 @@
 extends RefCounted
 
 ## G45 — the session features the server added on 2026-10-19: settings when
-## hosting ([FlockSessionSettings]), quick join, joining by id, the list of public
+## hosting ([FlockMultiplayerSessionSettings]), quick join, joining by id, the list of public
 ## sessions, a party's leader hosting for the party, and the host's update(),
 ## kick() and new_join_code().
 ##
@@ -59,8 +59,8 @@ static func _last_method(http: AuthSuite.RouteFake) -> String:
 
 
 ## A settings object with [param members] set.
-static func _settings(members: Dictionary) -> FlockSessionSettings:
-	var settings := FlockSessionSettings.new()
+static func _settings(members: Dictionary) -> FlockMultiplayerSessionSettings:
+	var settings := FlockMultiplayerSessionSettings.new()
 	for member in members:
 		settings.set(member, members[member])
 	return settings
@@ -76,10 +76,10 @@ func _hosting_with_settings(t) -> void:
 		"max_players": 6, "data": '{"a":1}'})
 	http.routes = {HEARTBEAT: [{"text": hosted}], CREATE: [{"text": hosted}]}
 
-	t.test("host_session sends each member the settings set, as the server names it, and a set member wins over the argument")
+	t.test("host_session sends each member the settings set, as the server names it")
 	var settings := _settings({"public": true, "open_to_new_players": false, "mode": " duel ", "map": "dunes",
-		"max_players": 6, "data": {"a": 1.0}})
-	var result: FlockResult = await t.await_request(kit["provider"].host_session(4, {"b": 2}, true, settings))
+		"max_players": 6, "data": {"a": 1.0}, "same_version_only": true})
+	var result: FlockResult = await t.await_request(kit["provider"].host_session(settings))
 	t.check(result.ok, str(result.error_code()))
 	t.equal(http.bodies[CREATE], '{"data":{"a":1},"joinable":false,"map":"dunes","max_players":6,"mode":"duel","visibility":"public"}')
 	t.equal(http.methods[0], "POST")
@@ -92,15 +92,21 @@ func _hosting_with_settings(t) -> void:
 	t.equal(held.map, "dunes")
 	_sessions._free(kit)
 
-	t.test("settings with nothing set send what host_session() alone sends")
+	t.test("settings with nothing set, and no settings, send an empty body: the server's defaults")
 	kit = _sessions._kit(t)
 	hosted = _answer([HOST])
 	kit["http"].routes = {HEARTBEAT: [{"text": hosted}], CREATE: [{"text": hosted}]}
-	await t.await_request(kit["provider"].host_session(4, {"b": 2}, false, FlockSessionSettings.new()))
-	t.equal(kit["http"].bodies[CREATE], '{"data":{"b":2},"max_players":4,"same_version_only":false}')
+	await t.await_request(kit["provider"].host_session(FlockMultiplayerSessionSettings.new()))
+	t.equal(kit["http"].bodies[CREATE], '{}')
+	await t.await_request(kit["provider"].host_session())
+	t.equal(kit["http"].bodies[CREATE], '{}')
 
-	t.test("a private session's settings say so; an empty label and empty data are left out, the data overriding the argument's")
-	await t.await_request(kit["provider"].host_session(0, {"b": 2}, true,
+	t.test("same_version_only false lets every version join, and is sent only then")
+	await t.await_request(kit["provider"].host_session(_settings({"same_version_only": false})))
+	t.equal(kit["http"].bodies[CREATE], '{"same_version_only":false}')
+
+	t.test("a private session's settings say so; an empty label and empty data are left out")
+	await t.await_request(kit["provider"].host_session(
 		_settings({"public": false, "open_to_new_players": true, "mode": "  ", "map": "", "data": {}})))
 	t.equal(kit["http"].bodies[CREATE], '{"joinable":true,"visibility":"private"}')
 
@@ -123,8 +129,8 @@ func _refusing_settings(t) -> void:
 	t.test("a member of the wrong type or out of range is refused with a fix, and nothing is sent")
 	for members in [{"public": "yes"}, {"open_to_new_players": 1}, {"mode": 5}, {"map": ["dunes"]},
 			{"mode": long_mode}, {"map": long_map}, {"max_players": 1}, {"max_players": 17}, {"max_players": 4.0},
-			{"data": ["a"]}, {"data": {"at": Vector2(1, 2)}}]:
-		var refused: FlockResult = await t.await_request(provider.host_session(0, {}, true, _settings(members)))
+			{"data": ["a"]}, {"data": {"at": Vector2(1, 2)}}, {"same_version_only": "no"}]:
+		var refused: FlockResult = await t.await_request(provider.host_session(_settings(members)))
 		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT, str(members))
 		t.check(not refused.error.fix.is_empty(), "a fix for %s" % str(members))
 	t.equal(http.calls.size(), 0)
@@ -132,7 +138,7 @@ func _refusing_settings(t) -> void:
 	t.test("the longest labels the server takes are sent: a mode of 32 characters, a map of 64")
 	var hosted := _answer([HOST])
 	http.routes = {HEARTBEAT: [{"text": hosted}], CREATE: [{"text": hosted}]}
-	var result: FlockResult = await t.await_request(provider.host_session(0, {}, true,
+	var result: FlockResult = await t.await_request(provider.host_session(
 		_settings({"mode": "m".repeat(32), "map": "m".repeat(64)})))
 	t.check(result.ok, str(result.error_code()))
 	t.check(http.bodies[CREATE].contains('"mode":"%s"' % "m".repeat(32)), http.bodies[CREATE])
@@ -140,6 +146,11 @@ func _refusing_settings(t) -> void:
 
 
 # ── Quick join ───────────────────────────────────────────────────────────────
+
+static func refused_same_version_only(result: FlockResult) -> bool:
+	return result.error_code() == FlockError.INVALID_ARGUMENT and result.error.message.contains("same_version_only") \
+		and result.error.fix.contains("host_session()")
+
 
 func _quick_join(t) -> void:
 	t.section("Session features: quick join")
@@ -169,6 +180,10 @@ func _quick_join(t) -> void:
 	await t.await_request(provider.quick_join(_settings({"public": true, "open_to_new_players": true, "mode": "duel",
 		"map": " dunes", "max_players": 4, "data": {"round": 1}})))
 	t.equal(http.bodies[QUICK_JOIN], '{"data":{"round":1},"map":"dunes","max_players":4,"mode":"duel"}')
+
+	t.test("quick_join() sends same_version_only false, so a session of any version may seat the player")
+	await t.await_request(provider.quick_join(_settings({"same_version_only": false})))
+	t.equal(http.bodies[QUICK_JOIN], '{"same_version_only":false}')
 	_sessions._free(kit)
 
 	t.test("hosting when nothing fits: is_host() says so")
@@ -292,9 +307,9 @@ func _browsing(t) -> void:
 	t.equal(http.methods[0], "GET")
 
 	t.test("the page reads each listing off the answer at its root")
-	var page: FlockSessionListPage = result.value
+	var page: FlockMultiplayerSessionListPage = result.value
 	t.equal(page.items.size(), 1)
-	var listing: FlockSessionListing = page.items[0]
+	var listing: FlockMultiplayerSessionListing = page.items[0]
 	t.equal(listing.id, SESSION)
 	t.equal(listing.host_player_id, HOST)
 	t.equal(listing.max_players, 4)
@@ -393,10 +408,13 @@ func _the_hosts_new_calls(t) -> void:
 
 	t.test("update() with no settings, nothing set, or a wrong value is refused before sending")
 	http.calls.clear()
-	for settings in [null, FlockSessionSettings.new(), _settings({"max_players": 20}), _settings({"public": "no"})]:
+	for settings in [null, FlockMultiplayerSessionSettings.new(), _settings({"max_players": 20}), _settings({"public": "no"}),
+			_settings({"same_version_only": false, "map": "dunes"})]:
 		var refused: FlockResult = await t.await_request(held.update(settings))
 		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)
 		t.check(not refused.error.fix.is_empty())
+	t.check(refused_same_version_only(await t.await_request(held.update(_settings({"same_version_only": true})))),
+		"same_version_only is refused in update(), whichever way it is set")
 	t.equal(http.calls.size(), 0)
 
 	t.test("a seat count below the players seated keeps its own code and hint, and the session")
@@ -533,8 +551,19 @@ func _a_party_hosting(t) -> void:
 	http.routes = {HEARTBEAT: [{"text": seated}], CURRENT: [{"text": seated}], CREATE: [{"text": seated}]}
 	http.calls.clear()
 
-	t.test("host_session on the party sends the party's id with the arguments and the settings")
-	var result: FlockResult = await t.await_request(party.host_session(4, {}, true, _settings({"public": true})))
+	t.test("a party's members the server sets are read-only: assigning one changes nothing, and an error says how to change it")
+	var size_before := party.max_players
+	var refusals: Array = await _sessions._warnings_during(func() -> void:
+		party.max_players = 64
+		party.data = {"forged": true}, true)
+	t.check(party.max_players == size_before and not party.data.has("forged"), "unchanged")
+	t.check(party.data.is_read_only() and party.members.is_read_only(), "its data and members cannot be changed in place either")
+	if refusals != ["no logger"]:
+		t.equal(refusals.size(), 2, str(refusals))
+		t.check(str(refusals[0]).contains("FlockParty.max_players is read-only") and str(refusals[0]).contains("update()"), str(refusals))
+
+	t.test("host_session on the party sends the party's id with the settings")
+	var result: FlockResult = await t.await_request(party.host_session(_settings({"max_players": 4, "public": true})))
 	t.check(result.ok, str(result.error_code()))
 	t.equal(http.bodies[CREATE], '{"max_players":4,"party_id":"%s","visibility":"public"}' % PartySuite.PARTY)
 
@@ -551,7 +580,7 @@ func _a_party_hosting(t) -> void:
 	for refusal in [PartySuite._refusal(403, "party.not_party_leader", "Only the party leader can perform this action"),
 			PartySuite._refusal(409, "multiplayer.session_full", "This session allows 2 players; 3 would be seated")]:
 		http.routes = {CREATE: [refusal]}
-		var refused: FlockResult = await t.await_request(party.host_session(2))
+		var refused: FlockResult = await t.await_request(party.host_session(_settings({"max_players": 2})))
 		var code := str(JSON.parse_string(refusal["text"])["detail"]["code"])
 		t.equal(refused.error_code(), code)
 		t.check(FlockErrorHints.has_hint(code), code)
@@ -559,17 +588,17 @@ func _a_party_hosting(t) -> void:
 
 	t.test("bad arguments are refused before sending, naming the party's call")
 	http.calls.clear()
-	result = await t.await_request(party.host_session(20))
+	result = await t.await_request(party.host_session(_settings({"max_players": 20})))
 	t.equal(result.error_code(), FlockError.INVALID_ARGUMENT)
-	t.check(result.error.fix.contains("FlockParty.host_session()"), result.error.fix)
-	result = await t.await_request(party.host_session(0, {}, true, _settings({"mode": 3})))
+	t.check(result.error.message.contains("FlockParty.host_session()"), result.error.message)
+	result = await t.await_request(party.host_session(_settings({"mode": 3})))
 	t.equal(result.error_code(), FlockError.INVALID_ARGUMENT)
 	t.equal(http.calls.size(), 0)
 	t.check(not party.has_ended(), "the party's own refusals keep it")
 
 	t.test("a party the server no longer has for the player ends here, as for any change to it")
 	http.routes = {CREATE: [PartySuite._refusal(404, "party.not_found", "Party not found")]}
-	result = await t.await_request(party.host_session(2))
+	result = await t.await_request(party.host_session(_settings({"max_players": 2})))
 	t.equal(result.error_code(), "party.not_found")
 	t.check(FlockErrorHints.has_hint("party.not_found"))
 	await t.wait(0.1)

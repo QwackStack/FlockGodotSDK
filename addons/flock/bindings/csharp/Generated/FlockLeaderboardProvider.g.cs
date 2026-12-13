@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -24,7 +24,7 @@ namespace Flock
         internal bool Wraps(GodotObject provider) =>
             GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
 
-        /// <summary>What the server itself defaults <c>limit</c> to on the standings route. Sent explicitly rather than left off, because the response carries no page size to echo back and <c>FlockStandings.has_more</c> is computed against the one the SDK asked for.</summary>
+        /// <summary>What the server itself defaults <c>limit</c> to on the standings route. Sent explicitly rather than left off, because the response carries no page size to echo back and <c>FlockStandings.HasMore</c> is computed against the one the SDK asked for.</summary>
         public const long DEFAULT_PAGE_SIZE = 50;
         /// <summary>What the server defaults <c>n</c> to on the around-me route.</summary>
         public const long DEFAULT_NEIGHBOURS = 5;
@@ -46,7 +46,7 @@ namespace Flock
         /// <remarks>
         /// <para><paramref name="page"/> is 1-based. <paramref name="window"/> selects which bucket to read — see <see cref="FlockLeaderboardWindow"/>; the default reads the board's live window. <paramref name="country"/> narrows to one country on a <c>FlockLeaderboard.SCOPE_COUNTRY</c> board.</para>
         /// <para><b>Needs no signed-in player.</b> Standings are public.</para>
-        /// <para><b>Neither the window nor the country is validated by the server.</b> A window key or a country the board has nothing under answers 200 with an empty board rather than an error, so an empty result means "nothing matched" and <c>FlockStandings.window</c> echoes back what was actually read.</para>
+        /// <para><b>Neither the window nor the country is validated by the server.</b> A window key or a country the board has nothing under answers 200 with an empty board rather than an error, so an empty result means "nothing matched" and <c>FlockStandings.Window</c> echoes back what was actually read.</para>
         /// </remarks>
         public async Task<FlockResult<FlockStandings>> GetStandingsAsync(string name, long page = 1, long limit = 50, string window = FlockLeaderboardWindow.LIVE, string country = "", CancellationToken cancellationToken = default)
         {
@@ -58,7 +58,7 @@ namespace Flock
 
         /// <summary>Where the signed-in player stands on one board.</summary>
         /// <remarks>
-        /// <para>Answers a <see cref="FlockPlayerRank"/> whose <c>FlockPlayerRank.is_ranked</c> is false when they have no entry — a new player, or a window they did not play in. That is a successful read, not a failure.</para>
+        /// <para>Answers a <see cref="FlockPlayerRank"/> whose <c>FlockPlayerRank.IsRanked</c> is false when they have no entry — a new player, or a window they did not play in. That is a successful read, not a failure.</para>
         /// </remarks>
         public async Task<FlockResult<FlockPlayerRank>> GetMyRankAsync(string name, string window = FlockLeaderboardWindow.LIVE, string country = "", CancellationToken cancellationToken = default)
         {
@@ -71,8 +71,8 @@ namespace Flock
         /// <summary>The entries either side of the signed-in player, for a "you are here" view.</summary>
         /// <remarks>
         /// <para><paramref name="neighbours"/> is how many to show on each side.</para>
-        /// <para><b>An unranked player gets an empty slice, not their neighbours.</b> There is no position to centre on, so <c>FlockStandings.items</c> comes back empty while <c>FlockStandings.total</c> still reports the board's size — a real state every new player is in, and worth asking <c>get_my_rank</c> about before showing this.</para>
-        /// <para>The result is not paged: <c>FlockStandings.has_more</c> is false on it, and <c>FlockStandings.is_paged</c> says so.</para>
+        /// <para><b>An unranked player gets an empty slice, not their neighbours.</b> There is no position to centre on, so <c>FlockStandings.Items</c> comes back empty while <c>FlockStandings.Total</c> still reports the board's size — a real state every new player is in, and worth asking <c>GetMyRankAsync</c> about before showing this.</para>
+        /// <para>The result is not paged: <c>FlockStandings.HasMore</c> is false on it, and <c>FlockStandings.IsPaged</c> says so.</para>
         /// </remarks>
         public async Task<FlockResult<FlockStandings>> GetAroundMeAsync(string name, long neighbours = 5, string window = FlockLeaderboardWindow.LIVE, string country = "", CancellationToken cancellationToken = default)
         {

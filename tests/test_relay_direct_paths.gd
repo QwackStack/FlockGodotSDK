@@ -4,7 +4,7 @@ extends RefCounted
 ## its bridge and the host's each run a [FlockRelayDirectLink] that offers its
 ## addresses through the relay, probes the other end's, and moves the game's
 ## packets to the direct path once a probe is answered both ways, back to the
-## relay when it goes quiet. With RELAY_WHEN_NEEDED only.
+## relay when it goes quiet. With RelayMode.WHEN_NEEDED only.
 ##
 ## The links run here on the main thread, ticked by the test (in a game the relay
 ## thread ticks them), on the loopback; "through the relay" is a callable.
@@ -337,7 +337,7 @@ func _the_bridge(t) -> void:
 	host.let_in(socket.get_local_port())
 	host._from_relay("192.0.2.2", 5002, "never let in".to_utf8_buffer())
 	host._carry(connection)
-	t.check(host._peers["192.0.2.1:5001"]["link"] == null, "counter-case: let in, but not going direct (RELAY_ALWAYS): no link")
+	t.check(host._peers["192.0.2.1:5001"]["link"] == null, "counter-case: let in, but not going direct (RelayMode.ALWAYS): no link")
 	host.go_direct([{"host": "stun.example", "port": 3478}], PackedStringArray(["127.0.0.1"]))
 	host._carry(connection)
 	var link: FlockRelayDirectLink = host._peers["192.0.2.1:5001"]["link"]
@@ -612,9 +612,9 @@ func _playing_directly(t) -> void:
 	net._stun.open()
 	net._stun.answers_with_sender = true
 
-	t.test("two RELAY_WHEN_NEEDED ends that came through the relay move their packets to a direct path, both ways")
+	t.test("two RelayMode.WHEN_NEEDED ends that came through the relay move their packets to a direct path, both ways")
 	# A host that published no public address may be anywhere: the player goes through the relay.
-	var both := await net._start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_WHEN_NEEDED,
+	var both := await net._start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.WHEN_NEEDED,
 		[], func(connection: Dictionary) -> Dictionary:
 			connection.erase("public_address")
 			return connection)
@@ -646,8 +646,8 @@ func _playing_directly(t) -> void:
 	await net._drop(t, player)
 	await net._drop(t, host)
 
-	t.test("counter-case: a RELAY_ALWAYS player never moves: no link on it, and the relay carries every packet")
-	both = await net._start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_ALWAYS)
+	t.test("counter-case: a RelayMode.ALWAYS player never moves: no link on it, and the relay carries every packet")
+	both = await net._start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.ALWAYS)
 	host = both["host"]
 	player = both["player"]
 	t.check(both["result"].ok, both["result"].error.describe() if not both["result"].ok else "")
@@ -661,8 +661,8 @@ func _playing_directly(t) -> void:
 	await net._drop(t, player)
 	await net._drop(t, host)
 
-	t.test("counter-case: a RELAY_ALWAYS host never moves either: no link to the player it lets in")
-	both = await net._start_both(t, relay_port, FlockMultiplayerSession.RELAY_ALWAYS, FlockMultiplayerSession.RELAY_WHEN_NEEDED)
+	t.test("counter-case: a RelayMode.ALWAYS host never moves either: no link to the player it lets in")
+	both = await net._start_both(t, relay_port, FlockMultiplayerSession.RelayMode.ALWAYS, FlockMultiplayerSession.RelayMode.WHEN_NEEDED)
 	host = both["host"]
 	player = both["player"]
 	t.check(both["result"].ok, both["result"].error.describe() if not both["result"].ok else "")

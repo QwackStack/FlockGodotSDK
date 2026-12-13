@@ -89,7 +89,7 @@ static func _picked() -> String:
 func _searched_with(t, rules: FlockMatchRules) -> String:
 	var kit: Dictionary = _matching._kit(t)
 	kit["http"].routes = {BY_NAME: [{"text": MatchSuite._queue()}], SEARCH: [{"text": MatchSuite._made([MatchSuite._ticket()])}]}
-	var result: FlockResult = await t.await_request(kit["provider"].find_match("ranked", {}, rules))
+	var result: FlockResult = await t.await_request(kit["provider"].find_match("ranked", rules))
 	t.check(result.ok, str(result.error_code()))
 	var body: String = kit["http"].bodies.get(SEARCH, "")
 	_matching._free(kit)
@@ -143,7 +143,7 @@ func _rules_on_the_wire(t) -> void:
 	var kit: Dictionary = _matching._kit(t)
 	kit["http"].routes = {BY_NAME: [{"text": MatchSuite._queue()}], SEARCH: [{"text": MatchSuite._made([MatchSuite._ticket()])}]}
 	var changed := _rules({"region": "eu-west"})
-	var request: FlockRequest = kit["provider"].find_match("ranked", {}, changed)
+	var request: FlockRequest = kit["provider"].find_match("ranked", changed)
 	changed.region = "r".repeat(40)
 	changed.skill = 7
 	await t.await_request(request)
@@ -173,16 +173,29 @@ func _a_partys_rules(t) -> void:
 	var rules := _rules({"region": "eu-west", "skill": 1200})
 	rules.set_for_member(FRIEND, _rules({"skill": 1500, "pings": {"us-east": 40}}))
 	rules.set_for_member(PLAYER, FlockMatchRules.new())
-	var result: FlockResult = await t.await_request(party.find_match("squad", {}, rules))
+	var result: FlockResult = await t.await_request(party.find_match("squad", rules))
 	t.check(result.ok, str(result.error_code()))
 	t.equal(http.bodies[SEARCH], ('{"members":{"%s":{"pings":{"us-east":40},"skill":1500}},"party_id":"%s",'
 		+ '"queue_id":"%s","region":"eu-west","skill":1200}') % [FRIEND, PARTY, QUEUE])
 	_matching._free(kit)
 
+	t.test("the party's search carries the leader's attributes at the top; a member's own rules with attributes are refused")
+	kit = await _party_kit(t)
+	var with_attributes := _rules({"region": "eu-west", "attributes": {"mode": "squad"}})
+	await t.await_request((kit["party"] as FlockParty).find_match("squad", with_attributes))
+	t.equal(kit["http"].bodies[SEARCH], '{"attributes":{"mode":"squad"},"party_id":"%s","queue_id":"%s","region":"eu-west"}' % [PARTY, QUEUE])
+	kit["http"].calls.clear()
+	with_attributes.set_for_member(FRIEND, _rules({"attributes": {"mode": "solo"}}))
+	var refused: FlockResult = await t.await_request((kit["party"] as FlockParty).find_match("squad", with_attributes))
+	t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)
+	t.check(refused.error.message.contains("attributes") and refused.error.fix.contains("FlockParty.find_match()"), refused.error.fix)
+	t.equal(kit["http"].calls.size(), 0, "nothing sent")
+	_matching._free(kit)
+
 	t.test("set_for_member() with null takes the member back to the leader's values")
 	kit = await _party_kit(t)
 	rules.set_for_member(FRIEND, null)
-	await t.await_request((kit["party"] as FlockParty).find_match("squad", {}, rules))
+	await t.await_request((kit["party"] as FlockParty).find_match("squad", rules))
 	t.equal(kit["http"].bodies[SEARCH], '{"party_id":"%s","queue_id":"%s","region":"eu-west","skill":1200}' % [PARTY, QUEUE])
 	_matching._free(kit)
 
@@ -191,7 +204,7 @@ func _a_partys_rules(t) -> void:
 	var sixteen := FlockMatchRules.new()
 	for i in 16:
 		sixteen.set_for_member("player-%02d" % i, _rules({"skill": i}))
-	result = await t.await_request((kit["party"] as FlockParty).find_match("squad", {}, sixteen))
+	result = await t.await_request((kit["party"] as FlockParty).find_match("squad", sixteen))
 	t.check(result.ok, str(result.error_code()))
 	t.equal(((JSON.parse_string(kit["http"].bodies[SEARCH]) as Dictionary).get("members", {}) as Dictionary).size(), 16)
 	_matching._free(kit)
@@ -200,7 +213,7 @@ func _a_partys_rules(t) -> void:
 	kit = await _party_kit(t)
 	kit["http"].routes[SEARCH] = [PartySuite._refusal(400, "matchmaking.search_input_required",
 		"This queue matches by region and player %s sent no region" % FRIEND)]
-	result = await t.await_request((kit["party"] as FlockParty).find_match("squad", {}, _rules({"skill": 3})))
+	result = await t.await_request((kit["party"] as FlockParty).find_match("squad", _rules({"skill": 3})))
 	t.equal(result.error_code(), FlockError.MATCHMAKING_SEARCH_INPUT_REQUIRED)
 	t.check(result.error.hint() == FlockErrorHints.for_code("matchmaking.search_input_required"))
 	t.check(result.error.hint().contains("FlockMatchRules") and result.error.hint().contains("set_for_member()"),
@@ -230,14 +243,14 @@ func _rules_refused(t) -> void:
 			_rules({"pings": {"r".repeat(33): 30}}), _rules({"pings": {5: 30}}),
 			_rules({"pings": {"eu": -1}}), _rules({"pings": {"eu": 60001}}), _rules({"pings": {"eu": 32.5}}),
 			_rules({"pings": {"eu": "32"}}), _rules({"pings": {"eu": NAN}}), _rules({"pings": {"eu": 300, " eu ": 40}}), with_a_member]:
-		var refused: FlockResult = await t.await_request(provider.find_match("ranked", {}, rules))
+		var refused: FlockResult = await t.await_request(provider.find_match("ranked", rules))
 		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT,
 			"%s / %s / %s" % [rules.region, str(rules.skill), str(rules.pings)])
 		t.check(not refused.error.fix.is_empty(), refused.error.message)
 	t.equal(kit["http"].calls.size(), 0, "nothing is sent, not even the queue's lookup")
 
 	t.test("another player's rules on a search alone say how to search as a party")
-	var refused: FlockResult = await t.await_request(provider.find_match("ranked", {}, with_a_member))
+	var refused: FlockResult = await t.await_request(provider.find_match("ranked", with_a_member))
 	t.check(refused.error.fix.contains("FlockParty.find_match()"), refused.error.fix)
 	_matching._free(kit)
 
@@ -253,7 +266,7 @@ func _rules_refused(t) -> void:
 	var bad_member := FlockMatchRules.new()
 	bad_member.set_for_member(FRIEND, _rules({"region": "r".repeat(40)}))
 	for rules in [seventeen, nested, bad_member]:
-		refused = await t.await_request((kit["party"] as FlockParty).find_match("squad", {}, rules))
+		refused = await t.await_request((kit["party"] as FlockParty).find_match("squad", rules))
 		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)
 		t.check(not refused.error.fix.is_empty(), refused.error.message)
 	t.check(refused.error.message.contains(FRIEND), "the member's bad value names the member: " + refused.error.message)

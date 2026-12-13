@@ -2,12 +2,13 @@ class_name FlockMatchRules
 extends RefCounted
 
 ## What a search is matched on, for a queue whose rules match players by region or
-## skill (set on the queue in the Flock dashboard). Passed to
+## skill (set on the queue in the Flock dashboard), and the game's own data on the
+## search ([member attributes]). Passed to
 ## [method FlockMultiplayerProvider.find_match] and [method FlockParty.find_match].
 ##
 ## [b]Only what is set is sent.[/b] A queue that matches by region needs a
 ## [member region] for every player, and one that matches by skill a [member skill]:
-## a search without it is refused with `matchmaking.search_input_required`. A queue
+## a search without it is refused with [code]matchmaking.search_input_required[/code]. A queue
 ## without such rules keeps what is sent; one with teams still balances them by
 ## [member skill] (a player without one counts as the average). A value out of
 ## range is refused before sending.
@@ -16,7 +17,7 @@ extends RefCounted
 ## rules.region = "eu-west"
 ## rules.skill = 1450
 ## rules.pings = {"eu-west": 32, "us-east": 95}
-## var result: FlockResult = await Flock.multiplayer_service.find_match("ranked", {}, rules).completed
+## var result: FlockResult = await Flock.multiplayer_service.find_match("ranked", rules).completed
 ## [/codeblock]
 ##
 ## [b]A party.[/b] The leader's values count for every member;
@@ -38,6 +39,10 @@ var skill: Variant = null
 ## matches by region may count a player whose ping to the match's region is low
 ## enough as being in it.
 var pings: Dictionary = {}
+## The game's own data on the search, which the server keeps with it and never
+## reads (comfortably under 4 KB as JSON). Empty sends none. A party's search
+## carries the leader's: a member's own rules ([method set_for_member]) carry none.
+var attributes: Dictionary = {}
 
 ## Player id -> that member's own rules, for a party's search.
 var _members: Dictionary = {}

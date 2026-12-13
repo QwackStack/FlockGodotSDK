@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -24,13 +24,13 @@ namespace Flock
         internal bool Wraps(GodotObject provider) =>
             GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
 
-        /// <summary>Extensions <c>get_texture</c> can decode on this engine.</summary>
+        /// <summary>Extensions <c>GetTextureAsync</c> can decode on this engine.</summary>
         /// <remarks>
-        /// <para>Read this to decide whether an asset is worth asking for as a texture — <c>FlockAsset.normalized_extension</c> is what to compare against. The suite pins this list against the decoders themselves in both directions, so it cannot quietly claim a format the SDK does not actually handle.</para>
-        /// <para><c>tga</c>, <c>dds</c>, <c>ktx</c> and <c>svg</c> have no magic bytes this SDK recognises, so an asset in one of those formats can only be decoded when the server reported an <c>extension_type</c> — see <c>FlockAsset.has_extension_type</c>.</para>
+        /// <para>Read this to decide whether an asset is worth asking for as a texture — <c>FlockAsset.NormalizedExtension</c> is what to compare against. The suite pins this list against the decoders themselves in both directions, so it cannot quietly claim a format the SDK does not actually handle.</para>
+        /// <para><c>tga</c>, <c>dds</c>, <c>ktx</c> and <c>svg</c> have no magic bytes this SDK recognises, so an asset in one of those formats can only be decoded when the server reported an <c>extension_type</c> — see <c>FlockAsset.HasExtensionType</c>.</para>
         /// </remarks>
         public static readonly string[] IMAGE_EXTENSIONS = { "jpg", "jpeg", "png", "webp", "bmp", "tga", "svg", "ktx", "dds" };
-        /// <summary>Extensions <c>get_audio_stream</c> can decode on this engine.</summary>
+        /// <summary>Extensions <c>GetAudioStreamAsync</c> can decode on this engine.</summary>
         /// <remarks>
         /// <para><c>mp3</c>, <c>ogg</c>/<c>oga</c> and <c>wav</c> are all identifiable from their own bytes, so audio decodes even when the server reports no extension at all.</para>
         /// </remarks>
@@ -90,7 +90,7 @@ namespace Flock
 
         /// <summary>The asset decoded as a texture.</summary>
         /// <remarks>
-        /// <para>Completes with an <c>ImageTexture</c>. Fails with <c>FlockError.ASSET_DECODE_FAILED</c> when the bytes are not an image this engine can read — check <c>FlockAsset.extension_type</c> first.</para>
+        /// <para>Completes with an <c>ImageTexture</c>. Fails with <c>FlockError.ASSET_DECODE_FAILED</c> when the bytes are not an image this engine can read — check <c>FlockAsset.ExtensionType</c> first.</para>
         /// </remarks>
         public async Task<FlockResult<ImageTexture>> GetTextureAsync(string assetId, CancellationToken cancellationToken = default)
         {
@@ -137,7 +137,7 @@ namespace Flock
         public string CacheDirectory =>
             _provider.Call("cache_directory").AsString();
 
-        /// <summary>Whether asset bytes are being kept at all — <c>FlockConfig.asset_cache_enabled</c>.</summary>
+        /// <summary>Whether asset bytes are being kept at all — <c>FlockConfig.AssetCacheEnabled</c>.</summary>
         public bool IsCaching =>
             _provider.Call("is_caching").AsBool();
     }

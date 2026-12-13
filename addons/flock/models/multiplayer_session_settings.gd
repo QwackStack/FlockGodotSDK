@@ -1,4 +1,4 @@
-class_name FlockSessionSettings
+class_name FlockMultiplayerSessionSettings
 extends RefCounted
 
 ## How a session is set up: whether anyone may find and join it, whether it takes
@@ -11,11 +11,12 @@ extends RefCounted
 ## hosting and "unchanged" in [method FlockMultiplayerSession.update]: set only what
 ## the call should change. A value of another type is refused before sending.
 ## [codeblock]
-## var settings := FlockSessionSettings.new()
+## var settings := FlockMultiplayerSessionSettings.new()
 ## settings.public = true
 ## settings.mode = "duel"
 ## settings.map = "dunes"
-## var result: FlockResult = await Flock.multiplayer_service.host_session(4, {}, true, settings).completed
+## settings.max_players = 4
+## var result: FlockResult = await Flock.multiplayer_service.host_session(settings).completed
 ## [/codeblock]
 
 ## A [bool]. True lists the session in [method FlockMultiplayerProvider.browse_sessions],
@@ -39,3 +40,7 @@ var max_players: Variant = null
 ## A [Dictionary]: the game's own data on the session (comfortably under 4 KB as
 ## JSON). In update() it replaces all of the old data; an empty one clears it.
 var data: Variant = null
+## A [bool], when hosting or quick-joining only: true (the default) keeps out players
+## on another game version; false lets every version join. update() refuses it: a
+## session keeps the choice it was hosted with.
+var same_version_only: Variant = null

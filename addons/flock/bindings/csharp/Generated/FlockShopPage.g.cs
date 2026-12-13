@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>One page of shops, plus enough to know whether there are more.</summary>
     /// <remarks>
-    /// <para><b>This route pages, and the server's own default page is 10.</b> A game that reads the first page and stops can silently see a fraction of what exists — no error, no warning, just a short list. <c>has_more</c> puts that question on the type rather than leaving arithmetic at every call site.</para>
+    /// <para><b>This route pages, and the server's own default page is 10.</b> A game that reads the first page and stops can silently see a fraction of what exists — no error, no warning, just a short list. <c>HasMore</c> puts that question on the type rather than leaving arithmetic at every call site.</para>
     /// <para>The SDK asks for a larger page than the server's default, which makes the common case one request without pretending paging has gone away.</para>
     /// </remarks>
     public sealed partial class FlockShopPage
@@ -48,7 +48,7 @@ namespace Flock
 
         /// <summary>True when shops exist beyond this page.</summary>
         /// <remarks>
-        /// <para>Compares what has been seen against <c>total</c> rather than asking whether this page came back full: a final page that happens to be exactly <c>limit</c> long would otherwise look like there is more, costing one empty request to disprove.</para>
+        /// <para>Compares what has been seen against <c>Total</c> rather than asking whether this page came back full: a final page that happens to be exactly <c>Limit</c> long would otherwise look like there is more, costing one empty request to disprove.</para>
         /// </remarks>
         public bool HasMore =>
             _handle == null ? default : _handle.Call("has_more").AsBool();

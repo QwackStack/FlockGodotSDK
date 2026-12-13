@@ -123,9 +123,9 @@ func _holding(t, seats: Array = [HOST, FRIEND], player: String = HOST, options: 
 	return kit
 
 
-## The engine warnings printed while [param body] runs, through a Logger (Godot
-## 4.5 and later); ["no logger"] on an engine without one.
-func _warnings_during(body: Callable) -> Array:
+## The engine warnings (or, with [param errors], errors) printed while [param body]
+## runs, through a Logger (Godot 4.5 and later); ["no logger"] on an engine without one.
+func _warnings_during(body: Callable, errors: bool = false) -> Array:
 	if not ClassDB.class_exists("Logger"):
 		await body.call()
 		return ["no logger"]
@@ -134,7 +134,7 @@ func _warnings_during(body: Callable) -> Array:
 		"extends Logger",
 		"var warnings: Array = []",
 		"func _log_error(_function, _file, _line, code, rationale, _notify, type, _backtraces):",
-		"\tif type == ERROR_TYPE_WARNING:",
+		"\tif type == %s:" % ("ERROR_TYPE_ERROR" if errors else "ERROR_TYPE_WARNING"),
 		"\t\twarnings.append(str(rationale) if str(rationale) != \"\" else str(code))",
 	])
 	source.reload()
@@ -174,6 +174,24 @@ func _hosting(t) -> void:
 	t.equal(loop._listener_count(), 1)
 	t.equal(held._heartbeat_seconds, 20.0)
 
+	t.test("what the server sets is read-only: assigning it changes nothing, and an error says how to change it")
+	var refusals: Array = await _warnings_during(func() -> void:
+		held.public = true
+		held.max_players = 99
+		held.join_code = "FORGED", true)
+	t.check(not held.public and held.max_players == 8 and held.join_code != "FORGED", "unchanged")
+	if refusals != ["no logger"]:
+		t.equal(refusals.size(), 3, str(refusals))
+		t.check(str(refusals[0]).contains("FlockMultiplayerSession.public is read-only") and str(refusals[0]).contains("update()"), str(refusals))
+	t.check(held.data.is_read_only() and held.players.is_read_only() and held.connection.is_read_only(),
+		"the containers it hands out cannot be changed in place either")
+	var connection_refusal: Array = await _warnings_during(func() -> void: held.connection = {}, true)
+	if connection_refusal != ["no logger"]:
+		t.check(str(connection_refusal).contains("publish_connection()"), "the connection's fix names the call that publishes it: " + str(connection_refusal))
+	held.relay_mode = FlockMultiplayerSession.RelayMode.ALWAYS
+	t.equal(held.relay_mode, FlockMultiplayerSession.RelayMode.ALWAYS, "counter-case: the game's own setting stays writable")
+	held.relay_mode = FlockMultiplayerSession.RelayMode.WHEN_NEEDED
+
 	t.test("get_my_session hands back the same object")
 	http.routes = {CURRENT: [{"text": PartySuite._enveloped(_session([HOST]))}]}
 	var again: FlockResult = await t.await_request(provider.get_my_session())
@@ -181,23 +199,32 @@ func _hosting(t) -> void:
 	t.equal(loop._listener_count(), 1, "and one listener")
 	_free(kit)
 
-	t.test("seats, data and an open version are sent when given; the data reads back")
+	t.test("seats, data and an open version set in the settings are sent; the data reads back")
 	kit = _kit(t)
 	hosted = PartySuite._enveloped(_session([HOST], HOST, {"max_players": 4, "data": '{"map":"dunes","round":2}'}))
 	kit["http"].routes = {HEARTBEAT: [{"text": hosted}], CREATE: [{"text": hosted}]}
-	result = await t.await_request(kit["provider"].host_session(4, {"map": "dunes", "round": 2.0}, false))
+	var settings := FlockMultiplayerSessionSettings.new()
+	settings.max_players = 4
+	settings.data = {"map": "dunes", "round": 2.0}
+	settings.same_version_only = false
+	result = await t.await_request(kit["provider"].host_session(settings))
 	t.equal(kit["http"].bodies[CREATE], '{"data":{"map":"dunes","round":2},"max_players":4,"same_version_only":false}')
 	t.equal((result.value as FlockMultiplayerSession).data, {"map": "dunes", "round": 2.0}, "numbers read back as JSON gives them")
 
 	t.test("a seat count outside 2 to 16 is refused before anything is sent, with a fix")
 	for seats in [1, 17, -1]:
-		var refused: FlockResult = await t.await_request(kit["provider"].host_session(seats))
+		var seat_settings := FlockMultiplayerSessionSettings.new()
+		seat_settings.max_players = seats
+		var refused: FlockResult = await t.await_request(kit["provider"].host_session(seat_settings))
 		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)
-		t.check(refused.error.fix.contains("host_session()"), refused.error.fix)
+		t.check(refused.error.message.contains("host_session()"), refused.error.message)
+		t.check(refused.error.fix.contains("max_players"), refused.error.fix)
 	t.test("data JSON cannot carry is refused before sending")
-	var not_json: FlockResult = await t.await_request(kit["provider"].host_session(4, {"at": Vector2(1, 2)}))
+	var not_json_settings := FlockMultiplayerSessionSettings.new()
+	not_json_settings.data = {"at": Vector2(1, 2)}
+	var not_json: FlockResult = await t.await_request(kit["provider"].host_session(not_json_settings))
 	t.equal(not_json.error_code(), FlockError.INVALID_ARGUMENT)
-	t.check(not_json.error.message.contains("data"), not_json.error.message)
+	t.check(not_json.error.message.contains("settings.data"), not_json.error.message)
 	t.equal(kit["http"].count(CREATE), 1)
 	_free(kit)
 

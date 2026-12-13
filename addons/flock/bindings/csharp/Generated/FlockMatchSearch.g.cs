@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,9 +14,9 @@ namespace Flock
 {
     /// <summary>The signed-in player's search for a match: in a queue alone, or with their party, until the server matches it or it ends another way.</summary>
     /// <remarks>
-    /// <para><b>A match hands back its session.</b> The server seats the matched players in a session (a new one, hosted by the player who waited longest); <c>matched</c> carries it as the <see cref="FlockMultiplayerSession"/> the SDK keeps, the same object <c>FlockMultiplayerProvider.get_my_session</c> answers, kept up to date and seated from then on. When the game's multiplayer settings create no session on a match, or the seat was lost before it could be read, <c>ended</c> with <c>END_MATCHED</c> comes alone and <c>session</c> stays null.</para>
-    /// <para><b>A party searches as one.</b> Its leader calls <c>FlockParty.find_match</c>; every member's game, the leader's too, hears the search through <c>FlockParty.search_started</c> and follows it to the same match. Any member's <c>cancel</c> stops it for the whole party, and the server stops it when the party changes (a player joins, leaves or is removed, or it is disbanded).</para>
-    /// <para><b>The SDK keeps it.</b> A player searches once at a time per game, and the search hears its changes in the background. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.multiplayer_read_again_seconds</c>.</para>
+    /// <para><b>A match hands back its session.</b> The server seats the matched players in a session (a new one, hosted by the player who waited longest); <c>Matched</c> carries it as the <see cref="FlockMultiplayerSession"/> the SDK keeps, the same object <c>FlockMultiplayerProvider.GetMySessionAsync</c> answers, kept up to date and seated from then on. When the game's multiplayer settings create no session on a match, or the seat was lost before it could be read, <c>Ended</c> with <c>END_MATCHED</c> comes alone and <c>Session</c> stays null.</para>
+    /// <para><b>A party searches as one.</b> Its leader calls <c>FlockParty.FindMatchAsync</c>; every member's game, the leader's too, hears the search through <c>FlockParty.SearchStarted</c> and follows it to the same match. Any member's <c>CancelAsync</c> stops it for the whole party, and the server stops it when the party changes (a player joins, leaves or is removed, or it is disbanded).</para>
+    /// <para><b>The SDK keeps it.</b> A player searches once at a time per game, and the search hears its changes in the background. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.MultiplayerReadAgainSeconds</c>.</para>
     /// <para><b>Quitting cancels it:</b> as the game closes, the SDK sends the cancel, waiting at most a second, so a player who has gone is not matched once it gets through (a Web export cannot send it; the server lets the search run out instead). Signing out cancels it too.</para>
     /// <para><b>Signals arrive on a later frame</b>, with the search already up to date.</para>
     /// <para><b>In C#</b>, one object stands for each one, so every call that answers it answers the same object; its properties read it as it is now, and its events are its signals. As in GDScript, a handler does not keep it alive: the SDK holds it while it is the player's, and the game after that; a handler that is a method of a node that was freed is dropped, and a handler that throws does not stop the others. A list property builds a new array on each read.</para>
@@ -25,7 +25,7 @@ namespace Flock
     {
         private readonly GodotObject _handle;
 
-        /// <summary>Why a search ended: <c>end_reason</c> and <c>ended</c>. An open set: compare with these constants and keep a default. The server matched it; <c>session</c> holds the session it seated the player in.</summary>
+        /// <summary>Why a search ended: <c>EndReason</c> and <c>Ended</c>. An open set: compare with these constants and keep a default. The server matched it; <c>Session</c> holds the session it seated the player in.</summary>
         public const string END_MATCHED = "matched";
         /// <summary>This game or, in a party, another member's game cancelled it.</summary>
         public const string END_CANCELLED = "cancelled";
@@ -33,7 +33,7 @@ namespace Flock
         public const string END_EXPIRED = "expired";
         /// <summary>The party changed while it searched: a player joined, left or was removed, the leader hosted a session for the party, or the party was disbanded or ended here. Its leader can search again.</summary>
         public const string END_PARTY_CHANGED = "party_changed";
-        /// <summary>The sign-in the search belonged to ended: a sign-out, another player signing in, the sign-in expiring, or <c>FlockClient.initialize</c> running again.</summary>
+        /// <summary>The sign-in the search belonged to ended: a sign-out, another player signing in, the sign-in expiring, or <c>FlockClient.Initialize</c> running again.</summary>
         public const string END_SIGNED_OUT = "signed_out";
 
         /// <summary>The search's id, one per player (in a party, each member's search has its own).</summary>
@@ -46,9 +46,9 @@ namespace Flock
         public string PartyId => _handle.Get("party_id").AsString();
 
         /// <summary>The session the match seated the player in, once matched; null until then, and when no session was read (see the class description).</summary>
-        public FlockMultiplayerSession Session => FlockConvert.Model(_handle.Get("session"), o => FlockMultiplayerSession.For(o));
+        public FlockMultiplayerSession? Session => FlockConvert.Model(_handle.Get("session"), o => FlockMultiplayerSession.For(o));
 
-        /// <summary>The server matched the search and seated the player in <paramref name="session"/>. Raised just before <c>ended</c> with <c>END_MATCHED</c>.</summary>
+        /// <summary>The server matched the search and seated the player in <paramref name="session"/>. Raised just before <c>Ended</c> with <c>END_MATCHED</c>.</summary>
         public event Action<FlockMultiplayerSession> Matched;
 
         /// <summary>The search stopped, raised once, with <paramref name="reason"/> one of the <c>END_</c> constants or a reason the server added. Its calls are refused from then on.</summary>
@@ -69,7 +69,7 @@ namespace Flock
         public bool HasEnded =>
             _handle == null ? default : _handle.Call("has_ended").AsBool();
 
-        /// <summary>Empty while the search runs; one of the <c>END_</c> constants (or a reason the server added) once it has ended. A search whose sign-in ended reads <c>END_SIGNED_OUT</c> at once, before <c>ended</c> reaches the game.</summary>
+        /// <summary>Empty while the search runs; one of the <c>END_</c> constants (or a reason the server added) once it has ended. A search whose sign-in ended reads <c>END_SIGNED_OUT</c> at once, before <c>Ended</c> reaches the game.</summary>
         public string EndReason =>
             _handle == null ? default : _handle.Call("end_reason").AsString();
 

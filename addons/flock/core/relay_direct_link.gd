@@ -368,7 +368,7 @@ func keep_time(now: int) -> void:
 		_OFFERING:
 			_offer_when_due(now)
 			if now >= _offer_until:
-				_give_up("it never offered its addresses: it may use RELAY_ALWAYS, run an earlier version of the Flock SDK, or have no network open to it")
+				_give_up("it never offered its addresses: its relay_mode may be RelayMode.ALWAYS, run an earlier version of the Flock SDK, or have no network open to it")
 		_PROBING:
 			_offer_when_due(now)
 			if now >= _next_probe:

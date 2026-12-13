@@ -177,7 +177,9 @@ func _searching(t) -> void:
 
 	t.test("find_match looks the queue up by its name, spaces around it dropped, then searches in it")
 	http.routes = {BY_NAME: [{"text": _queue("Ranked Duel")}], CREATE: [{"text": _made([_ticket()])}]}
-	var result: FlockResult = await t.await_request(provider.find_match("  Ranked Duel\n", {"mode": "duel", "round": 2.0}))
+	var with_attributes := FlockMatchRules.new()
+	with_attributes.attributes = {"mode": "duel", "round": 2.0}
+	var result: FlockResult = await t.await_request(provider.find_match("  Ranked Duel\n", with_attributes))
 	t.check(result.ok, str(result.error_code()))
 	t.equal(http.calls, [BY_NAME, CREATE] as Array[String])
 	t.check(http.last_url.ends_with("/v1/matchmaking/ticket"))
@@ -225,7 +227,9 @@ func _searching(t) -> void:
 
 	t.test("attributes JSON cannot carry are refused before anything is sent")
 	kit = _kit(t)
-	result = await t.await_request(kit["provider"].find_match("duel", {"spot": Vector2(1, 2)}))
+	var not_json := FlockMatchRules.new()
+	not_json.attributes = {"spot": Vector2(1, 2)}
+	result = await t.await_request(kit["provider"].find_match("duel", not_json))
 	t.equal(result.error_code(), FlockError.INVALID_ARGUMENT)
 	t.check(result.error.message.contains("attributes"), result.error.message)
 	t.equal(kit["http"].calls.size(), 0)

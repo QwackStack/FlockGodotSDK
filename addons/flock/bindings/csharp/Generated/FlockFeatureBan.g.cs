@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>One feature a player is banned from, and why.</summary>
     /// <remarks>
-    /// <para>Reached through <c>FlockPlayerBan.data</c>, keyed by the feature name.</para>
+    /// <para>Reached through <c>FlockPlayerBan.Data</c>, keyed by the feature name.</para>
     /// </remarks>
     public sealed partial class FlockFeatureBan
     {

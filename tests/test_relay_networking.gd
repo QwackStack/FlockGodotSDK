@@ -3,7 +3,7 @@ extends RefCounted
 ## G38 — Godot's networking through Flock's relay: [FlockRelayBridge] stands
 ## sockets on this device in front of the game's [ENetMultiplayerPeer] and
 ## carries their packets through a [FlockRelayConnection];
-## [member FlockMultiplayerSession.use_relay] says when
+## [member FlockMultiplayerSession.relay_mode] says when
 ## [method FlockMultiplayerSession.start_multiplayer] goes through it.
 ##
 ## The relay is the relay client suite's [code]FakeRelay[/code] on the loopback,
@@ -288,12 +288,12 @@ func _prepare(kit: Dictionary, credentials: Dictionary) -> void:
 
 ## A host holding the session through [code]JoinSuite[/code], verifying [param verify],
 ## with Flock listing [param credentials].
-func _host(t, credentials: Dictionary, choice: String, verify: Array = [], name: String = "relay_host") -> Dictionary:
+func _host(t, credentials: Dictionary, choice: FlockMultiplayerSession.RelayMode, verify: Array = [], name: String = "relay_host") -> Dictionary:
 	var kit: Dictionary = await JoinSuite.new()._holding(t, HOST)
 	kit["http"].routes.erase(MINT_TOKEN)
 	kit["http"].routes[VERIFY] = verify if not verify.is_empty() else [{"text": JoinSuite._verified(FRIEND)}]
 	_prepare(kit, credentials)
-	kit["held"].use_relay = choice
+	kit["held"].relay_mode = choice
 	kit["api"] = DirectSuite.new()._api(t, name)
 	kit["name"] = name
 	kit["port"] = DirectSuite._free_port()
@@ -301,7 +301,7 @@ func _host(t, credentials: Dictionary, choice: String, verify: Array = [], name:
 
 
 ## A player holding the session with [param connection] published.
-func _player(t, credentials: Dictionary, choice: String, connection: Dictionary, name: String = "relay_player") -> Dictionary:
+func _player(t, credentials: Dictionary, choice: FlockMultiplayerSession.RelayMode, connection: Dictionary, name: String = "relay_player") -> Dictionary:
 	var kit: Dictionary = await JoinSuite.new()._holding(t, FRIEND, connection)
 	kit["http"].routes.erase(PUBLISH)
 	# Before the host's publish route, which its path contains.
@@ -309,7 +309,7 @@ func _player(t, credentials: Dictionary, choice: String, connection: Dictionary,
 	routes.merge(kit["http"].routes)
 	kit["http"].routes = routes
 	_prepare(kit, credentials)
-	kit["held"].use_relay = choice
+	kit["held"].relay_mode = choice
 	kit["api"] = DirectSuite.new()._api(t, name)
 	kit["name"] = name
 	return kit
@@ -342,24 +342,24 @@ func _choosing_the_way(t) -> void:
 	t.equal(opened.error_code(), FlockError.RELAY_LOST)
 	t.check(not opened.error.fix.is_empty(), "with a fix")
 
-	t.test("a use_relay that is none of the constants is refused before anything starts")
-	var host := await _host(t, _credentials(relay_port), "sometimes")
+	t.test("a relay_mode that is none of RelayMode's values is refused before anything starts")
+	var host := await _host(t, _credentials(relay_port), 7 as FlockMultiplayerSession.RelayMode)
 	var result: FlockResult = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 	t.equal(result.error_code(), FlockError.INVALID_ARGUMENT)
-	t.check(result.error.fix.contains("RELAY_WHEN_NEEDED"), result.error.fix)
+	t.check(result.error.fix.contains("RelayMode.WHEN_NEEDED"), result.error.fix)
 	t.equal(host["http"].count(CREDENTIALS), 0, "nothing asked of Flock")
 	await _drop(t, host)
 
-	t.test("a host with the relay off in the dashboard hosts directly, as RELAY_WHEN_NEEDED says, publishing mode direct")
-	host = await _host(t, _no_relay(relay_port), FlockMultiplayerSession.RELAY_WHEN_NEEDED)
+	t.test("a host with the relay off in the dashboard hosts directly, as RelayMode.WHEN_NEEDED says, publishing mode direct")
+	host = await _host(t, _no_relay(relay_port), FlockMultiplayerSession.RelayMode.WHEN_NEEDED)
 	result = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 	t.equal(_published(host).get("mode"), "direct")
 	t.check(host["held"]._relay == null, "no relay held")
 	await _drop(t, host)
 
-	t.test("counter-case: a RELAY_ALWAYS host with the relay off fails with relay_not_offered, and frees its port")
-	host = await _host(t, _no_relay(relay_port), FlockMultiplayerSession.RELAY_ALWAYS)
+	t.test("counter-case: a RelayMode.ALWAYS host with the relay off fails with relay_not_offered, and frees its port")
+	host = await _host(t, _no_relay(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS)
 	result = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 	t.equal(result.error_code(), FlockError.RELAY_NOT_OFFERED)
 	t.equal(host["http"].count(PUBLISH), 0, "nothing published")
@@ -369,7 +369,7 @@ func _choosing_the_way(t) -> void:
 	await _drop(t, host)
 
 	t.test("a start cancelled while its relay opens lets the port go at once: started again on it, it listens")
-	host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS)
+	host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS)
 	(host["provider"]._relay_timing as FlockRelayConnection.Timing).socket_round_seconds = 3.0  # the relay's first contact waits unanswered
 	fake.silent = true
 	var cancelled: FlockRequest = host["held"].start_multiplayer(host["port"], host["api"])
@@ -381,23 +381,23 @@ func _choosing_the_way(t) -> void:
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 	await _drop(t, host)
 
-	t.test("a host whose public address is unknown is told who can join: nobody from other networks with RELAY_NEVER, else through the relay alone")
-	var never := FlockMultiplayerProvider._public_address_unknown_warning("no STUN server answered", FlockMultiplayerSession.RELAY_NEVER)
-	var when_needed := FlockMultiplayerProvider._public_address_unknown_warning("no STUN server answered", FlockMultiplayerSession.RELAY_WHEN_NEEDED)
-	t.check(never.contains("only players on its own network") and never.contains("Set use_relay to RELAY_WHEN_NEEDED")
+	t.test("a host whose public address is unknown is told who can join: nobody from other networks with RelayMode.NEVER, else through the relay alone")
+	var never := FlockMultiplayerProvider._public_address_unknown_warning("no STUN server answered", FlockMultiplayerSession.RelayMode.NEVER)
+	var when_needed := FlockMultiplayerProvider._public_address_unknown_warning("no STUN server answered", FlockMultiplayerSession.RelayMode.WHEN_NEEDED)
+	t.check(never.contains("only players on its own network") and never.contains("Set relay_mode to RelayMode.WHEN_NEEDED")
 		and not never.contains("join only through"), never)
 	t.check(when_needed.contains("join only through Flock's relay") and when_needed.contains("switched off"), when_needed)
 
-	t.test("a RELAY_NEVER host asks Flock for no relay and publishes mode direct")
-	host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_NEVER)
+	t.test("a RelayMode.NEVER host asks Flock for no relay and publishes mode direct")
+	host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.NEVER)
 	result = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 	t.equal(_published(host).get("mode"), "direct")
 	t.equal(host["http"].count(CREDENTIALS), 0)
 	await _drop(t, host)
 
-	t.test("a RELAY_ALWAYS host publishes its relay address alone, and listens on this device only")
-	host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS)
+	t.test("a RelayMode.ALWAYS host publishes its relay address alone, and listens on this device only")
+	host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS)
 	result = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 	var published := _published(host)
@@ -417,21 +417,21 @@ func _choosing_the_way(t) -> void:
 		DirectSuite.new()._drop_api(t, client_api, "relay_lan_probe")
 	await _drop(t, host)
 
-	t.test("counter-case: a RELAY_ALWAYS player against a host that published no relay address fails with relay_not_offered")
-	var player := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS,
+	t.test("counter-case: a RelayMode.ALWAYS player against a host that published no relay address fails with relay_not_offered")
+	var player := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS,
 		{"mode": "direct", "address": "127.0.0.1", "port": 7777})
 	result = await t.await_request(player["held"].start_multiplayer(7777, player["api"]), 5.0)
 	t.equal(result.error_code(), FlockError.RELAY_NOT_OFFERED)
-	t.check(result.error.fix.contains("RELAY_WHEN_NEEDED"), result.error.fix)
+	t.check(result.error.fix.contains("RelayMode.WHEN_NEEDED"), result.error.fix)
 	t.equal(player["http"].count(CREDENTIALS), 0, "no relay opened")
 	await _drop(t, player)
 
-	t.test("counter-case: a RELAY_NEVER player against a host through the relay alone fails with could_not_connect")
-	player = await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_NEVER,
+	t.test("counter-case: a RelayMode.NEVER player against a host through the relay alone fails with could_not_connect")
+	player = await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.NEVER,
 		{"mode": "relay", "relay_address": "127.0.0.1:50000", "relay_server": "127.0.0.1:%d" % relay_port})
 	result = await t.await_request(player["held"].start_multiplayer(7777, player["api"]), 5.0)
 	t.equal(result.error_code(), FlockError.COULD_NOT_CONNECT)
-	t.check(result.error.message.contains("RELAY_NEVER") and result.error.fix.contains("RELAY_WHEN_NEEDED"), result.error.describe())
+	t.check(result.error.message.contains("RelayMode.NEVER") and result.error.fix.contains("RelayMode.WHEN_NEEDED"), result.error.describe())
 	t.equal(player["http"].count(CREDENTIALS), 0, "no relay opened")
 	await _drop(t, player)
 	fake.queue_free()
@@ -440,7 +440,7 @@ func _choosing_the_way(t) -> void:
 ## Starts a host with [param choice] and a player with [param player_choice]
 ## against it, the player seeing the host's published connection (with
 ## [param edit] applied). Holds "host", "player", "result".
-func _start_both(t, relay_port: int, choice: String, player_choice: String, verify: Array = [],
+func _start_both(t, relay_port: int, choice: FlockMultiplayerSession.RelayMode, player_choice: FlockMultiplayerSession.RelayMode, verify: Array = [],
 		edit: Callable = Callable(), connect_timeout_milliseconds: int = 500, approve: Callable = Callable()) -> Dictionary:
 	var host := await _host(t, _credentials(relay_port), choice, verify)
 	if approve.is_valid():
@@ -482,8 +482,8 @@ func _playing_through_the_relay(t) -> void:
 	var fake: RelaySuite.FakeRelay = RelaySuite.new()._relay(t)
 	var relay_port := fake.udp.get_local_port()
 
-	t.test("a RELAY_ALWAYS player reaches a RELAY_WHEN_NEEDED host through the relay, is let in after its token, and packets pass both ways")
-	var both := await _start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_ALWAYS)
+	t.test("a RelayMode.ALWAYS player reaches a RelayMode.WHEN_NEEDED host through the relay, is let in after its token, and packets pass both ways")
+	var both := await _start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.ALWAYS)
 	var host: Dictionary = both["host"]
 	var player: Dictionary = both["player"]
 	var result: FlockResult = both["result"]
@@ -509,10 +509,10 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, host)
 
 	t.test("a start replaced while it publishes its seat (hosting moved, the game started again) sends that relay address no more")
-	var mover := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, [], "relay_host_moving")
+	var mover := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, [], "relay_host_moving")
 	var hosted: FlockResult = await t.await_request(mover["held"].start_multiplayer(mover["port"], mover["api"]), 5.0)
 	t.check(hosted.ok, hosted.error.describe() if not hosted.ok else "")
-	var seating := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, _published(mover), "relay_player_moving")
+	var seating := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, _published(mover), "relay_player_moving")
 	seating["http"].retry_base_delay_seconds = 0.05
 	seating["http"].retry_use_jitter = false
 	seating["http"].routes[SEAT] = [PartySuite._refusal(503, "", "Busy").merged({"held": true}),
@@ -533,7 +533,7 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, seating)
 
 	t.test("a start replaced while its relay logins are read stops its relay opening: the relay is asked for no address for it")
-	var opener := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, _published(mover), "relay_player_opening")
+	var opener := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, _published(mover), "relay_player_opening")
 	opener["http"].routes[CREDENTIALS] = [_credentials(relay_port).merged({"held": true})]
 	var allocations_before: int = fake.received.get(FlockRelayWire.ALLOCATE, 0)
 	var opening_start: FlockRequest = opener["held"].start_multiplayer(7777, opener["api"], 5.0)
@@ -553,7 +553,7 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, mover)
 
 	t.test("counter-case: a player the host's Flock check refuses through the relay is told join_refused, and the game never sees it")
-	both = await _start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_ALWAYS,
+	both = await _start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.ALWAYS,
 		[JoinSuite._refused(422, "multiplayer.invalid_join_token", "Join token is invalid or expired")])
 	t.equal(both["result"].error_code(), FlockError.JOIN_REFUSED)
 	t.equal(both["host"]["joined"], [], "the host's game saw nobody")
@@ -561,8 +561,8 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, both["player"])
 	await _drop(t, both["host"])
 
-	t.test("a RELAY_WHEN_NEEDED player off the host's network goes through the relay, though the host published a public address")
-	both = await _start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_WHEN_NEEDED,
+	t.test("a RelayMode.WHEN_NEEDED player off the host's network goes through the relay, though the host published a public address")
+	both = await _start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.WHEN_NEEDED,
 		[], func(connection: Dictionary) -> Dictionary:
 			connection["address"] = "127.0.0.1"
 			connection["public_address"] = "127.0.0.1"
@@ -577,8 +577,8 @@ func _playing_through_the_relay(t) -> void:
 	_stun = DirectSuite.StunServer.new()
 	t.root.add_child(_stun)
 	_stun.open()
-	t.test("a RELAY_WHEN_NEEDED player on the host's network (the same public address) connects to its LAN address, opening no relay")
-	both = await _start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_WHEN_NEEDED,
+	t.test("a RelayMode.WHEN_NEEDED player on the host's network (the same public address) connects to its LAN address, opening no relay")
+	both = await _start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.WHEN_NEEDED,
 		[], func(connection: Dictionary) -> Dictionary:
 			connection["public_address"] = _stun.public_address
 			connection["lan_addresses"] = ["127.0.0.1"]
@@ -591,7 +591,7 @@ func _playing_through_the_relay(t) -> void:
 
 	t.test("a LAN address that does not answer is tried for %s s, then the relay" % FlockRelayPlay.LAN_TRY_SECONDS)
 	var began := Time.get_ticks_msec()
-	both = await _start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_WHEN_NEEDED,
+	both = await _start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.WHEN_NEEDED,
 		[], func(connection: Dictionary) -> Dictionary:
 			connection["public_address"] = _stun.public_address
 			connection["lan_addresses"] = ["127.0.0.1"]
@@ -604,7 +604,7 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, both["host"])
 
 	t.test("counter-case: a host that answers on the LAN but takes longer than %s s to let the player in keeps it on the LAN" % FlockRelayPlay.LAN_TRY_SECONDS)
-	both = await _start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_WHEN_NEEDED,
+	both = await _start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.WHEN_NEEDED,
 		[], func(connection: Dictionary) -> Dictionary:
 			connection["public_address"] = _stun.public_address
 			connection["lan_addresses"] = ["127.0.0.1"]
@@ -618,7 +618,7 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, both["host"])
 
 	t.test("a host that published no public address may be on any network: a player goes through the relay, not to its LAN address")
-	both = await _start_both(t, relay_port, FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_WHEN_NEEDED,
+	both = await _start_both(t, relay_port, FlockMultiplayerSession.RelayMode.WHEN_NEEDED, FlockMultiplayerSession.RelayMode.WHEN_NEEDED,
 		[], func(connection: Dictionary) -> Dictionary:
 			connection.erase("public_address")
 			connection["lan_addresses"] = ["127.0.0.1"]
@@ -632,7 +632,7 @@ func _playing_through_the_relay(t) -> void:
 	_stun = null
 
 	# One provider's shut-down closes every relay in the process, as a game's own does: the host's tests go first.
-	var host_only := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_WHEN_NEEDED)
+	var host_only := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.WHEN_NEEDED)
 	result = await t.await_request(host_only["held"].start_multiplayer(host_only["port"], host_only["api"]), 5.0)
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 
@@ -647,13 +647,13 @@ func _playing_through_the_relay(t) -> void:
 		opened_to.append_array(client["openings"])
 	t.check("192.0.2.77" in opened_to, str(opened_to))
 
-	t.test("a RELAY_WHEN_NEEDED player whose own relay cannot open connects to the host's public address instead")
+	t.test("a RelayMode.WHEN_NEEDED player whose own relay cannot open connects to the host's public address instead")
 	var direct_too := _published(host_only)
 	direct_too["address"] = "127.0.0.1"
 	direct_too["port"] = host_only["port"]
 	direct_too.erase("lan_address")
 	direct_too.erase("lan_addresses")
-	var fallback := await _player(t, _no_relay(relay_port), FlockMultiplayerSession.RELAY_WHEN_NEEDED, direct_too)
+	var fallback := await _player(t, _no_relay(relay_port), FlockMultiplayerSession.RelayMode.WHEN_NEEDED, direct_too)
 	result = await t.await_request(fallback["held"].start_multiplayer(7777, fallback["api"]), 10.0)
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 	t.equal(fallback["http"].count(CREDENTIALS) >= 1 and fallback["http"].count(SEAT) == 0, true, "the relay was asked for, then the host reached directly")
@@ -662,7 +662,7 @@ func _playing_through_the_relay(t) -> void:
 	t.test("counter-case: when the public address does not answer either, the failure is the relay's, with its fix, naming that address")
 	var nobody := direct_too.duplicate()
 	nobody["port"] = DirectSuite._free_port()
-	fallback = await _player(t, _no_relay(relay_port), FlockMultiplayerSession.RELAY_WHEN_NEEDED, nobody)
+	fallback = await _player(t, _no_relay(relay_port), FlockMultiplayerSession.RelayMode.WHEN_NEEDED, nobody)
 	fallback["provider"]._connect_give_up_milliseconds = 1500
 	result = await t.await_request(fallback["held"].start_multiplayer(7777, fallback["api"]), 10.0)
 	t.equal(result.error_code(), FlockError.RELAY_NOT_OFFERED)
@@ -670,8 +670,8 @@ func _playing_through_the_relay(t) -> void:
 		result.error.describe())
 	await _drop(t, fallback)
 
-	t.test("counter-case: a RELAY_ALWAYS player whose relay cannot open never tries the public address")
-	fallback = await _player(t, _no_relay(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, direct_too)
+	t.test("counter-case: a RelayMode.ALWAYS player whose relay cannot open never tries the public address")
+	fallback = await _player(t, _no_relay(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, direct_too)
 	result = await t.await_request(fallback["held"].start_multiplayer(7777, fallback["api"]), 10.0)
 	t.equal(result.error_code(), FlockError.RELAY_NOT_OFFERED)
 	t.check(not result.error.message.contains("did not answer"), result.error.message)
@@ -680,7 +680,7 @@ func _playing_through_the_relay(t) -> void:
 	t.test("a player opens its relay address on the host's relay server only: Flock listing none there is relay_not_offered")
 	var elsewhere := _published(host_only)
 	elsewhere["relay_server"] = "turn.elsewhere.example:3478"
-	var other_server := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, elsewhere)
+	var other_server := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, elsewhere)
 	result = await t.await_request(other_server["held"].start_multiplayer(7777, other_server["api"]), 5.0)
 	t.equal(result.error_code(), FlockError.RELAY_NOT_OFFERED)
 	t.check(result.error.message.contains("turn.elsewhere.example:3478"), result.error.message)
@@ -689,7 +689,7 @@ func _playing_through_the_relay(t) -> void:
 
 	t.test("a start that stops after the relay opened but before it plays gives the relay back (the join token refused)")
 	var running_before := FlockRelayConnection._running.size()
-	var no_token := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, _published(host_only))
+	var no_token := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, _published(host_only))
 	no_token["http"].routes[MINT_TOKEN] = [PartySuite._refusal(403, "multiplayer.kicked", "You were removed from this session")]
 	result = await t.await_request(no_token["held"].start_multiplayer(7777, no_token["api"]), 5.0)
 	t.equal(result.error_code(), "multiplayer.kicked")
@@ -699,7 +699,7 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, no_token)
 
 	t.test("a relay lost before the host let the player in fails the start as relay_lost at once, not as a host that never answered")
-	var lost_kit := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, _published(host_only))
+	var lost_kit := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, _published(host_only))
 	var stopped_relay := RecordingConnection.new()
 	stopped_relay.login = {"host": "127.0.0.1", "port": relay_port, "way": FlockRelayWire.WAY_UDP}
 	stopped_relay._state = FlockRelayConnection._CLOSED
@@ -718,7 +718,7 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, lost_kit)
 
 	t.test("a relay told lost while the player joins fails the start alone: the session raises no relay_lost beside it")
-	lost_kit = await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, _published(host_only))
+	lost_kit = await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, _published(host_only))
 	var losing := RecordingConnection.new()
 	losing.login = {"host": "127.0.0.1", "port": relay_port, "way": FlockRelayWire.WAY_UDP}
 	lost_held = lost_kit["held"]
@@ -741,7 +741,7 @@ func _playing_through_the_relay(t) -> void:
 	await _drop(t, lost_kit)
 
 	t.test("a seat refused by the server fails the player's start with the server's code, and gives the relay back")
-	var refused := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS, _published(host_only))
+	var refused := await _player(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS, _published(host_only))
 	refused["http"].routes[SEAT] = [PartySuite._refusal(422, "validation_error", "Validation failed")]
 	result = await t.await_request(refused["held"].start_multiplayer(7777, refused["api"]), 5.0)
 	t.equal(result.error_code(), "validation_error")
@@ -764,7 +764,7 @@ func _keeping_the_relay(t) -> void:
 		["the game setting another peer", func(kit: Dictionary) -> void: kit["api"].multiplayer_peer = OfflineMultiplayerPeer.new()]]
 	for case in cases:
 		t.test("%s gives the host's relay address back" % case[0])
-		var host := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS)
+		var host := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS)
 		var result: FlockResult = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 		t.check(result.ok, result.error.describe() if not result.ok else "")
 		var relay: FlockRelayConnection = host["held"]._relay
@@ -778,7 +778,7 @@ func _keeping_the_relay(t) -> void:
 		await _drop(t, host)
 
 	t.test("a relay that stops answering mid-game raises relay_lost once, with relay_lost's code")
-	var host := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS)
+	var host := await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS)
 	var result: FlockResult = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 	var lost := []
@@ -795,7 +795,7 @@ func _keeping_the_relay(t) -> void:
 
 	for when in ["Flock is set up again", "the game quits"]:
 		t.test("%s while a relay plays: it is let go at once, waiting for no frame" % when)
-		host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS)
+		host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS)
 		result = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 		t.check(result.ok, result.error.describe() if not result.ok else "")
 		var kept: FlockRelayConnection = host["held"]._relay
@@ -812,7 +812,7 @@ func _keeping_the_relay(t) -> void:
 		await _drop(t, host)
 
 	t.test("counter-case: a relay given back because the session ended raises no relay_lost")
-	host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RELAY_ALWAYS)
+	host = await _host(t, _credentials(relay_port), FlockMultiplayerSession.RelayMode.ALWAYS)
 	result = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
 	lost.clear()
 	host["held"].relay_lost.connect(func(error: FlockError) -> void: lost.append(error.code))

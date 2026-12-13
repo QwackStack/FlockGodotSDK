@@ -1,4 +1,4 @@
-class_name FlockSessionListPage
+class_name FlockMultiplayerSessionListPage
 extends RefCounted
 
 ## One page of the public sessions [method FlockMultiplayerProvider.browse_sessions]
@@ -12,7 +12,7 @@ extends RefCounted
 ## [/codeblock]
 
 ## The sessions on this page, newest first.
-var items: Array[FlockSessionListing] = []
+var items: Array[FlockMultiplayerSessionListing] = []
 
 ## Which page this is, 1-based, as the server numbered it.
 var page: int = 1
@@ -30,8 +30,8 @@ func has_more() -> bool:
 
 
 ## Builds a page from the raw paginated body, which is at the root of the answer.
-static func from_dict(body: Dictionary) -> FlockSessionListPage:
-	var result := FlockSessionListPage.new()
+static func from_dict(body: Dictionary) -> FlockMultiplayerSessionListPage:
+	var result := FlockMultiplayerSessionListPage.new()
 	result.page = int(body.get("page", 1))
 	result.limit = int(body.get("limit", 0))
 	result.total = int(body.get("total", 0))
@@ -39,9 +39,9 @@ static func from_dict(body: Dictionary) -> FlockSessionListPage:
 	if listed is Array:
 		for entry in listed:
 			if entry is Dictionary:
-				result.items.append(FlockSessionListing.from_dict(entry))
+				result.items.append(FlockMultiplayerSessionListing.from_dict(entry))
 	return result
 
 
 func _to_string() -> String:
-	return "FlockSessionListPage(page %d, %d of %d)" % [page, items.size(), total]
+	return "FlockMultiplayerSessionListPage(page %d, %d of %d)" % [page, items.size(), total]

@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,8 +14,8 @@ namespace Flock
 {
     /// <summary>One page of player-data rows, plus enough to know whether there are more.</summary>
     /// <remarks>
-    /// <para><b>This route pages, and the default page is small.</b> The server answers with <c>limit = 10</c> unless told otherwise, so a game that reads the first page and stops can silently see a fraction of what exists — no error, no warning, just a short list. <c>has_more</c> exists so that question has an answer on the type instead of arithmetic at every call site.</para>
-    /// <para>The SDK asks for a larger page than the server's default (see <c>FlockPlayerProvider.get_my_data</c>), which makes the common case one request without pretending paging has gone away.</para>
+    /// <para><b>This route pages, and the default page is small.</b> The server answers with <c>limit = 10</c> unless told otherwise, so a game that reads the first page and stops can silently see a fraction of what exists — no error, no warning, just a short list. <c>HasMore</c> exists so that question has an answer on the type instead of arithmetic at every call site.</para>
+    /// <para>The SDK asks for a larger page than the server's default (see <c>FlockPlayerProvider.GetMyDataAsync</c>), which makes the common case one request without pretending paging has gone away.</para>
     /// </remarks>
     public sealed partial class FlockPlayerDataPage
     {
@@ -48,7 +48,7 @@ namespace Flock
 
         /// <summary>True when rows exist beyond this page.</summary>
         /// <remarks>
-        /// <para>Compares what has been seen so far against <c>total</c> rather than checking whether this page came back full: a final page that happens to be exactly <c>limit</c> long would otherwise look like there is more, and a caller would spend one empty request finding out.</para>
+        /// <para>Compares what has been seen so far against <c>Total</c> rather than checking whether this page came back full: a final page that happens to be exactly <c>Limit</c> long would otherwise look like there is more, and a caller would spend one empty request finding out.</para>
         /// </remarks>
         public bool HasMore =>
             _handle == null ? default : _handle.Call("has_more").AsBool();

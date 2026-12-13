@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>One row of a board's standings — a player, their rank and their score.</summary>
     /// <remarks>
-    /// <para><b>The server ranks; the SDK never does.</b> <c>rank</c> arrives with each row and the rows arrive in order, so nothing here has to be sorted, and a board whose <c>FlockLeaderboard.direction</c> this build does not recognise still comes back in the right order.</para>
+    /// <para><b>The server ranks; the SDK never does.</b> <c>Rank</c> arrives with each row and the rows arrive in order, so nothing here has to be sorted, and a board whose <c>FlockLeaderboard.Direction</c> this build does not recognise still comes back in the right order.</para>
     /// </remarks>
     public sealed partial class FlockStandingEntry
     {
@@ -23,19 +23,19 @@ namespace Flock
         /// <summary>Position on the board for the window that was read. 1-based.</summary>
         public long Rank { get; }
 
-        /// <summary>Who holds this entry. Compare against <c>FlockSession.player_id</c> to find the signed-in player in a page of standings.</summary>
+        /// <summary>Who holds this entry. Compare against <c>FlockSession.PlayerId</c> to find the signed-in player in a page of standings.</summary>
         public string PlayerId { get; }
 
         /// <summary>The player's display name, or empty when they have none.</summary>
         /// <remarks>
-        /// <para><b>Declared nullable and sent as null</b>, so this is empty rather than absent. Use <c>has_player_name</c> rather than testing for <c>""</c>, which reads as defending against a malformed response instead of handling a documented case.</para>
+        /// <para><b>Declared nullable and sent as null</b>, so this is empty rather than absent. Use <c>HasPlayerName</c> rather than testing for <c>""</c>, which reads as defending against a malformed response instead of handling a documented case.</para>
         /// </remarks>
         public string PlayerName { get; }
 
-        /// <summary>The score, as the board measures it. Pass it through <c>FlockLeaderboard.format_score</c> to render — every JSON number arrives here as a <c>double</c>, including on an <c>integer</c> board.</summary>
+        /// <summary>The score, as the board measures it. Pass it through <c>FlockLeaderboard.FormatScore</c> to render — every JSON number arrives here as a <c>double</c>, including on an <c>integer</c> board.</summary>
         public double Score { get; }
 
-        /// <summary>The player's country, or empty when the server has none for them. Nullable on the wire; see <c>has_country</c>.</summary>
+        /// <summary>The player's country, or empty when the server has none for them. Nullable on the wire; see <c>HasCountry</c>.</summary>
         public string Country { get; }
 
         /// <summary>When this score was set, as the server sent it — an ISO-8601 timestamp with a microsecond fraction and <b>no timezone</b> (<c>"2026-09-06T12:54:30.169642"</c>). Kept verbatim rather than parsed: the API declares no format, and the same convention already applies to every other timestamp on this SDK's surface.</summary>
