@@ -495,6 +495,9 @@ func _one_socket_for_every_player(t) -> void:
 
 	t.test("the timers run every few milliseconds, not every pass; counter-case: once due, a quiet path goes back")
 	host._next_link_timers = Time.get_ticks_msec() + 100000
+	# Earlier steps' packets still waiting would count as heard and hide a timer that ran.
+	while host._link_socket.udp.get_available_packet_count() > 0:
+		host._link_socket.hear()
 	for peer: Dictionary in host._peers.values():
 		peer["link"]._last_heard = -100000
 	host._carry(setup["relay"])

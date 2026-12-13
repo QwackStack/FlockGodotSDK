@@ -255,6 +255,8 @@ func _letting_in(t) -> void:
 	var own_peer: MultiplayerPeer = player["api"].multiplayer_peer
 	var games_peer := OfflineMultiplayerPeer.new()
 	player["api"].multiplayer_peer = games_peer
+	# While connected, before the checks see the swap: the game's offline peer is id 1, the host's id.
+	t.equal(player["held"].player_id_of_peer(1), "", "a peer the game swapped out names no one, in the same frame")
 	player["held"].stop_multiplayer()
 	t.equal(player["api"].multiplayer_peer, games_peer, "the game's peer stays on the API")
 	t.equal(own_peer.get_connection_status(), MultiplayerPeer.CONNECTION_DISCONNECTED, "the peer the session started is closed")
@@ -277,11 +279,6 @@ func _letting_in(t) -> void:
 	t.check(await _wait_until(t, func() -> bool: return not host["api"].get_peers().has(kicked_peer), 3.0), "the host let it go")
 	t.check(await _wait_until(t, func() -> bool: return player["api"].get_peers().is_empty(), 3.0), "and the player saw the host go")
 
-	t.test("a peer the game swapped out names no one, in the same frame")
-	var swapped: MultiplayerPeer = player["api"].multiplayer_peer
-	player["api"].multiplayer_peer = OfflineMultiplayerPeer.new()
-	t.equal(player["held"].player_id_of_peer(1), "", "before the checks see the swap")
-	swapped.close()
 	_drop(t, player)
 
 	t.test("stop_multiplayer() on the host during a start fails it as flock.could_not_start and lets the port go at once")

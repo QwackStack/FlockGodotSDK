@@ -631,9 +631,14 @@ func _hosting(t) -> void:
 	t.equal(replaced.error_code(), FlockError.COULD_NOT_START, replaced.error.describe())
 	relistening.cancel()
 	await t.await_request(relistening)
+	var publishes_at_lookup := http.count(PUBLISH)
 	http.release()
-	for i in 3:
+	# The replaced start's lookup runs on until the STUN wait ends; it must stop there, not publish.
+	var lookup_ends := Time.get_ticks_msec() + int((FlockDirectAddresses.STUN_WAIT_SECONDS + 0.5) * 1000)
+	while Time.get_ticks_msec() < lookup_ends:
 		await t.process_frame
+	t.equal(http.count(PUBLISH), publishes_at_lookup, "the replaced start publishes nothing once its lookup ends")
+	t.check(other_api.multiplayer_peer is OfflineMultiplayerPeer, "and sets no peer on the API")
 	kit["provider"]._stun_servers = stun_servers_before
 
 	t.test("a second start under the same host is still refused while one runs")
