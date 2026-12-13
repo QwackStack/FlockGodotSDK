@@ -597,7 +597,8 @@ const HINTS := {
 		"The session is kept to the game version it was hosted on, and this player (from "
 		+ "`FlockParty.host_session()`, the member the message names) runs another or sets none "
 		+ "(`FlockConfig.game_version_id`). Put every player on the same build, or host the session "
-		+ "open to every version: `host_session(max_players, data, false)`.",
+		+ "open to every version: set `same_version_only` to false on the "
+		+ "`FlockMultiplayerSessionSettings` passed to `host_session(settings)`.",
 	"multiplayer.invalid_join_code":
 		"No open session has that join code. Codes are 6 characters, not case sensitive, and stop "
 		+ "working once the session ends or the host replaces the code (`new_join_code()`); ask the "
