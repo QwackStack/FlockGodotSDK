@@ -374,6 +374,32 @@ func _hints(t) -> void:
 			t.check(not text.contains(foreign),
 				"hint for %s mentions %s" % [code, foreign])
 
+	t.test("every call a hint shows exists and takes the arguments shown")
+	# A hint is copied from the API once and falls behind it: version_mismatch kept showing
+	# host_session(max_players, data, false) after host_session took a settings object.
+	var methods := {}   # name -> [[required, total], ...] across the addon's classes and the autoload
+	var scripts: Array = [load("res://addons/flock/core/flock_client.gd")]
+	for listed in ProjectSettings.get_global_class_list():
+		if str(listed["path"]).begins_with("res://addons/flock/"):
+			scripts.append(load(listed["path"]))
+	for script: Script in scripts:
+		for method in script.get_script_method_list():
+			var total: int = (method["args"] as Array).size()
+			methods.get_or_add(method["name"], []).append([total - (method["default_args"] as Array).size(), total])
+	var shown := RegEx.create_from_string("`[\\w.]*?(\\w+)\\(([^`)]*)\\)")
+	var calls_checked := 0
+	for code in FlockErrorHints.codes():
+		for found in shown.search_all(FlockErrorHints.for_code(code)):
+			# `name()` names the call; arguments, when shown, must fit it.
+			var named_only := found.get_string(2).strip_edges().is_empty()
+			var given: int = found.get_string(2).split(",").size()
+			var fits := false
+			for counts: Array in methods.get(found.get_string(1), []):
+				fits = fits or named_only or (given >= counts[0] and given <= counts[1])
+			t.check(fits, "hint for %s shows %s, which no addon method takes" % [code, found.get_string()])
+			calls_checked += 1
+	t.check(calls_checked > 20, "the hints show %d calls; the pattern must still find them" % [calls_checked])
+
 	t.test("the SDK's own error codes are all hinted")
 	# A client-side code is raised by this SDK, so if anything can carry advice
 	# it is these — there is no server to blame for the wording.

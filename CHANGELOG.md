@@ -5,6 +5,15 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.17.2] - 2026-12-13
+
+### Fixed
+
+- The fix shown for `multiplayer.version_mismatch` named `host_session(max_players, data, false)`, the form from
+  before 1.17.0. It now says to set `same_version_only` to false on the `FlockMultiplayerSessionSettings` passed to
+  `host_session(settings)`. A unit test now checks that every call a failure's fix shows exists and takes the
+  arguments shown.
+
 ## [1.17.1] - 2026-12-13
 
 ### Changed
