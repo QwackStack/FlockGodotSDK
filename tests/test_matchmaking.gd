@@ -326,6 +326,21 @@ func _matched(t) -> void:
 	t.check(search.session == heard.session)
 	t.equal(search.end_reason(), FlockMatchSearch.END_MATCHED)
 
+	t.test("a search's members the server sets are read-only: assigning one changes nothing, and an error says how it changes")
+	var held_session := search.session
+	var refusals: Array = await SessionSuite.new()._warnings_during(func() -> void:
+		search.id = "forged"
+		search.queue_id = "forged"
+		search.party_id = "forged"
+		search.session = null, true)
+	t.equal(search.id, TICKET)
+	t.equal(search.queue_id, QUEUE)
+	t.equal(search.party_id, "")
+	t.check(search.session == held_session and held_session != null, "the matched session stays")
+	if refusals != ["no logger"]:
+		t.equal(refusals.size(), 4, str(refusals))
+		t.check(str(refusals[3]).contains("FlockMatchSearch.session is read-only") and str(refusals[3]).contains("cancel()"), str(refusals))
+
 	t.test("get_my_session answers the same session object")
 	http.routes[SessionSuite.CURRENT] = [{"text": _seated()}]
 	var mine: FlockResult = await t.await_request(provider.get_my_session())
