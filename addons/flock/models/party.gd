@@ -2,7 +2,8 @@ class_name FlockParty
 extends RefCounted
 
 ## The signed-in player's party: who is in it, who leads it, its size and the
-## game's own settings, kept up to date while it is the player's.
+## game's own data, kept up to date while it is the player's. Its members are
+## read-only: the server sets them and the SDK keeps them up to date.
 ##
 ## [codeblock]
 ## var result: FlockResult = await Flock.multiplayer_service.create_party().completed
@@ -18,7 +19,7 @@ extends RefCounted
 ## as long as it is the player's; a variable of the game's own is not needed to
 ## keep hearing it. It hears every change in the background — another player
 ## joining, leaving or being removed, leadership moving, the leader changing the
-## settings — and reads itself again after each call this game makes, so its
+## data — and reads itself again after each call this game makes, so its
 ## signals come from the same place whoever made the change. While the server
 ## cannot send changes (busy, or out of reach) it is read again every
 ## [member FlockConfig.multiplayer_read_again_seconds].
@@ -29,7 +30,7 @@ extends RefCounted
 ##
 ## [b]Signals arrive on a later frame[/b], with the party already up to date.
 
-## Why a party stopped being the player's: [member end_reason] and
+## Why a party stopped being the player's: [method end_reason] and
 ## [signal ended]. An open set: compare with these constants.
 ## The player left it with [method leave].
 const END_LEFT := "left"
@@ -51,10 +52,10 @@ const END_SIGNED_OUT := "signed_out"
 signal members_changed
 ## Another player leads the party now: [member leader_player_id] is up to date.
 signal leader_changed
-## The leader changed [member max_size], [member settings] or both.
+## The leader changed [member max_players], [member data] or both.
 signal settings_changed
 ## The party stopped being the player's, raised once, with [param reason] one of
-## the `END_` constants. Its calls are refused from then on.
+## the [code]END_[/code] constants. Its calls are refused from then on.
 signal ended(reason: String)
 ## The leader put the party in a queue: [param search] is this player's part of
 ## it, which every member's game follows to the same match. Raised in every
@@ -67,21 +68,40 @@ signal search_started(search: FlockMatchSearch)
 signal session_hosted(session: FlockMultiplayerSession)
 
 ## The party's id.
-var id: String = ""
+var id: String:
+	get: return _id
+	set(_value): _refuse_change("id")
 ## The code other players join with, through
 ## [method FlockMultiplayerProvider.join_party]. Letter case does not matter.
-var invite_code: String = ""
+var invite_code: String:
+	get: return _invite_code
+	set(_value): _refuse_change("invite_code")
 ## The player who leads the party. Only the leader can remove players, hand over
 ## leadership, update or disband it, search for a match or host a session for it.
-var leader_player_id: String = ""
+var leader_player_id: String:
+	get: return _leader_player_id
+	set(_value): _refuse_change("leader_player_id")
 ## The players in the party, in the order they joined. When the leader leaves,
 ## the first of the others leads. A new array on every change.
-var members: Array[FlockPartyMember] = []
+var members: Array[FlockPartyMember]:
+	get: return _members
+	set(_value): _refuse_change("members")
 ## How many players the party holds, 2 to 64.
-var max_size: int = 0
+var max_players: int:
+	get: return _max_players
+	set(_value): _refuse_change("max_players")
 ## The game's own data on the party, as the leader last set it. A new dictionary
 ## on every change.
-var settings: Dictionary = {}
+var data: Dictionary:
+	get: return _data
+	set(_value): _refuse_change("data")
+
+var _id: String = ""
+var _invite_code: String = ""
+var _leader_player_id: String = ""
+var _members: Array[FlockPartyMember] = []
+var _max_players: int = 0
+var _data: Dictionary = {}
 
 var _owner: WeakRef
 ## The signed-in player when the party became theirs, and that sign-in.
@@ -109,7 +129,7 @@ func has_ended() -> bool:
 	return not end_reason().is_empty()
 
 
-## Empty while the party is the player's; one of the `END_` constants once it
+## Empty while the party is the player's; one of the [code]END_[/code] constants once it
 ## has ended. A party whose sign-in ended reads [constant END_SIGNED_OUT] at once,
 ## before [signal ended] reaches the game.
 func end_reason() -> String:
@@ -140,39 +160,37 @@ func make_leader(player_id: String) -> FlockRequest:
 	return _call("make_leader", [player_id])
 
 
-## Changes the party's size, its settings or both: a [param max_size] of 0 and
-## a [param settings] of null keep the current value. New settings replace all
-## of the old ones; settings JSON cannot carry (a [Vector2]) are refused before
-## sending. Leader only. Completes with this [FlockParty], read again.
-func update(max_size: int = 0, settings: Variant = null) -> FlockRequest:
-	return _call("update", [max_size, settings])
+## Changes how many players the party holds, its data or both: a
+## [param max_players] of 0 and a [param data] of null keep the current value. New
+## data replaces all of the old; data JSON cannot carry (a [Vector2]) is refused
+## before sending. Leader only. Completes with this [FlockParty], read again.
+func update(max_players: int = 0, data: Variant = null) -> FlockRequest:
+	return _call("update", [max_players, data])
 
 
 ## Searches for a match with the whole party, in the queue named
 ## [param queue_name] (as it is named in the Flock dashboard, letter case
-## included), carrying [param attributes], the game's own data, which the
-## server keeps with the search and never reads. Leader only: a member is
-## refused with `matchmaking.not_party_leader`. Completes with a [FlockMatchSearch]
+## included). Leader only: a member is refused with
+## [code]matchmaking.not_party_leader[/code]. Completes with a [FlockMatchSearch]
 ## (the leader's own) once the server has queued it; every member's game hears
 ## [signal search_started]. The party is matched together, never split.
-## [param rules] carries what the queue matches on: the leader's region, skill and
-## pings count for every member, and [method FlockMatchRules.set_for_member] gives a
-## member their own.
-func find_match(queue_name: String, attributes: Dictionary = {}, rules: FlockMatchRules = null) -> FlockRequest:
-	return _call("find_match", [queue_name, attributes, rules])
+## [param rules] carries what the queue matches on and the game's own data on the
+## search: the leader's region, skill and pings count for every member, and
+## [method FlockMatchRules.set_for_member] gives a member their own.
+func find_match(queue_name: String, rules: FlockMatchRules = null) -> FlockRequest:
+	return _call("find_match", [queue_name, rules])
 
 
-## Hosts a session for the whole party, taking the arguments
-## [method FlockMultiplayerProvider.host_session] takes: the leader hosts and every
+## Hosts a session for the whole party, set up as [param settings] says, as
+## [method FlockMultiplayerProvider.host_session] is: the leader hosts and every
 ## member is seated at once (a member seated in another session is moved out of
 ## it), and a search the party had queued is cancelled. The seats must hold every
-## member. Leader only: a member is refused with `party.not_party_leader`.
+## member. Leader only: a member is refused with [code]party.not_party_leader[/code].
 ## Completes with a [FlockMultiplayerSession]. Every member's game that holds the
 ## party (or a session) holds the new session too, through its background updates;
 ## another finds it with [method FlockMultiplayerProvider.get_my_session].
-func host_session(max_players: int = 0, data: Dictionary = {}, same_version_only: bool = true,
-		settings: FlockSessionSettings = null) -> FlockRequest:
-	return _call("host_session", [max_players, data, same_version_only, settings])
+func host_session(settings: FlockMultiplayerSessionSettings = null) -> FlockRequest:
+	return _call("host_session", [settings])
 
 
 ## Disbands the party, so every player in it is free to make or join another.
@@ -190,44 +208,51 @@ func _call(what: String, arguments: Array) -> FlockRequest:
 
 # ── For the SDK's own use ────────────────────────────────────────────────────
 
-static func _from_answer(owner: FlockMultiplayerProvider, session: FlockSession, data: Dictionary) -> FlockParty:
+static func _from_answer(owner: FlockMultiplayerProvider, session: FlockSession, answer: Dictionary) -> FlockParty:
 	var party := FlockParty.new()
 	party._owner = weakref(owner)
 	party._session = session
 	party._sign_in_number = session._sign_in_number()
 	party._player_id = session.player_id()
 	# Taken before the id is set, so the first answer raises nothing.
-	party._take(data)
-	party.id = str(data.get("id", ""))
+	party._take(answer)
+	party._id = str(answer.get("id", ""))
 	return party
 
 
 ## Takes a newer answer and raises what it changed, on a later frame. An answer
 ## without members (every write's) keeps the members already known.
-func _take(data: Dictionary) -> void:
-	var members_before := _member_ids(members)
-	var leader_before := leader_player_id
-	var size_before := max_size
-	var settings_before := settings
-	invite_code = str(data.get("invite_code", invite_code))
-	leader_player_id = str(data.get("leader_player_id", leader_player_id))
-	max_size = int(data.get("max_size", max_size))
-	var new_settings: Variant = data.get("settings")
-	settings = (new_settings as Dictionary).duplicate(true) if new_settings is Dictionary else {}
-	if data.get("members") is Array:
+func _take(answer: Dictionary) -> void:
+	var members_before := _member_ids(_members)
+	var leader_before := _leader_player_id
+	var size_before := _max_players
+	var data_before := _data
+	_invite_code = str(answer.get("invite_code", _invite_code))
+	_leader_player_id = str(answer.get("leader_player_id", _leader_player_id))
+	_max_players = int(answer.get("max_size", _max_players))
+	var new_data: Variant = answer.get("settings")
+	_data = (new_data as Dictionary).duplicate(true) if new_data is Dictionary else {}
+	_data.make_read_only()  # read-only in place too: the server's copy, changed with update()
+	if answer.get("members") is Array:
 		var read: Array[FlockPartyMember] = []
-		for member in data["members"]:
+		for member in answer["members"]:
 			if member is Dictionary:
 				read.append(FlockPartyMember.from_dict(member))
-		members = read
-	if id.is_empty():
+		read.make_read_only()
+		_members = read
+	if _id.is_empty():
 		return
-	if _member_ids(members) != members_before:
+	if _member_ids(_members) != members_before:
 		_raise(members_changed)
-	if leader_player_id != leader_before:
+	if _leader_player_id != leader_before:
 		_raise(leader_changed)
-	if max_size != size_before or settings != settings_before:
+	if _max_players != size_before or _data != data_before:
 		_raise(settings_changed)
+
+
+## A game that assigns a member the server sets is told it changes nothing.
+func _refuse_change(member: String) -> void:
+	push_error("[Flock] FlockParty.%s is read-only: the server sets it and the SDK keeps it up to date. The leader changes the party with update(), kick(), make_leader() or disband()." % member)
 
 
 ## Ends the party once, with [param reason]; a sign-in that ended reads as

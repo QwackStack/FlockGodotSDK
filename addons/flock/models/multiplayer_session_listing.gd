@@ -1,4 +1,4 @@
-class_name FlockSessionListing
+class_name FlockMultiplayerSessionListing
 extends RefCounted
 
 ## One public session [method FlockMultiplayerProvider.browse_sessions] listed:
@@ -30,8 +30,8 @@ var game_version_id: String = ""
 var same_version_only: bool = true
 
 
-static func from_dict(listed: Dictionary) -> FlockSessionListing:
-	var listing := FlockSessionListing.new()
+static func from_dict(listed: Dictionary) -> FlockMultiplayerSessionListing:
+	var listing := FlockMultiplayerSessionListing.new()
 	listing.id = str(listed.get("id", ""))
 	listing.host_player_id = str(listed.get("host_player_id", ""))
 	listing.max_players = int(listed.get("max_players", 0))

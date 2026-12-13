@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -52,7 +52,7 @@ namespace Flock
 
         /// <summary>Signs in with this device's identifier — the anonymous-play path.</summary>
         /// <remarks>
-        /// <para><paramref name="deviceId"/> defaults to the platform's own id. See <c>this_device_id</c> for the platforms where that is unavailable and what happens there.</para>
+        /// <para><paramref name="deviceId"/> defaults to the platform's own id. See <c>ThisDeviceId</c> for the platforms where that is unavailable and what happens there.</para>
         /// <para>Completes with a <see cref="FlockAuthInfo"/>: who signed in, and how. The tokens stay in the SDK.</para>
         /// </remarks>
         public async Task<FlockResult<FlockAuthInfo>> SignInWithDeviceAsync(string deviceId = "", CancellationToken cancellationToken = default)
@@ -102,7 +102,7 @@ namespace Flock
 
         /// <summary>Signs in with an Apple identity token.</summary>
         /// <remarks>
-        /// <para><paramref name="identityToken"/> is the JWT from Sign in with Apple. Apple returns the player's name only on the very first authorization, so a game that wants one must capture it then and pass it to <c>register_with_apple</c> — it cannot be recovered from a later sign-in.</para>
+        /// <para><paramref name="identityToken"/> is the JWT from Sign in with Apple. Apple returns the player's name only on the very first authorization, so a game that wants one must capture it then and pass it to <c>RegisterWithAppleAsync</c> — it cannot be recovered from a later sign-in.</para>
         /// <para>Completes with a <see cref="FlockAuthInfo"/>: who signed in, and how. The tokens stay in the SDK.</para>
         /// </remarks>
         public async Task<FlockResult<FlockAuthInfo>> SignInWithAppleAsync(string identityToken, CancellationToken cancellationToken = default)
@@ -152,7 +152,7 @@ namespace Flock
 
         /// <summary>Attaches this device's identifier to the signed-in player.</summary>
         /// <remarks>
-        /// <para>The anonymous-play credential, added the other way round: a player who signed in with an email can add a device so the next launch on this machine needs no password. <paramref name="deviceId"/> defaults to the platform's own — see <c>this_device_id</c> for where that is unavailable.</para>
+        /// <para>The anonymous-play credential, added the other way round: a player who signed in with an email can add a device so the next launch on this machine needs no password. <paramref name="deviceId"/> defaults to the platform's own — see <c>ThisDeviceId</c> for where that is unavailable.</para>
         /// </remarks>
         public async Task<FlockResult<FlockLinkedAccount[]>> LinkDeviceAsync(string deviceId = "", CancellationToken cancellationToken = default)
         {
@@ -201,7 +201,7 @@ namespace Flock
 
         /// <summary>Detaches a credential from the signed-in player.</summary>
         /// <remarks>
-        /// <para><paramref name="provider"/> is the same <c>LoginType</c> vocabulary <c>link_oauth</c> takes, and covers <c>email</c> and <c>device_id</c> as well as the OAuth providers. <b>There is no body</b>: the provider names which credential to drop, and the bearer names whose.</para>
+        /// <para><paramref name="provider"/> is the same <c>LoginType</c> vocabulary <c>LinkOauthAsync</c> takes, and covers <c>email</c> and <c>device_id</c> as well as the OAuth providers. <b>There is no body</b>: the provider names which credential to drop, and the bearer names whose.</para>
         /// <para><b>The sign-in is unaffected.</b> Unlinking the very credential this sign-in began with does not sign the player out — the access token stays valid until it expires or is revoked. What it does change is how they get back in next time, so a game removing the last remaining credential is taking away the only route to the account.</para>
         /// </remarks>
         public async Task<FlockResult<FlockLinkedAccount[]>> UnlinkAsync(string provider, CancellationToken cancellationToken = default)
@@ -264,7 +264,7 @@ namespace Flock
 
         /// <summary>Confirms an email address with the code the server sent.</summary>
         /// <remarks>
-        /// <para>Completes with a <c>bool</c>. On success the matching entry in <c>list_linked_accounts</c> reports <c>email_verified</c> — read it there rather than assuming, since that is the field the server actually set.</para>
+        /// <para>Completes with a <c>bool</c>. On success the matching entry in <c>ListLinkedAccountsAsync</c> reports <c>email_verified</c> — read it there rather than assuming, since that is the field the server actually set.</para>
         /// </remarks>
         public async Task<FlockResult<bool>> VerifyEmailAsync(string code, CancellationToken cancellationToken = default)
         {
@@ -278,7 +278,7 @@ namespace Flock
         /// <remarks>
         /// <para>Completes with <c>true</c> when a usable sign-in was restored and <c>false</c> when there was none — <b>both are successes</b>. "No saved sign-in" is the normal state of a first launch, not a failure, so a game branches on the value rather than on <c>ok</c>.</para>
         /// <para>A saved access token that has already expired is renewed before the sign-in is reported as restored. This is the one place the SDK reads the token's <c>exp</c> claim: everywhere else an expired token is discovered by the server saying so. Only the server refusing the renewal answers <c>false</c>. Offline, on a timeout or a server failure the player is restored all the same, plays offline, and the token is renewed by the first call the server answers.</para>
-        /// <para><b>Only under the same <c>FlockConfig.api_key</c>.</b> A sign-in saved under another key, or by an earlier version, completes with <c>false</c> and a warning, as another key may be another game's; rotating a game's key signs its players in once more. A new <c>FlockConfig.api_url</c> with the same key restores it.</para>
+        /// <para><b>Only under the same <c>FlockConfig.ApiKey</c>.</b> A sign-in saved under another key, or by an earlier version, completes with <c>false</c> and a warning, as another key may be another game's; rotating a game's key signs its players in once more. A new <c>FlockConfig.ApiUrl</c> with the same key restores it.</para>
         /// <para>Completes with a <c>bool</c>: true when a saved sign-in was restored.</para>
         /// </remarks>
         public async Task<FlockResult<bool>> RestoreSignInAsync(CancellationToken cancellationToken = default)
@@ -304,7 +304,7 @@ namespace Flock
         /// <summary>Signs out: deletes the saved sign-in, releases what the player holds server-side, revokes the token, then drops it locally.</summary>
         /// <remarks>
         /// <para><b>The saved sign-in goes first</b>, so a game that quits while the sign-out is still under way does not restore the player on its next launch.</para>
-        /// <para><b>Push tokens registered through the SDK for this player are unregistered first</b>, while the session can still prove who is asking — so the next player on a shared device is not sent this one's pushes. See <c>FlockNotificationProvider.register_device_token</c>.</para>
+        /// <para><b>Push tokens registered through the SDK for this player are unregistered first</b>, while the session can still prove who is asking — so the next player on a shared device is not sent this one's pushes. See <c>FlockNotificationProvider.RegisterDeviceTokenAsync</c>.</para>
         /// <para><b>The local session is cleared even when those calls or the revoke fail.</b> A player who pressed sign out must end up signed out on this device; a server that could not be reached does not get to veto that. The result reports what the revoke said, so a game can surface "signed out locally, token may still be live" if it cares. A second call while one is under way joins it.</para>
         /// <para><b>It signs out the player signed in when it was called, and nobody else.</b> If another player signs in before the revoke is sent, it completes with nothing revoked, cleared or announced, and that player stays signed in.</para>
         /// <para>Completes with nothing; the local session is cleared either way.</para>

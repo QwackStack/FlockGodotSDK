@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>One player's saved row against one template.</summary>
     /// <remarks>
-    /// <para>The values live in <c>data</c>, read the same way a game config's are. What a row is allowed to contain is described by the <see cref="FlockPlayerTemplate"/> it points at.</para>
+    /// <para>The values live in <c>Data</c>, read the same way a game config's are. What a row is allowed to contain is described by the <see cref="FlockPlayerTemplate"/> it points at.</para>
     /// </remarks>
     public sealed partial class FlockPlayerData
     {
@@ -22,7 +22,7 @@ namespace Flock
 
         /// <summary>One player's saved row against one template.</summary>
         /// <remarks>
-        /// <para>The values live in <c>data</c>, read the same way a game config's are. What a row is allowed to contain is described by the <see cref="FlockPlayerTemplate"/> it points at.</para>
+        /// <para>The values live in <c>Data</c>, read the same way a game config's are. What a row is allowed to contain is described by the <see cref="FlockPlayerTemplate"/> it points at.</para>
         /// </remarks>
         public string Id { get; }
 
@@ -35,7 +35,7 @@ namespace Flock
         public string PlayerId { get; }
 
         /// <summary>The saved values, already flattened. Never null; empty when the row holds nothing yet.</summary>
-        public FlockStructuredData Data { get; }
+        public FlockStructuredData? Data { get; }
 
         public string CreatedAt { get; }
 

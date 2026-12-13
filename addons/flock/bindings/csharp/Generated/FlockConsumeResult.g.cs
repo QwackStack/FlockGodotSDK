@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>What consuming an owned item produced: the updated row, what it granted, and the wallet afterwards.</summary>
     /// <remarks>
-    /// <para><b><c>inventory</c> is always sent here, unlike on a purchase.</b> The API declares it required and non-nullable on this route — consuming acts on a row that must already exist, so there is no "no row" case to model. That is why this type has no <c>has_inventory_row()</c> counterpart while <see cref="FlockPurchaseResult"/> does.</para>
+    /// <para><b><c>Inventory</c> is always sent here, unlike on a purchase.</b> The API declares it required and non-nullable on this route — consuming acts on a row that must already exist, so there is no "no row" case to model. That is why this type has no <c>HasInventoryRow()</c> counterpart while <see cref="FlockPurchaseResult"/> does.</para>
     /// </remarks>
     public sealed partial class FlockConsumeResult
     {
@@ -27,7 +27,7 @@ namespace Flock
         public FlockShopItemReward[] Granted { get; }
 
         /// <summary>Balances after the grant. Never null; an empty record when consuming moved no currency — which is the ordinary case for an item that grants nothing.</summary>
-        public FlockPlayerData Wallet { get; }
+        public FlockPlayerData? Wallet { get; }
 
         internal FlockConsumeResult(GodotObject handle)
         {

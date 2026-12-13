@@ -130,7 +130,7 @@ func _creating(t) -> void:
 	var provider: FlockMultiplayerProvider = kit["provider"]
 	var loop: LiveSuite.RecordingLoop = kit["loop"]
 
-	t.test("create_party sends the size and leaves empty settings out")
+	t.test("create_party sends the size and leaves empty data out")
 	http.routes = {CREATE: [{"text": _enveloped(_party())}]}
 	var result: FlockResult = await t.await_request(provider.create_party())
 	t.check(result.ok, str(result.error_code()))
@@ -155,12 +155,12 @@ func _creating(t) -> void:
 	t.equal(loop._listener_count(), 1, "and one listener")
 	_free(kit)
 
-	t.test("settings are sent when given")
+	t.test("data is sent when given")
 	kit = _kit(t)
 	kit["http"].routes = {CREATE: [{"text": _enveloped(_party(LEADER, 8, '{"mode":"duo"}'))}]}
 	result = await t.await_request(kit["provider"].create_party(8, {"mode": "duo"}))
 	t.equal(kit["http"].bodies[CREATE], '{"max_size":8,"settings":{"mode":"duo"}}')
-	t.equal((result.value as FlockParty).settings, {"mode": "duo"})
+	t.equal((result.value as FlockParty).data, {"mode": "duo"})
 
 	t.test("a size outside 2 to 64 is refused before anything is sent")
 	for size in [1, 65]:
@@ -187,7 +187,7 @@ func _creating(t) -> void:
 	t.equal(kit["http"].calls.size(), 0)
 	_free(kit)
 
-	t.test("whole numbers in settings go out whole, as a game reading them back holds them")
+	t.test("whole numbers in data go out whole, as a game reading them back holds them")
 	kit = _kit(t)
 	# Most specific first: the fake answers the first key a path contains.
 	kit["http"].routes = {ME: [{"text": _enveloped(_detail([LEADER], LEADER, 4, '{"round":3}'))}],
@@ -196,7 +196,7 @@ func _creating(t) -> void:
 	result = await t.await_request(kit["provider"].create_party(4, {"round": 2.0}))
 	t.equal(kit["http"].bodies[CREATE], '{"max_size":4,"settings":{"round":2}}')
 	var held_party: FlockParty = result.value
-	await t.await_request(held_party.update(0, {"round": held_party.settings["round"] + 1}))
+	await t.await_request(held_party.update(0, {"round": held_party.data["round"] + 1}))
 	t.equal(kit["http"].bodies[BY_ID], '{"settings":{"round":3}}')
 	_free(kit)
 
@@ -344,8 +344,8 @@ func _hearing_changes(t) -> void:
 	loop.answer(200, _update("party.changed", "settings_changed"))
 	await t.wait(0.1)
 	t.equal(heard.raised, ["settings"] as Array[String])
-	t.equal(party.max_size, 6)
-	t.equal(party.settings, {"map": "dunes"})
+	t.equal(party.max_players, 6)
+	t.equal(party.data, {"map": "dunes"})
 
 	t.test("a reading that changes nothing raises nothing")
 	heard.raised.clear()
@@ -441,16 +441,16 @@ func _the_party_calls(t) -> void:
 	result = await t.await_request(party.update(0, {"map": "dunes"}))
 	t.check(result.ok)
 	t.equal(JSON.parse_string(http.bodies[BY_ID]), {"settings": {"map": "dunes"}})
-	t.equal(party.settings, {"map": "dunes"})
+	t.equal(party.data, {"map": "dunes"})
 
-	t.test("update with nothing to change, a size out of range or settings of another type is refused unsent")
+	t.test("update with nothing to change, a size out of range or data of another type is refused unsent")
 	http.calls.clear()
 	t.equal((await t.await_request(party.update())).error_code(), FlockError.INVALID_ARGUMENT)
 	t.equal((await t.await_request(party.update(1))).error_code(), FlockError.INVALID_ARGUMENT)
 	t.equal((await t.await_request(party.update(0, "duo"))).error_code(), FlockError.INVALID_ARGUMENT)
 	t.equal(http.calls.size(), 0)
 
-	t.test("settings JSON cannot carry are refused unsent, with a fix, by update and create_party")
+	t.test("data JSON cannot carry is refused unsent, with a fix, by update and create_party")
 	var vector_settings := {"spawn": Vector2(1, 2)}
 	var refused: FlockResult = await t.await_request(party.update(0, vector_settings))
 	t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT)

@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>Whether a player is banned, and from what.</summary>
     /// <remarks>
-    /// <para><b>Not being banned is a success, not an error.</b> The server answers a clean 200 carrying a null result for a player with no ban, and that null becomes an empty record here. <c>is_banned</c> is the only test — checking the result for null, or treating the absent record as a failure, would report every well-behaved player as a problem.</para>
+    /// <para><b>Not being banned is a success, not an error.</b> The server answers a clean 200 carrying a null result for a player with no ban, and that null becomes an empty record here. <c>IsBanned</c> is the only test — checking the result for null, or treating the absent record as a failure, would report every well-behaved player as a problem.</para>
     /// <para><b>Never cached, in memory or on disk.</b> A ban is security state the server can change at any moment, and a stale "not banned" is the one answer this surface must never give. Every call goes to the server.</para>
     /// </remarks>
     public sealed partial class FlockPlayerBan
@@ -23,7 +23,7 @@ namespace Flock
 
         /// <summary>Whether a player is banned, and from what.</summary>
         /// <remarks>
-        /// <para><b>Not being banned is a success, not an error.</b> The server answers a clean 200 carrying a null result for a player with no ban, and that null becomes an empty record here. <c>is_banned</c> is the only test — checking the result for null, or treating the absent record as a failure, would report every well-behaved player as a problem.</para>
+        /// <para><b>Not being banned is a success, not an error.</b> The server answers a clean 200 carrying a null result for a player with no ban, and that null becomes an empty record here. <c>IsBanned</c> is the only test — checking the result for null, or treating the absent record as a failure, would report every well-behaved player as a problem.</para>
         /// <para><b>Never cached, in memory or on disk.</b> A ban is security state the server can change at any moment, and a stale "not banned" is the one answer this surface must never give. Every call goes to the server.</para>
         /// </remarks>
         public string Id { get; }
@@ -59,7 +59,7 @@ namespace Flock
 
         /// <summary>True when this record describes an actual ban.</summary>
         /// <remarks>
-        /// <para>An empty <c>id</c> means the server answered "no ban" rather than handing back a record, which is the ordinary case for almost every player.</para>
+        /// <para>An empty <c>Id</c> means the server answered "no ban" rather than handing back a record, which is the ordinary case for almost every player.</para>
         /// </remarks>
         public bool IsBanned =>
             _handle == null ? default : _handle.Call("is_banned").AsBool();
@@ -69,12 +69,12 @@ namespace Flock
             _handle == null ? default : _handle.Call("features").AsStringArray();
 
         /// <summary>The ban on one feature, or null when the player is not banned from it.</summary>
-        public FlockFeatureBan BanFor(string feature) =>
+        public FlockFeatureBan? BanFor(string feature) =>
             _handle == null ? null : FlockConvert.Model(_handle.Call("ban_for", feature), o => new FlockFeatureBan(o));
 
         /// <summary>True when this player is banned from <paramref name="feature"/> specifically.</summary>
         /// <remarks>
-        /// <para>A player can be banned from one feature and not others, so <c>is_banned</c> alone is not enough to gate a particular action.</para>
+        /// <para>A player can be banned from one feature and not others, so <c>IsBanned</c> alone is not enough to gate a particular action.</para>
         /// </remarks>
         public bool IsBannedFrom(string feature) =>
             _handle == null ? default : _handle.Call("is_banned_from", feature).AsBool();

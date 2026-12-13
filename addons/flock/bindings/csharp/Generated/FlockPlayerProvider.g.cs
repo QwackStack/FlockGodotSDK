@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -24,7 +24,7 @@ namespace Flock
         internal bool Wraps(GodotObject provider) =>
             GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
 
-        /// <summary>What <c>get_player_data</c> and <c>get_my_data</c> ask for when the caller does not say.</summary>
+        /// <summary>What <c>GetPlayerDataAsync</c> and <c>GetMyDataAsync</c> ask for when the caller does not say.</summary>
         /// <remarks>
         /// <para><b>Deliberately larger than the server's own default of 10.</b> A game that reads one page and stops would silently see a fraction of what exists — no error, just a short list — and 10 is small enough that it would happen on almost every real account.</para>
         /// </remarks>
@@ -53,7 +53,7 @@ namespace Flock
 
         /// <summary>One template by the name the dashboard shows.</summary>
         /// <remarks>
-        /// <para><b>Resolved against <c>FlockConfig.game_version_id</c>.</b> Names are unique per version rather than per game, so the server resolves this against the version header — and without one it answers <c>player_template.not_found_by_name</c>, which is indistinguishable from a genuinely wrong name. The SDK refuses to initialize without a version, so that ambiguity is unreachable rather than guarded here.</para>
+        /// <para><b>Resolved against <c>FlockConfig.GameVersionId</c>.</b> Names are unique per version rather than per game, so the server resolves this against the version header — and without one it answers <c>player_template.not_found_by_name</c>, which is indistinguishable from a genuinely wrong name. The SDK refuses to initialize without a version, so that ambiguity is unreachable rather than guarded here.</para>
         /// </remarks>
         public async Task<FlockResult<FlockPlayerTemplate>> GetTemplateByNameAsync(string name, CancellationToken cancellationToken = default)
         {
@@ -69,15 +69,15 @@ namespace Flock
         /// <para>Completes with null when no template carries the tag: a game asking "is there a currency template" is asking a question, not making a mistake.</para>
         /// <para>Completes with a <see cref="FlockPlayerTemplate"/>, or a null value when no template carries the tag.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockPlayerTemplate>> GetTemplateByTagAsync(string tag, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPlayerTemplate?>> GetTemplateByTagAsync(string tag, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_template_by_tag", tag).AsGodotObject();
-            return new FlockResult<FlockPlayerTemplate>(
+            return new FlockResult<FlockPlayerTemplate?>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockPlayerTemplate(o)));
         }
 
-        /// <summary>The rows against one template that the server shows the signed-in player: their own. With nobody signed in, the server answers every player's rows for as long as it still accepts calls without a player, so do not build on that. For the signed-in player's one row, use <c>get_my_data_by_template</c>.</summary>
+        /// <summary>The rows against one template that the server shows the signed-in player: their own. With nobody signed in, the server answers every player's rows for as long as it still accepts calls without a player, so do not build on that. For the signed-in player's one row, use <c>GetMyDataByTemplateAsync</c>.</summary>
         /// <remarks>
         /// <para>Remembered per player, in memory and in the snapshot, so a player signing in on the same device is never answered with the previous one's rows.</para>
         /// <para>Completes with an <c>Array</c> of <see cref="FlockPlayerData"/>.</para>
@@ -99,9 +99,9 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockPlayerData(o)));
         }
 
-        /// <summary>A page of one player's rows. <c>get_my_data</c> is the signed-in player's.</summary>
+        /// <summary>A page of one player's rows. <c>GetMyDataAsync</c> is the signed-in player's.</summary>
         /// <remarks>
-        /// <para>Completes with a <see cref="FlockPlayerDataPage"/>; check <c>FlockPlayerDataPage.has_more</c> before assuming the list is whole. Not cached — a page is a snapshot of a moving set.</para>
+        /// <para>Completes with a <see cref="FlockPlayerDataPage"/>; check <c>FlockPlayerDataPage.HasMore</c> before assuming the list is whole. Not cached — a page is a snapshot of a moving set.</para>
         /// </remarks>
         public async Task<FlockResult<FlockPlayerDataPage>> GetPlayerDataAsync(string playerId, long page = 1, long limit = 100, CancellationToken cancellationToken = default)
         {
@@ -129,10 +129,10 @@ namespace Flock
         /// <para>Walks the player's rows once and keeps them for the launch, so asking for a second template costs nothing.</para>
         /// <para>Completes with a <see cref="FlockPlayerData"/>, or a null value when the player has no row yet.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockPlayerData>> GetMyDataByTemplateAsync(string templateId, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPlayerData?>> GetMyDataByTemplateAsync(string templateId, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_my_data_by_template", templateId).AsGodotObject();
-            return new FlockResult<FlockPlayerData>(
+            return new FlockResult<FlockPlayerData?>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockPlayerData(o)));
         }
@@ -142,17 +142,17 @@ namespace Flock
         /// <para>Completes with null when no template carries the tag, or when the player has no row against the one that does.</para>
         /// <para>Completes with a <see cref="FlockPlayerData"/>, or a null value when there is no such row.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockPlayerData>> GetMyDataByTagAsync(string tag, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockPlayerData?>> GetMyDataByTagAsync(string tag, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("get_my_data_by_tag", tag).AsGodotObject();
-            return new FlockResult<FlockPlayerData>(
+            return new FlockResult<FlockPlayerData?>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockPlayerData(o)));
         }
 
         /// <summary>Replaces the values in one player-data row.</summary>
         /// <remarks>
-        /// <para><b>This replaces the whole row, and every field the template declares is required — nullable ones included.</b> Measured against the running server: leaving a field out answers <c>game_command.template_validation_failed</c> naming it, whether or not the template says it may be null. So build <paramref name="fields"/> from <c>FlockStructuredData.to_dictionary</c> on the row you read, as above, and change what you mean to change. Writing a partial object is not a partial update — it is a rejected one. Use <c>update_player_data_field</c> to set a single field without reading first.</para>
+        /// <para><b>This replaces the whole row, and every field the template declares is required — nullable ones included.</b> Measured against the running server: leaving a field out answers <c>game_command.template_validation_failed</c> naming it, whether or not the template says it may be null. So build <paramref name="fields"/> from <c>FlockStructuredData.ToDictionary</c> on the row you read, as above, and change what you mean to change. Writing a partial object is not a partial update — it is a rejected one. Use <c>UpdatePlayerDataFieldAsync</c> to set a single field without reading first.</para>
         /// <para>Keys are the template's field names, kept exactly as authored. Values keep their own shape: a nested object is a <c>Dictionary</c>, and a null is the value the field will hold rather than a field being left out. Completes with a <see cref="FlockCommandResult"/> carrying the row the server stored, and any leaderboard refusals the write provoked.</para>
         /// </remarks>
         public async Task<FlockResult<FlockCommandResult>> UpdatePlayerDataAsync(string playerDataId, Godot.Collections.Dictionary fields, CancellationToken cancellationToken = default)
@@ -180,7 +180,7 @@ namespace Flock
         /// <remarks>
         /// <para>The wallet is the player's row against the template tagged <c>currency</c>, resolved for you — so there is no row id to pass. <paramref name="currency"/> is a field name inside that row, as the dashboard spells it.</para>
         /// <para><b>Never queued, and never retried.</b> A grant that failed ambiguously may already have been applied, and nothing the client can see tells it which — so replaying one later risks crediting the player twice. With no reachable server this fails with <c>FlockError.NETWORK_UNREACHABLE</c> rather than promising to deliver it. The other three kinds of write queue. A failure that may still have gone through (no answer, a server failure, an answer that could not be read) says so in its fix, and drops the player's cached rows so the wallet a game reads next comes from the server. The one refusal it is sent again after is <c>player.expired_token</c>, once the sign-in is renewed: the server checks the token before it credits anything. A grant cancelled before it is sent, or while its sign-in is renewed, is not sent.</para>
-        /// <para><b>Refused while earlier writes are waiting</b> (<c>pending_write_count</c> above 0), with <c>FlockError.INVALID_ARGUMENT</c>: the grant would reach the server before them. Call <c>flush_pending_writes</c> first.</para>
+        /// <para><b>Refused while earlier writes are waiting</b> (<c>PendingWriteCount</c> above 0), with <c>FlockError.INVALID_ARGUMENT</c>: the grant would reach the server before them. Call <c>FlushPendingWritesAsync</c> first.</para>
         /// <para><paramref name="currencyTemplateId"/> skips resolving the template by tag when the id is already known; an empty value resolves it at runtime.</para>
         /// <para>Completes with a <see cref="FlockCommandResult"/> carrying the wallet afterwards.</para>
         /// </remarks>
@@ -209,7 +209,7 @@ namespace Flock
         /// <summary>Sends the signed-in player's queued writes, oldest first.</summary>
         /// <remarks>
         /// <para>Stops at the first failure the server did not answer, leaving that write and everything behind it queued in order. Drops one the server refused for good, since it will never succeed and would otherwise block everything after it.</para>
-        /// <para>Called for you when the transport stops believing it is offline, when a player signs in and when a write is queued behind earlier ones, so a game rarely needs this. Asked while one is running, it completes with that one's result, as <c>FlockAnalyticsProvider.flush</c> does.</para>
+        /// <para>Called for you when the transport stops believing it is offline, when a player signs in and when a write is queued behind earlier ones, so a game rarely needs this. Asked while one is running, it completes with that one's result, as <c>FlockAnalyticsProvider.FlushAsync</c> does.</para>
         /// <para>Completes with a <see cref="FlockFlushResult"/>: how many queued writes the server took, and how many were dropped, with why the first went.</para>
         /// </remarks>
         public async Task<FlockResult<FlockFlushResult>> FlushPendingWritesAsync(CancellationToken cancellationToken = default)
@@ -226,12 +226,12 @@ namespace Flock
 
         /// <summary>Discards the signed-in player's queued writes without sending them.</summary>
         /// <remarks>
-        /// <para><b>This is the only thing that drops the queue, and it is named for what it does.</b> <c>clear_cache</c> leaves the queue alone: a queued write is state rather than a response that can be fetched again, and dropping it under a cache-shaped name would silently throw away changes a player made and believes are saved.</para>
+        /// <para><b>This is the only thing that drops the queue, and it is named for what it does.</b> <c>ClearCache</c> leaves the queue alone: a queued write is state rather than a response that can be fetched again, and dropping it under a cache-shaped name would silently throw away changes a player made and believes are saved.</para>
         /// <para>The values the discarded writes were showing go with them, so the next read answers what the server holds.</para>
         /// </remarks>
         public void ClearPendingWrites() => _provider.Call("clear_pending_writes");
 
-        /// <summary>Whether the signed-in player is banned, and from what. See <c>get_player_ban</c>.</summary>
+        /// <summary>Whether the signed-in player is banned, and from what. See <c>GetPlayerBanAsync</c>.</summary>
         /// <remarks>
         /// <para>Completes with a <see cref="FlockPlayerBan"/>.</para>
         /// </remarks>
@@ -245,7 +245,7 @@ namespace Flock
 
         /// <summary>Whether a player is banned, and from what.</summary>
         /// <remarks>
-        /// <para><b>Not being banned is a success.</b> The server answers 200 with a null result for a player with no ban, and that becomes an empty <see cref="FlockPlayerBan"/> — <c>FlockPlayerBan.is_banned</c> is the test, not the result being null.</para>
+        /// <para><b>Not being banned is a success.</b> The server answers 200 with a null result for a player with no ban, and that becomes an empty <see cref="FlockPlayerBan"/> — <c>FlockPlayerBan.IsBanned</c> is the test, not the result being null.</para>
         /// <para><b>Never cached.</b> A ban is security state the server can change at any moment, and a stale "not banned" is the one answer this must never give.</para>
         /// <para>Completes with a <see cref="FlockPlayerBan"/>.</para>
         /// </remarks>

@@ -411,6 +411,11 @@ func _refusals(t) -> void:
 		var refused: FlockResult = await t.await_request(held.start_multiplayer(port))
 		t.equal(refused.error_code(), FlockError.INVALID_ARGUMENT, str(port))
 		t.check(refused.error.fix.contains("port"), refused.error.fix)
+	held.relay_mode = 7 as FlockMultiplayerSession.RelayMode
+	var no_mode: FlockResult = await t.await_request(held.start_multiplayer(7777))
+	t.equal(no_mode.error_code(), FlockError.INVALID_ARGUMENT, "a relay_mode outside RelayMode is refused")
+	t.check(no_mode.error.fix.contains("RelayMode.WHEN_NEEDED"), no_mode.error.fix)
+	held.relay_mode = FlockMultiplayerSession.RelayMode.WHEN_NEEDED
 	var no_wait: FlockResult = await t.await_request(held.start_multiplayer(7777, null, 0.0))
 	t.equal(no_wait.error_code(), FlockError.INVALID_ARGUMENT)
 
@@ -424,14 +429,14 @@ func _refusals(t) -> void:
 	provider._on_the_web = false
 	t.equal(kit["http"].calls.size(), 0, "nothing sent")
 
-	t.test("a peer already running on the API is refused, saying to close it first")
+	t.test("a peer already running on the API is refused, saying to stop it first")
 	var api := _api(t, "direct_refusals")
 	var running := ENetMultiplayerPeer.new()
 	running.create_server(_free_port())
 	api.multiplayer_peer = running
 	var busy: FlockResult = await t.await_request(held.start_multiplayer(7777, api))
 	t.equal(busy.error_code(), FlockError.INVALID_ARGUMENT)
-	t.check(busy.error.fix.contains("close()"), busy.error.fix)
+	t.check(busy.error.fix.contains("stop_multiplayer()"), busy.error.fix)
 	t.check(api.multiplayer_peer == running, "the running peer is left alone")
 	running.close()
 	_drop_api(t, api, "direct_refusals")
@@ -449,7 +454,7 @@ func _refusals(t) -> void:
 func _host_kit(t) -> Dictionary:
 	var kit := await _holding(t, HOST)
 	# Direct alone: the relay's own choices are the relay networking suite's.
-	kit["held"].use_relay = FlockMultiplayerSession.RELAY_NEVER
+	kit["held"].relay_mode = FlockMultiplayerSession.RelayMode.NEVER
 	var stun := StunServer.new()
 	t.root.add_child(stun)
 	kit["stun"] = stun

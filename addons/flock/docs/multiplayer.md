@@ -9,6 +9,11 @@ or with a quick join), or let matchmaking find them a match: alone or as a party
 Everything multiplayer is on `Flock.multiplayer_service` (`multiplayer` is taken: every Godot node already has the
 engine's own `multiplayer`). Every call needs a signed-in player.
 
+**Cancelling a request** (`request.cancel()`; in C#, a `CancellationToken`) stops the SDK waiting for the answer, not
+the server's work: a cancelled `host_session()`, `join_session()` or `quick_join()` may still have taken a seat, so read
+`get_my_session()` afterwards. A search that a cancelled `find_match()` still made is cancelled by the SDK once the
+server's answer arrives.
+
 ## Making and joining a party
 
 ```gdscript
@@ -27,7 +32,7 @@ if joined.ok:
 ```
 
 A player is in **one party at a time** per game: creating or joining another is refused with
-`party.already_in_party` until they leave. A party holds 2 to 64 players (`max_size`, 4 by default); a full one refuses
+`party.already_in_party` until they leave. A party holds 2 to 64 players (`max_players`, 4 by default); a full one refuses
 with `party.full`, and a code no open party has with `party.invalid_invite_code`. Joining the party the player is already
 in answers it again.
 
@@ -50,14 +55,18 @@ own variable to keep hearing it.
 | `id`, `invite_code` | The party, and the code others join with |
 | `members` | `Array[FlockPartyMember]` (each a `player_id`), in the order they joined |
 | `leader_player_id`, `is_leader()` | Who leads; only the leader can remove players, hand over leadership, update, disband, search for a match or host a session for the party |
-| `max_size`, `settings` | The size, and the game's own data on the party |
+| `max_players`, `data` | The size, and the game's own data on the party |
 | `has_ended()`, `end_reason()` | Whether it is still the player's, and why not |
+
+The members the server sets are read-only: assigning one changes nothing and logs an error naming the leader's call that
+changes it (`update()`, `kick()`, `make_leader()` or `disband()`). Its `data` and `members` are read-only in place too:
+to send changed data, `duplicate()` it first.
 
 | Signal | When |
 |---|---|
 | `members_changed` | A player joined, left or was removed |
 | `leader_changed` | Another player leads now (the leader handed over, or left: the first of the others leads) |
-| `settings_changed` | The leader changed the size, the settings or both |
+| `settings_changed` | The leader changed the size, the data or both |
 | `search_started(search)` | The leader put the party in a queue: see [Searching as a party](#searching-as-a-party) |
 | `session_hosted(session)` | The leader hosted a session for the party: every member is seated in `session`, which the SDK holds |
 | `ended(reason)` | The party stopped being the player's; raised once |
@@ -73,7 +82,7 @@ again only after each call this game makes and when background updates come back
 ## The leader's calls, and leaving
 
 ```gdscript
-await party.update(0, {"map": "dunes"}).completed   # 0 keeps the size; null keeps the settings
+await party.update(0, {"map": "dunes"}).completed   # update(max_players, data): 0 keeps the size; null keeps the data
 await party.make_leader(friend_id).completed
 await party.kick(player_id).completed
 await party.disband().completed                     # everyone is free to make or join another
@@ -81,7 +90,7 @@ await party.leave().completed                       # anyone; the last one out d
 ```
 
 Each completes with the party: read again after `update`, `make_leader` and `kick`; ended after `leave` and `disband`.
-New settings replace all of the old ones. A leave the server answers "not a member", or "not found" for a party that is gone, counts as leaving.
+New data replaces all of the old. A leave the server answers "not a member", or "not found" for a party that is gone, counts as leaving.
 
 | Refused with | Because |
 |---|---|
@@ -90,7 +99,7 @@ New settings replace all of the old ones. A leave the server answers "not a memb
 | `party.target_not_a_member` | That player is not in the party: use a `player_id` from `members` |
 | `party.full` | `update()` set the size below the players already in it |
 | `party.not_found` | The party is gone (disbanded): the party ends here too. A player who was removed hears it through `ended` |
-| `flock.invalid_argument` | Refused before sending: a size outside 2 to 64, an empty code or player id, nothing to update, settings that are not a `Dictionary` or hold what JSON cannot carry (a `Vector2`: send `{"x": 1, "y": 2}`), or a party that has ended |
+| `flock.invalid_argument` | Refused before sending: a size outside 2 to 64, an empty code or player id, nothing to update, data that is not a `Dictionary` or holds what JSON cannot carry (a `Vector2`: send `{"x": 1, "y": 2}`), or a party that has ended |
 
 ## How a party ends
 
@@ -114,7 +123,10 @@ reads the code** — the other players read an empty `join_code`. The host hands
 
 ```gdscript
 # The host
-var hosted: FlockResult = await Flock.multiplayer_service.host_session(4, {"map": "dunes"}).completed
+var settings := FlockMultiplayerSessionSettings.new()
+settings.max_players = 4
+settings.data = {"map": "dunes"}
+var hosted: FlockResult = await Flock.multiplayer_service.host_session(settings).completed
 if hosted.ok:
     var session: FlockMultiplayerSession = hosted.value
     show_code(session.join_code)   # six letters and digits; empty for everyone but the host
@@ -127,11 +139,11 @@ if joined.ok:
         print(player.player_id)
 ```
 
-`host_session(max_players = 0, data = {}, same_version_only = true, settings = null)`: `max_players` is 2 to 16, and `0` takes the
-game's default from its multiplayer settings in the Flock dashboard. `data` is the game's own (comfortably under 4 KB as JSON; what
-JSON cannot carry, such as a `Vector2`, is refused before sending). With `same_version_only`, players on another game
-version (`FlockConfig.game_version_id`) cannot join. `settings`, a `FlockSessionSettings`, sets the rest; a member it
-sets wins over the argument.
+`host_session(settings = null)` takes one `FlockMultiplayerSessionSettings` (below): `settings.max_players` is 2 to 16,
+and left `null` takes the game's default from its multiplayer settings in the Flock dashboard. `settings.data` is the
+game's own (comfortably under 4 KB as JSON; what JSON cannot carry, such as a `Vector2`, is refused before sending).
+While `settings.same_version_only` is `true` or `null`, players on another game version (`FlockConfig.game_version_id`)
+cannot join; `false` lets every version in. `null` hosts with every default.
 
 A player holds **one seat at a time** per game: hosting or joining another session gives the old seat up, and the old
 session ends here as `END_MOVED_TO_ANOTHER_SESSION`. Joining the session the player already sits in answers it again.
@@ -146,30 +158,33 @@ if mine.ok and mine.value != null:
 
 ## Public sessions, quick join and a party's session
 
-`FlockSessionSettings` sets how a session is found and joined. Every member starts as `null` (the server's default):
+`FlockMultiplayerSessionSettings` sets how a session is found and joined. Every member starts as `null` (the server's default):
 
 | Member | What it sets |
 |---|---|
 | `public` | `true` lists the session, lets any player join it by its id or with a quick join, and lets every seated player read its join code. `false` (the default) keeps it private |
 | `open_to_new_players` | `false` closes it to new players, by code, by id or quick join; `true` (the default) opens it again |
 | `mode`, `map` | Two labels players filter on, such as the game mode (up to 32 characters) and the map (up to 64) |
-| `max_players`, `data` | As `host_session()`'s arguments |
+| `max_players` | The seats, 2 to 16; `null` takes the game's default |
+| `data` | The game's own data on the session; in `update()` it replaces all of the old data, and an empty one clears it |
+| `same_version_only` | When hosting or quick-joining only: `false` lets players on every game version join; `true` (the default) keeps them to this one. `update()` refuses it: a session keeps the choice it was hosted with |
 
 ```gdscript
 # The host
-var settings := FlockSessionSettings.new()
+var settings := FlockMultiplayerSessionSettings.new()
 settings.public = true
 settings.mode = "duel"
-var hosted: FlockResult = await Flock.multiplayer_service.host_session(4, {}, true, settings).completed
+settings.max_players = 4
+var hosted: FlockResult = await Flock.multiplayer_service.host_session(settings).completed
 
 # A player picks one from the list...
 var listed: FlockResult = await Flock.multiplayer_service.browse_sessions("duel").completed
 if listed.ok and not listed.value.items.is_empty():
-    var first: FlockSessionListing = listed.value.items[0]
+    var first: FlockMultiplayerSessionListing = listed.value.items[0]
     await Flock.multiplayer_service.join_session_by_id(first.id).completed
 
 # ...or lets the server pick: the fullest public session with these labels, or a new one it hosts
-var quick := FlockSessionSettings.new()
+var quick := FlockMultiplayerSessionSettings.new()
 quick.mode = "duel"
 var joined: FlockResult = await Flock.multiplayer_service.quick_join(quick).completed
 if joined.ok and joined.value.is_host():
@@ -177,17 +192,17 @@ if joined.ok and joined.value.is_host():
 ```
 
 `browse_sessions(mode = "", map = "", page = 1, limit = 20)` lists the public sessions open to new players with a free
-seat, on a game version this player may join, newest first: a `FlockSessionListPage` of `FlockSessionListing` (`id`,
+seat, on a game version this player may join, newest first: a `FlockMultiplayerSessionListPage` of `FlockMultiplayerSessionListing` (`id`,
 `host_player_id`, `max_players`, `players_seated`, `free_seats`, `mode`, `map`, `data`, `game_version_id`,
 `same_version_only`), with `has_more()`. A label
 matches exactly, letter case included. The server limits how often a player lists (30 times a minute by default):
 refresh when the player asks. `join_session_by_id(session_id)` also brings a player back to a private session they
 held a seat in and lost. `quick_join(settings = null)` matches `mode` and `map` exactly where set (a label left null
-matches any), takes the fullest session first, passes over sessions the player was removed from, and hosts with `max_players` and `data` when
-nothing fits; the session it hosts is always public and open, so setting `public` or `open_to_new_players` to `false`
+matches any), takes the fullest session first, passes over sessions the player was removed from, keeps to sessions this game version may join, and hosts with the
+settings' `max_players`, `data` and `same_version_only` when nothing fits; the session it hosts is always public and open, so setting `public` or `open_to_new_players` to `false`
 is refused before sending.
 
-**A party's leader hosts for the party** with `party.host_session(...)`, which takes `host_session()`'s arguments: every
+**A party's leader hosts for the party** with `party.host_session(settings = null)`, which takes `host_session()`'s settings: every
 member is seated at once (moved out of any other session) and a search the party had queued is cancelled. The seats
 must hold every member. Every member's game that holds the party picks the session up through its background updates
 and raises `session_hosted(session)`, the leader's too; another finds it with `get_my_session()`.
@@ -221,6 +236,11 @@ go, so the others see it at once.
 | `has_ended()`, `end_reason()` | Whether the seat is still the player's, and why not |
 | `connection` | How to reach the host, as the host published it (see "Playing together" below); empty until it does |
 
+The members the server sets are read-only: assigning one changes nothing and logs an error naming the host's call that
+changes it (`update()`, `kick()`, `make_host()`, `new_join_code()` or `end()`; `connection` is published with
+`start_multiplayer()` or `publish_connection()`). Its `data`, `players` and `connection` are read-only in place too: to send
+changed data, `duplicate()` it first.
+
 | Signal | When |
 |---|---|
 | `players_changed` | A player took a seat, left, was dropped or removed |
@@ -238,7 +258,7 @@ change through the background updates, and while those are down the session is r
 
 ```gdscript
 await session.make_host(player_id).completed   # host only: hand hosting to a seated player
-await session.update(settings).completed       # host only: change what a FlockSessionSettings sets
+await session.update(settings).completed       # host only: change what a FlockMultiplayerSessionSettings sets
 await session.kick(player_id).completed        # host only: remove a player, who cannot rejoin, and drop them from the game
 await session.new_join_code().completed        # host only: the old code stops working
 await session.find_replacement_players().completed          # host only, a match's session: fill free seats
@@ -248,7 +268,7 @@ await session.leave().completed                # anyone; when the host leaves, t
 ```
 
 `update(settings)` sends only the members set: the rest stay as they are. An empty `mode` or `map` clears it, and
-`data` replaces all of the old data (an empty one clears it). Each call completes with the session: up to date after
+`data` replaces all of the old data (an empty one clears it); `same_version_only` is refused. Each call completes with the session: up to date after
 `make_host`, `update`, `kick`, `new_join_code` and the two replacement calls, ended after `end` and `leave`. A leave the server
 answers "not a participant", "session not found" or "kicked" counts as leaving.
 
@@ -270,7 +290,7 @@ answers "not a participant", "session not found" or "kicked" counts as leaving.
 | `multiplayer.session_not_found` | The session ended or the seat was lost: the session ends here too, with its reason |
 | `multiplayer.already_in_session` | Two calls tried to seat the player at once: make the call again |
 | `multiplayer.join_code_unavailable` | The server found no free code at that moment: make the call again |
-| `flock.invalid_argument` | Refused before sending: seats outside 2 to 16, an empty code, id or player id, data JSON cannot carry, a settings member of the wrong type or a label too long, `update()` with nothing set, a page below 1 or a limit outside 1 to 50, a replacement time limit outside 15 to 3600 seconds, or a session that has ended |
+| `flock.invalid_argument` | Refused before sending: seats outside 2 to 16, an empty code, id or player id, data JSON cannot carry, a settings member of the wrong type or a label too long, `update()` with nothing set or with `same_version_only` set, a page below 1 or a limit outside 1 to 50, a replacement time limit outside 15 to 3600 seconds, or a session that has ended |
 
 ## Filling free seats: replacement players
 
@@ -351,7 +371,7 @@ else:
   open, or it runs a version before 1.11.0) is reached at its public address, as without the relay.
 
 **Across networks**, a player reaches the host through Flock's relay (below), with nothing to set up on either router
-(with `use_relay` set to `RELAY_NEVER`, the host's router must forward the UDP port to it instead); on one network, it
+(with `relay_mode` set to `RelayMode.NEVER`, the host's router must forward the UDP port to it instead); on one network, it
 connects to the host directly, and the host's firewall must let the game in. A web build cannot open this connection, and
 is refused with `flock.could_not_start`. When no STUN server answers the host, it publishes no public address (and logs a
 warning once): players on other networks then reach it through the relay alone, and not at all with the relay off.
@@ -366,16 +386,16 @@ verified its join token, like anyone else). The game sets one thing, before `sta
 default does not suit it:
 
 ```gdscript
-session.use_relay = FlockMultiplayerSession.RELAY_WHEN_NEEDED  # the default
+session.relay_mode = FlockMultiplayerSession.RelayMode.WHEN_NEEDED  # the default
 ```
 
-| `use_relay` | The host | A player |
+| `relay_mode` | The host | A player |
 |---|---|---|
-| `RELAY_WHEN_NEEDED` (default) | Publishes its direct addresses and its relay address. When the relay cannot open, hosts directly and logs a warning (none when the relay is switched off for the game) | On the host's network (the same public address), tries the host's LAN address, and the relay when the host does not answer there within 3 seconds; on another network, goes through the relay, even when the host's port is forwarded. When its own relay cannot open, connects to the host's public address instead, and is refused with the relay's code only when that does not answer either |
-| `RELAY_ALWAYS` | Listens on this device alone and publishes no direct address: nobody reaches it except through the relay | Goes through the relay; refused with `flock.relay_not_offered` when the host published no relay address |
-| `RELAY_NEVER` | Publishes its direct addresses only, as without a relay | Connects directly; refused with `flock.could_not_connect` when the host is reached through the relay alone |
+| `RelayMode.WHEN_NEEDED` (default) | Publishes its direct addresses and its relay address. When the relay cannot open, hosts directly and logs a warning (none when the relay is switched off for the game) | On the host's network (the same public address), tries the host's LAN address, and the relay when the host does not answer there within 3 seconds; on another network, goes through the relay, even when the host's port is forwarded. When its own relay cannot open, connects to the host's public address instead, and is refused with the relay's code only when that does not answer either |
+| `RelayMode.ALWAYS` | Listens on this device alone and publishes no direct address: nobody reaches it except through the relay | Goes through the relay; refused with `flock.relay_not_offered` when the host published no relay address |
+| `RelayMode.NEVER` | Publishes its direct addresses only, as without a relay | Connects directly; refused with `flock.could_not_connect` when the host is reached through the relay alone |
 
-**Moving off the relay.** When the host and a player it let in through the relay both use `RELAY_WHEN_NEEDED`, the two
+**Moving off the relay.** When the host and a player it let in through the relay both use `RelayMode.WHEN_NEEDED`, the two
 try to reach each other directly, with no setup: through the relay, each offers the addresses it can be reached at (its
 LAN addresses, and its internet address as a public server Flock lists, or the relay server when reached over UDP, sees
 it), then each sends small test messages to the other's. Once an end's test message is answered, its game packets go
@@ -386,7 +406,7 @@ change. Players on one network usually end up direct (not on a network that keep
 depends on the routers in between (when both ends' routers give each destination its own port, as many mobile carriers
 do, the two stay on the relay). Each move prints one line (`[Flock] Packets to the host now go directly; ...`, and the
 way back); so does an attempt that finds no direct path within about half a minute, after which the packets stay on the
-relay for that connection. `RELAY_ALWAYS`, on either end, never moves: it keeps the device's addresses hidden. An end on
+relay for that connection. `RelayMode.ALWAYS`, on either end, never moves: it keeps the device's addresses hidden. An end on
 1.12.0 or earlier stays on the relay. A host opens one UDP port for every player's direct path, so the work of checking
 it each moment does not grow with the number of players.
 
@@ -403,18 +423,20 @@ session.relay_lost.connect(func(error: FlockError) -> void: push_warning(error.d
 The relay is reached over UDP where the network allows, else over TCP or TLS on the ports it lists, so a network that
 blocks UDP still gets in. Every player through the relay runs 1.11.0 or later, the host included. A player on an
 earlier version connects to a 1.11.0 host's public address, which needs the host's port forwarded across networks, and
-cannot reach a `RELAY_ALWAYS` host at all (`flock.could_not_connect`).
+cannot reach a `RelayMode.ALWAYS` host at all (`flock.could_not_connect`).
 
 Every start that opens the relay asks Flock for this seat's relay logins, so starting again and again in one session
 runs into Flock's limits (`multiplayer.mint_rate_limited`, `multiplayer.seat_mint_limit`).
 
-**When hosting moves** (`host_changed`), the old host's connection is gone: close the peer
-(`multiplayer.multiplayer_peer.close()`) and call `start_multiplayer()` again. The new host then listens and publishes
-(its relay address too, as its `use_relay` says), and the others connect to it, each its own way, as on the first start:
+**When hosting moves** (`host_changed`), the old host's connection is gone: call `session.stop_multiplayer()`, then
+`start_multiplayer()` again. `stop_multiplayer()` closes the peer `start_multiplayer()` started, puts Godot's offline
+peer back on the `MultiplayerAPI` with the API's own settings, and gives the relay back; the seat stays the player's.
+The new host then listens and publishes (its relay address too, as its `relay_mode` says), and the others connect to
+it, each its own way, as on the first start:
 
 ```gdscript
 session.host_changed.connect(func() -> void:
-    multiplayer.multiplayer_peer.close()
+    session.stop_multiplayer()
     var started: FlockResult = await session.start_multiplayer(7777).completed
     if not started.ok:
         push_warning(started.error.describe()))
@@ -427,8 +449,27 @@ then still goes to the old host and fails with `flock.could_not_connect`. Wait f
 under way when hosting moves does not hold up the next call: calling `start_multiplayer()` again ends it, with
 "Hosting moved" in its error.
 
-After `ended`, close the peer too: once `start_multiplayer()` has completed, the SDK leaves the peer to the game. (While
-it is still starting, it closes its own peer when the session ends or hosting moves, and completes with an error.)
+**When a player's connection drops** while the session goes on (`multiplayer.server_disconnected` on a player, with no
+`ended` and no `host_changed`), call `session.stop_multiplayer()`, then `start_multiplayer()` again. The host may
+still count the old connection for up to about 30 seconds, and refuses the new one meanwhile with
+`flock.join_refused`: wait a moment and start again. When the host itself went silent, the start fails with
+`flock.could_not_connect` instead: wait for `host_changed`.
+
+```gdscript
+multiplayer.server_disconnected.connect(func() -> void:
+    if session.has_ended():
+        return
+    session.stop_multiplayer()
+    var started: FlockResult = await session.start_multiplayer(7777).completed
+    if not started.ok:
+        # flock.join_refused here: the host still counts the old connection, so start again in a few seconds
+        push_warning(started.error.describe()))
+```
+
+After `ended`, call `stop_multiplayer()` too: once `start_multiplayer()` has completed, the SDK leaves the peer running
+until the game stops it. (While it is still starting, it closes its own peer when the session ends or hosting moves,
+and completes with an error.) `stop_multiplayer()` does nothing when nothing runs, and a start still on its way when it
+is called fails with `flock.could_not_start` on the host and `flock.could_not_connect` on a player.
 
 ### Who gets in
 
@@ -459,7 +500,15 @@ func say(text: String) -> void:
 ```
 
 `player_id_of_peer(peer_id)` names peer 1 as the host and this device's own peer as the signed-in player; on the host,
-every peer it let in. It is empty for any other peer, and once the peer has stopped.
+every peer it let in. It is empty for any other peer, and once the peer has stopped. The other way round,
+`peer_id_of_player(player_id)` gives the peer id to send to with `rpc_id()`: 1 for the host, this device's own peer id
+for the signed-in player, and on the host the peer of every player it let in; 0 for anyone else.
+
+```gdscript
+var peer_id := session.peer_id_of_player(player_id)
+if peer_id != 0:
+    show_message.rpc_id(peer_id, "Welcome!")
+```
 
 `start_multiplayer()` needs a `SceneMultiplayer` (the scene tree's is one) with no `auth_callback` of the game's own:
 it sets that callback, and `auth_timeout` to 10 seconds, until its peer stops running there, then puts back what the
@@ -485,16 +534,16 @@ and replaces what was published before.
 |---|---|
 | `flock.host_never_published` | The host published nothing within `wait_for_host_seconds`, the session ended first, or hosting moved to this player (call again: it hosts now) |
 | `flock.could_not_start` | Godot's networking could not start: the port is taken on the host, the device has no network address, a player's connection could not be created, the session ended, hosting moved or the game set another peer on the API while the host started, no socket on this device could be opened to carry the relay, or a web build |
-| `flock.could_not_connect` | The host did not answer at the address it published within about 40 seconds (its firewall, or no port forwarding across networks), or through the relay; it published no usable address or a connection of the game's own; the host is reached through the relay alone and this player's `use_relay` is `RELAY_NEVER`; or while this player connected the session ended, hosting moved, the host published a new way to reach it or the game set another peer on the API |
-| `flock.relay_not_offered` | The relay is switched off for the game in the Flock dashboard, or paused until the studio's bill is paid (a `RELAY_WHEN_NEEDED` host then hosts directly, and a `RELAY_WHEN_NEEDED` player tries the host's public address); or the host published no relay address and this player's `use_relay` is `RELAY_ALWAYS` |
-| `flock.relay_unreachable`, `flock.relay_refused` | The relay could not be reached by any way it lists (naming each way tried), or refused this device (the login, no room); a `RELAY_WHEN_NEEDED` host then hosts directly, and a `RELAY_WHEN_NEEDED` player connects to the host's public address (refused, naming that address too, when it does not answer either) |
+| `flock.could_not_connect` | The host did not answer at the address it published within about 40 seconds (its firewall, or no port forwarding across networks), or through the relay; it published no usable address or a connection of the game's own; the host is reached through the relay alone and this player's `relay_mode` is `RelayMode.NEVER`; or while this player connected the session ended, hosting moved, the host published a new way to reach it or the game set another peer on the API |
+| `flock.relay_not_offered` | The relay is switched off for the game in the Flock dashboard, or paused until the studio's bill is paid (a `RelayMode.WHEN_NEEDED` host then hosts directly, and a `RelayMode.WHEN_NEEDED` player tries the host's public address); or the host published no relay address and this player's `relay_mode` is `RelayMode.ALWAYS` |
+| `flock.relay_unreachable`, `flock.relay_refused` | The relay could not be reached by any way it lists (naming each way tried), or refused this device (the login, no room); a `RelayMode.WHEN_NEEDED` host then hosts directly, and a `RelayMode.WHEN_NEEDED` player connects to the host's public address (refused, naming that address too, when it does not answer either) |
 | `multiplayer.mint_rate_limited`, `multiplayer.seat_mint_limit` | Flock gave no relay logins: too many asked for in a minute, or this seat has used its own; wait, or join the session again |
 | `flock.relay_lost` | The relay stopped working as it opened or while the player joined (call again); mid-game, it arrives through `relay_lost` instead |
 | `flock.join_refused` | The host did not let this player in: Flock found its join token not valid, the same player is already connected (after a lost connection, the host notices within about 30 seconds and the player can then join again), the host could not get Flock's answer in time, the session ended or moved to another host, the host's game refused it (its reason quoted), or the host held it 10 seconds without answering (a host before 1.8.0) |
 | `flock.invalid_response` | Flock's answer to this player's request for a join token held no token |
 | `multiplayer.session_not_found`, `multiplayer.kicked` | Flock gave this player no join token: it holds no seat in the session any more |
 | `multiplayer.not_host` | Only the host publishes, and hosting may have moved: check `is_host()` |
-| `flock.invalid_argument` | Refused before sending: a port outside 1 to 65535, a wait of 0 or less, no `MultiplayerAPI` to start (called before the game runs), a `MultiplayerAPI` that is not a `SceneMultiplayer`, an `auth_callback` of the game's own on it (give the check to `approve_joining_player`), a start of this session still running, a peer already running on the API (close it first), values without a `mode` or that JSON cannot carry, a `use_relay` that is none of the `RELAY_` constants, or a session that has ended |
+| `flock.invalid_argument` | Refused before sending: a port outside 1 to 65535, a wait of 0 or less, no `MultiplayerAPI` to start (called before the game runs), a `MultiplayerAPI` that is not a `SceneMultiplayer`, an `auth_callback` of the game's own on it (give the check to `approve_joining_player`), a start of this session still running, a peer already running on the API (stop it first: `stop_multiplayer()` for one this session started), values without a `mode` or that JSON cannot carry, a `relay_mode` that is none of `RelayMode`'s values, or a session that has ended |
 
 ## Matchmaking
 
@@ -504,7 +553,9 @@ seats the matched players in a session (a new one, hosted by the player who wait
 session over.
 
 ```gdscript
-var result: FlockResult = await Flock.multiplayer_service.find_match("duel", {"deck": "red"}).completed
+var rules := FlockMatchRules.new()
+rules.attributes = {"deck": "red"}   # the game's own data on the search
+var result: FlockResult = await Flock.multiplayer_service.find_match("duel", rules).completed
 if result.ok:
     var search: FlockMatchSearch = result.value
     search.matched.connect(func(session: FlockMultiplayerSession) -> void: start_game(session))
@@ -513,9 +564,10 @@ if result.ok:
     await search.cancel().completed
 ```
 
-`find_match(queue_name, attributes = {}, rules = null)` takes the queue's name as it is in the dashboard, **letter case included**; spaces
-around it are dropped. `attributes` is the game's own data, kept with the search; the server does not read it. The call
-completes once the server has queued the search.
+`find_match(queue_name, rules = null)` takes the queue's name as it is in the dashboard, **letter case included**; spaces
+around it are dropped. `rules`, a `FlockMatchRules`, carries what the queue matches on (below) and `attributes`, the
+game's own data, kept with the search (comfortably under 4 KB as JSON); the server does not read it. A queue that
+matches on nothing needs no rules. The call completes once the server has queued the search.
 
 A player **searches once at a time** per game. A search left running from an earlier launch is cancelled and the new one
 made in its place; searching again while a search runs is refused with `matchmaking.already_queued` (at once, without sending, so a search
@@ -531,14 +583,14 @@ dashboard turn off creating a session on a match, or the seat was lost before th
 ### Region, skill and teams
 
 A queue can match players by **region** or **skill**, set on the queue in the Flock dashboard. Its searches then carry
-a `FlockMatchRules`, as `find_match()`'s third argument:
+a `FlockMatchRules`, as `find_match()`'s second argument:
 
 ```gdscript
 var rules := FlockMatchRules.new()
 rules.region = "eu-west"                         # up to 32 characters, letter case included
 rules.skill = 1450                               # the game's own scale: an int or a float
 rules.pings = {"eu-west": 32, "us-east": 95}     # milliseconds the game measured to each region
-var result: FlockResult = await Flock.multiplayer_service.find_match("ranked", {}, rules).completed
+var result: FlockResult = await Flock.multiplayer_service.find_match("ranked", rules).completed
 ```
 
 Only what is set is sent: an empty `region`, a `null` `skill` and empty `pings` stay off the search. A queue that
@@ -569,7 +621,8 @@ var result: FlockResult = await party.find_match("squad").completed
 For a queue that matches by region or skill, the leader's `FlockMatchRules` count for every member, and
 `set_for_member(player_id, rules)` gives a member values of their own, value by value (what it leaves unset stays the
 leader's; `null` takes the member back to the leader's). Rules for other players are refused on a search alone, as are
-rules for more than 16 members, or a member's rules that set members themselves.
+rules for more than 16 members, a member's rules that set members themselves, or a member's rules with `attributes`:
+the party's search carries the leader's.
 
 ```gdscript
 var rules := FlockMatchRules.new()
@@ -578,7 +631,7 @@ rules.skill = 1450
 var friends := FlockMatchRules.new()
 friends.skill = 1720
 rules.set_for_member(friend_id, friends)
-var result: FlockResult = await party.find_match("squad", {}, rules).completed
+var result: FlockResult = await party.find_match("squad", rules).completed
 ```
 
 `search_started(search)` reaches every member's game, so each follows the same search to the same match. A member
@@ -608,7 +661,7 @@ out sends the cancel too, before the sign-out ends (a search still being made is
 server drops the player who stopped sending heartbeats.
 
 While the server cannot send changes (busy, or out of reach), the search is read again every
-`FlockConfig.multiplayer_read_again_seconds`.
+`FlockConfig.multiplayer_read_again_seconds` (a search whose read failed is tried again every 10 seconds even with 0).
 
 | Code | What it means |
 |---|---|
@@ -620,7 +673,7 @@ While the server cannot send changes (busy, or out of reach), the search is read
 | `matchmaking.version_mismatch` | A party member runs another game version than the leader, or reported none, on a queue that matches the same version only |
 | `matchmaking.search_input_required` | The queue matches by region or skill, and the player the message names sent none: pass a `FlockMatchRules` with it, for every member of a party |
 | `party.not_found` | The party searching no longer exists |
-| `flock.invalid_argument` | Refused before sending: an empty queue name, attributes JSON cannot carry, a rule out of range (see above), rules for other players on a search alone, a second `find_match()` before the first answered, or a search that has ended |
+| `flock.invalid_argument` | Refused before sending: an empty queue name, `attributes` JSON cannot carry, a rule out of range (see above), rules for other players on a search alone, a member's rules with `attributes`, a second `find_match()` before the first answered, or a search that has ended |
 
 ## How a search ends
 
@@ -647,7 +700,8 @@ object, so a handler attached once hears every change.
 using Godot;
 using Flock;
 
-FlockResult<FlockMultiplayerSession> hosted = await FlockClient.MultiplayerService.HostSessionAsync(4);
+var settings = new FlockMultiplayerSessionSettings { MaxPlayers = 4 };
+FlockResult<FlockMultiplayerSession> hosted = await FlockClient.MultiplayerService.HostSessionAsync(settings);
 if (hosted.Ok)
 {
     FlockMultiplayerSession session = hosted.Value;
@@ -662,10 +716,26 @@ if (hosted.Ok)
 As in GDScript, a handler does not keep the object alive: the SDK holds it while it is the player's, and the game's
 own reference after that. A handler that is a method of a node that was freed (a lobby screen the game left) is
 dropped, and a handler that throws is logged without stopping the others. A list property
-(`Players`, `Members`) builds a new array on each read, so read it once per change rather than every frame. The host's own check is a `Callable`:
-`session.ApproveJoiningPlayer = Callable.From((long peerId, string playerId) => Variant.From(true));`. The relay's
-choice is a string property, `session.UseRelay = FlockMultiplayerSession.RELAY_ALWAYS;`, and its loss an event,
-`session.RelayLost += error => GD.Print(error.Message);`. Settings are a plain C# object:
-`new FlockSessionSettings { Public = true, Mode = "duel" }`, where a member left null is not set, and so are a search's
-rules: `new FlockMatchRules { Region = "eu-west", Skill = 1450 }`, with `rules.SetForMember(friendId, friendsRules)` for a
-party and `Pings` a `Godot.Collections.Dictionary`.
+(`Players`, `Members`) builds a new array on each read, so read it once per change rather than every frame. What may be
+null is marked so: `GetMySessionAsync()` completes with a `FlockMultiplayerSession?`, null when the player is seated
+nowhere.
+
+The host's own check answers null to let the player in, or a reason to refuse (an empty one refuses without a reason).
+It may await: the player is held meanwhile, for up to 9 seconds from connecting, and a check that throws refuses the
+player, with a warning:
+
+```csharp
+session.ApproveJoiningPlayer = async (peerId, playerId) =>
+    await IsBannedAsync(playerId) ? "You are banned from this lobby." : null;
+```
+
+The relay's choice is an enum property, `session.RelayMode = FlockRelayMode.Always;` (`WhenNeeded` by default, or
+`Never`), and its loss an event, `session.RelayLost += error => GD.Print(error.Message);`. `session.StopMultiplayer()`
+and `session.PeerIdOfPlayer(playerId)` are `stop_multiplayer()` and `peer_id_of_player()`. Settings are a plain C#
+object: `new FlockMultiplayerSessionSettings { Public = true, Mode = "duel", SameVersionOnly = false }`, where a member
+left null is not set, and so are a search's rules: `new FlockMatchRules { Region = "eu-west", Skill = 1450 }`, passed
+as `FindMatchAsync("ranked", rules)`, with `Attributes` a `Godot.Collections.Dictionary`, `Pings` an
+`IDictionary<string, long>` and `rules.SetForMember(friendId, friendsRules)` for a party. A party reads `MaxPlayers` and
+`Data`, made with `CreatePartyAsync(4, data)` and changed with `UpdateAsync(0, data)` (0 and
+null keep the current value). Each call takes a `CancellationToken` last: cancelling stops the SDK waiting for the answer,
+not the server's work (see the top of this page).

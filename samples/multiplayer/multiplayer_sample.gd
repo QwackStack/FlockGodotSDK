@@ -65,7 +65,9 @@ func host() -> bool:
 	if _busy:
 		return false
 	_busy = true
-	var result: FlockResult = await Flock.multiplayer_service.host_session(2).completed
+	var settings := FlockMultiplayerSessionSettings.new()
+	settings.max_players = 2
+	var result: FlockResult = await Flock.multiplayer_service.host_session(settings).completed
 	var playing := await _play_in(result.value) if result.ok else _fail("Could not host", result.error)
 	_busy = false
 	return playing
@@ -194,9 +196,8 @@ func _start_again(why: String) -> void:
 
 
 func _stop_networking() -> void:
-	if multiplayer.has_multiplayer_peer() and not multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
-		multiplayer.multiplayer_peer.close()
-		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	if session != null:
+		session.stop_multiplayer()
 
 
 func _fail(what: String, error: FlockError) -> bool:

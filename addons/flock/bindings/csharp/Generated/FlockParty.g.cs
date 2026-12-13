@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,10 +12,10 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>The signed-in player's party: who is in it, who leads it, its size and the game's own settings, kept up to date while it is the player's.</summary>
+    /// <summary>The signed-in player's party: who is in it, who leads it, its size and the game's own data, kept up to date while it is the player's. Its members are read-only: the server sets them and the SDK keeps them up to date.</summary>
     /// <remarks>
-    /// <para><b>The SDK keeps it.</b> A player is in one party at a time per game, and <c>FlockMultiplayerProvider.get_my_party</c> hands back this same object for as long as it is the player's; a variable of the game's own is not needed to keep hearing it. It hears every change in the background — another player joining, leaving or being removed, leadership moving, the leader changing the settings — and reads itself again after each call this game makes, so its signals come from the same place whoever made the change. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.multiplayer_read_again_seconds</c>.</para>
-    /// <para><b>A party searches as one:</b> its leader calls <c>find_match</c>, and every member's game, the leader's too, hears the search through <c>search_started</c>; connect it when the party is made or joined.</para>
+    /// <para><b>The SDK keeps it.</b> A player is in one party at a time per game, and <c>FlockMultiplayerProvider.GetMyPartyAsync</c> hands back this same object for as long as it is the player's; a variable of the game's own is not needed to keep hearing it. It hears every change in the background — another player joining, leaving or being removed, leadership moving, the leader changing the data — and reads itself again after each call this game makes, so its signals come from the same place whoever made the change. While the server cannot send changes (busy, or out of reach) it is read again every <c>FlockConfig.MultiplayerReadAgainSeconds</c>.</para>
+    /// <para><b>A party searches as one:</b> its leader calls <c>FindMatchAsync</c>, and every member's game, the leader's too, hears the search through <c>SearchStarted</c>; connect it when the party is made or joined.</para>
     /// <para><b>Signals arrive on a later frame</b>, with the party already up to date.</para>
     /// <para><b>In C#</b>, one object stands for each one, so every call that answers it answers the same object; its properties read it as it is now, and its events are its signals. As in GDScript, a handler does not keep it alive: the SDK holds it while it is the player's, and the game after that; a handler that is a method of a node that was freed is dropped, and a handler that throws does not stop the others. A list property builds a new array on each read.</para>
     /// </remarks>
@@ -23,21 +23,21 @@ namespace Flock
     {
         private readonly GodotObject _handle;
 
-        /// <summary>Why a party stopped being the player's: <c>end_reason</c> and <c>ended</c>. An open set: compare with these constants. The player left it with <c>leave</c>.</summary>
+        /// <summary>Why a party stopped being the player's: <c>EndReason</c> and <c>Ended</c>. An open set: compare with these constants. The player left it with <c>LeaveAsync</c>.</summary>
         public const string END_LEFT = "left";
-        /// <summary>The party was disbanded: by this game's <c>disband</c>, or by its leader.</summary>
+        /// <summary>The party was disbanded: by this game's <c>DisbandAsync</c>, or by its leader.</summary>
         public const string END_DISBANDED = "disbanded";
         /// <summary>The leader removed the player from the party.</summary>
         public const string END_KICKED = "kicked";
         /// <summary>The server no longer lists the player in the party, for a reason it did not say: the player left it from another device, or the change was found by reading the party again rather than heard.</summary>
         public const string END_REMOVED = "removed";
-        /// <summary>The sign-in the party belonged to ended: a sign-out, another player signing in, the sign-in expiring, or <c>FlockClient.initialize</c> running again. The player is still in the party on the server; <c>FlockMultiplayerProvider.get_my_party</c> after signing in finds it.</summary>
+        /// <summary>The sign-in the party belonged to ended: a sign-out, another player signing in, the sign-in expiring, or <c>FlockClient.Initialize</c> running again. The player is still in the party on the server; <c>FlockMultiplayerProvider.GetMyPartyAsync</c> after signing in finds it.</summary>
         public const string END_SIGNED_OUT = "signed_out";
 
         /// <summary>The party's id.</summary>
         public string Id => _handle.Get("id").AsString();
 
-        /// <summary>The code other players join with, through <c>FlockMultiplayerProvider.join_party</c>. Letter case does not matter.</summary>
+        /// <summary>The code other players join with, through <c>FlockMultiplayerProvider.JoinPartyAsync</c>. Letter case does not matter.</summary>
         public string InviteCode => _handle.Get("invite_code").AsString();
 
         /// <summary>The player who leads the party. Only the leader can remove players, hand over leadership, update or disband it, search for a match or host a session for it.</summary>
@@ -47,18 +47,18 @@ namespace Flock
         public FlockPartyMember[] Members => FlockConvert.Array(_handle.Get("members"), o => new FlockPartyMember(o));
 
         /// <summary>How many players the party holds, 2 to 64.</summary>
-        public long MaxSize => _handle.Get("max_size").AsInt64();
+        public long MaxPlayers => _handle.Get("max_players").AsInt64();
 
         /// <summary>The game's own data on the party, as the leader last set it. A new dictionary on every change.</summary>
-        public Godot.Collections.Dictionary Settings => _handle.Get("settings").AsGodotDictionary();
+        public Godot.Collections.Dictionary Data => _handle.Get("data").AsGodotDictionary();
 
-        /// <summary>The players in the party changed: <c>members</c> is up to date.</summary>
+        /// <summary>The players in the party changed: <c>Members</c> is up to date.</summary>
         public event Action MembersChanged;
 
-        /// <summary>Another player leads the party now: <c>leader_player_id</c> is up to date.</summary>
+        /// <summary>Another player leads the party now: <c>LeaderPlayerId</c> is up to date.</summary>
         public event Action LeaderChanged;
 
-        /// <summary>The leader changed <c>max_size</c>, <c>settings</c> or both.</summary>
+        /// <summary>The leader changed <c>MaxPlayers</c>, <c>Data</c> or both.</summary>
         public event Action SettingsChanged;
 
         /// <summary>The party stopped being the player's, raised once, with <paramref name="reason"/> one of the <c>END_</c> constants. Its calls are refused from then on.</summary>
@@ -67,7 +67,7 @@ namespace Flock
         /// <summary>The leader put the party in a queue: <paramref name="search"/> is this player's part of it, which every member's game follows to the same match. Raised in every member's game, the leader's too.</summary>
         public event Action<FlockMatchSearch> SearchStarted;
 
-        /// <summary>The leader hosted a session for the party (<c>host_session</c>): the server seated every member in <paramref name="session"/>, which the SDK now holds, as <c>FlockMultiplayerProvider.get_my_session</c> answers. Raised in every member's game, the leader's too.</summary>
+        /// <summary>The leader hosted a session for the party (<c>HostSessionAsync</c>): the server seated every member in <paramref name="session"/>, which the SDK now holds, as <c>FlockMultiplayerProvider.GetMySessionAsync</c> answers. Raised in every member's game, the leader's too.</summary>
         public event Action<FlockMultiplayerSession> SessionHosted;
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GodotObject, FlockParty> Wrappers = new();
@@ -93,7 +93,7 @@ namespace Flock
         public bool HasEnded =>
             _handle == null ? default : _handle.Call("has_ended").AsBool();
 
-        /// <summary>Empty while the party is the player's; one of the <c>END_</c> constants once it has ended. A party whose sign-in ended reads <c>END_SIGNED_OUT</c> at once, before <c>ended</c> reaches the game.</summary>
+        /// <summary>Empty while the party is the player's; one of the <c>END_</c> constants once it has ended. A party whose sign-in ended reads <c>END_SIGNED_OUT</c> at once, before <c>Ended</c> reaches the game.</summary>
         public string EndReason =>
             _handle == null ? default : _handle.Call("end_reason").AsString();
 
@@ -124,28 +124,28 @@ namespace Flock
                 v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
-        /// <summary>Changes the party's size, its settings or both: a <paramref name="maxSize"/> of 0 and a <paramref name="settings"/> of null keep the current value. New settings replace all of the old ones; settings JSON cannot carry (a <c>Vector2</c>) are refused before sending. Leader only. Completes with this <see cref="FlockParty"/>, read again.</summary>
-        public async Task<FlockResult<FlockParty>> UpdateAsync(long maxSize = 0, Variant settings = default, CancellationToken cancellationToken = default)
+        /// <summary>Changes how many players the party holds, its data or both: a <paramref name="maxPlayers"/> of 0 and a <paramref name="data"/> of null keep the current value. New data replaces all of the old; data JSON cannot carry (a <c>Vector2</c>) is refused before sending. Leader only. Completes with this <see cref="FlockParty"/>, read again.</summary>
+        public async Task<FlockResult<FlockParty>> UpdateAsync(long maxPlayers = 0, Godot.Collections.Dictionary? data = null, CancellationToken cancellationToken = default)
         {
-            GodotObject handle = _handle.Call("update", maxSize, settings).AsGodotObject();
+            GodotObject handle = _handle.Call("update", maxPlayers, data == null ? default : (Variant)data).AsGodotObject();
             return new FlockResult<FlockParty>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => FlockParty.For(o)));
         }
 
-        /// <summary>Searches for a match with the whole party, in the queue named <paramref name="queueName"/> (as it is named in the Flock dashboard, letter case included), carrying <paramref name="attributes"/>, the game's own data, which the server keeps with the search and never reads. Leader only: a member is refused with <c>matchmaking.not_party_leader</c>. Completes with a <see cref="FlockMatchSearch"/> (the leader's own) once the server has queued it; every member's game hears <c>search_started</c>. The party is matched together, never split. <paramref name="rules"/> carries what the queue matches on: the leader's region, skill and pings count for every member, and <c>FlockMatchRules.set_for_member</c> gives a member their own.</summary>
-        public async Task<FlockResult<FlockMatchSearch>> FindMatchAsync(string queueName, Godot.Collections.Dictionary attributes = null, FlockMatchRules rules = null, CancellationToken cancellationToken = default)
+        /// <summary>Searches for a match with the whole party, in the queue named <paramref name="queueName"/> (as it is named in the Flock dashboard, letter case included). Leader only: a member is refused with <c>matchmaking.not_party_leader</c>. Completes with a <see cref="FlockMatchSearch"/> (the leader's own) once the server has queued it; every member's game hears <c>SearchStarted</c>. The party is matched together, never split. <paramref name="rules"/> carries what the queue matches on and the game's own data on the search: the leader's region, skill and pings count for every member, and <c>FlockMatchRules.SetForMember</c> gives a member their own.</summary>
+        public async Task<FlockResult<FlockMatchSearch>> FindMatchAsync(string queueName, FlockMatchRules? rules = null, CancellationToken cancellationToken = default)
         {
-            GodotObject handle = _handle.Call("find_match", queueName, attributes ?? new Godot.Collections.Dictionary(), FlockMatchRules.ToVariant(rules)).AsGodotObject();
+            GodotObject handle = _handle.Call("find_match", queueName, FlockMatchRules.ToVariant(rules)).AsGodotObject();
             return new FlockResult<FlockMatchSearch>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => FlockMatchSearch.For(o)));
         }
 
-        /// <summary>Hosts a session for the whole party, taking the arguments <c>FlockMultiplayerProvider.host_session</c> takes: the leader hosts and every member is seated at once (a member seated in another session is moved out of it), and a search the party had queued is cancelled. The seats must hold every member. Leader only: a member is refused with <c>party.not_party_leader</c>. Completes with a <see cref="FlockMultiplayerSession"/>. Every member's game that holds the party (or a session) holds the new session too, through its background updates; another finds it with <c>FlockMultiplayerProvider.get_my_session</c>.</summary>
-        public async Task<FlockResult<FlockMultiplayerSession>> HostSessionAsync(long maxPlayers = 0, Godot.Collections.Dictionary data = null, bool sameVersionOnly = true, FlockSessionSettings settings = null, CancellationToken cancellationToken = default)
+        /// <summary>Hosts a session for the whole party, set up as <paramref name="settings"/> says, as <c>FlockMultiplayerProvider.HostSessionAsync</c> is: the leader hosts and every member is seated at once (a member seated in another session is moved out of it), and a search the party had queued is cancelled. The seats must hold every member. Leader only: a member is refused with <c>party.not_party_leader</c>. Completes with a <see cref="FlockMultiplayerSession"/>. Every member's game that holds the party (or a session) holds the new session too, through its background updates; another finds it with <c>FlockMultiplayerProvider.GetMySessionAsync</c>.</summary>
+        public async Task<FlockResult<FlockMultiplayerSession>> HostSessionAsync(FlockMultiplayerSessionSettings? settings = null, CancellationToken cancellationToken = default)
         {
-            GodotObject handle = _handle.Call("host_session", maxPlayers, data ?? new Godot.Collections.Dictionary(), sameVersionOnly, FlockSessionSettings.ToVariant(settings)).AsGodotObject();
+            GodotObject handle = _handle.Call("host_session", FlockMultiplayerSessionSettings.ToVariant(settings)).AsGodotObject();
             return new FlockResult<FlockMultiplayerSession>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => FlockMultiplayerSession.For(o)));

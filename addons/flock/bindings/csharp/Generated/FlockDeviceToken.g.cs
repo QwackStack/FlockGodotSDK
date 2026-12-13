@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>A push token as the server registered it — what <c>FlockNotificationProvider.register_device_token</c> answers.</summary>
+    /// <summary>A push token as the server registered it — what <c>FlockNotificationProvider.RegisterDeviceTokenAsync</c> answers.</summary>
     public sealed partial class FlockDeviceToken
     {
         private readonly GodotObject _handle;

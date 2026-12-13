@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -17,7 +17,7 @@ namespace Flock
     {
         private readonly GodotObject _handle;
 
-        /// <summary>One player seated in a <see cref="FlockMultiplayerSession"/>.</summary>
+        /// <summary>The player's Flock player id, as <c>FlockMultiplayerSession.PeerIdOfPlayer</c> and <c>FlockMultiplayerSession.KickAsync</c> take it.</summary>
         public string PlayerId { get; }
 
         /// <summary>The team a matchmaking queue with teams put the player on, from 1 (team 1 holds the player who waited longest); 0 when the session has no teams, or the player took the seat by its join code, its id or a quick join.</summary>

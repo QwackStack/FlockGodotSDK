@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>One thing a player owns, bought from a shop.</summary>
     /// <remarks>
-    /// <para><b><c>rewards</c> is only sent on the purchase and consume routes.</b> The API keeps two shapes for this record: the listing route answers a plain row with no rewards member at all, while buying or consuming answers a detail row that carries the reward snapshot taken when the row was created. So an empty <c>rewards</c> on a row read from the listing means "not sent here", not "this item grants nothing" — ask the <see cref="FlockShopItem"/> if you need that.</para>
+    /// <para><b><c>Rewards</c> is only sent on the purchase and consume routes.</b> The API keeps two shapes for this record: the listing route answers a plain row with no rewards member at all, while buying or consuming answers a detail row that carries the reward snapshot taken when the row was created. So an empty <c>Rewards</c> on a row read from the listing means "not sent here", not "this item grants nothing" — ask the <see cref="FlockShopItem"/> if you need that.</para>
     /// </remarks>
     public sealed partial class FlockPlayerInventory
     {
@@ -68,15 +68,15 @@ namespace Flock
 
         /// <summary>True when this row has been consumed.</summary>
         /// <remarks>
-        /// <para>Reads <c>used_at</c> rather than comparing <c>status</c> against a constant: the status vocabulary is the server's to widen, while a consumed row is exactly one that has a consumption time.</para>
-        /// <para><b>Not the same as "can still be consumed".</b> A row taken back by a refund has the status <c>revoked</c>, and a consumption time only if it was consumed first, so one never consumed is not used and still cannot be consumed. Offer a row to consume only while <c>status</c> is <c>STATUS_UNUSED</c>.</para>
+        /// <para>Reads <c>UsedAt</c> rather than comparing <c>Status</c> against a constant: the status vocabulary is the server's to widen, while a consumed row is exactly one that has a consumption time.</para>
+        /// <para><b>Not the same as "can still be consumed".</b> A row taken back by a refund has the status <c>revoked</c>, and a consumption time only if it was consumed first, so one never consumed is not used and still cannot be consumed. Offer a row to consume only while <c>Status</c> is <c>STATUS_UNUSED</c>.</para>
         /// </remarks>
         public bool IsUsed =>
             _handle == null ? default : _handle.Call("is_used").AsBool();
 
         /// <summary>True when this record describes a row the server actually sent.</summary>
         /// <remarks>
-        /// <para>An empty <c>id</c> means there was no row — which is a meaningful answer on a purchase, not a malformed response. See <c>FlockPurchaseResult.has_inventory_row</c>, which is what a caller should normally ask.</para>
+        /// <para>An empty <c>Id</c> means there was no row — which is a meaningful answer on a purchase, not a malformed response. See <c>FlockPurchaseResult.HasInventoryRow</c>, which is what a caller should normally ask.</para>
         /// </remarks>
         public bool Exists =>
             _handle == null ? default : _handle.Call("exists").AsBool();

@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,16 +12,16 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>The search for players to fill a session's free seats that <c>FlockMultiplayerSession.find_replacement_players</c> started, as <c>FlockMultiplayerSession.replacement_search</c> reads it: the session's newest one, kept up to date with the session.</summary>
+    /// <summary>The search for players to fill a session's free seats that <c>FlockMultiplayerSession.FindReplacementPlayersAsync</c> started, as <c>FlockMultiplayerSession.ReplacementSearch</c> reads it: the session's newest one, kept up to date with the session.</summary>
     public sealed partial class FlockReplacementSearch
     {
         private readonly GodotObject _handle;
 
-        /// <summary><c>status</c>. An open set: the server can add statuses, so compare with these constants and keep a default. Searching: players waiting in the queue that made the session take its free seats.</summary>
+        /// <summary><c>Status</c>. An open set: the server can add statuses, so compare with these constants and keep a default. Searching: players waiting in the queue that made the session take its free seats.</summary>
         public const string STATUS_OPEN = "open";
         /// <summary>Every seat the queue's match holds is taken.</summary>
         public const string STATUS_FILLED = "filled";
-        /// <summary>The host stopped it with <c>FlockMultiplayerSession.stop_finding_replacement_players</c>.</summary>
+        /// <summary>The host stopped it with <c>FlockMultiplayerSession.StopFindingReplacementPlayersAsync</c>.</summary>
         public const string STATUS_CANCELLED = "cancelled";
         /// <summary>Its time limit passed.</summary>
         public const string STATUS_EXPIRED = "expired";

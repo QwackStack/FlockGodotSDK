@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,8 +14,8 @@ namespace Flock
 {
     /// <summary>One file uploaded to the game's asset library — its record, not its bytes.</summary>
     /// <remarks>
-    /// <para><b>This is metadata.</b> The bytes are fetched separately, through <c>FlockAssetProvider.get_bytes</c> and its typed siblings, which handle caching and the download URL's expiry for you.</para>
-    /// <para><b><c>download_url</c> is presigned and short-lived.</b> The server signs a fresh URL on every read and it is valid for about eight minutes, so a record held across a scene change — or restored from an offline snapshot — may carry a URL that no longer works. Prefer the provider's download methods, which refetch the record and retry when that happens; reach for the raw URL only if you are driving your own transfer, and refetch the record first if you do.</para>
+    /// <para><b>This is metadata.</b> The bytes are fetched separately, through <c>FlockAssetProvider.GetBytesAsync</c> and its typed siblings, which handle caching and the download URL's expiry for you.</para>
+    /// <para><b><c>DownloadUrl</c> is presigned and short-lived.</b> The server signs a fresh URL on every read and it is valid for about eight minutes, so a record held across a scene change — or restored from an offline snapshot — may carry a URL that no longer works. Prefer the provider's download methods, which refetch the record and retry when that happens; reach for the raw URL only if you are driving your own transfer, and refetch the record first if you do.</para>
     /// </remarks>
     public sealed partial class FlockAsset
     {
@@ -29,13 +29,13 @@ namespace Flock
 
         /// <summary>The file extension without a dot (<c>"jpg"</c>, <c>"mp3"</c>), or empty when the server has none for this asset.</summary>
         /// <remarks>
-        /// <para><b>Declared nullable and sent as null</b>, so this is empty rather than absent. Use <c>has_extension_type</c> rather than testing for <c>""</c>.</para>
+        /// <para><b>Declared nullable and sent as null</b>, so this is empty rather than absent. Use <c>HasExtensionType</c> rather than testing for <c>""</c>.</para>
         /// </remarks>
         public string ExtensionType { get; }
 
         /// <summary>Size of the file in bytes, or <c>0</c> when the server did not send one.</summary>
         /// <remarks>
-        /// <para><b>Nullable on the wire, so this cannot be trusted as a budget.</b> Use <c>has_size</c> before treating it as a real figure — a <c>0</c> here means "not reported", not "an empty file". The cache measures what it actually wrote rather than believing this number.</para>
+        /// <para><b>Nullable on the wire, so this cannot be trusted as a budget.</b> Use <c>HasSize</c> before treating it as a real figure — a <c>0</c> here means "not reported", not "an empty file". The cache measures what it actually wrote rather than believing this number.</para>
         /// </remarks>
         public long SizeBytes { get; }
 
@@ -48,7 +48,7 @@ namespace Flock
         /// <summary>When the record was created, as the server sent it — an ISO-8601 timestamp with a microsecond fraction and <b>no timezone</b> (<c>"2026-08-16T12:03:27.505007"</c>). Kept verbatim rather than parsed: the API declares no format, and the same convention already applies to every other timestamp on this SDK's surface.</summary>
         public string CreatedAt { get; }
 
-        /// <summary>When the record last changed, in the same format as <c>created_at</c>.</summary>
+        /// <summary>When the record last changed, in the same format as <c>CreatedAt</c>.</summary>
         /// <remarks>
         /// <para><b>This is half of the binary cache's key.</b> Re-uploading a file moves this timestamp, which is what makes cached bytes for the old version unreachable instead of being served in place of the new ones.</para>
         /// </remarks>

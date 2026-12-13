@@ -5,6 +5,39 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.17.0] - 2026-12-13
+
+The multiplayer calls take one settings object each, the party and the session use the same words, and a game can stop
+its networking and find a player's peer in one call. Multiplayer has not been on a released version before, so these
+changes break no released game; code written against the multiplayer versions before this one needs the changes below.
+
+### Changed (breaking for code written against the earlier multiplayer versions)
+
+- `host_session()` and `FlockParty.host_session()` take one `FlockMultiplayerSessionSettings`: the seats
+  (`max_players`), the game's data (`data`) and `same_version_only` moved into it, so nothing is set in two places.
+  `quick_join()` sends `same_version_only` too; `update()` refuses it, as a session keeps the choice it was hosted with.
+- `find_match()` and `FlockParty.find_match()` take the queue's name and one `FlockMatchRules`: the game's own data on
+  the search moved into `FlockMatchRules.attributes`. A member's own rules carrying attributes are refused.
+- `FlockSessionSettings`, `FlockSessionListing` and `FlockSessionListPage` are now `FlockMultiplayerSessionSettings`,
+  `FlockMultiplayerSessionListing` and `FlockMultiplayerSessionListPage`, so "session" names one thing in multiplayer.
+- A party uses the session's words: `FlockParty.max_size` is `max_players`, `FlockParty.settings` is `data`, and
+  `create_party()` and `FlockParty.update()` take `max_players` and `data`.
+- What the server sets on a session and a party is read-only: assigning `session.public` or `party.members`, say,
+  changes nothing and logs an error saying how to change it, and the data, players, members and connection they hand
+  out are read-only in place (`duplicate()` one to send it changed).
+- `use_relay` and its `RELAY_` constants are `relay_mode`, a `FlockMultiplayerSession.RelayMode` enum
+  (`WHEN_NEEDED`, `ALWAYS`, `NEVER`); in C#, `FlockRelayMode`.
+- C#: `ApproveJoiningPlayer` is a typed function that may await, as the GDScript check can: it answers null to let the
+  player in or a reason to refuse. `FlockMatchRules.Pings` is an `IDictionary<string, long>`. The generated code marks
+  what can be null, for games that turn nullable warnings on, and its documentation names the C# members.
+
+### Added
+
+- `FlockMultiplayerSession.stop_multiplayer()`: closes the peer `start_multiplayer()` started, puts Godot's offline peer
+  and the API's own authentication settings back and gives the relay back; the seat stays. A game restarts its networking
+  after hosting moves with `stop_multiplayer()`, then `start_multiplayer()`.
+- `FlockMultiplayerSession.peer_id_of_player()`: the peer of a Flock player, for `rpc_id()`.
+
 ## [1.16.1] - 2026-12-13
 
 A Web export downloads assets again, and the tests import on Godot 4.4.

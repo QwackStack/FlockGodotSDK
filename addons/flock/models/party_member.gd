@@ -3,6 +3,8 @@ extends RefCounted
 
 ## One player in a [FlockParty].
 
+## The player's Flock player id, as [method FlockParty.kick] and
+## [method FlockParty.make_leader] take it.
 var player_id: String = ""
 
 

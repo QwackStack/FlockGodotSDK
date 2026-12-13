@@ -179,7 +179,7 @@ class StrictGate(unittest.TestCase):
     def test_an_empty_string_list_default_reaches_gdscript_as_one(self):
         files, _ = importlib.reload(generate_facade).build()
         notifications = files["FlockNotificationProvider.g.cs"]
-        self.assertIn("string[] channels = null", notifications)
+        self.assertIn("string[]? channels = null", notifications)
         self.assertIn("channels ?? System.Array.Empty<string>()", notifications)
 
     def test_the_command_provider_is_internal_and_its_calls_are_the_players(self):

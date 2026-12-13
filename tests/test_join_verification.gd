@@ -184,6 +184,14 @@ func _letting_in(t) -> void:
 	t.equal(player["held"].player_id_of_peer(friend_peer), FRIEND, "a player knows itself")
 	t.equal(host["held"].player_id_of_peer(424242), "", "an unknown peer is no one")
 
+	t.test("peer_id_of_player names each side's peer, for rpc_id")
+	t.equal(host["held"].peer_id_of_player(FRIEND), friend_peer, "the host knows the verified player's peer")
+	t.equal(host["held"].peer_id_of_player(HOST), 1, "the host is peer 1")
+	t.equal(player["held"].peer_id_of_player(HOST), 1, "a player knows the host")
+	t.equal(player["held"].peer_id_of_player(FRIEND), friend_peer, "a player knows itself")
+	t.equal(host["held"].peer_id_of_player("player-nobody"), 0, "a player not connected is no peer")
+	t.equal(host["held"].peer_id_of_player(""), 0, "no player id is no peer")
+
 	t.test("a second connection of the same player is refused while the first is here")
 	var twin := await _player(t, host, FRIEND, "join_twin")
 	result = await t.await_request(twin["held"].start_multiplayer(7777, twin["api"]), 5.0)
@@ -204,6 +212,55 @@ func _letting_in(t) -> void:
 	result = await t.await_request(player["held"].start_multiplayer(7777, player["api"]), 5.0)
 	t.check(result.ok, result.error.describe() if not result.ok else "")
 	t.equal(player["http"].count(MINT), 2, "a new token for each start")
+
+	t.test("stop_multiplayer() closes the peer, puts the offline peer and the API's own settings back, and keeps the seat")
+	var timeout_before: float = FlockJoinChecks._running[player["api"].get_instance_id()]._timeout_before
+	var running_peer: MultiplayerPeer = player["api"].multiplayer_peer
+	player["held"].stop_multiplayer()
+	t.check(player["api"].multiplayer_peer is OfflineMultiplayerPeer, "the offline peer is back at once")
+	t.equal(running_peer.get_connection_status(), MultiplayerPeer.CONNECTION_DISCONNECTED, "the peer is closed")
+	t.check(not player["api"].auth_callback.is_valid(), "the game's own authentication setting (none) is back")
+	t.equal(player["api"].auth_timeout, timeout_before, "and its timeout")
+	t.equal(player["held"].peer_id_of_player(HOST), 0, "a stopped peer names no one")
+	t.check(not player["held"].has_ended(), "the seat stays the player's")
+	t.check(await _wait_until(t, func() -> bool: return host["api"].get_peers().is_empty(), 3.0), "the host saw it go")
+	player["held"].stop_multiplayer()
+	t.check(player["api"].multiplayer_peer is OfflineMultiplayerPeer, "a second stop changes nothing")
+
+	t.test("stop_multiplayer() during a start fails that start, naming the call, and leaves the offline peer")
+	var starting: FlockRequest = player["held"].start_multiplayer(7777, player["api"])
+	player["held"].stop_multiplayer()
+	result = await t.await_request(starting, 5.0)
+	t.equal(result.error_code(), FlockError.COULD_NOT_CONNECT)
+	t.check(result.error.message.contains("stop_multiplayer()") and not result.error.fix.is_empty(), result.error.message)
+	await t.settle()
+	t.check(not player["api"].multiplayer_peer is ENetMultiplayerPeer, "no peer left running")
+
+	t.test("start_multiplayer() after stop_multiplayer() gets in again")
+	result = await t.await_request(player["held"].start_multiplayer(7777, player["api"]), 5.0)
+	t.check(result.ok, result.error.describe() if not result.ok else "")
+
+	t.test("stop_multiplayer() after the host went away still puts the offline peer back")
+	var dropped_peer: MultiplayerPeer = player["api"].multiplayer_peer
+	host["api"].multiplayer_peer.disconnect_peer(player["api"].get_unique_id())
+	t.check(await _wait_until(t, func() -> bool: return not FlockJoinChecks._running.has(player["api"].get_instance_id()), 3.0),
+		"the checks removed themselves once the peer dropped")
+	t.equal(player["api"].multiplayer_peer, dropped_peer, "the dropped peer is still on the API")
+	player["held"].stop_multiplayer()
+	t.check(player["api"].multiplayer_peer is OfflineMultiplayerPeer, "the offline peer is back")
+	result = await t.await_request(player["held"].start_multiplayer(7777, player["api"]), 5.0)
+	t.check(result.ok, result.error.describe() if not result.ok else "")
+
+	t.test("stop_multiplayer() leaves alone a peer the game set itself, and closes its own")
+	var own_peer: MultiplayerPeer = player["api"].multiplayer_peer
+	var games_peer := OfflineMultiplayerPeer.new()
+	player["api"].multiplayer_peer = games_peer
+	player["held"].stop_multiplayer()
+	t.equal(player["api"].multiplayer_peer, games_peer, "the game's peer stays on the API")
+	t.equal(own_peer.get_connection_status(), MultiplayerPeer.CONNECTION_DISCONNECTED, "the peer the session started is closed")
+	player["api"].multiplayer_peer = OfflineMultiplayerPeer.new()
+	result = await t.await_request(player["held"].start_multiplayer(7777, player["api"]), 5.0)
+	t.check(result.ok, result.error.describe() if not result.ok else "")
 
 	t.test("counter-case: a kick the server refuses disconnects no one")
 	var kicked_peer: int = player["api"].get_unique_id()
@@ -226,6 +283,26 @@ func _letting_in(t) -> void:
 	t.equal(player["held"].player_id_of_peer(1), "", "before the checks see the swap")
 	swapped.close()
 	_drop(t, player)
+
+	t.test("stop_multiplayer() on the host during a start fails it as flock.could_not_start and lets the port go at once")
+	host["held"].stop_multiplayer()
+	var hosting: FlockRequest = host["held"].start_multiplayer(host["port"], host["api"])
+	host["held"].stop_multiplayer()
+	var stopped: FlockResult = await t.await_request(hosting, 5.0)
+	t.equal(stopped.error_code(), FlockError.COULD_NOT_START)
+	var again: FlockResult = await t.await_request(host["held"].start_multiplayer(host["port"], host["api"]), 5.0)
+	t.check(again.ok, "the same port listens again: " + (again.error.describe() if not again.ok else ""))
+
+	t.test("stop_multiplayer() stops a session started on two MultiplayerAPIs on both, so neither listens without the checks")
+	var direct := DirectSuite.new()
+	var second_api: SceneMultiplayer = direct._api(t, "join_second_api")
+	var second: FlockResult = await t.await_request(host["held"].start_multiplayer(DirectSuite._free_port(), second_api), 5.0)
+	t.check(second.ok, second.error.describe() if not second.ok else "")
+	var first_peer: MultiplayerPeer = host["api"].multiplayer_peer
+	host["held"].stop_multiplayer()
+	t.check(host["api"].multiplayer_peer is OfflineMultiplayerPeer and second_api.multiplayer_peer is OfflineMultiplayerPeer, "both APIs are offline")
+	t.equal(first_peer.get_connection_status(), MultiplayerPeer.CONNECTION_DISCONNECTED, "the first start's peer is closed too")
+	direct._drop_api(t, second_api, "join_second_api")
 	_drop(t, host)
 
 

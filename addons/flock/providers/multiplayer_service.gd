@@ -24,7 +24,7 @@ extends FlockProviderBase
 ## after a restart. Each hands back the same [FlockMultiplayerSession] for as long
 ## as the seat is the player's; the SDK keeps the seat with heartbeats at the
 ## interval the server sets. [b]Sessions are private[/b] unless the host makes them
-## public ([FlockSessionSettings]): only the host reads a private session's join
+## public ([FlockMultiplayerSessionSettings]): only the host reads a private session's join
 ## code, and hands it out. A public one is listed by [method browse_sessions] and
 ## joined with [method join_session_by_id]; [method quick_join] seats the player
 ## in one, or hosts one.
@@ -159,21 +159,21 @@ func _end_what_an_ended_sign_in_held() -> void:
 # ── Parties ──────────────────────────────────────────────────────────────────
 
 ## Makes a party the signed-in player leads and is the only member of, holding
-## [param max_size] players (2 to 64) and carrying [param settings], the game's
-## own data. Completes with a [FlockParty]; share its
+## [param max_players] players (2 to 64) and carrying [param data], the game's
+## own. Completes with a [FlockParty]; share its
 ## [member FlockParty.invite_code] for others to join with. A player already in
-## a party is refused with `party.already_in_party`.
-func create_party(max_size: int = 4, settings: Dictionary = {}) -> FlockRequest:
+## a party is refused with [code]party.already_in_party[/code].
+func create_party(max_players: int = 4, data: Dictionary = {}) -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in("Creating a party")
-	if max_size < 2 or max_size > 64:
-		return _refuse("A party holds 2 to 64 players; max_size was %d." % max_size,
-			"Pass a max_size from 2 to 64 to create_party().")
-	if not _json_safe(settings):
-		return _refuse_settings_not_json("create_party()")
-	var body := {"max_size": max_size}
-	if not settings.is_empty():
-		body["settings"] = _normalize(settings)
+	if max_players < 2 or max_players > 64:
+		return _refuse("A party holds 2 to 64 players; max_players was %d." % max_players,
+			"Pass a max_players from 2 to 64 to create_party().")
+	if not _json_safe(data):
+		return _refuse_settings_not_json("create_party()", "data")
+	var body := {"max_size": max_players}
+	if not data.is_empty():
+		body["settings"] = _normalize(data)
 	var session := _session
 	var sign_in_number := _session._sign_in_number()
 	var out := FlockRequest.new()
@@ -280,22 +280,22 @@ func _party_make_leader(party: FlockParty, player_id: String) -> FlockRequest:
 	return _change(party, "transfer_party_leadership", {"player_id": player_id})
 
 
-func _party_update(party: FlockParty, max_size: int, settings: Variant) -> FlockRequest:
-	if max_size == 0 and settings == null:
-		return _refuse("update() was given nothing to change.", "Pass a max_size, settings or both.")
-	if max_size != 0 and (max_size < 2 or max_size > 64):
-		return _refuse("A party holds 2 to 64 players; max_size was %d." % max_size,
-			"Pass a max_size from 2 to 64, or 0 to keep the current size.")
-	if settings != null and not settings is Dictionary:
-		return _refuse("update() was given settings that are not a Dictionary.",
-			"Pass the settings as a Dictionary, or null to keep the current ones.")
-	if settings != null and not _json_safe(settings):
-		return _refuse_settings_not_json("update()")
+func _party_update(party: FlockParty, max_players: int, data: Variant) -> FlockRequest:
+	if max_players == 0 and data == null:
+		return _refuse("update() was given nothing to change.", "Pass a max_players, data or both.")
+	if max_players != 0 and (max_players < 2 or max_players > 64):
+		return _refuse("A party holds 2 to 64 players; max_players was %d." % max_players,
+			"Pass a max_players from 2 to 64, or 0 to keep the current size.")
+	if data != null and not data is Dictionary:
+		return _refuse("update() was given data that is not a Dictionary.",
+			"Pass the data as a Dictionary, or null to keep the current data.")
+	if data != null and not _json_safe(data):
+		return _refuse_settings_not_json("update()", "data")
 	var body := {}
-	if max_size != 0:
-		body["max_size"] = max_size
-	if settings != null:
-		body["settings"] = _normalize(settings)
+	if max_players != 0:
+		body["max_size"] = max_players
+	if data != null:
+		body["settings"] = _normalize(data)
 	return _change(party, "update_party", body)
 
 
@@ -573,7 +573,7 @@ static func _refuse(message: String, fix: String) -> FlockRequest:
 
 ## Settings JSON cannot carry (a Vector2, a Node, a number that is not finite) would
 ## reach the server as text: refused instead.
-static func _refuse_settings_not_json(call: String, what: String = "settings") -> FlockRequest:
+static func _refuse_settings_not_json(call: String, what: String) -> FlockRequest:
 	return _refuse("%s was given %s JSON cannot carry." % [call, what],
 		"Use strings, finite numbers, booleans and null, in arrays and string-keyed dictionaries: "
 		+ "a Vector2 as {\"x\": 1, \"y\": 2}, for example.")
@@ -595,36 +595,34 @@ func _ended_while_on_its_way(action: String, finder: String = "get_my_party()") 
 
 # ── Sessions ─────────────────────────────────────────────────────────────────
 
-## Hosts a session the signed-in player is the only one seated in, with
-## [param max_players] seats (2 to 16; 0 takes the game's default from its
-## multiplayer settings in the Flock dashboard) and [param data], the game's own
-## (comfortably under 4 KB as JSON). With [param same_version_only], players on another game
-## version cannot join. [param settings] sets the rest (whether the session is
-## public, open to new players, its two labels); a member it sets wins over the
-## argument. Completes with a [FlockMultiplayerSession].
+## Hosts a session the signed-in player is the only one seated in, set up as
+## [param settings] says: its seats ([member FlockMultiplayerSessionSettings.max_players];
+## left null, the game's default from its multiplayer settings in the Flock dashboard),
+## the game's own data, whether it is public and open to new players, its two labels
+## and whether players on another game version may join. Null hosts with every
+## default. Completes with a [FlockMultiplayerSession].
 ## [b]Sessions are private[/b] unless [param settings] makes them public: other
 ## players join with its [member FlockMultiplayerSession.join_code], which only
 ## the host reads. Hosting while seated in another session gives that seat up.
-func host_session(max_players: int = 0, data: Dictionary = {}, same_version_only: bool = true,
-		settings: FlockSessionSettings = null) -> FlockRequest:
+func host_session(settings: FlockMultiplayerSessionSettings = null) -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in("Hosting a session")
-	var body: Variant = _hosting_body(max_players, data, same_version_only, settings, "host_session()")
+	var body: Variant = _hosting_body(settings, "host_session()")
 	if body is FlockRequest:
 		return body
 	return _hold_answer_of("create_multiplayer_session", body, "host_session()")
 
 
 ## Seats the signed-in player in the fullest public session open to new players
-## whose labels match [param settings]'s [member FlockSessionSettings.mode] and
-## [member FlockSessionSettings.map] (those it sets) and that this game version
+## whose labels match [param settings]'s [member FlockMultiplayerSessionSettings.mode] and
+## [member FlockMultiplayerSessionSettings.map] (those it sets) and that this game version
 ## may join; when none has a free seat, hosts a public one with [param settings].
 ## Completes with a [FlockMultiplayerSession]; [method FlockMultiplayerSession.is_host]
 ## is true when the player hosts it (a new one, or the public one it already hosted
 ## and that matched). For one player: a party hosts with [method FlockParty.host_session].
 ## Settings that make the session private or closed are refused: quick_join()
 ## always hosts a public, open one. Taking a seat gives up any other the player held.
-func quick_join(settings: FlockSessionSettings = null) -> FlockRequest:
+func quick_join(settings: FlockMultiplayerSessionSettings = null) -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in("Joining a session")
 	var refused := _refuse_bad_settings(settings, "quick_join()")
@@ -642,7 +640,7 @@ func quick_join(settings: FlockSessionSettings = null) -> FlockRequest:
 
 
 ## Takes a seat in the public session whose id is [param session_id], as
-## [method browse_sessions] listed it ([member FlockSessionListing.id]), or comes
+## [method browse_sessions] listed it ([member FlockMultiplayerSessionListing.id]), or comes
 ## back to a private one the player held a seat in and lost. Completes with a
 ## [FlockMultiplayerSession]. Joining the session the player already sits in
 ## answers it again; joining another gives up the seat the player held. Refused
@@ -654,7 +652,7 @@ func join_session_by_id(session_id: String) -> FlockRequest:
 		return _require_sign_in("Joining a session")
 	if session_id.strip_edges().is_empty():
 		return _refuse("join_session_by_id() was given no session id.",
-			"Pass the id browse_sessions() listed (FlockSessionListing.id), or the id of a private session the player held a seat in.")
+			"Pass the id browse_sessions() listed (FlockMultiplayerSessionListing.id), or the id of a private session the player held a seat in.")
 	return _hold_answer_of("join_multiplayer_session_by_id", null, "join_session_by_id()",
 		{"session_id": session_id.strip_edges()})
 
@@ -663,7 +661,7 @@ func join_session_by_id(session_id: String) -> FlockRequest:
 ## with a free seat, on a game version this player may join, and with the labels
 ## [param mode] and [param map] when given (exactly, letter case included; spaces
 ## around them are dropped; empty lists every one). [param page] counts from 1, and
-## [param limit] is 1 to 50 sessions a page. Completes with a [FlockSessionListPage];
+## [param limit] is 1 to 50 sessions a page. Completes with a [FlockMultiplayerSessionListPage];
 ## join one with [method join_session_by_id]. A player may list sessions 30 times a
 ## minute by default, so refresh the list when the player asks, not every frame:
 ## past that it is refused with `request.rate_limited`.
@@ -687,39 +685,26 @@ func browse_sessions(mode: String = "", map: String = "", page: int = 1, limit: 
 	if not map.is_empty():
 		query["map"] = map
 	return _finish_read(_send("browse_multiplayer_sessions", null, {}, query), TYPE_DICTIONARY,
-		func(body: Dictionary) -> Variant: return FlockSessionListPage.from_dict(body))
+		func(body: Dictionary) -> Variant: return FlockMultiplayerSessionListPage.from_dict(body))
 
 
 # ── Session settings ─────────────────────────────────────────────────────────
 
-## The body of a host: the arguments, then what [param settings] sets, which wins.
-## A refusal ([FlockRequest]) when one of them is wrong.
-func _hosting_body(max_players: int, data: Dictionary, same_version_only: bool,
-		settings: FlockSessionSettings, call: String) -> Variant:
-	if max_players != 0 and (max_players < 2 or max_players > 16):
-		return _refuse("A session seats 2 to 16 players; max_players was %d." % max_players,
-			"Pass a max_players from 2 to 16 to %s, or 0 for the game's default." % call)
-	if not _json_safe(data):
-		return _refuse_settings_not_json(call, "data")
+## The body of a host: what [param settings] sets. A refusal ([FlockRequest]) when it is wrong.
+func _hosting_body(settings: FlockMultiplayerSessionSettings, call: String) -> Variant:
 	var refused := _refuse_bad_settings(settings, call)
 	if refused != null:
 		return refused
 	var body := {}
-	if max_players != 0:
-		body["max_players"] = max_players
-	if not data.is_empty():
-		body["data"] = _normalize(data)
-	if not same_version_only:
-		body["same_version_only"] = false
 	_put_settings(body, settings, false)
 	return body
 
 
 ## Refuses [param settings] holding a value of the wrong type or out of range; null when they are fine.
-static func _refuse_bad_settings(settings: FlockSessionSettings, call: String) -> FlockRequest:
+static func _refuse_bad_settings(settings: FlockMultiplayerSessionSettings, call: String) -> FlockRequest:
 	if settings == null:
 		return null
-	for member in ["public", "open_to_new_players"]:
+	for member in ["public", "open_to_new_players", "same_version_only"]:
 		if settings.get(member) != null and not settings.get(member) is bool:
 			return _refuse("%s was given a settings.%s that is not true, false or null." % [call, member],
 				"Set settings.%s to true or false, or leave it null." % member)
@@ -756,7 +741,7 @@ static func _refuse_long_label(label: String, member: String, call: String) -> F
 ## Writes what [param settings] sets into [param body], as the server names it.
 ## An empty mode or map clears the label in an update ([param clearing]) and is
 ## left out otherwise, as is empty data.
-static func _put_settings(body: Dictionary, settings: FlockSessionSettings, clearing: bool) -> void:
+static func _put_settings(body: Dictionary, settings: FlockMultiplayerSessionSettings, clearing: bool) -> void:
 	if settings == null:
 		return
 	if settings.public != null:
@@ -769,6 +754,9 @@ static func _put_settings(body: Dictionary, settings: FlockSessionSettings, clea
 			body[member] = str(label).strip_edges()
 	if settings.max_players != null:
 		body["max_players"] = settings.max_players
+	# Sent only when it turns the default off; an update never carries it.
+	if settings.same_version_only == false and not clearing:
+		body["same_version_only"] = false
 	if settings.data != null:
 		if clearing or not (settings.data as Dictionary).is_empty():
 			body["data"] = _normalize(settings.data)
@@ -838,18 +826,21 @@ func _session_make_host(held: FlockMultiplayerSession, player_id: String) -> Flo
 
 
 ## Sends only what [param settings] sets: the server keeps every member left out.
-func _session_update(held: FlockMultiplayerSession, settings: FlockSessionSettings) -> FlockRequest:
+func _session_update(held: FlockMultiplayerSession, settings: FlockMultiplayerSessionSettings) -> FlockRequest:
 	if settings == null:
 		return _refuse("update() was given no settings.",
-			"Pass a FlockSessionSettings with the members to change set; members left null stay as they are.")
+			"Pass a FlockMultiplayerSessionSettings with the members to change set; members left null stay as they are.")
 	var refused := _refuse_bad_settings(settings, "update()")
 	if refused != null:
 		return refused
+	if settings.same_version_only != null:
+		return _refuse("update() was given settings.same_version_only; a session keeps the choice it was hosted with.",
+			"Leave settings.same_version_only null in update(); set it when hosting, with host_session() or quick_join().")
 	var body := {}
 	_put_settings(body, settings, true)
 	if body.is_empty():
 		return _refuse("update() was given settings with nothing set.",
-			"Set at least one member of the FlockSessionSettings; members left null stay as they are.")
+			"Set at least one member of the FlockMultiplayerSessionSettings; members left null stay as they are.")
 	return _change_session(held, "update_multiplayer_session", body)
 
 
@@ -885,12 +876,11 @@ func _session_stop_finding_replacement_players(held: FlockMultiplayerSession) ->
 
 
 ## The party's leader hosts, and the server seats every member.
-func _party_host_session(party: FlockParty, max_players: int, data: Dictionary, same_version_only: bool,
-		settings: FlockSessionSettings) -> FlockRequest:
+func _party_host_session(party: FlockParty, settings: FlockMultiplayerSessionSettings) -> FlockRequest:
 	var refused := _refuse_if_ended(party)
 	if refused != null:
 		return refused
-	var body: Variant = _hosting_body(max_players, data, same_version_only, settings, "FlockParty.host_session()")
+	var body: Variant = _hosting_body(settings, "FlockParty.host_session()")
 	if body is FlockRequest:
 		return body
 	body["party_id"] = party.id
@@ -1313,10 +1303,9 @@ func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: M
 	if wait_for_host_seconds <= 0.0:
 		return _refuse("start_multiplayer() needs a wait_for_host_seconds above 0, not %s." % wait_for_host_seconds,
 			"Pass how long a player waits for the host to publish, such as 60.")
-	if not held.use_relay in [FlockMultiplayerSession.RELAY_WHEN_NEEDED, FlockMultiplayerSession.RELAY_ALWAYS,
-			FlockMultiplayerSession.RELAY_NEVER]:
-		return _refuse("start_multiplayer() found use_relay \"%s\", which is none of the session's RELAY_ constants." % held.use_relay,
-			"Set use_relay to RELAY_WHEN_NEEDED, RELAY_ALWAYS or RELAY_NEVER.")
+	if not held.relay_mode in FlockMultiplayerSession.RelayMode.values():
+		return _refuse("start_multiplayer() found relay_mode %d, which is none of FlockMultiplayerSession.RelayMode." % held.relay_mode,
+			"Set relay_mode to RelayMode.WHEN_NEEDED, RelayMode.ALWAYS or RelayMode.NEVER.")
 	var tree := Engine.get_main_loop() as SceneTree
 	if api == null and tree != null:
 		api = tree.get_multiplayer()
@@ -1336,7 +1325,7 @@ func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: M
 	if running != null and not running is OfflineMultiplayerPeer \
 			and running.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED:
 		return _refuse("start_multiplayer() found a peer already running on this MultiplayerAPI.",
-			"Close it first (multiplayer.multiplayer_peer.close()), then call start_multiplayer() again.")
+			"Stop it first (stop_multiplayer() for a peer this session started, or close the game's own), then call start_multiplayer() again.")
 	if starting != null and not starting.is_done():
 		# Hosting moved since that start began: the game's start after host_changed replaces it. A host's
 		# listening port is let go now (its peer may not be on the API yet); the rest it gives back when it resumes.
@@ -1356,13 +1345,13 @@ func _session_start_multiplayer(held: FlockMultiplayerSession, port: int, api: M
 
 
 ## The host listens, sets its peer, then publishes its addresses: its direct
-## ones, its relay address, or both, as [member FlockMultiplayerSession.use_relay] says.
+## ones, its relay address, or both, as [member FlockMultiplayerSession.relay_mode] says.
 func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerAPI, out: FlockRequest) -> void:
 	var _keep_alive := self  # a coroutine does not keep its object alive across an await
 	var host_epoch := held._host_epoch
-	var choice := held.use_relay
+	var choice := held.relay_mode
 	var peer := ENetMultiplayerPeer.new()
-	if choice == FlockMultiplayerSession.RELAY_ALWAYS:
+	if choice == FlockMultiplayerSession.RelayMode.ALWAYS:
 		# Reached through the relay alone: nobody else on any network gets to the port.
 		peer.set_bind_ip("127.0.0.1")
 	# Room for the most players a session seats, so update(max_players) needs no restart; the join checks
@@ -1374,14 +1363,14 @@ func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerA
 			"Pass start_multiplayer() another port, or close what listens on %d." % port))
 		return
 	held._multiplayer_start_peer = weakref(peer)
-	var opening: FlockRequest = _open_relay(held, _relay_timing) if choice != FlockMultiplayerSession.RELAY_NEVER else null
+	var opening: FlockRequest = _open_relay(held, _relay_timing) if choice != FlockMultiplayerSession.RelayMode.NEVER else null
 	if opening != null:
 		# A start cancelled while the relay opens stops it opening, so the port is let go at once.
 		out.completed.connect(func(_result: FlockResult) -> void:
 			if not opening.is_done():
 				opening.cancel(), CONNECT_ONE_SHOT)
 	var values := {}
-	if choice != FlockMultiplayerSession.RELAY_ALWAYS:
+	if choice != FlockMultiplayerSession.RelayMode.ALWAYS:
 		var found: Dictionary = await _find_my_addresses(choice)
 		if _start_stopped(held, out, peer, api, host_epoch, false, FlockError.COULD_NOT_START):
 			_give_back(opening)
@@ -1396,7 +1385,7 @@ func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerA
 			if relay != null:
 				relay.close()
 			return
-		if not opened.ok and choice == FlockMultiplayerSession.RELAY_ALWAYS:
+		if not opened.ok and choice == FlockMultiplayerSession.RelayMode.ALWAYS:
 			peer.close()
 			out._complete(opened)
 			return
@@ -1420,7 +1409,7 @@ func _listen_as_host(held: FlockMultiplayerSession, port: int, api: MultiplayerA
 		relay.carry_through(bridge)
 		# Lets the seats' relay addresses and the relay's own IP in (FlockMultiplayerSession._let_relayed_players_in).
 		FlockRelayPlay.keep(held, relay, bridge, peer, api, host_epoch)
-		if choice == FlockMultiplayerSession.RELAY_WHEN_NEEDED:
+		if choice == FlockMultiplayerSession.RelayMode.WHEN_NEEDED:
 			_go_direct(bridge)
 	var publishing := _session_publish_connection(held, values)
 	# A start replaced meanwhile sends these addresses no more (no retry after the newer start's publish).
@@ -1475,22 +1464,22 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 		await tree.process_frame
 	var connection := held.connection
 	var host_epoch := held._host_epoch
-	var choice := held.use_relay
+	var choice := held.relay_mode
 	# A relay connection carries the host's direct addresses too, unless it hosts through the relay alone.
 	if not str(connection.get("mode", "")) in [FlockDirectAddresses.MODE_DIRECT, FlockRelayPlay.MODE_RELAY]:
 		out._complete(_could_not_connect(
 			"The host published a connection of the game's own (mode \"%s\"), not a direct one." % str(connection.get("mode", "")),
 			"Read FlockMultiplayerSession.connection and connect with the game's own networking."))
 		return
-	var host_relay := FlockRelayPlay.host_relay_address(connection) if choice != FlockMultiplayerSession.RELAY_NEVER else {}
-	if choice == FlockMultiplayerSession.RELAY_ALWAYS and host_relay.is_empty():
+	var host_relay := FlockRelayPlay.host_relay_address(connection) if choice != FlockMultiplayerSession.RelayMode.NEVER else {}
+	if choice == FlockMultiplayerSession.RelayMode.ALWAYS and host_relay.is_empty():
 		out._complete(FlockResult.failure(FlockError.make(FlockError.RELAY_NOT_OFFERED,
-			"This player connects through Flock's relay only (use_relay is RELAY_ALWAYS), and the host published no relay address.").with_fix(
-			"Set use_relay to RELAY_WHEN_NEEDED on this player, or let the host's game reach Flock's relay (use_relay not RELAY_NEVER, the relay on in the Flock dashboard), then call start_multiplayer() again.")))
+			"This player connects through Flock's relay only (relay_mode is RelayMode.ALWAYS), and the host published no relay address.").with_fix(
+			"Set relay_mode to RelayMode.WHEN_NEEDED on this player, or let the host's game reach Flock's relay (relay_mode not RelayMode.NEVER, the relay on in the Flock dashboard), then call start_multiplayer() again.")))
 		return
 	var target := {}
 	var my_public := ""
-	if choice != FlockMultiplayerSession.RELAY_ALWAYS:
+	if choice != FlockMultiplayerSession.RelayMode.ALWAYS:
 		if FlockDirectAddresses.needs_public_address(connection):
 			my_public = (await _find_my_addresses())["public"]
 		if _start_stopped(held, out, null, api, host_epoch):
@@ -1498,10 +1487,10 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 		target = FlockDirectAddresses.choose(connection, my_public,
 			FlockDirectAddresses.lan_addresses(_local_addresses.call()))
 	if target.is_empty() and host_relay.is_empty():
-		if choice == FlockMultiplayerSession.RELAY_NEVER and not FlockRelayPlay.host_relay_address(connection).is_empty():
+		if choice == FlockMultiplayerSession.RelayMode.NEVER and not FlockRelayPlay.host_relay_address(connection).is_empty():
 			out._complete(_could_not_connect(
-				"The host is reached through Flock's relay alone (it hosts with use_relay RELAY_ALWAYS), and this player never uses the relay (use_relay is RELAY_NEVER).",
-				"Set use_relay to RELAY_WHEN_NEEDED on this player, then call start_multiplayer() again."))
+				"The host is reached through Flock's relay alone (it hosts with relay_mode RelayMode.ALWAYS), and this player never uses the relay (relay_mode is RelayMode.NEVER).",
+				"Set relay_mode to RelayMode.WHEN_NEEDED on this player, then call start_multiplayer() again."))
 			return
 		out._complete(_could_not_connect("The host's published connection holds no IPv4 address and port.",
 			"The host's game calls start_multiplayer() again, which publishes both."))
@@ -1528,7 +1517,7 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 		return
 	if not opened.ok:
 		# Owner, 2026-12-10: a player whose own relay cannot open tries the host's direct address before failing.
-		if choice == FlockMultiplayerSession.RELAY_WHEN_NEEDED and not target.is_empty() and not tried_directly:
+		if choice == FlockMultiplayerSession.RelayMode.WHEN_NEEDED and not target.is_empty() and not tried_directly:
 			if not await _connect_and_wait(held, api, out, connection, host_epoch, target["address"], target["port"],
 					_connect_give_up_milliseconds):
 				return
@@ -1561,7 +1550,7 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 	# Once the player is let in, FlockRelayPlay.keep gives the relay back when the peer stops; a start that failed, here.
 	if held._relay != relay:
 		relay.close()
-	elif choice == FlockMultiplayerSession.RELAY_WHEN_NEEDED:
+	elif choice == FlockMultiplayerSession.RelayMode.WHEN_NEEDED:
 		_go_direct(bridge)
 	if never_answered:
 		out._complete(_could_not_connect("No answer from the host through Flock's relay at %s (its relay address %s)." % [
@@ -1570,7 +1559,7 @@ func _connect_to_host(held: FlockMultiplayerSession, api: MultiplayerAPI, wait_f
 
 
 ## Has [param bridge] try a direct path to each relayed peer the game lets in
-## (RELAY_ALWAYS never does: it keeps both ends' addresses hidden). The STUN
+## (RelayMode.ALWAYS never does: it keeps both ends' addresses hidden). The STUN
 ## servers' names are looked up here, once, not by every link on the relay thread.
 func _go_direct(bridge: FlockRelayBridge) -> void:
 	var _keep_alive := self  # a coroutine does not keep its object alive across an await
@@ -1708,9 +1697,9 @@ static func _close_started_peer(peer: ENetMultiplayerPeer, api: MultiplayerAPI) 
 
 ## This device's LAN addresses and its public address (empty when no STUN server
 ## answers). The STUN servers are read from Flock once. A host (its
-## [param host_use_relay] given; empty for a player) whose public address stays
+## [param host_relay_mode] given; -1 for a player) whose public address stays
 ## unknown is told once.
-func _find_my_addresses(host_use_relay: String = "") -> Dictionary:
+func _find_my_addresses(host_relay_mode: int = -1) -> Dictionary:
 	var _keep_alive := self  # a coroutine does not keep its object alive across an await
 	var why := "no STUN server answered"
 	if _stun_servers == null:
@@ -1721,18 +1710,18 @@ func _find_my_addresses(host_use_relay: String = "") -> Dictionary:
 			why = "the STUN servers could not be read from Flock: %s" % read.error.message
 	var servers: Array = _stun_servers if _stun_servers != null else []
 	var public_address: String = await FlockDirectAddresses.find_public_address(servers)
-	if public_address.is_empty() and not host_use_relay.is_empty() and not _told_public_address_unknown:
+	if public_address.is_empty() and host_relay_mode >= 0 and not _told_public_address_unknown:
 		_told_public_address_unknown = true
-		push_warning(_public_address_unknown_warning(why, host_use_relay))
+		push_warning(_public_address_unknown_warning(why, host_relay_mode))
 	return {"lan": FlockDirectAddresses.lan_addresses(_local_addresses.call()), "public": public_address}
 
 
 ## What a host whose public address could not be found ([param why]) is told,
-## as its [param use_relay] lets players on other networks in or not.
-static func _public_address_unknown_warning(why: String, use_relay: String) -> String:
+## as its [param relay_mode] lets players on other networks in or not.
+static func _public_address_unknown_warning(why: String, relay_mode: int) -> String:
 	var told := "[Flock] This device's public address could not be found (%s), so it publishes no public address: " % why
-	if use_relay == FlockMultiplayerSession.RELAY_NEVER:
-		return told + "only players on its own network can join, as it hosts without Flock's relay (use_relay is RELAY_NEVER). Set use_relay to RELAY_WHEN_NEEDED to let players on other networks join through the relay."
+	if relay_mode == FlockMultiplayerSession.RelayMode.NEVER:
+		return told + "only players on its own network can join, as it hosts without Flock's relay (relay_mode is RelayMode.NEVER). Set relay_mode to RelayMode.WHEN_NEEDED to let players on other networks join through the relay."
 	return told + "players on other networks join only through Flock's relay, and cannot join while the relay is switched off for the game in the Flock dashboard."
 
 
@@ -1833,36 +1822,35 @@ static func _could_not_connect(message: String, fix: String) -> FlockResult:
 
 ## Searches for a match alone, in the queue named [param queue_name] (as it is
 ## named in the Flock dashboard, letter case included; spaces around it are
-## dropped), carrying [param attributes], the game's own data, which the server
-## keeps with the search and never reads. Completes with a [FlockMatchSearch]
+## dropped). Completes with a [FlockMatchSearch]
 ## once the server has queued it: its [signal FlockMatchSearch.matched] hands
 ## over the session the match seats the player in. A player searches once at a
 ## time per game: a search left from an earlier launch is cancelled and this one
 ## made in its place; another running search is refused with
 ## `matchmaking.already_queued`. To search with a party, its leader calls
 ## [method FlockParty.find_match]. [param rules] carries what a queue that matches
-## by region or skill needs ([FlockMatchRules]); a queue without such rules needs none.
+## by region or skill needs, and the game's own data on the search
+## ([member FlockMatchRules.attributes]); a queue without such rules needs none.
 ## [codeblock]
 ## var result: FlockResult = await Flock.multiplayer_service.find_match("duel").completed
 ## if result.ok:
 ##     var search: FlockMatchSearch = result.value
 ##     search.matched.connect(_start_game)
 ## [/codeblock]
-func find_match(queue_name: String, attributes: Dictionary = {}, rules: FlockMatchRules = null) -> FlockRequest:
-	return _find_match(queue_name, attributes, null, "find_match()", rules)
+func find_match(queue_name: String, rules: FlockMatchRules = null) -> FlockRequest:
+	return _find_match(queue_name, null, "find_match()", rules)
 
 
-func _party_find_match(party: FlockParty, queue_name: String, attributes: Dictionary,
-		rules: FlockMatchRules) -> FlockRequest:
+func _party_find_match(party: FlockParty, queue_name: String, rules: FlockMatchRules) -> FlockRequest:
 	var refused := _refuse_if_ended(party)
 	if refused != null:
 		return refused
-	return _find_match(queue_name, attributes, party, "FlockParty.find_match()", rules)
+	return _find_match(queue_name, party, "FlockParty.find_match()", rules)
 
 
 ## Looks the queue up by its name, then makes the search. One search is made at
 ## a time: another find_match() while one is on its way is refused.
-func _find_match(queue_name: String, attributes: Dictionary, party: FlockParty, call: String,
+func _find_match(queue_name: String, party: FlockParty, call: String,
 		rules: FlockMatchRules = null) -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in("Searching for a match")
@@ -1870,8 +1858,6 @@ func _find_match(queue_name: String, attributes: Dictionary, party: FlockParty, 
 	if name.is_empty():
 		return _refuse("%s was given no queue name." % call,
 			"Pass the queue's name as it is in the Flock dashboard, letter case included.")
-	if not _json_safe(attributes):
-		return _refuse_settings_not_json(call, "attributes")
 	var refused := _refuse_bad_rules(rules, call, party != null)
 	if refused != null:
 		return refused
@@ -1902,8 +1888,6 @@ func _find_match(queue_name: String, attributes: Dictionary, party: FlockParty, 
 			out._complete(_search_ended_while_on_its_way(call))
 			return
 		var body := {"queue_id": str((found.value as Dictionary)["id"])}
-		if not attributes.is_empty():
-			body["attributes"] = _normalize(attributes)
 		if party != null:
 			body["party_id"] = party.id
 		body.merge(rule_values)
@@ -1930,9 +1914,14 @@ static func _refuse_bad_rules(rules: FlockMatchRules, call: String, for_party: b
 		if not own._members.is_empty():
 			return _refuse("%s was given rules for member %s that set rules for other members themselves." % [call, player_id],
 				"Call set_for_member() on the rules passed to %s only, never on a member's own rules." % call)
+		if not own.attributes.is_empty():
+			return _refuse("%s was given rules for member %s that carry attributes; a search carries one set of attributes." % [call, player_id],
+				"Set attributes on the rules passed to %s only, never on a member's own rules." % call)
 		refused = _refuse_bad_rule_values(own, call, "member %s's rules" % player_id)
 		if refused != null:
 			return refused
+	if not _json_safe(rules.attributes):
+		return _refuse_settings_not_json(call, "rules.attributes")
 	return null
 
 
@@ -1967,8 +1956,8 @@ static func _refuse_bad_rule_values(rules: FlockMatchRules, call: String, whose:
 
 
 ## What [param rules] sets, as a search's body names it: the leader's (or the lone
-## player's) at the top, each member's own under `members`, and nothing for a value
-## left unset.
+## player's) at the top with the attributes, each member's own under `members`, and
+## nothing for a value left unset.
 static func _rules_body(rules: FlockMatchRules) -> Dictionary:
 	if rules == null:
 		return {}
@@ -1980,6 +1969,8 @@ static func _rules_body(rules: FlockMatchRules) -> Dictionary:
 			members[player_id] = own
 	if not members.is_empty():
 		body["members"] = members
+	if not rules.attributes.is_empty():
+		body["attributes"] = _normalize(rules.attributes)
 	return body
 
 

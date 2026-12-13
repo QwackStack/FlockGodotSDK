@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>What an analytics session has accumulated: what <c>FlockAnalyticsProvider.session_summary</c> answers while one is live, and what <c>FlockEvents.session_ended</c> carries when it ends.</summary>
+    /// <summary>What an analytics session has accumulated: what <c>FlockAnalyticsProvider.SessionSummary</c> answers while one is live, and what <c>FlockEvents.SessionEnded</c> carries when it ends.</summary>
     public sealed partial class FlockSessionSummary
     {
         private readonly GodotObject _handle;
@@ -32,7 +32,7 @@ namespace Flock
         /// <summary>How long the session has been played, in seconds. Time in the background is not counted.</summary>
         public double DurationSeconds { get; }
 
-        /// <summary>How many screens were recorded with <c>FlockAnalyticsProvider.record_screen</c>.</summary>
+        /// <summary>How many screens were recorded with <c>FlockAnalyticsProvider.RecordScreen</c>.</summary>
         public long ScreensViewed { get; }
 
         /// <summary>The names of those screens, in the order they were recorded.</summary>

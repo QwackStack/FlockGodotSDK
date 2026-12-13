@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>What one purchase produced: the row it created, what it granted outright, and the wallet afterwards.</summary>
     /// <remarks>
-    /// <para><b>Both <c>inventory</c> and <c>wallet</c> are legitimately absent.</b> An item that hands its contents over during the purchase creates no row, and a purchase that moved no currency reports no wallet. The server sends an explicit null in each case rather than omitting the member, so the key is present and holds null. <c>has_inventory_row</c> and <c>has_wallet</c> are the tests — checking the members for emptiness at a call site reads as defending against a malformed answer rather than handling the documented one.</para>
+    /// <para><b>Both <c>Inventory</c> and <c>Wallet</c> are legitimately absent.</b> An item that hands its contents over during the purchase creates no row, and a purchase that moved no currency reports no wallet. The server sends an explicit null in each case rather than omitting the member, so the key is present and holds null. <c>HasInventoryRow</c> and <c>HasWallet</c> are the tests — checking the members for emptiness at a call site reads as defending against a malformed answer rather than handling the documented one.</para>
     /// </remarks>
     public sealed partial class FlockPurchaseResult
     {
@@ -26,17 +26,17 @@ namespace Flock
         /// <summary>What kind of item was bought, echoed from the item. See <c>FlockShopItem.ITEM_TYPE_STANDARD</c>.</summary>
         public string ItemType { get; }
 
-        /// <summary>The row the purchase created. Never null; an empty record when the item granted its contents outright. Ask <c>has_inventory_row</c> first.</summary>
-        public FlockPlayerInventory Inventory { get; }
+        /// <summary>The row the purchase created. Never null; an empty record when the item granted its contents outright. Ask <c>HasInventoryRow</c> first.</summary>
+        public FlockPlayerInventory? Inventory { get; }
 
         /// <summary>What the purchase granted immediately. Empty for a plain item, never null.</summary>
         public FlockShopItemReward[] Granted { get; }
 
-        /// <summary>Balances after the charge and any grant. Never null; an empty record when the purchase moved no currency. Ask <c>has_wallet</c> first.</summary>
+        /// <summary>Balances after the charge and any grant. Never null; an empty record when the purchase moved no currency. Ask <c>HasWallet</c> first.</summary>
         /// <remarks>
         /// <para>Carrying it is what lets a shop show the new balance without a second call.</para>
         /// </remarks>
-        public FlockPlayerData Wallet { get; }
+        public FlockPlayerData? Wallet { get; }
 
         internal FlockPurchaseResult(GodotObject handle)
         {
@@ -54,7 +54,7 @@ namespace Flock
 
         /// <summary>True when the purchase created a row the player now owns.</summary>
         /// <remarks>
-        /// <para>Ask this rather than testing <c>inventory</c> yourself: an empty row is a <b>meaningful</b> answer — the item handed its contents over outright — and nothing about a bare emptiness check says so at the call site.</para>
+        /// <para>Ask this rather than testing <c>Inventory</c> yourself: an empty row is a <b>meaningful</b> answer — the item handed its contents over outright — and nothing about a bare emptiness check says so at the call site.</para>
         /// </remarks>
         public bool HasInventoryRow =>
             _handle == null ? default : _handle.Call("has_inventory_row").AsBool();

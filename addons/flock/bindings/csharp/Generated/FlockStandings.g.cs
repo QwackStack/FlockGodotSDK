@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>A slice of one board for one window — what both <c>FlockLeaderboardProvider.get_standings</c> and <c>FlockLeaderboardProvider.get_around_me</c> answer.</summary>
+    /// <summary>A slice of one board for one window — what both <c>FlockLeaderboardProvider.GetStandingsAsync</c> and <c>FlockLeaderboardProvider.GetAroundMeAsync</c> answer.</summary>
     public sealed partial class FlockStandings
     {
         private readonly GodotObject _handle;
@@ -22,16 +22,16 @@ namespace Flock
 
         /// <summary>The window the server actually served, which is what it resolved a <c>FlockLeaderboardWindow.LIVE</c> read to — <c>"all"</c> on a board that never buckets, a period key on one that does.</summary>
         /// <remarks>
-        /// <para><b>Echoed back unvalidated.</b> A window the board has never heard of comes back here verbatim alongside a <c>total</c> of 0, which is the only way to tell "nobody has scored" from "that key was a typo".</para>
+        /// <para><b>Echoed back unvalidated.</b> A window the board has never heard of comes back here verbatim alongside a <c>Total</c> of 0, which is the only way to tell "nobody has scored" from "that key was a typo".</para>
         /// </remarks>
         public string Window { get; }
 
-        /// <summary>How many entries the board holds for this window, across every page — not the size of <c>items</c>.</summary>
+        /// <summary>How many entries the board holds for this window, across every page — not the size of <c>Items</c>.</summary>
         public long Total { get; }
 
         /// <summary>Which page this is, 1-based, as the SDK asked for it. 1 on an around-me read, which is one slice rather than a page.</summary>
         /// <remarks>
-        /// <para><b>Recorded rather than echoed.</b> The response carries only <c>window</c>, <c>total</c> and <c>items</c>, so unlike every other paged surface on this SDK there is no server-sent page or limit to trust — the provider stamps what it requested.</para>
+        /// <para><b>Recorded rather than echoed.</b> The response carries only <c>Window</c>, <c>Total</c> and <c>Items</c>, so unlike every other paged surface on this SDK there is no server-sent page or limit to trust — the provider stamps what it requested.</para>
         /// </remarks>
         public long Page { get; }
 
@@ -54,14 +54,14 @@ namespace Flock
 
         /// <summary>Whether this slice was read a page at a time.</summary>
         /// <remarks>
-        /// <para>False for <c>FlockLeaderboardProvider.get_around_me</c>, which returns a window centred on the player rather than a page, and for which <c>has_more</c> therefore has no meaning.</para>
+        /// <para>False for <c>FlockLeaderboardProvider.GetAroundMeAsync</c>, which returns a window centred on the player rather than a page, and for which <c>HasMore</c> therefore has no meaning.</para>
         /// </remarks>
         public bool IsPaged =>
             _handle == null ? default : _handle.Call("is_paged").AsBool();
 
         /// <summary>True when entries exist beyond this page.</summary>
         /// <remarks>
-        /// <para>Compares what has been seen against <c>total</c> rather than asking whether this page came back full: a final page that happens to be exactly <c>limit</c> long would otherwise look like there is more, and a caller would spend one empty request finding out. Always false on an unpaged read.</para>
+        /// <para>Compares what has been seen against <c>Total</c> rather than asking whether this page came back full: a final page that happens to be exactly <c>Limit</c> long would otherwise look like there is more, and a caller would spend one empty request finding out. Always false on an unpaged read.</para>
         /// </remarks>
         public bool HasMore =>
             _handle == null ? default : _handle.Call("has_more").AsBool();

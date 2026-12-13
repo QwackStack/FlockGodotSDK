@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>One notification scheduled for a player — what <c>FlockNotificationProvider.schedule_at</c>, <c>FlockNotificationProvider.schedule_in</c> and <c>FlockNotificationProvider.cancel_scheduled</c> answer, and what a <see cref="FlockScheduledNotificationPage"/> holds.</summary>
+    /// <summary>One notification scheduled for a player — what <c>FlockNotificationProvider.ScheduleAtAsync</c>, <c>FlockNotificationProvider.ScheduleInAsync</c> and <c>FlockNotificationProvider.CancelScheduledAsync</c> answer, and what a <see cref="FlockScheduledNotificationPage"/> holds.</summary>
     /// <remarks>
     /// <para><b>Times are naive UTC strings, kept exactly as the server sent them</b> — <c>2027-09-13T11:25:59.479810</c>, with a microsecond fraction only when the schedule was sent one. <c>Time.get_unix_time_from_datetime_string()</c> reads them, dropping the fraction.</para>
     /// </remarks>
@@ -22,7 +22,7 @@ namespace Flock
 
         /// <summary>Waiting for its delivery time.</summary>
         public const string STATUS_PENDING = "pending";
-        /// <summary>Delivered — see <c>has_notification</c> for whether a notification resulted.</summary>
+        /// <summary>Delivered — see <c>HasNotification</c> for whether a notification resulted.</summary>
         public const string STATUS_DELIVERED = "delivered";
         /// <summary>Cancelled before it was delivered.</summary>
         public const string STATUS_CANCELED = "canceled";
@@ -46,7 +46,7 @@ namespace Flock
         /// <summary>The player it will reach — always the one who scheduled it.</summary>
         public string PlayerId { get; }
 
-        /// <summary>The <c>FlockNotificationTemplate.id</c> it renders.</summary>
+        /// <summary>The <c>FlockNotificationTemplate.Id</c> it renders.</summary>
         public string TemplateId { get; }
 
         /// <summary>The values that fill the template's placeholders, as stored.</summary>
@@ -64,7 +64,7 @@ namespace Flock
         /// <summary>One of the <c>SOURCE_*</c> constants, kept as sent.</summary>
         public string Source { get; }
 
-        /// <summary>The inbox notification it produced, or empty — see <c>has_notification</c>.</summary>
+        /// <summary>The inbox notification it produced, or empty — see <c>HasNotification</c>.</summary>
         public string NotificationId { get; }
 
         /// <summary>When it was delivered, or empty.</summary>

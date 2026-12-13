@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -34,7 +34,7 @@ namespace Flock
         /// <summary>Why it was refused. One of the <c>REASON_*</c> constants, or a value added since — <b>a string rather than an enum</b>, for the reason already recorded across this SDK's other open sets: the server can widen this list, and an unfamiliar value must pass through rather than be rejected or collapsed onto a known one.</summary>
         public string Reason { get; }
 
-        /// <summary>Whether the server expects this to succeed later. Prefer this over comparing <c>reason</c> yourself: the server is the one that knows, and it says so per refusal rather than per reason.</summary>
+        /// <summary>Whether the server expects this to succeed later. Prefer this over comparing <c>Reason</c> yourself: the server is the one that knows, and it says so per refusal rather than per reason.</summary>
         public bool Retryable { get; }
 
         /// <summary>An <c>long</c>, or null when the server did not say: how many seconds to wait before trying again. The server may leave it out even on a refusal that is retryable.</summary>

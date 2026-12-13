@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -26,7 +26,7 @@ namespace Flock
 
         /// <summary>The heartbeat's event name up to 1.0. Since 1.1 the heartbeat records no event (it only keeps the crash marker current); a game may record this name itself.</summary>
         public const string EVENT_HEARTBEAT = "sdk_heartbeat";
-        /// <summary>Event name recorded by <c>record_screen</c>.</summary>
+        /// <summary>Event name recorded by <c>RecordScreen</c>.</summary>
         public const string EVENT_SCREEN_VIEW = "screen_view";
         /// <summary>Event name recorded when a session ends, on every path that ends one.</summary>
         /// <remarks>
@@ -43,7 +43,7 @@ namespace Flock
         public const string EVENT_APP_OPEN = "app_open";
         public const string EVENT_FIRST_LAUNCH = "first_launch";
         public const string EVENT_APP_UPDATE = "app_update";
-        /// <summary>Event names of the tracking plan's calls (<c>record_level_start</c> and the rest).</summary>
+        /// <summary>Event names of the tracking plan's calls (<c>RecordLevelStart</c> and the rest).</summary>
         public const string EVENT_LEVEL_START = "level_start";
         public const string EVENT_LEVEL_COMPLETE = "level_complete";
         public const string EVENT_LEVEL_FAIL = "level_fail";
@@ -52,7 +52,7 @@ namespace Flock
         public const string EVENT_SETTINGS_CHANGE = "settings_change";
         public const string EVENT_MATCH_START = "match_start";
         public const string EVENT_MATCH_COMPLETE = "match_complete";
-        /// <summary>Results for <c>record_match_complete</c>. The server takes any word, so a game may send its own; these are the ones dashboards group by.</summary>
+        /// <summary>Results for <c>RecordMatchComplete</c>. The server takes any word, so a game may send its own; these are the ones dashboards group by.</summary>
         public const string MATCH_RESULT_WIN = "win";
         public const string MATCH_RESULT_LOSS = "loss";
         public const string MATCH_RESULT_DRAW = "draw";
@@ -75,7 +75,7 @@ namespace Flock
         public const string LOG_EXCEPTION = "exception";
         public const string LOG_LOGIC_ERROR = "logic_error";
         public const string LOG_DEBUG = "debug";
-        /// <summary>The transaction vocabulary a purchase reports itself under, and what <c>record_transaction</c> records when its details do not say.</summary>
+        /// <summary>The transaction vocabulary a purchase reports itself under, and what <c>RecordTransactionAsync</c> records when its details do not say.</summary>
         /// <remarks>
         /// <para><b>The API declares no enum for either field — both are free strings with lowercase defaults — so these exist to stop the SDKs disagreeing.</b> A dashboard grouping purchases by status gets two buckets for one concept the moment one engine writes <c>Purchased</c> and another writes <c>purchased</c>, and nothing surfaces that as an error. Measured against the live server: it accepts either spelling, which is exactly why the convention has to be held by the clients.</para>
         /// <para><b>These values are fixed by what dashboards already hold, not chosen here.</b> Changing them would split the data a dashboard already groups.</para>
@@ -84,7 +84,7 @@ namespace Flock
         public const string STATUS_STARTED = "Started";
         public const string STATUS_FAILED = "Failed";
         public const string STATUS_PURCHASED = "Purchased";
-        /// <summary>The longest event name the server can store. A longer one makes it fail the whole batch the event is sent in, so <c>record_event</c> refuses it.</summary>
+        /// <summary>The longest event name the server can store. A longer one makes it fail the whole batch the event is sent in, so <c>RecordEvent</c> refuses it.</summary>
         public const long MAX_EVENT_NAME_LENGTH = 200;
         /// <summary>The longest event category the server can store; see <c>MAX_EVENT_NAME_LENGTH</c>.</summary>
         public const long MAX_EVENT_CATEGORY_LENGTH = 100;
@@ -109,7 +109,7 @@ namespace Flock
 
         /// <summary>Records that the player declined or withdrew.</summary>
         /// <remarks>
-        /// <para><b>Withdrawing stops collection; it does NOT erase what was already collected.</b> Those are two different requests, kept apart deliberately — objecting to further processing is not the same as demanding erasure, and a player who does want the queued data gone calls <c>clear_local_data</c>. Collapsing them also has a practical cost: a mis-tap on a consent toggle would silently destroy a session's telemetry with no way to undo it.</para>
+        /// <para><b>Withdrawing stops collection; it does NOT erase what was already collected.</b> Those are two different requests, kept apart deliberately — objecting to further processing is not the same as demanding erasure, and a player who does want the queued data gone calls <c>ClearLocalData</c>. Collapsing them also has a practical cost: a mis-tap on a consent toggle would silently destroy a session's telemetry with no way to undo it.</para>
         /// <para>The live session is dropped without being reported, because sending its end would be one more piece of processing after consent was withdrawn.</para>
         /// </remarks>
         public void WithdrawConsent() => _provider.Call("withdraw_consent");
@@ -126,7 +126,7 @@ namespace Flock
         /// <remarks>
         /// <para>A game showing "you have played for" wants this.</para>
         /// </remarks>
-        public FlockSessionSummary SessionSummary =>
+        public FlockSessionSummary? SessionSummary =>
             FlockConvert.Model(_provider.Call("session_summary"), o => new FlockSessionSummary(o));
 
         /// <summary>Starts a play session.</summary>
@@ -143,7 +143,7 @@ namespace Flock
 
         /// <summary>Ends the live session and reports what it accumulated.</summary>
         /// <remarks>
-        /// <para>Completes with a <see cref="FlockAnalyticsAck"/>. Ending a session that is not live is a success carrying <c>FlockAnalyticsAck.plain</c> rather than a failure — quitting a game that never started a session is ordinary, not an error. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
+        /// <para>Completes with a <see cref="FlockAnalyticsAck"/>. Ending a session that is not live is a success carrying <c>FlockAnalyticsAck.Plain</c> rather than a failure — quitting a game that never started a session is ordinary, not an error. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockAnalyticsAck>> EndSessionAsync(string reason = "ended_by_the_game", CancellationToken cancellationToken = default)
         {
@@ -163,41 +163,41 @@ namespace Flock
         /// <remarks>
         /// <para><b>Never touches the network.</b> The event is kept on disk and sent later, so this is safe on a hot path, safe while offline, and safe before sign-in — an event recorded before anyone signs in is attributed to whoever signs in next. Answers whether it reached disk.</para>
         /// <para>A name over <c>MAX_EVENT_NAME_LENGTH</c> characters or a category over <c>MAX_EVENT_CATEGORY_LENGTH</c> is refused with a warning (false): the server cannot store it and would fail every event sent with it. So is a name in <c>RESERVED_EVENT_NAMES</c>, which the SDK or the server records itself.</para>
-        /// <para>Every event carries the <c>flock_</c> parameters (see <c>_default_parameters</c>); a key the game sets itself wins. <paramref name="properties"/> is copied, never changed. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
+        /// <para>Every event carries the <c>flock_</c> parameters (see <c>DefaultParameters</c>); a key the game sets itself wins. <paramref name="properties"/> is copied, never changed. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
-        public bool RecordEvent(string eventName, Godot.Collections.Dictionary properties = null, string eventCategory = "") =>
+        public bool RecordEvent(string eventName, Godot.Collections.Dictionary? properties = null, string eventCategory = "") =>
             _provider.Call("record_event", eventName, properties ?? new Godot.Collections.Dictionary(), eventCategory).AsBool();
 
         /// <summary>A level started. <paramref name="level"/> an <c>long</c>, <paramref name="difficulty"/> a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
-        public bool RecordLevelStart(Variant level = default, Variant difficulty = default, Godot.Collections.Dictionary extraProperties = null) =>
+        public bool RecordLevelStart(Variant level = default, Variant difficulty = default, Godot.Collections.Dictionary? extraProperties = null) =>
             _provider.Call("record_level_start", level, difficulty, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>A level completed. Each argument an <c>long</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
-        public bool RecordLevelComplete(Variant level = default, Variant score = default, Variant durationSeconds = default, Variant stars = default, Godot.Collections.Dictionary extraProperties = null) =>
+        public bool RecordLevelComplete(Variant level = default, Variant score = default, Variant durationSeconds = default, Variant stars = default, Godot.Collections.Dictionary? extraProperties = null) =>
             _provider.Call("record_level_complete", level, score, durationSeconds, stars, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>A level failed. <paramref name="level"/> and <paramref name="durationSeconds"/> an <c>long</c>, <paramref name="reason"/> a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
-        public bool RecordLevelFail(Variant level = default, Variant reason = default, Variant durationSeconds = default, Godot.Collections.Dictionary extraProperties = null) =>
+        public bool RecordLevelFail(Variant level = default, Variant reason = default, Variant durationSeconds = default, Godot.Collections.Dictionary? extraProperties = null) =>
             _provider.Call("record_level_fail", level, reason, durationSeconds, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>A checkpoint reached, sent as <c>checkpoint_start</c>. <paramref name="level"/> an <c>long</c>, <paramref name="checkpoint"/> a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
-        public bool RecordCheckpoint(Variant level = default, Variant checkpoint = default, Godot.Collections.Dictionary extraProperties = null) =>
+        public bool RecordCheckpoint(Variant level = default, Variant checkpoint = default, Godot.Collections.Dictionary? extraProperties = null) =>
             _provider.Call("record_checkpoint", level, checkpoint, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>A tutorial step done. <paramref name="step"/> an <c>long</c>, <paramref name="stepName"/> a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
-        public bool RecordTutorialStep(Variant step = default, Variant stepName = default, Godot.Collections.Dictionary extraProperties = null) =>
+        public bool RecordTutorialStep(Variant step = default, Variant stepName = default, Godot.Collections.Dictionary? extraProperties = null) =>
             _provider.Call("record_tutorial_step", step, stepName, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>A setting changed. Both a <c>String</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
-        public bool RecordSettingsChange(Variant setting = default, Variant value = default, Godot.Collections.Dictionary extraProperties = null) =>
+        public bool RecordSettingsChange(Variant setting = default, Variant value = default, Godot.Collections.Dictionary? extraProperties = null) =>
             _provider.Call("record_settings_change", setting, value, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>A match started. <paramref name="mode"/> and <paramref name="map"/> a <c>String</c>, <paramref name="teamSize"/> an <c>long</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
-        public bool RecordMatchStart(Variant mode = default, Variant map = default, Variant teamSize = default, Godot.Collections.Dictionary extraProperties = null) =>
+        public bool RecordMatchStart(Variant mode = default, Variant map = default, Variant teamSize = default, Godot.Collections.Dictionary? extraProperties = null) =>
             _provider.Call("record_match_start", mode, map, teamSize, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>A match finished. <paramref name="mode"/> and <paramref name="result"/> a <c>String</c> (<c>MATCH_RESULT_WIN</c>, <c>MATCH_RESULT_LOSS</c>, <c>MATCH_RESULT_DRAW</c> or the game's own word); <paramref name="score"/>, <paramref name="durationSeconds"/> and <paramref name="kills"/> an <c>long</c>. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</summary>
-        public bool RecordMatchComplete(Variant mode = default, Variant result = default, Variant score = default, Variant durationSeconds = default, Variant kills = default, Godot.Collections.Dictionary extraProperties = null) =>
+        public bool RecordMatchComplete(Variant mode = default, Variant result = default, Variant score = default, Variant durationSeconds = default, Variant kills = default, Godot.Collections.Dictionary? extraProperties = null) =>
             _provider.Call("record_match_complete", mode, result, score, durationSeconds, kills, extraProperties ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>Records a caught exception, with its stack trace.</summary>
@@ -205,27 +205,27 @@ namespace Flock
         /// <para><b>The trace is captured here rather than left to the caller</b>, because a trace a caller has to remember to pass is a trace that arrives empty.</para>
         /// <para><b>The cap on kept events is checked before the trace is walked.</b> Symbol resolution is the expensive part of capture, so an error storm must not pay for entries that will be evicted on arrival. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Errors</b>.</para>
         /// </remarks>
-        public bool LogException(string message, string errorMessage = "", string errorCode = "", Godot.Collections.Dictionary errorData = null, Godot.Collections.Dictionary extraData = null, string stackTrace = "") =>
+        public bool LogException(string message, string errorMessage = "", string errorCode = "", Godot.Collections.Dictionary? errorData = null, Godot.Collections.Dictionary? extraData = null, string stackTrace = "") =>
             _provider.Call("log_exception", message, errorMessage, errorCode, errorData ?? new Godot.Collections.Dictionary(), extraData ?? new Godot.Collections.Dictionary(), stackTrace).AsBool();
 
         /// <summary>Records a logic error — something wrong that did not raise. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Errors</b>.</summary>
         /// <remarks>
-        /// <para>Takes the same leading parameters as <c>log_exception</c>: the message, then the error's own message and code.</para>
+        /// <para>Takes the same leading parameters as <c>LogException</c>: the message, then the error's own message and code.</para>
         /// </remarks>
-        public bool LogLogicError(string message, string errorMessage = "", string errorCode = "", string logicalExpression = "", Godot.Collections.Dictionary errorData = null, Godot.Collections.Dictionary extraData = null) =>
+        public bool LogLogicError(string message, string errorMessage = "", string errorCode = "", string logicalExpression = "", Godot.Collections.Dictionary? errorData = null, Godot.Collections.Dictionary? extraData = null) =>
             _provider.Call("log_logic_error", message, errorMessage, errorCode, logicalExpression, errorData ?? new Godot.Collections.Dictionary(), extraData ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>Records a debug entry. <b>Surface:</b> log_event — read on <b>Diagnostics -&gt; Events</b>.</summary>
-        public bool LogDebug(string message, Godot.Collections.Dictionary extraData = null) =>
+        public bool LogDebug(string message, Godot.Collections.Dictionary? extraData = null) =>
             _provider.Call("log_debug", message, extraData ?? new Godot.Collections.Dictionary()).AsBool();
 
         /// <summary>Records a real-money or in-game transaction.</summary>
         /// <remarks>
         /// <para><paramref name="currencyCode"/> is the currency <paramref name="amount"/> is in, such as <c>"USD"</c> or a game currency's name. Every other field is optional and goes in <paramref name="details"/> under its wire name: <c>shop_item_id</c>, <c>quantity</c> (1 when left out), <c>transaction_type</c> (<c>TRANSACTION_PURCHASE</c> when left out), <c>status</c> (<c>STATUS_PURCHASED</c> when left out), <c>payment_provider</c>, <c>external_transaction_id</c> and <c>currency_id</c>. Any other key fails with <c>FlockError.INVALID_ARGUMENT</c>, naming it.</para>
-        /// <para>Completes with a <see cref="FlockAnalyticsAck"/> carrying the server-issued <c>FlockAnalyticsAck.transaction_id</c>.</para>
+        /// <para>Completes with a <see cref="FlockAnalyticsAck"/> carrying the server-issued <c>FlockAnalyticsAck.TransactionId</c>.</para>
         /// <para><b>Sent at once rather than kept for later.</b> Transactions are rare, and the id only exists on the response — keeping it would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
-        public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(double amount, string currencyCode, Godot.Collections.Dictionary details = null, CancellationToken cancellationToken = default)
+        public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(double amount, string currencyCode, Godot.Collections.Dictionary? details = null, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("record_transaction", amount, currencyCode, details ?? new Godot.Collections.Dictionary()).AsGodotObject();
             return new FlockResult<FlockAnalyticsAck>(
@@ -237,14 +237,14 @@ namespace Flock
         public long WaitingEventCount =>
             _provider.Call("waiting_event_count").AsInt64();
 
-        /// <summary>How many waiting entries were dropped this run to stay under <c>FlockConfig.analytics_max_cached_events</c>.</summary>
+        /// <summary>How many waiting entries were dropped this run to stay under <c>FlockConfig.AnalyticsMaxCachedEvents</c>.</summary>
         public long DroppedCount =>
             _provider.Call("dropped_count").AsInt64();
 
         /// <summary>Sends every waiting event and log entry.</summary>
         /// <remarks>
         /// <para>Completes with a <see cref="FlockFlushResult"/>: how many queued entries the server took, and how many were dropped because it refused them for good, with why the first went. Entries the server refuses for what they hold (400, 409, 413, 422) are sent again one at a time, so only the entry it cannot take is dropped; one player's events are never sent with another's. Asked while a flush is already running, it completes with that flush's result.</para>
-        /// <para>Sends nothing while <c>is_collecting</c> is false: what was collected before consent was withdrawn stays queued, unsent, until it is given again or <c>clear_local_data</c> erases it.</para>
+        /// <para>Sends nothing while <c>IsCollecting</c> is false: what was collected before consent was withdrawn stays queued, unsent, until it is given again or <c>ClearLocalData</c> erases it.</para>
         /// <para>Never fails for a network reason — what cannot be delivered stays on disk, which is the whole point of keeping it.</para>
         /// </remarks>
         public async Task<FlockResult<FlockFlushResult>> FlushAsync(CancellationToken cancellationToken = default)
@@ -258,7 +258,7 @@ namespace Flock
         /// <summary>Deletes everything held locally: the waiting events and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
         /// <remarks>
         /// <para><b>Every game's, not only this one's.</b> Analytics state is kept per game (by the API URL and the API key), and a player asking for their data to be erased means all of it, whichever backend the game was pointed at when it was recorded.</para>
-        /// <para>The live session is erased with the rest and is not ended on the server, so it stays open there. With a player signed in, collection on and <c>FlockConfig.analytics_auto_start_session</c> on, a new session starts.</para>
+        /// <para>The live session is erased with the rest and is not ended on the server, so it stays open there. With a player signed in, collection on and <c>FlockConfig.AnalyticsAutoStartSession</c> on, a new session starts.</para>
         /// </remarks>
         public void ClearLocalData() => _provider.Call("clear_local_data");
 

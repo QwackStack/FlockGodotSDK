@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>One version of the game — the unit most Flock content is scoped to.</summary>
     /// <remarks>
-    /// <para>Config, shop contents, leaderboards and player features are all resolved against a version, which is why <c>FlockConfig.game_version_id</c> travels as <c>X-Game-Version-ID</c> on every request that has one.</para>
+    /// <para>Config, shop contents, leaderboards and player features are all resolved against a version, which is why <c>FlockConfig.GameVersionId</c> travels as <c>X-Game-Version-ID</c> on every request that has one.</para>
     /// </remarks>
     public sealed partial class FlockGameVersion
     {
@@ -32,10 +32,10 @@ namespace Flock
         public const string ENV_PREPROD = "preprod";
         public const string ENV_PROD = "prod";
 
-        /// <summary>Stable id. This is what <c>FlockConfig.game_version_id</c> holds and what travels as the <c>X-Game-Version-ID</c> header.</summary>
+        /// <summary>Stable id. This is what <c>FlockConfig.GameVersionId</c> holds and what travels as the <c>X-Game-Version-ID</c> header.</summary>
         public string Id { get; }
 
-        /// <summary>The version's name in the dashboard, and what <c>FlockGameProvider.get_game_version_by_name</c> looks up.</summary>
+        /// <summary>The version's name in the dashboard, and what <c>FlockGameProvider.GetGameVersionByNameAsync</c> looks up.</summary>
         public string Name { get; }
 
         /// <summary>One of the <c>RELEASE_*</c> constants, or a value added since this build shipped.</summary>

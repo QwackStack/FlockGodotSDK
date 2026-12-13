@@ -3,7 +3,7 @@
 //     Do not edit by hand — regenerate instead, or the next run will overwrite you:
 //         python Tooling/generate_facade.py --write
 // </auto-generated>
-#nullable disable
+#nullable enable annotations
 
 using Godot;
 using System;
@@ -17,7 +17,7 @@ namespace Flock
     {
         private readonly GodotObject _handle;
 
-        /// <summary>One player in a <see cref="FlockParty"/>.</summary>
+        /// <summary>The player's Flock player id, as <c>FlockParty.KickAsync</c> and <c>FlockParty.MakeLeaderAsync</c> take it.</summary>
         public string PlayerId { get; }
 
         internal FlockPartyMember(GodotObject handle)

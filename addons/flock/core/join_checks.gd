@@ -93,6 +93,8 @@ static func install(api: SceneMultiplayer, peer: ENetMultiplayerPeer, held: Floc
 		api.peer_authentication_failed.connect(checks._on_turned_away)
 	(Engine.get_main_loop() as SceneTree).process_frame.connect(checks._remove_once_the_peer_stops)
 	_running[api.get_instance_id()] = checks
+	held._started_api = weakref(api)
+	held._started_peer = weakref(peer)
 	return checks
 
 
@@ -104,6 +106,38 @@ static func player_id_of_peer(held: FlockMultiplayerSession, peer_id: int) -> St
 		if checks._session.get_ref() == held and not checks._removed:
 			return checks._player_of(held, peer_id)
 	return ""
+
+
+## The peer id of [param player_id] on the peer [param held] started: 1 for the
+## host, this device's own id for its player, and on the host every player it let
+## in. 0 for anything else.
+static func peer_id_of_player(held: FlockMultiplayerSession, player_id: String) -> int:
+	for checks: FlockJoinChecks in _running.values():
+		if checks._session.get_ref() == held and not checks._removed:
+			return checks._peer_of(held, player_id)
+	return 0
+
+
+## Stops the peer [param held] started: Godot's offline peer goes back on its API,
+## the peer closes, and the API's own settings are put back.
+static func stop(held: FlockMultiplayerSession) -> void:
+	# The peer is remembered on the session: the checks remove themselves once it disconnects, and it stays on the API.
+	var api: SceneMultiplayer = held._started_api.get_ref() if held._started_api != null else null
+	var peer: MultiplayerPeer = held._started_peer.get_ref() if held._started_peer != null else null
+	held._started_api = null
+	held._started_peer = null
+	var started := [[api, peer]]
+	for checks: FlockJoinChecks in _running.values():
+		if checks._session.get_ref() == held:
+			started.append([checks._api.get_ref(), checks._peer.get_ref()])  # a start on another MultiplayerAPI too
+			checks.remove()
+	for pair in started:
+		var on: SceneMultiplayer = pair[0]
+		var running: MultiplayerPeer = pair[1]
+		if on != null and running != null and on.multiplayer_peer == running:
+			on.multiplayer_peer = OfflineMultiplayerPeer.new()
+		if running != null:
+			running.close()
 
 
 ## On the host of [param held], disconnects every peer Flock let in as
@@ -163,6 +197,20 @@ func _player_of(held: FlockMultiplayerSession, peer_id: int) -> String:
 	if api.get_peers().has(peer_id):
 		return str(_players.get(peer_id, ""))
 	return ""
+
+
+func _peer_of(held: FlockMultiplayerSession, player_id: String) -> int:
+	var api: SceneMultiplayer = _api.get_ref()
+	if api == null or api.multiplayer_peer != _peer.get_ref() or player_id.is_empty():
+		return 0
+	if player_id == held._player_id:
+		return api.get_unique_id()
+	if player_id == _host_player_id:
+		return 1
+	for peer_id in api.get_peers():
+		if str(_players.get(peer_id, "")) == player_id:
+			return peer_id
+	return 0
 
 
 ## [param seconds] as a person writes them: 10, 1.5.
