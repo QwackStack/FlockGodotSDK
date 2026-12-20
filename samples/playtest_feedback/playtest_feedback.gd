@@ -9,7 +9,8 @@ extends Node
 ## closes, sent or not, the session ends and a "Thanks for playing" screen covers the game until
 ## the game is closed. Until then the time left shows over the game as minutes and seconds, at
 ## the top in the middle unless the settings after [member session_length_minutes] place, size,
-## fade or hide it, or give the player a key to hide it. The question links to a pop-up saying
+## fade or hide it, or give the player a key to hide it. The time starts at the player's answer, or,
+## with [member start_session_timer_automatically] off, when the game calls [method start_session_timer]. The question links to a pop-up saying
 ## what is collected.
 ## [method open_form] opens the form at any other time, from a key or a button of the game's own
 ## (here the node is named PlaytestFeedback):
@@ -28,7 +29,7 @@ extends Node
 ## time up, the session is never ended: Protokite lists it as in progress and, two hours on, as
 ## abandoned, with no duration.
 ##
-## The panels look as the Flock Unity and Unreal SDKs draw them and say the same words, in
+## The panels have Flock's one playtest look and approved words, in
 ## English or, with [member language] set, in Arabic, read right to left. A switch on the form
 ## lets the player change its language for the rest of the launch. The three images beside this
 ## script are the marks the panels carry; without them the panels carry none.
@@ -55,8 +56,8 @@ enum SessionTimerPosition { TOP_LEFT, TOP_CENTER, TOP_RIGHT, BOTTOM_LEFT, BOTTOM
 ## How large the session timer's digits are.
 enum SessionTimerSize { SMALL, MEDIUM, LARGE }
 
-## Every text the sample shows, as [English, Arabic]. The wording is the one approved for the
-## Flock Unity, Unreal and Godot SDKs together: change a line here only with the other two.
+## Every text the sample shows, as [English, Arabic]. The wording is approved for every Flock
+## playtest panel: change a line here only through that approval.
 const TEXTS := {
 	"question_heading": ["Help the developers improve this game?", "هل ترغب في مساعدة المطورين على تحسين هذه اللعبة؟"],
 	"question_introduction": ["We may record how the game runs while you play. Only the game's developers see it.", "قد نسجل أداء اللعبة أثناء اللعب، ولا يطلع على ذلك إلا مطورو اللعبة."],
@@ -105,7 +106,7 @@ const END_AGAIN_AFTER_MSEC := 10000
 const _BLANKS := "\t\n\u000b\u000c\r\u001c\u001d\u001e\u001f \u0085\u00a0\u1680\u2000\u2001\u2002\u2003" \
 	+ "\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
-# The Unreal SDK's look, as its colours show on screen: the question, its pop-up and the
+# The playtest look, as its colours show on screen: the question, its pop-up and the
 # session-ended screen on a near-black card, the form on a slate one.
 const _CARD_WIDTH := 620.0
 const _POP_UP_WIDTH := 560.0
@@ -135,11 +136,17 @@ const _RATING_CHOSEN_COLOUR := Color8(51, 133, 245)
 const _TIMER_POINTS := [16.0, 22.0, 30.0]
 const _TIMER_MARGIN := 20.0
 
-## How long a play session lasts, in minutes, counted in real time from the player's answer to
-## the question: a pause, the time scale and a scene change do not change it. 0 is no timer.
+## How long a play session lasts, in minutes, counted in real time from the moment the session
+## timer starts (the player's answer to the question, or the game's [method start_session_timer]
+## call with [member start_session_timer_automatically] off): a pause, the time scale and a scene
+## change do not change it. 0 is no timer.
 @export var session_length_minutes: float = 0.0
 
-## Shows the player the time left of the session, from their answer to the question until time up.
+## Starts the session timer at the player's answer to the question. Turn it off to start it from
+## the game instead, with [method start_session_timer]: nothing counts until that call.
+@export var start_session_timer_automatically: bool = true
+
+## Shows the player the time left of the session, from the moment it starts counting until time up.
 @export var show_session_timer: bool = true
 
 ## Where the session timer sits: a corner, or the middle of the screen's top or bottom edge.
@@ -203,6 +210,8 @@ var _device_id: String = FlockAuthProvider.this_device_id()
 
 var _started: bool = false
 var _ends_at_msec: int = -1
+## The game called [method start_session_timer] before the count could start.
+var _timer_asked: bool = false
 var _time_is_up: bool = false
 var _ending: bool = false
 var _end_again_at_msec: int = 0
@@ -307,8 +316,8 @@ func start() -> void:
 		await _begin_play(true)
 
 
-## The player's answer to the question. The session timer starts here, whatever the answer; a
-## playtest session starts only on yes.
+## The player's answer to the question. The session timer starts here, whatever the answer, unless
+## [member start_session_timer_automatically] is off; a playtest session starts only on yes.
 func answer_consent(yes: bool) -> void:
 	if state == State.ASKING and not whats_collected_open:
 		await _begin_play(yes)
@@ -395,6 +404,32 @@ func close_form() -> void:
 		_show()
 
 
+## Starts the session timer: now if the question has been answered, otherwise as soon as it is.
+## For a game with [member start_session_timer_automatically] off, at the moment its own play
+## starts. False, with a warning saying why, when [member session_length_minutes] is not above 0,
+## the timer already started or ran out, or the session ended.
+func start_session_timer() -> bool:
+	var why := ""
+	# Not "<= 0.0": a length that is not a number (NAN) fails that comparison too.
+	if not session_length_minutes > 0.0:
+		why = "session_length_minutes is not above 0. Fix: set it to the session's length in minutes."
+	elif state == State.ENDED:
+		why = "the session already ended this launch. Fix: none needed; the next launch starts a new session."
+	elif _time_is_up:
+		why = ("the session's time already ran out. Fix: none needed; closing the feedback form ends the "
+			+ "session.")
+	elif _ends_at_msec >= 0:
+		why = ("it already started. Fix: call start_session_timer() once a launch, with "
+			+ "start_session_timer_automatically off for the game to choose the moment.")
+	if not why.is_empty():
+		push_warning("Playtest feedback: the session timer did not start, because " + why)
+		return false
+	_timer_asked = true
+	if state == State.PLAYING or state == State.FORM:
+		_start_counting()
+	return true
+
+
 ## Moves the session timer on. Called every frame; a test calls it with its own clock.
 func tick() -> void:
 	var now: int = _now_msec.call()
@@ -419,8 +454,8 @@ static func _clock(msec_left: int) -> String:
 
 func _begin_play(with_session: bool) -> void:
 	state = State.PLAYING
-	if session_length_minutes > 0.0:
-		_ends_at_msec = _now_msec.call() + int(session_length_minutes * 60000.0)
+	if start_session_timer_automatically or _timer_asked:
+		_start_counting()
 	_show()
 	if not with_session:
 		return
@@ -434,6 +469,11 @@ func _begin_play(with_session: bool) -> void:
 	else:
 		push_warning(("Playtest feedback: Protokite started no playtest session (%s), so this launch has "
 			+ "none. The feedback form is still sent.") % [_describe(started)])
+
+
+func _start_counting() -> void:
+	if session_length_minutes > 0.0:
+		_ends_at_msec = _now_msec.call() + int(session_length_minutes * 60000.0)
 
 
 func _end() -> void:
@@ -638,9 +678,9 @@ static func _describe(answer: Dictionary) -> String:
 
 # ── What the player sees ─────────────────────────────────────────────────────
 #
-# The look is the one the Flock Unreal SDK draws, so a studio's players meet the same panels in
-# any engine. Sizes are Unreal's own units, drawn one to one on a screen 1080 high and scaled
-# with the screen's height; type sizes are its points, four thirds of a unit.
+# Flock's one playtest look, so a studio's players meet the same panels in any game. Sizes are
+# design units, one pixel on a screen 1080 high and scaled with the screen's height; type sizes
+# are points, four thirds of a unit.
 
 ## Draws the screen for [member state] over the game, or takes it away.
 func _show() -> void:
@@ -692,7 +732,7 @@ func _draw_question(card: VBoxContainer) -> void:
 	if _image(card, "qwacks_logo.png", 48, Control.SIZE_SHRINK_CENTER):
 		_gap(card, 12)
 	var heading := _text(card, text("question_heading"), 22, _LABEL_COLOUR, true)
-	# On one line, as Unreal's narrower type has it, when a size up to a tenth smaller does it.
+	# On one line, as the look has it, when a size up to a tenth smaller does it.
 	var width := _bold.get_string_size(heading.text, HORIZONTAL_ALIGNMENT_LEFT, -1, _px(22)).x
 	if width > _card_room and width * 0.9 <= _card_room:
 		heading.add_theme_font_size_override("font_size", int(_px(22) * _card_room / width))
@@ -1072,18 +1112,18 @@ func _box(fill: Color, padding: Vector2, line: Color, corner: float = 4.0) -> St
 	return box
 
 
-## Unreal's unit as pixels on this screen: one on a screen 1080 high, scaled with its height.
+## A design unit as pixels on this screen: one on a screen 1080 high, scaled with its height.
 ## 0.34 keeps a 320 by 180 pixel-art game's panels inside its screen.
 func _screen_unit() -> float:
 	return clampf(get_viewport().get_visible_rect().size.y / 1080.0, 0.34, 4.0)
 
 
-## Unreal's units, as pixels on this screen.
+## Design units, as pixels on this screen.
 func _u(units: float) -> float:
 	return units * _unit
 
 
-## Unreal's type size in points, as pixels on this screen; never under 8, where letters stop
+## A type size in points, as pixels on this screen; never under 8, where letters stop
 ## being readable.
 func _px(points: float) -> int:
 	return maxi(8, roundi(points * 4.0 / 3.0 * _unit))

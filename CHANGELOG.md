@@ -5,11 +5,29 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.18.1] - 2026-12-20
+
+The playtest feedback sample lets the game choose when the session timer starts. Only the sample changes.
+
+### Added
+
+- **`start_session_timer_automatically`** (on by default, so nothing changes for a game that leaves it), beside
+  `session_length_minutes`: on, the session timer starts at the player's answer to the question, as before; off,
+  nothing counts until the game calls `start_session_timer()`.
+- **`start_session_timer()`** starts the session timer: at once if the question has been answered, otherwise as soon as
+  it is, never before. It returns false, with a warning saying why and what to do, when `session_length_minutes` is not
+  above 0 (`NAN` included), when the timer already started or ran out, or when the session already ended this launch; true otherwise.
+
+### Changed
+
+- The sample's comments and the 1.18.0 entry describe Flock's one playtest look and approved wording without naming
+  other engines; a test fails if the sample's source names one.
+
 ## [1.18.0] - 2026-12-17
 
 A playtest feedback sample for a game with a playtest on Protokite: the consent question, a session timer the player
-sees, the feedback form with a switch between English and Arabic, and a session-ended screen in one node, looking as the
-Unity and Unreal SDKs draw them.
+sees, the feedback form with a switch between English and Arabic, and a session-ended screen in one node, in Flock's
+one playtest look.
 
 ### Added
 
@@ -40,10 +58,10 @@ Unity and Unreal SDKs draw them.
   its own letters (`العربية`, `English`) and redraws the form in it, its layout direction included, with the answers
   and any notes already shown. The player's choice holds for the rest of the launch (the form opened again, the
   session-ended screen) and is not saved. The consent question and its pop-up carry no switch.
-- The sample's words are the ones the Unity and Unreal SDKs use, and `language` picks the language every panel starts
+- The sample's words are Flock's approved playtest wording, and `language` picks the language every panel starts
   in at each launch, English (the default) or Arabic, whatever the machine's language: in Arabic the panels read right
   to left. What the studio wrote on Protokite is drawn as written, and a game's own translations change neither these
-  words nor the timer's. The panels follow the Unreal SDK's look (cards, colours, type sizes, buttons), sized by the
+  words nor the timer's. The panels follow Flock's playtest look (cards, colours, type sizes, buttons), sized by the
   screen's height. The type is the machine's own sans-serif, so no font ships with the sample; the three images in the
   folder are the marks the panels carry.
 - Copy the folder to `res://samples/playtest_feedback/` in a project that has the addon enabled and Flock initialized,

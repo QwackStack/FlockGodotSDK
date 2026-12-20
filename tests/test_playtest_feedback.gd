@@ -143,6 +143,11 @@ func run(t) -> void:
 func _texts(t) -> void:
 	t.section("Playtest feedback sample: the approved texts")
 
+	t.test("the sample names no other engine")
+	var source := FileAccess.get_file_as_string(Sample.resource_path).to_lower()
+	for foreign in ["unity", "unreal", "monobehaviour", "blueprint", "uproperty"]:
+		t.check(not source.contains(foreign), "the sample mentions " + foreign)
+
 	t.test("every text is the approved one, letter for letter, in English and in Arabic")
 	t.equal(Sample.TEXTS.size(), _APPROVED.size())
 	for key: String in _APPROVED:
@@ -487,6 +492,117 @@ func _timer(t) -> void:
 	sample.tick()
 	await t.settle()
 	t.equal(protokite.calls_to("/end").size(), 3)
+	sample.free()
+
+	await _timer_started_by_the_game(t)
+
+
+func _timer_started_by_the_game(t) -> void:
+	t.test("with start_session_timer_automatically on, the default, the answer starts the timer as before")
+	var protokite := _protokite(t)
+	var clock := {"now": 0}
+	var sample := _sample(protokite, clock)
+	t.check(sample.start_session_timer_automatically)
+	sample.session_length_minutes = 2.0
+	await sample.start()
+	clock["now"] = 5 * _MINUTE
+	await sample.answer_consent(true)
+	t.equal(sample._ends_at_msec, 7 * _MINUTE)
+
+	t.test("on, a call once the timer counts returns false with one warning saying it already started")
+	var result := {}
+	var said: Variant = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+	t.equal(result["started"], false)
+	t.check(_one_warning(said, "already started"), str(said))
+	t.equal(sample._ends_at_msec, 7 * _MINUTE, "the call moved the time up")
+	sample.free()
+
+	t.test("on, a call before the answer returns true, warns nothing, and the answer starts the timer")
+	sample = _sample(protokite, clock)
+	sample.session_length_minutes = 2.0
+	await sample.start()
+	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+	t.check(result["started"] and _no_warning(said), str(said))
+	t.equal(sample._ends_at_msec, -1)
+	await sample.answer_consent(true)
+	t.equal(sample._ends_at_msec, clock["now"] + 2 * _MINUTE)
+	sample.free()
+
+	t.test("off, nothing counts after the answer until the game's call, and the time counts from the call")
+	clock["now"] = 0
+	sample = _sample(protokite, clock)
+	sample.start_session_timer_automatically = false
+	sample.session_length_minutes = 2.0
+	await sample.start()
+	await sample.answer_consent(true)
+	t.equal(sample._ends_at_msec, -1)
+	clock["now"] = 60 * _MINUTE
+	sample.tick()
+	t.equal(sample.state, Sample.State.PLAYING, "time ran out with no call")
+	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+	t.check(result["started"] and _no_warning(said), str(said))
+	clock["now"] = 62 * _MINUTE - 1
+	sample.tick()
+	t.equal(sample.state, Sample.State.PLAYING)
+	clock["now"] = 62 * _MINUTE
+	sample.tick()
+	t.equal(sample.state, Sample.State.FORM)
+
+	t.test("a call once the time ran out returns false with one warning saying so")
+	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+	t.equal(result["started"], false)
+	t.check(_one_warning(said, "ran out"), str(said))
+
+	t.test("a call once the session ended returns false with one warning saying so")
+	sample.close_form()
+	await t.settle()
+	t.equal(sample.state, Sample.State.ENDED)
+	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+	t.equal(result["started"], false)
+	t.check(_one_warning(said, "ended"), str(said))
+	sample.free()
+
+	t.test("off, a call before the answer waits for it, and the time counts from the answer")
+	clock["now"] = 0
+	sample = _sample(protokite, clock)
+	sample.start_session_timer_automatically = false
+	sample.session_length_minutes = 2.0
+	t.check(sample.start_session_timer(), "a call before the playtest loaded was refused")
+	await sample.start()
+	clock["now"] = 10 * _MINUTE
+	sample.tick()
+	t.equal([sample.state, sample._ends_at_msec], [Sample.State.ASKING, -1])
+	await sample.answer_consent(false)
+	t.equal(sample._ends_at_msec, 12 * _MINUTE)
+
+	t.test("called twice, the second call returns false and the time is not moved")
+	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+	t.equal(result["started"], false)
+	t.check(_one_warning(said, "already started"), str(said))
+	t.equal(sample._ends_at_msec, 12 * _MINUTE)
+	sample.free()
+
+	t.test("with no session length a call returns false with one warning naming session_length_minutes")
+	sample = _sample(protokite, clock)
+	sample.start_session_timer_automatically = false
+	await sample.start()
+	await sample.answer_consent(true)
+	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+	t.equal(result["started"], false)
+	t.check(_one_warning(said, "session_length_minutes"), str(said))
+	t.equal(sample._ends_at_msec, -1)
+	sample.free()
+
+	t.test("a session length that is not a number is refused like 0, with the same warning")
+	sample = _sample(protokite, clock)
+	sample.start_session_timer_automatically = false
+	sample.session_length_minutes = NAN
+	await sample.start()
+	await sample.answer_consent(true)
+	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+	t.equal(result["started"], false)
+	t.check(_one_warning(said, "session_length_minutes"), str(said))
+	t.equal(sample._ends_at_msec, -1)
 	sample.free()
 
 
@@ -886,7 +1002,7 @@ func _arabic_on_screen(t) -> void:
 func _timer_settings(t) -> void:
 	t.section("Playtest feedback sample: the timer's settings")
 
-	t.test("the timer's five settings sit beside the session length, in the inspector's order")
+	t.test("the timer's six settings sit beside the session length, in the inspector's order")
 	var sample: Node = Sample.new()
 	var shown: Array = []
 	var hints := {}
@@ -894,8 +1010,8 @@ func _timer_settings(t) -> void:
 		if property["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE and property["usage"] & PROPERTY_USAGE_EDITOR:
 			shown.append(property["name"])
 			hints[property["name"]] = property
-	t.equal(shown, ["session_length_minutes", "show_session_timer", "session_timer_position", "session_timer_size",
-		"session_timer_opacity", "session_timer_hide_key", "protokite_api_url", "ask_for_consent",
+	t.equal(shown, ["session_length_minutes", "start_session_timer_automatically", "show_session_timer",
+		"session_timer_position", "session_timer_size", "session_timer_opacity", "session_timer_hide_key", "protokite_api_url", "ask_for_consent",
 		"pause_game_while_form_is_open", "language", "flock_config"])
 
 	t.test("the place, the size and the key are lists to pick from, the opacity a slider from 0.2 to 1")
@@ -1306,6 +1422,38 @@ func _playing(protokite: FakeProtokite, clock: Dictionary, minutes: float, yes: 
 	await sample.start()
 	await sample.answer_consent(yes)
 	return sample
+
+
+## The warnings pushed while [param body] runs, through a Logger (Godot 4.5 and later); null on an
+## engine without one.
+func _warnings_during(body: Callable) -> Variant:
+	if not ClassDB.class_exists("Logger"):
+		await body.call()
+		return null
+	var source := GDScript.new()
+	source.source_code = "\n".join([
+		"extends Logger",
+		"var warnings: Array = []",
+		"func _log_error(_function, _file, _line, code, rationale, _notify, type, _backtraces):",
+		"\tif type == 1:",
+		"\t\twarnings.append(str(rationale) if str(rationale) != \"\" else str(code))",
+	])
+	source.reload()
+	var listener: Object = source.new()
+	OS.call("add_logger", listener)
+	await body.call()
+	OS.call("remove_logger", listener)
+	return listener.warnings
+
+
+## Whether [param said] is one warning holding [param words]; true when no Logger could listen.
+func _one_warning(said: Variant, words: String) -> bool:
+	return said == null or (said.size() == 1 and str(said[0]).contains(words))
+
+
+## Whether [param said] holds no warning; true when no Logger could listen.
+func _no_warning(said: Variant) -> bool:
+	return said == null or said.is_empty()
 
 
 ## Answers the fixture's form takes, with [param changed] over them.
