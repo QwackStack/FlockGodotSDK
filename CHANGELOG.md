@@ -16,7 +16,7 @@ The playtest feedback sample lets the game choose when the session timer starts.
   nothing counts until the game calls `start_session_timer()`.
 - **`start_session_timer()`** starts the session timer: at once if the question has been answered, otherwise as soon as
   it is, never before. It returns false, with a warning saying why and what to do, when `session_length_minutes` is not
-  above 0 (`NAN` included), when the timer already started or ran out, or when the session already ended this launch; true otherwise.
+  above 0 (`NAN` and `INF` included), when the timer already started or ran out, or when the session already ended this launch; true otherwise, meaning the call is taken: the timer starts once allowed, and never in a launch whose playtest is turned off.
 
 ### Changed
 

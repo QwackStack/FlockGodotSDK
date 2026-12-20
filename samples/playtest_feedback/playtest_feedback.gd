@@ -139,7 +139,7 @@ const _TIMER_MARGIN := 20.0
 ## How long a play session lasts, in minutes, counted in real time from the moment the session
 ## timer starts (the player's answer to the question, or the game's [method start_session_timer]
 ## call with [member start_session_timer_automatically] off): a pause, the time scale and a scene
-## change do not change it. 0 is no timer.
+## change do not change it. 0 is no timer, and so is a value that is not a finite number.
 @export var session_length_minutes: float = 0.0
 
 ## Starts the session timer at the player's answer to the question. Turn it off to start it from
@@ -407,12 +407,13 @@ func close_form() -> void:
 ## Starts the session timer: now if the question has been answered, otherwise as soon as it is.
 ## For a game with [member start_session_timer_automatically] off, at the moment its own play
 ## starts. False, with a warning saying why, when [member session_length_minutes] is not above 0,
-## the timer already started or ran out, or the session ended.
+## the timer already started or ran out, or the session ended. True means the call is taken: the
+## timer starts once allowed, and never in a launch whose playtest is turned off.
 func start_session_timer() -> bool:
 	var why := ""
-	# Not "<= 0.0": a length that is not a number (NAN) fails that comparison too.
-	if not session_length_minutes > 0.0:
-		why = "session_length_minutes is not above 0. Fix: set it to the session's length in minutes."
+	if not _has_session_length():
+		why = ("session_length_minutes is not a number above 0. Fix: set it to the session's length in "
+			+ "minutes.")
 	elif state == State.ENDED:
 		why = "the session already ended this launch. Fix: none needed; the next launch starts a new session."
 	elif _time_is_up:
@@ -471,8 +472,13 @@ func _begin_play(with_session: bool) -> void:
 			+ "none. The feedback form is still sent.") % [_describe(started)])
 
 
+# Not "<= 0.0" alone: NAN fails every comparison, and INF would overflow the end time and never come.
+func _has_session_length() -> bool:
+	return is_finite(session_length_minutes) and session_length_minutes > 0.0
+
+
 func _start_counting() -> void:
-	if session_length_minutes > 0.0:
+	if _has_session_length():
 		_ends_at_msec = _now_msec.call() + int(session_length_minutes * 60000.0)
 
 

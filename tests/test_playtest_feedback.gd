@@ -144,9 +144,12 @@ func _texts(t) -> void:
 	t.section("Playtest feedback sample: the approved texts")
 
 	t.test("the sample names no other engine")
-	var source := FileAccess.get_file_as_string(Sample.resource_path).to_lower()
+	var source := FileAccess.get_file_as_string(Sample.resource_path)
+	var whole_word := RegEx.new()
 	for foreign in ["unity", "unreal", "monobehaviour", "blueprint", "uproperty"]:
-		t.check(not source.contains(foreign), "the sample mentions " + foreign)
+		# Whole words only, so "community" or "a blueprint for" in plain English is not a mention.
+		whole_word.compile("(?i)\\b" + foreign + "\\b")
+		t.check(whole_word.search(source) == null, "the sample mentions " + foreign)
 
 	t.test("every text is the approved one, letter for letter, in English and in Arabic")
 	t.equal(Sample.TEXTS.size(), _APPROVED.size())
@@ -548,10 +551,12 @@ func _timer_started_by_the_game(t) -> void:
 	sample.tick()
 	t.equal(sample.state, Sample.State.FORM)
 
-	t.test("a call once the time ran out returns false with one warning saying so")
+	t.test("a call once the time ran out returns false with one warning saying so, and counts nothing again")
+	var ended_at: int = sample._ends_at_msec
 	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
 	t.equal(result["started"], false)
 	t.check(_one_warning(said, "ran out"), str(said))
+	t.equal(sample._ends_at_msec, ended_at)
 
 	t.test("a call once the session ended returns false with one warning saying so")
 	sample.close_form()
@@ -593,16 +598,39 @@ func _timer_started_by_the_game(t) -> void:
 	t.equal(sample._ends_at_msec, -1)
 	sample.free()
 
-	t.test("a session length that is not a number is refused like 0, with the same warning")
+	for not_finite: float in [NAN, INF]:
+		t.test("a session length of %s is refused like 0, with the same warning" % not_finite)
+		sample = _sample(protokite, clock)
+		sample.start_session_timer_automatically = false
+		sample.session_length_minutes = not_finite
+		await sample.start()
+		await sample.answer_consent(true)
+		said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
+		t.equal(result["started"], false)
+		t.check(_one_warning(said, "session_length_minutes"), str(said))
+		t.equal(sample._ends_at_msec, -1)
+		sample.free()
+
+		t.test("on, a session length of %s starts no timer at the answer" % not_finite)
+		sample = _sample(protokite, clock)
+		sample.session_length_minutes = not_finite
+		await sample.start()
+		await sample.answer_consent(true)
+		t.equal(sample._ends_at_msec, -1)
+		sample.free()
+
+	t.test("off, a call while the form is open starts the timer from the call")
+	clock["now"] = 0
 	sample = _sample(protokite, clock)
 	sample.start_session_timer_automatically = false
-	sample.session_length_minutes = NAN
+	sample.session_length_minutes = 2.0
 	await sample.start()
 	await sample.answer_consent(true)
-	said = await _warnings_during(func() -> void: result["started"] = sample.start_session_timer())
-	t.equal(result["started"], false)
-	t.check(_one_warning(said, "session_length_minutes"), str(said))
-	t.equal(sample._ends_at_msec, -1)
+	t.check(sample.open_form())
+	t.equal(sample.state, Sample.State.FORM)
+	clock["now"] = 5 * _MINUTE
+	t.check(sample.start_session_timer(), "a call with the form open was refused")
+	t.equal(sample._ends_at_msec, 7 * _MINUTE)
 	sample.free()
 
 
