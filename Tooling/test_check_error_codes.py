@@ -167,21 +167,31 @@ class TheConstants(unittest.TestCase):
     def test_a_reader_that_matches_nothing_fails(self):
         self.assertIn("No server code constant read", c.constant_failures(HINTS, "")[0])
 
-    def test_the_multiplayer_codes_are_written_before_their_calls(self):
-        # No provider calls these routes yet, so the check above does not ask for their codes; the hints were
-        # written ahead of the calls, and a code the server adds on these routes before then needs one too.
+    def codes_on_routes(self, prefixes):
+        """Every code the list says a route under these path prefixes sends, and the hinted and waived codes."""
         sections = c.read_codes_file(real()[0])
-        hinted = c.read_hinted(real()[1])
-        prefixes = ("/v1/multiplayer/", "/v1/party", "/v1/matchmaking/", "/v1/live/")
         routes = {}
         for section in (c.DOCUMENTED, c.UNDOCUMENTED):
             for code, rest in sections[section].items():
                 routes.setdefault(code, set()).update(c.routes_of(rest))
         on_these_routes = {code for code, rs in routes.items()
                            if any(r.split(" ", 1)[-1].startswith(prefixes) for r in rs)}
-        self.assertIn("multiplayer.kicked", on_these_routes, "the counter-case: the prefixes match the real rows")
-        self.assertEqual(sorted(on_these_routes - hinted - sections[c.NOT_RECEIVED].keys()), [])
+        return on_these_routes, c.read_hinted(real()[1]) | sections[c.NOT_RECEIVED].keys()
 
+    def test_the_multiplayer_codes_are_written_before_their_calls(self):
+        # The hints were written ahead of these routes' calls. The calls exist now, so the check above asks for
+        # their codes too; this also holds a route the addon stops calling to a fix.
+        on_these_routes, answered = self.codes_on_routes(
+            ("/v1/multiplayer/", "/v1/party", "/v1/matchmaking/", "/v1/live/"))
+        self.assertIn("multiplayer.kicked", on_these_routes, "the counter-case: the prefixes match the real rows")
+        self.assertEqual(sorted(on_these_routes - answered), [])
+
+    def test_the_payment_codes_are_written_before_their_calls(self):
+        # The same for the payment routes, which the payment tickets start calling one at a time.
+        on_these_routes, answered = self.codes_on_routes(
+            ("/v1/shop/validate-receipt", "/v1/shop/checkout", "/v1/shop/purchases", "/v1/shop/account-token"))
+        self.assertIn("payment_provider.receipt_pending", on_these_routes, "the counter-case: the prefixes match")
+        self.assertEqual(sorted(on_these_routes - answered), [])
 
 SPEC = {"paths": {
     "/v1/shop/transaction": {"post": {"responses": {"409": {"content": {"application/json": {

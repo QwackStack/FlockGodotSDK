@@ -508,6 +508,121 @@ func _hints(t) -> void:
 		t.check(not FlockErrorHints.for_code(code).contains("add_game_funds"),
 			code + " must not send the player to a call that refuses the same way")
 
+	t.test("the payment codes decode to their constants and their own fix")
+	# The server's bodies, measured on the local backend on 2026-12-14
+	# (Libraries/Backend/payment-route-probes, 58 of 58 cases), except the last three, which
+	# need a real store or gateway and are the backend's own examples, read from its routes.
+	var answers: Array = [
+		[422, FlockError.PAYMENT_PROVIDER_RECEIPT_INVALID, "Receipt rejected: no transaction_id supplied"],
+		[503, FlockError.PAYMENT_PROVIDER_STORE_UNAVAILABLE,
+			"apple_app_store could not be asked about this receipt ([Errno 111] Connection refused); try again later"],
+		[422, FlockError.PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED,
+			"Apple rejected this game's store credentials (HTTP 401); the studio's payment settings need fixing before receipts can be verified"],
+		[422, FlockError.PAYMENT_PROVIDER_RECEIPT_PRODUCT_MISMATCH, "This item has no google_play product id configured"],
+		[422, FlockError.PAYMENT_PROVIDER_PROVIDER_NOT_SUPPORTED_HERE, "'steam' is not a store; use the checkout endpoint instead"],
+		[404, FlockError.PAYMENT_PROVIDER_PROVIDER_NOT_FOUND, "Provider 'apple_app_store' is not configured for this game"],
+		[503, FlockError.PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE, "Google service account credentials are unusable"],
+		[422, FlockError.SHOP_NOT_A_REAL_CURRENCY_ITEM, "'Gold' is a game currency; buy this through the transaction endpoint instead"],
+		[422, FlockError.SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE, "This game has no web payment provider configured"],
+		[503, FlockError.SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE,
+			"PAYMENT_WEBHOOK_BASE_URL is not configured, so the provider would have nowhere to confirm this payment"],
+		[422, FlockError.SHOP_WEBHOOK_PROVIDER_UNKNOWN, "Several payment providers are active; name one of stripe, tap"],
+		[422, FlockError.SHOP_INVALID_PURCHASE_STATUS, "Unknown purchase status 'done'"],
+		[404, FlockError.SHOP_PURCHASE_NOT_FOUND, "Purchase not found"],
+		[409, FlockError.SHOP_IDEMPOTENCY_KEY_REUSED, "idempotency_key was already used for a different item"],
+		[422, FlockError.PAYMENT_PROVIDER_RECEIPT_PENDING, "Google reports this payment as still in progress; ask again later"],
+		[403, FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER,
+			"Receipt refused: the store purchase belongs to a different player"],
+		[502, FlockError.PAYMENT_PROVIDER_CHECKOUT_FAILED, "Could not open a tap checkout: gateway timeout"],
+	]
+	var unhinted := FlockErrorHints.for_failure(FlockError.make("payment_provider.not_a_code", "x", 422))
+	for answer: Array in answers:
+		var error := FlockEnvelope.decode_error({"detail": {"code": answer[1], "message": answer[2]}}, answer[0])
+		t.equal(error.code, answer[1], "the code is kept")
+		t.equal(error.server_message, answer[2], "the server's reason is kept")
+		t.check(FlockErrorHints.has_hint(answer[1]) and error.hint() == FlockErrorHints.for_code(answer[1]),
+			answer[1] + " has a fix of its own")
+		t.check(error.hint() != unhinted, answer[1] + " must not fall back to the no-advice text")
+	# The counter-case: a payment code with no hint (the store notification route's own) gets the
+	# no-advice text, so the checks above can fail.
+	t.check(not FlockErrorHints.has_hint("payment_provider.notification_signature_invalid"))
+	t.check(FlockErrorHints.for_failure(FlockError.make(
+		"payment_provider.notification_signature_invalid", "x", 401)).begins_with("The message is the server's own reason"),
+		"an unhinted payment code reads the no-advice text")
+
+	t.test("a receipt the store has not settled is sent again later; a refused one is not")
+	# The store busy or a payment still pending is not final, so the receipt stays unfinished at
+	# the store and is redeemed again; telling the game it is final would lose a paid purchase.
+	for code in [FlockError.PAYMENT_PROVIDER_STORE_UNAVAILABLE, FlockError.PAYMENT_PROVIDER_RECEIPT_PENDING,
+			FlockError.PAYMENT_PROVIDER_RECEIPT_INVALID]:
+		t.check(FlockErrorHints.for_code(code).contains(FlockErrorHints.SEND_THE_RECEIPT_AGAIN_LATER), code)
+	for code in [FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER,
+			FlockError.PAYMENT_PROVIDER_PROVIDER_NOT_SUPPORTED_HERE, FlockError.PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED]:
+		t.check(not FlockErrorHints.for_code(code).contains(FlockErrorHints.SEND_THE_RECEIPT_AGAIN_LATER),
+			code + " is not fixed by sending it again")
+
+	t.test("a setup fault a redeem meets says the player has already paid the store")
+	# Each of these can answer a receipt the store already charged for; the receipt redeems once fixed.
+	for code in [FlockError.SHOP_WALLET_NOT_FOUND, FlockError.SHOP_CURRENCY_TEMPLATE_NOT_FOUND,
+			FlockError.SHOP_REWARD_CURRENCY_NOT_HELD, FlockError.SHOP_MALFORMED_REWARD,
+			FlockError.SHOP_PACK_GRANTS_NOTHING, FlockError.PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE,
+			FlockError.PAYMENT_PROVIDER_PROVIDER_NOT_FOUND, FlockError.PAYMENT_PROVIDER_RECEIPT_PRODUCT_MISMATCH,
+			FlockError.SHOP_PLAYER_NOT_FOUND, FlockError.SHOP_ITEM_NOT_FOUND]:
+		t.check(FlockErrorHints.for_code(code).ends_with(FlockErrorHints.PAID_IN_THE_STORE_ALREADY), code)
+	# An emptied note would end every text; it must say what it is for, and the time Google gives.
+	t.check(FlockErrorHints.PAID_IN_THE_STORE_ALREADY.contains("already paid the store")
+		and FlockErrorHints.PAID_IN_THE_STORE_ALREADY.contains("three days"))
+	# The counter-case: a wallet-only refusal never meets a store receipt.
+	t.check(not FlockErrorHints.for_code(FlockError.SHOP_INSUFFICIENT_FUNDS).contains("paid the store"))
+
+	t.test("a payment code with several causes names each one as the server words it")
+	# [code, the words the fix quotes, the server's message carrying them]. Measured on the local
+	# backend on 2026-12-14 where the probe reaches the cause; otherwise the message is read off
+	# the backend's raise path (payment_provider/adapters/stores.py, shop/services/redeem_receipt.py).
+	var causes: Array = [
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_INVALID, "unreadable", "Receipt rejected: the store returned an unreadable response"],
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_INVALID, "returned no product id", "Receipt rejected: Apple returned no product id"],
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_INVALID, "Google returned 400", "Receipt rejected: Google returned 400"],
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_INVALID, "revoked",
+			"Receipt rejected: Apple reports this transaction as refunded or revoked"],
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_INVALID, "purchase state is 2", "Receipt rejected: purchase state is 2, not purchased"],
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER, "belongs to a different player",
+			"Receipt refused: the store purchase belongs to a different player"],
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER, "redeemed by another player",
+			"Receipt refused: this store transaction was redeemed by another player"],
+		[FlockError.PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED, "cannot act as",
+			"Google rejected this game's store credentials (Flock cannot act as a@b.iam.gserviceaccount.com (HTTP 403))"],
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_PRODUCT_MISMATCH, "product id configured", "This item has no google_play product id configured"],
+		[FlockError.PAYMENT_PROVIDER_RECEIPT_PRODUCT_MISMATCH, "but this item sells", "Receipt is for 'gems_10', but this item sells 'gems_100'"],
+		[FlockError.SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE, "no web payment provider configured",
+			"This game has no web payment provider configured"],
+		[FlockError.SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE, "PAYMENT_WEBHOOK_BASE_URL is not configured",
+			"PAYMENT_WEBHOOK_BASE_URL is not configured, so the provider would have nowhere to confirm this payment"],
+		[FlockError.SHOP_WEBHOOK_PROVIDER_UNKNOWN, "does not open web checkouts", "'paypal' does not open web checkouts"],
+		[FlockError.SHOP_WEBHOOK_PROVIDER_UNKNOWN, "Several payment providers are active",
+			"Several payment providers are active; name one of stripe, tap"],
+		[FlockError.PAYMENT_PROVIDER_CHECKOUT_FAILED, "not valid JSON", "Could not open a tap checkout: response was not valid JSON"],
+	]
+	for cause: Array in causes:
+		t.check(str(cause[2]).contains(cause[1]), "the server says \"%s\" for this cause" % [cause[1]])
+		t.check(FlockErrorHints.for_code(cause[0]).contains(cause[1]), "%s names \"%s\"" % [cause[0], cause[1]])
+	# The counter-case: a cause the fix does not name is caught.
+	t.check(not FlockErrorHints.for_code(FlockError.SHOP_WEBHOOK_PROVIDER_UNKNOWN).contains("purchase state is 2"))
+
+	t.test("a payment setting fault is not worth sending again, and a payment not yet final is not refused for good")
+	# The server's settings: no attempt clears them, so a retry only delays the fix.
+	for code in [FlockError.PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE, FlockError.SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE]:
+		t.check(not FlockError.make(code, "x", 503).is_transient(), code + " is a setting")
+	t.check(FlockError.make(FlockError.PAYMENT_PROVIDER_STORE_UNAVAILABLE, "x", 503).is_transient(),
+		"the counter-case: a busy store is worth sending again")
+	# The same receipt redeems once the payment or the setup is done.
+	for answer: Array in [[422, FlockError.PAYMENT_PROVIDER_RECEIPT_PENDING],
+			[422, FlockError.PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED], [404, FlockError.PAYMENT_PROVIDER_PROVIDER_NOT_FOUND]]:
+		t.check(not FlockError.make(answer[1], "x", answer[0]).is_permanently_refused(), answer[1] + " is not final")
+	for answer: Array in [[403, FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER],
+			[422, FlockError.PAYMENT_PROVIDER_PROVIDER_NOT_SUPPORTED_HERE]]:
+		t.check(FlockError.make(answer[1], "x", answer[0]).is_permanently_refused(), "the counter-case: %s is final" % [answer[1]])
+
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 

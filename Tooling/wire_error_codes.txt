@@ -194,9 +194,11 @@ party.not_found POST /v1/party
 matchmaking.queue_has_open_tickets POST /v1/matchmaking/ticket
 
 [not received by this SDK]
-# flock/packages/shop/services/perform_transaction.py: raised only for a request carrying an
-# idempotency_key, which this SDK never sends.
-shop.idempotency_key_reused this SDK sends no idempotency_key with a purchase
+# flock/packages/payment_provider/helpers/credentials.py: raised only when the dashboard saves a provider's
+# keys (validate_credentials, seal_credentials). The spec lists them on the receipt and checkout routes too,
+# but those read stored keys through read_credentials, which raises credentials_unreadable instead.
+payment_provider.missing_credential_fields only the dashboard's save of a provider's keys raises it
+payment_provider.encryption_unavailable only the dashboard's save of a provider's keys raises it
 # The SDK refuses these before sending, so the server never sees the request that raises them.
 game_command.invalid_amount Flock.commands.add_game_funds() refuses an amount of zero or less itself
 player.invalid_registration_request Flock.auth.register_with_email() refuses an empty email or password itself

@@ -5,6 +5,45 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.19.0] - 2026-12-14
+
+### Added
+
+- The payment codes have constants on `FlockError` (GDScript and C#) and a fix each, written ahead of the payment calls
+  that will receive them:
+  - from redeeming a store receipt: `PAYMENT_PROVIDER_RECEIPT_INVALID`, `PAYMENT_PROVIDER_RECEIPT_PENDING`,
+    `PAYMENT_PROVIDER_RECEIPT_PRODUCT_MISMATCH`, `PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER`,
+    `PAYMENT_PROVIDER_STORE_UNAVAILABLE`, `PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED` and
+    `PAYMENT_PROVIDER_PROVIDER_NOT_SUPPORTED_HERE`;
+  - from a store receipt or a web checkout: `PAYMENT_PROVIDER_PROVIDER_NOT_FOUND` and
+    `PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE`;
+  - from a web checkout: `PAYMENT_PROVIDER_CHECKOUT_FAILED`, `SHOP_NOT_A_REAL_CURRENCY_ITEM`,
+    `SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE` and `SHOP_WEBHOOK_PROVIDER_UNKNOWN`;
+  - from reading a player's purchases: `SHOP_PURCHASE_NOT_FOUND` and `SHOP_INVALID_PURCHASE_STATUS`;
+  - `SHOP_IDEMPOTENCY_KEY_REUSED`, from a wallet purchase sent with an idempotency key, which no call sends yet.
+
+  Each fix tells apart the causes one code covers, by the server's own reason in the message. A store that is busy,
+  or a payment still pending, says to leave the store's purchase unfinished and redeem the same receipt again later;
+  a receipt that is another player's, or a store refusing the game's own keys, is not fixed by sending it again.
+
+### Changed
+
+- When a failure came from redeeming a store receipt, the fixes for `shop.wallet_not_found`,
+  `shop.currency_template_not_found`, `shop.reward_currency_not_held`, `shop.malformed_reward`,
+  `shop.pack_grants_nothing`, `shop.player_not_found` and `shop.item_not_found` add that the player has already paid
+  the store: leave the store's purchase unfinished, and the same receipt redeems once the setup is fixed, within the
+  three days after which Google Play refunds an unfinished purchase. `shop.pack_grants_nothing` now says nothing was
+  spent from the wallet, rather than that nothing was charged.
+- `shop.wallet_not_found` and `shop.currency_template_not_found` now say what the server does: a wallet moves to a
+  new game version when the player signs in again (not on a restored session), and a player who registered before
+  the version had a currency template is never given one. The fix said to register the player again, which makes a
+  new player.
+- `is_transient()` (`IsTransient` in C#) is false for `PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE` and
+  `SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE`, server settings no attempt clears; `is_permanently_refused()`
+  (`IsPermanentlyRefused`) is false for `PAYMENT_PROVIDER_RECEIPT_PENDING`,
+  `PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED` and `PAYMENT_PROVIDER_PROVIDER_NOT_FOUND`, after which the same
+  receipt redeems. No call reaches these codes yet.
+
 ## [1.18.0] - 2026-12-17
 
 A playtest feedback sample for a game with a playtest on Protokite: the consent question, a session timer the player
