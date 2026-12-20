@@ -6,6 +6,8 @@
 .godot/
 .import/
 *.translation
+# Import settings of the samples' images: all defaults, and written again by each Godot version.
+*.import
 
 # Export output
 build/

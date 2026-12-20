@@ -5,6 +5,50 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.18.0] - 2026-12-17
+
+A playtest feedback sample for a game with a playtest on Protokite: the consent question, a session timer the player
+sees, the feedback form with a switch between English and Arabic, and a session-ended screen in one node, looking as the
+Unity and Unreal SDKs draw them.
+
+### Added
+
+- **A playtest feedback sample**, in the repository's `samples/playtest_feedback/` (not part of the addon download, so a
+  game installs nothing new): one node for the game's first scene. Once Flock has started it loads the game's playtest
+  from Protokite (`protokite_api_url`, with the API key and game version id of the game's `FlockConfig`), asks the
+  player whether to help the developers (every launch, nothing saved; `ask_for_consent`), with a link to a pop-up
+  saying what is collected, and starts a playtest session on yes. With `session_length_minutes` set (0, the default,
+  is no timer), the feedback form opens when the time is up, counted in real time from the player's answer, whatever
+  the answer, through a pause, the time scale and scene changes; when the form closes, sent or not, the session ends
+  and a "Thanks for playing" screen covers the paused, dimmed game until the game is closed. `open_form()` opens the
+  form at any other time. The form is drawn from the questions published on Protokite (text, long text, rating, one of
+  several options, checkbox) and checked by Protokite's rules before it is sent; `pause_game_while_form_is_open` pauses
+  the game under it. Answers Protokite could not be reached for are kept under `user://playtest_feedback/` and sent at
+  the next launch. Protokite keeps one response for a session, so in a session the form opens again holding what was
+  sent. A session is ended at time up only: with no timer, or a game closed earlier, Protokite lists it as abandoned.
+  No video is recorded.
+- **The time left on screen**: while the session timer counts, from the player's answer until the form opens at time up,
+  the time left shows over the game as minutes and seconds (`5:00` for five minutes, `75:00` past the hour), in Western
+  digits and the same in both languages. It takes no click, key or focus, pauses nothing and goes on over a paused
+  game; a form the game opens before time up is drawn over it. Five settings sit beside `session_length_minutes`:
+  `show_session_timer` (on), `session_timer_position` (a corner or the middle of the top or bottom edge, top centre by
+  default), `session_timer_size` (Small, Medium, the form title's size and the default, or Large),
+  `session_timer_opacity` (0.2 to 1, default 1) and `session_timer_hide_key` (none by default; the key hides and shows
+  the timer for the rest of the launch, nothing is saved, and the game still gets the key). The digits are the panels'
+  light text colour with a thin dark outline, with no box.
+- **A language switch on the form**: a small button at the far end of the form's title row names the other language in
+  its own letters (`العربية`, `English`) and redraws the form in it, its layout direction included, with the answers
+  and any notes already shown. The player's choice holds for the rest of the launch (the form opened again, the
+  session-ended screen) and is not saved. The consent question and its pop-up carry no switch.
+- The sample's words are the ones the Unity and Unreal SDKs use, and `language` picks the language every panel starts
+  in at each launch, English (the default) or Arabic, whatever the machine's language: in Arabic the panels read right
+  to left. What the studio wrote on Protokite is drawn as written, and a game's own translations change neither these
+  words nor the timer's. The panels follow the Unreal SDK's look (cards, colours, type sizes, buttons), sized by the
+  screen's height. The type is the machine's own sans-serif, so no font ships with the sample; the three images in the
+  folder are the marks the panels carry.
+- Copy the folder to `res://samples/playtest_feedback/` in a project that has the addon enabled and Flock initialized,
+  and attach `playtest_feedback.gd` to a Node in the first scene.
+
 ## [1.17.2] - 2026-12-13
 
 ### Fixed
