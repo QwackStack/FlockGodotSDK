@@ -5,6 +5,28 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.21.1] - 2026-12-28
+
+### Fixed
+
+- Errors captured before the player gave consent are no longer reported once it is given, and errors captured before
+  `clear_local_data()` are no longer reported after it. That includes the summary of an error's repeats, which could follow up to
+  `analytics_exception_repeat_window_seconds` later.
+- Frame times measured before `clear_local_data()` are left out of the next `performance_window`.
+- `record_transaction()` is sent again after a 429 (too many requests), up to `FlockConfig.max_attempts` sends, so a
+  short burst of traffic no longer loses the record. After any other failure it is still never sent again, so a purchase is not counted twice.
+- A transaction the game cancels before it is sent is no longer sent, nor is a record `Flock.shop` makes by itself once consent is
+  withdrawn or the local data erased.
+- A save made offline while an older one was still being sent again waited in memory, and was lost if the game closed before its
+  turn. It is now saved on the device at once, with any still waiting, and sent after the older one.
+- A save made right after `clear_pending_writes()` no longer lands before a queued one that was being sent again, and one made
+  after the same player signs in again waits for their save still being sent.
+- Queued saves of one player no longer wait until the last player's have been sent, and saves whose sending stopped while their player
+  signed in again are sent by themselves.
+- While several saves of one record were queued, the answer to the first hid the newer ones from the game's reads until they were sent.
+- An `end_session()` stopped by a withdrawal of consent or by `clear_local_data()` now says so, instead of "The game cancelled
+  this call".
+
 ## [1.21.0] - 2026-12-28
 
 What a shop screen needs in one call each, and a purchase whose answer is lost is no longer left unknown.

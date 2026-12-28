@@ -95,6 +95,8 @@ var _threads_inside := {}
 var _open_windows := {}
 var _faults_reported := {}
 var _held_back: int = 0
+## Counts [method forget_what_was_heard], so an error another thread was still keeping meanwhile is dropped.
+var _times_forgotten: int = 0
 var _held_back_reported_at: float = -INF
 
 
@@ -163,6 +165,7 @@ func hear_error(function: String, file: String, line: int, code: String, rationa
 	_mutex.lock()
 	var already_inside := _threads_inside.has(thread)
 	_threads_inside[thread] = true
+	var times_forgotten := _times_forgotten
 	_mutex.unlock()
 	if already_inside:
 		return
@@ -184,7 +187,9 @@ func hear_error(function: String, file: String, line: int, code: String, rationa
 	}
 
 	_mutex.lock()
-	if _waiting.size() < MOST_WAITING:
+	if times_forgotten != _times_forgotten:
+		pass
+	elif _waiting.size() < MOST_WAITING:
 		_waiting.append(entry)
 	else:
 		_lost += 1
@@ -263,6 +268,19 @@ func take_held_back_count(now_seconds: float, quitting: bool = false) -> int:
 	var count := _held_back
 	_held_back = 0
 	return count
+
+
+## Forgets every error heard so far: the waiting ones, the repeats being counted and which faults were
+## reported. An error raised again after this is a new one. Main thread.
+func forget_what_was_heard() -> void:
+	_mutex.lock()
+	_waiting = []
+	_lost = 0
+	_times_forgotten += 1
+	_mutex.unlock()
+	_open_windows.clear()
+	_faults_reported.clear()
+	_held_back = 0
 
 
 # ── Internals ────────────────────────────────────────────────────────────────

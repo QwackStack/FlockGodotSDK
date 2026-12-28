@@ -223,7 +223,8 @@ namespace Flock
         /// <remarks>
         /// <para><paramref name="currencyCode"/> is the currency <paramref name="amount"/> is in, such as <c>"USD"</c> or a game currency's name. Every other field is optional and goes in <paramref name="details"/> under its wire name: <c>shop_item_id</c>, <c>quantity</c> (1 when left out), <c>transaction_type</c> (<c>TRANSACTION_PURCHASE</c> when left out), <c>status</c> (<c>STATUS_PURCHASED</c> when left out), <c>payment_provider</c>, <c>external_transaction_id</c> and <c>currency_id</c>. Any other key fails with <c>FlockError.INVALID_ARGUMENT</c>, naming it.</para>
         /// <para>Completes with a <see cref="FlockAnalyticsAck"/> carrying the server-issued <c>FlockAnalyticsAck.TransactionId</c>.</para>
-        /// <para><b>Sent at once rather than kept for later.</b> Transactions are rare, and the id only exists on the response — keeping it would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
+        /// <para><b>Sent at once rather than kept for later.</b> Transactions are rare, and the id only exists on the response — keeping it would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt.</para>
+        /// <para>Sent again only after a 429, which the server answers before recording anything. After any other failure it may be recorded already, and a second send would count it twice. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(double amount, string currencyCode, Godot.Collections.Dictionary? details = null, CancellationToken cancellationToken = default)
         {

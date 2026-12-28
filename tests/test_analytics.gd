@@ -108,6 +108,8 @@ func run(t) -> void:
 	_game_key(t)
 	await _kept_per_game(t)
 	await _analytics_parity(t)
+	if FlockExceptionCapture.is_available():
+		_errors_heard_before(t)
 	_cleanup()
 
 
@@ -2679,11 +2681,12 @@ func _lost_sessions_and_failed_starts(t) -> void:
 			var kit := _kit(t, root)
 			var route := EVENTS_BATCH if what == "events" else SESSIONS
 			kit["config"].analytics_auto_start_session = false
-			kit["http"].retry_base_delay_seconds = 0.2
+			kit["http"].retry_base_delay_seconds = 0.6
 			kit["http"].retry_use_jitter = false
 			kit["http"].max_attempts = 2
 			var provider: FlockAnalyticsProvider = kit["provider"]
 			var method := "PATCH"
+			var own_end: FlockRequest = null
 			if what == "lost end":
 				kit["http"].routes = {SESSIONS: [busy_end]}
 				provider._lost_session_ends = {"s-retry": {}}
@@ -2691,7 +2694,7 @@ func _lost_sessions_and_failed_starts(t) -> void:
 			elif what == "own end":
 				kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-retry"}'}, busy_end]}
 				await t.await_request(provider.start_session())
-				provider.end_session()
+				own_end = provider.end_session()
 			else:
 				method = "POST"
 				kit["http"].routes = {EVENTS_BATCH: [busy_end]}
@@ -2705,10 +2708,64 @@ func _lost_sessions_and_failed_starts(t) -> void:
 				provider.clear_local_data()
 			elif case == "withdrawn":
 				provider.withdraw_consent()
-			await t.create_timer(0.35).timeout
+			await t.create_timer(0.8).timeout
 			await t.settle()
 			t.equal(requests.call(), 2 if case == "kept" else 1, "%s, %s" % [what, case])
+			if own_end != null:
+				var told: FlockResult = await t.await_request(own_end)
+				t.equal(told.error.message.contains("withdrew consent"), case != "kept",
+					"%s: its caller hears why: %s" % [case, told.error.message])
+				if case != "kept":
+					t.equal(told.error_code(), FlockError.CANCELLED)
+					t.equal(told.error.fix, "Nothing needs fixing.")
 			_end_kit(kit)
+
+	t.test("an end on its way when Flock leaves the scene tree keeps that reason, consent withdrawn or not")
+	var leaving := _kit(t, ROOT + "/end-leaving")
+	leaving["config"].analytics_auto_start_session = false
+	leaving["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-leaving"}'},
+		{"status": 200, "text": '{"ok":true}', "held": true}]}
+	await t.await_request(leaving["provider"].start_session())
+	var cut_short: FlockRequest = leaving["provider"].end_session()
+	await _until_held(t, leaving["http"])
+	leaving["provider"].withdraw_consent()
+	t.root.remove_child(leaving["http"])
+	var cut_off: FlockResult = await t.await_request(cut_short)
+	t.check(cut_off.error.outcome_unknown and cut_off.error.message.contains("scene tree"), cut_off.error.message)
+	t.root.add_child(leaving["http"])
+	_end_kit(leaving)
+
+	t.test("a transaction is sent again after a 429, which records nothing, and after no other failure")
+	var recorded_once := {"status": 200, "text": '{"ok":true,"transaction_id":"01TXN"}'}
+	var too_many := {"status": 429, "text": "{}"}
+	for case in [
+			["a 429", [too_many, recorded_once], "", 2, true],
+			["a 429, consent withdrawn meanwhile", [too_many, recorded_once], "withdraw", 2, true],
+			["a 429, the shop's own record", [too_many, recorded_once], "shop", 2, true],
+			["a 429, the shop's own record, consent withdrawn meanwhile", [too_many, recorded_once], "shop, withdraw", 1, false],
+			["a 429, cancelled by the game meanwhile", [too_many, recorded_once], "cancel", 1, false],
+			["a 429, then a 503", [too_many, {"status": 503, "text": "{}"}, recorded_once], "", 2, false],
+			["a 503", [{"status": 503, "text": "{}"}, recorded_once], "", 1, false],
+			["a 408", [{"status": 408, "text": "{}"}, recorded_once], "", 1, false],
+			["a timeout", [{"result_code": HTTPRequest.RESULT_TIMEOUT}, recorded_once], "", 1, false]]:
+		var paying := _kit(t, ROOT + "/transaction-again-" + str(case[0]).md5_text())
+		paying["config"].analytics_auto_start_session = false
+		paying["http"].retry_base_delay_seconds = 0.3
+		paying["http"].retry_use_jitter = false
+		paying["http"].routes = {TRANSACTIONS: case[1]}
+		var paid: FlockRequest = paying["provider"]._record_transaction_for("p-1", "", 4.99, "USD", {}, true) \
+			if "shop" in case[2] else paying["provider"].record_transaction(4.99, "USD")
+		await t.settle()
+		if "withdraw" in case[2]:
+			paying["provider"].withdraw_consent()
+		elif case[2] == "cancel":
+			paid.cancel()
+		await t.create_timer(1.2).timeout
+		await t.settle()
+		t.equal(paying["http"].sent.filter(func(sent: Dictionary) -> bool: return TRANSACTIONS in str(sent["url"])).size(),
+			case[3], "%s: times sent" % [case[0]])
+		t.equal((await t.await_request(paid)).ok, case[4], "%s: recorded" % [case[0]])
+		_end_kit(paying)
 
 	t.test("a request waiting for a connection is dropped by a withdrawal, except a transaction")
 	for withdraws in [true, false]:
@@ -3536,6 +3593,82 @@ func _kept_per_game(t) -> void:
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
+
+## What was heard before consent, or before an erase, is gone: Godot 4.5 and later, where the engine reports errors.
+func _errors_heard_before(t) -> void:
+	t.section("Analytics — errors heard before consent or an erase")
+	t.test("an error heard without consent is never reported, not even by a repeat after it is given")
+	var asked := _kit(t, ROOT + "/errors-without-consent", true, true)
+	var asking: FlockAnalyticsProvider = asked["provider"]
+	push_error("Consent test: heard on an earlier frame")
+	asking._on_tick(0.016)
+	push_error("Consent test: heard on an earlier frame")
+	push_error("Consent test: heard on the same frame")
+	asking.grant_consent()
+	push_error("Consent test: heard after it was given")
+	asking._on_tick(0.016)
+	asking._report_captured_errors(true)
+	t.equal(_errors_recorded(asking, "Consent test"), ["Consent test: heard after it was given"])
+	push_error("Consent test: heard on an earlier frame")
+	asking._on_tick(0.016)
+	t.equal(_errors_recorded(asking, "Consent test"),
+		["Consent test: heard after it was given", "Consent test: heard on an earlier frame"],
+		"the counter-case: heard again with consent, it is a new error")
+	_teardown(asked)
+
+	t.test("an answer given in another copy of the game drops what was heard before it too")
+	var beside := _kit(t, ROOT + "/errors-consent-beside", true, true)
+	push_error("Beside test: heard without consent")
+	FlockConsentStore.new(beside["cache"], true).grant()
+	beside["provider"]._read_consent_again()
+	beside["provider"]._report_captured_errors(true)
+	t.check(beside["provider"].is_collecting(), "the precondition")
+	t.equal(_errors_recorded(beside["provider"], "Beside test"), [])
+	_teardown(beside)
+
+	t.test("an error heard before the local data is erased is not reported after it, nor are its repeats")
+	var erased := _kit(t, ROOT + "/errors-erased", false, true)
+	var erasing: FlockAnalyticsProvider = erased["provider"]
+	push_error("Erase test: reported before")
+	erasing._on_tick(0.016)
+	t.equal(_errors_recorded(erasing, "Erase test").size(), 1, "the precondition: it was recorded")
+	push_error("Erase test: reported before")
+	push_error("Erase test: still waiting")
+	erasing._performance = FlockPerformanceWindow.new()
+	erasing.clear_local_data()
+	erasing._report_captured_errors(true)
+	t.equal(_errors_recorded(erasing, "Erase test"), [])
+	t.check(erasing._performance == null, "nor are the frame times measured before it")
+	erased["config"].analytics_track_performance = true
+	erasing._last_tick_usec = Time.get_ticks_usec() - 8_000_000
+	erasing.clear_local_data()
+	erasing._on_tick(0.016)
+	erasing._on_tick(0.016)
+	t.check(erasing._performance != null and erasing._performance._total_ms < 5000.0
+		and not erasing._performance.has_finished_window(), "nor the time since the last tick before it")
+	erased["config"].analytics_track_performance = false
+	push_error("Erase test: heard after")
+	erasing._on_tick(0.016)
+	t.equal(_errors_recorded(erasing, "Erase test"), ["Erase test: heard after"], "the counter-case")
+	_teardown(erased)
+
+	t.test("a first yes on a game that was collecting already loses no error")
+	var collecting := _kit(t, ROOT + "/errors-already-collecting", false, true)
+	push_error("Yes test: waiting")
+	collecting["provider"].grant_consent()
+	collecting["provider"]._on_tick(0.016)
+	t.equal(_errors_recorded(collecting["provider"], "Yes test"), ["Yes test: waiting"])
+	_teardown(collecting)
+
+
+## The messages of the errors waiting to be sent whose message starts with [param start].
+func _errors_recorded(provider: FlockAnalyticsProvider, start: String) -> Array:
+	var messages := []
+	for entry in provider._spool.take(FlockSpooledEvent.KIND_LOG, 100):
+		if str(entry.body.get("message")).begins_with(start):
+			messages.append(entry.body["message"])
+	return messages
+
 
 ## [param capture_exceptions] is off unless a test asks: a listener left on would
 ## hear every later test's errors.

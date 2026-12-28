@@ -46,6 +46,7 @@ func run(t) -> void:
 	_fault_key(t)
 	_limits(t)
 	_held_back_timing(t)
+	_forgetting(t)
 	_threads(t)
 	_real_engine(t)
 
@@ -305,6 +306,41 @@ func _limits(t) -> void:
 	_hear(many, "Fault", "function_0")
 	t.equal(_messages(many.take_reports(10.0)).size(), 1, "a fault already reported still is; a new one is not")
 	t.equal(many.take_held_back_count(10.0), 5, "the five new faults are held back")
+
+
+func _forgetting(t) -> void:
+	t.test("what was heard is forgotten: waiting, counted as repeats, or held back")
+	for forget in [true, false]:
+		var capture := FlockExceptionCapture.new(60.0)
+		_hear(capture, "Repeated")
+		capture.take_reports(0.0)
+		_hear(capture, "Repeated")
+		capture.take_reports(1.0)
+		_hear(capture, "Waiting")
+		if forget:
+			capture.forget_what_was_heard()
+		t.equal(_messages(capture.take_reports(2.0, true)), [] if forget else ["Waiting", "Repeated"], str(forget))
+
+		var full := FlockExceptionCapture.new(0.0)
+		for i in FlockExceptionCapture.MOST_DIFFERENT_FAULTS_PER_LAUNCH + 1:
+			_hear(full, "Fault", "function_%d" % [i])
+		full.take_reports(0.0)
+		for i in FlockExceptionCapture.MOST_WAITING + 2:
+			_hear(full, "Storm")
+		if forget:
+			full.forget_what_was_heard()
+		t.equal(full.take_held_back_count(0.0, true), 0 if forget else 3)
+		_hear(full, "Fault", "one more")
+		t.equal(full.take_reports(1.0).size(), 1 if forget else 0, "only a forgotten list has room for a new fault")
+
+	t.test("an error still being kept on another thread when everything is forgotten is dropped")
+	var racing := FlockExceptionCapture.new(60.0)
+	var being_kept := FakeBacktrace.new([["res://game.gd", 3, "on_hit"]])
+	being_kept.while_read = racing.forget_what_was_heard
+	_hear(racing, "Raised before", "f", [being_kept])
+	t.equal(racing.take_reports(0.0).size(), 0)
+	_hear(racing, "Raised after")
+	t.equal(_messages(racing.take_reports(0.0)), ["Raised after"], "the counter-case")
 
 
 func _held_back_timing(t) -> void:

@@ -214,8 +214,8 @@ var _ends_on_their_way: Dictionary = {}
 ## Counts `clear_local_data()` and withdrawals: an end sent before one is never
 ## sent again after it.
 var _erasures: int = 0
-## Given as its caller to every request but a transaction's (consent does not gate
-## those), and cancelled by the same two: a request still waiting for a retry or a
+## Given as its caller to every request but a transaction the game records itself
+## (consent does not gate those), and cancelled by the same two: a request still waiting for a retry or a
 ## connection then is never sent.
 var _sending: FlockRequest = FlockRequest.new()
 ## Session id -> the end of a session already over that the server has not taken or
@@ -335,6 +335,7 @@ func requires_consent() -> bool:
 func grant_consent() -> void:
 	if _consent == null or not _consent.grant():
 		return
+	_forget_the_errors_heard()
 	_events._raise(_events.consent_changed, [true])
 	# Skipped at start-up while consent was missing.
 	_record_launch_events()
@@ -373,9 +374,19 @@ func _drop_what_a_withdrawal_drops() -> void:
 	_events._raise(_events.consent_changed, [false])
 
 
-## Drops the live session and every end that waits, on disk too, and stops the retries
-## of what was already being sent.
+## What was heard without consent, or before an erase, is never reported.
+func _forget_the_errors_heard() -> void:
+	if _exception_capture != null:
+		_exception_capture.forget_what_was_heard()
+
+
+## Drops the live session, every end that waits, on disk too, and what was heard and
+## measured but not recorded yet, and stops the retries of what was already being sent.
 func _forget_the_sessions() -> void:
+	_forget_the_errors_heard()
+	_performance = null
+	# The next frame measured starts after this, not at the last tick.
+	_last_tick_usec = 0
 	_session_state = null
 	_unsent_ends.clear()
 	_ends_on_their_way.clear()
@@ -384,6 +395,12 @@ func _forget_the_sessions() -> void:
 	_erasures += 1
 	_sending.cancel()
 	_sending = FlockRequest.new()
+
+
+static func _consent_withdrawn_or_data_erased() -> FlockResult:
+	return FlockResult.failure(FlockError.make(FlockError.CANCELLED,
+		"The session's end was not sent, or not sent again: the player withdrew consent, or their local analytics data was erased."
+		).with_fix("Nothing needs fixing."))
 
 
 ## Reads the player's decision again: another copy of the game running beside this
@@ -396,6 +413,7 @@ func _read_consent_again() -> void:
 	if was_collecting and not is_collecting():
 		_drop_what_a_withdrawal_drops()
 	elif not was_collecting and is_collecting():
+		_forget_the_errors_heard()
 		_events._raise(_events.consent_changed, [true])
 		_record_launch_events()
 		_start_session_if_auto_start_would()
@@ -551,9 +569,13 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_ENDED_BY_THE_GAME
 
 	var out := FlockRequest.new()
 	var erasures_at_send := _erasures
-	_when_done(_send("end_session", body, {"session_id": state.session_id}, {}, false, 0, _sending),
+	var sending := _sending
+	_when_done(_send("end_session", body, {"session_id": state.session_id}, {}, false, 0, sending),
 		func(answer: FlockResult) -> void:
 			var result := _as_servers_answer(answer)
+			# One Flock ended while it was on its way keeps its own reason: the server may have taken it.
+			if sending.was_cancelled() and result.error_code() == FlockError.CANCELLED and not result.error.outcome_unknown:
+				result = _consent_withdrawn_or_data_erased()
 			var in_marker_only := _ends_on_their_way.erase(state.session_id)
 			_events._raise(_events.session_ended, [FlockSessionSummary.from_dict(summary)])
 			if not result.ok:
@@ -866,6 +888,9 @@ func log_debug(message: String, extra_data: Dictionary = {}) -> bool:
 ## id only exists on the response — keeping it would mean a purchase whose id
 ## arrives minutes later or not at all, which is the one value a game may need
 ## promptly to reconcile against a store receipt.
+##
+## Sent again only after a 429, which the server answers before recording anything. After
+## any other failure it may be recorded already, and a second send would count it twice.
 ## [b]Surface:[/b] analytics — read on [b]Dashboards -> Game Metrics[/b].
 func record_transaction(amount: float, currency_code: String, details: Dictionary = {}) -> FlockRequest:
 	# [b]Deliberately NOT gated on consent, only on the master switch.[/b] A
@@ -884,8 +909,9 @@ func record_transaction(amount: float, currency_code: String, details: Dictionar
 ## Records a transaction for [param player_id] and [param session_id], whoever is
 ## signed in: a purchase's records go to its buyer and the buyer's session, taken
 ## when the purchase started. An empty [param session_id] sends none.
+## [param waits_for_consent] is for the records the shop makes by itself: a withdrawal or an erase stops them.
 func _record_transaction_for(player_id: String, session_id: String, amount: float,
-		currency_code: String, details: Dictionary) -> FlockRequest:
+		currency_code: String, details: Dictionary, waits_for_consent: bool = false) -> FlockRequest:
 	if _config != null and not _config.analytics_enabled:
 		return _collection_off("Recording a transaction")
 	if amount < 0.0:
@@ -919,7 +945,7 @@ func _record_transaction_for(player_id: String, session_id: String, amount: floa
 		body["session_id"] = session_id
 
 	var out := FlockRequest.new()
-	_when_done(_send("record_transaction", body, {}, {}, false), func(result: FlockResult) -> void:
+	_when_done(_send("record_transaction", body, {}, {}, false, 0, _sending if waits_for_consent else out), func(result: FlockResult) -> void:
 		if not result.ok:
 			out._complete(result)
 			return

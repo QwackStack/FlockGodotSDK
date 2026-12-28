@@ -881,6 +881,184 @@ func _one_live_write_at_a_time(t) -> void:
 		await t.settle()
 	t.equal(kit["http"].count(BULK_WRITE), 0, "the write cancelled while it waited is never sent")
 
+	t.test("a write made offline is on the device at once, after the one that waited, and both go out after the live one")
+	var dropping := _kit(t)
+	dropping["http"].routes = _route_table()
+	var dropping_provider := _provider(dropping, _player_of(dropping))
+	dropping["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}, {"text": _KEY_RESPONSE}]
+	var live := dropping_provider.update_player_data_field("row-1", "Level", "live")
+	await t.settle()
+	var waited := dropping_provider.update_player_data_field("row-1", "Level", "waited")
+	t.equal(dropping_provider.pending_write_count(), 0, "precondition: online, the second waits its turn")
+	dropping["http"].offline_override = true
+	var offline := dropping_provider.update_player_data_field("row-1", "Level", "offline")
+	t.check(not live.is_done(), "precondition: the first is still being sent")
+	t.equal(dropping_provider.pending_write_count(), 2)
+	t.equal(_provider(dropping, _player_of(dropping)).pending_write_count(), 2, "a relaunch finds both on the device")
+	t.check((await t.await_request(waited)).value.was_queued)
+	t.check((await t.await_request(offline)).value.was_queued)
+	dropping["http"].offline_override = false
+	var flushing := dropping_provider.flush_pending_writes()
+	var after := dropping_provider.update_player_data_field("row-1", "Level", "after")
+	await t.settle()
+	t.equal(dropping["http"].count(KEY_WRITE), 1, "the queue waits for the write still being sent")
+	dropping["http"].release()
+	t.check((await t.await_request(live)).ok)
+	t.equal((await t.await_request(flushing)).value.sent, 3)
+	t.check((await t.await_request(after)).ok)
+	t.equal(_values_sent(dropping, KEY_WRITE), ["live", "waited", "offline", "after"])
+	t.equal(dropping_provider.pending_write_count(), 0)
+
+	t.test("the answer to an older write does not hide a newer one that was queued")
+	var hiding := _kit(t)
+	hiding["http"].routes = _route_table()
+	var hiding_player := _player_of(hiding)
+	var hiding_provider := _provider(hiding, hiding_player)
+	hiding["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}]
+	var older := hiding_provider.update_player_data_field("row-1", "Level", "live")
+	await t.settle()
+	hiding["http"].offline_override = true
+	hiding_provider.update_player_data_field("row-1", "Level", "queued")
+	hiding["http"].release()
+	t.check((await t.await_request(older)).ok)
+	t.equal(str(hiding_player._try_get_cached_row("row-1").data.get_value("Level")), "queued")
+
+	t.test("a write made after the queue is cleared goes out after the queued one still being sent again")
+	var cleared := _kit(t)
+	cleared["http"].routes = _route_table()
+	var cleared_provider := _provider(cleared, _player_of(cleared))
+	cleared["http"].offline_override = true
+	await t.await_request(cleared_provider.update_player_data_field("row-1", "Level", "old"))
+	cleared["http"].offline_override = false
+	cleared["http"].routes[KEY_WRITE] = [{"held": true, "status": 503, "text": '{"detail":"busy"}'}, {"text": _KEY_RESPONSE}]
+	var replay := cleared_provider.flush_pending_writes()
+	await t.settle()
+	cleared_provider.clear_pending_writes()
+	var fresh := cleared_provider.update_player_data_field("row-1", "Level", "new")
+	cleared["http"].release()
+	await t.await_request(replay)
+	await t.await_request(fresh)
+	await _until_queue_settles(t, cleared_provider)
+	t.equal(_values_sent(cleared, KEY_WRITE), ["old", "old", "new"])
+	t.equal(cleared_provider.pending_write_count(), 0)
+
+	t.test("a queued write shows while the one before it is taken and it is not")
+	var behind := _kit(t)
+	behind["http"].routes = _route_table()
+	var behind_player := _player_of(behind)
+	var behind_provider := _provider(behind, behind_player)
+	await t.await_request(behind_provider.update_player_data_field("row-1", "Level", "first"))
+	behind["http"].offline_override = true
+	behind_provider.update_player_data_field("row-1", "Level", "older")
+	behind_provider.update_player_data_field("row-1", "Level", "newer")
+	behind["http"].offline_override = false
+	behind["http"].routes[KEY_WRITE] = [{"text": _KEY_RESPONSE}, {"status": 401, "text": "{}"}]
+	await t.await_request(behind_provider.flush_pending_writes())
+	t.equal(behind_provider.pending_write_count(), 1, "precondition: the newer one is still queued")
+	t.equal(str(behind_player._try_get_cached_row("row-1").data.get_value("Level")), "newer")
+
+	t.test("a player's write waits for their older one also when someone else played between")
+	var between := _kit(t)
+	between["http"].routes = _route_table()
+	var between_provider := _provider(between, _player_of(between))
+	between["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}, {"text": _KEY_RESPONSE}]
+	between_provider.update_player_data_field("row-1", "Level", "p1-old")
+	await t.settle()
+	between["session"].adopt({"player_id": "p-2", "access_token": "access-p2", "refresh_token": "r2"}, "email")
+	await t.await_request(between_provider.update_player_data_field("row-2", "Level", "p2"))
+	between["session"].adopt({"player_id": "p-1", "access_token": "access-p1", "refresh_token": "r1"}, "email")
+	var newer_of_the_first := between_provider.update_player_data_field("row-1", "Level", "p1-new")
+	await t.settle()
+	t.equal(_values_sent(between, KEY_WRITE), ["p1-old", "p2"], "the first player's new write waits")
+	between["http"].release()
+	t.check((await t.await_request(newer_of_the_first)).ok)
+	t.equal(_values_sent(between, KEY_WRITE), ["p1-old", "p2", "p1-new"])
+
+	t.test("the next player's queue does not wait for the last player's queue")
+	var two := _kit(t)
+	two["http"].routes = _route_table()
+	var two_provider := _provider(two, _player_of(two))
+	two["http"].offline_override = true
+	two_provider.update_player_data_field("row-1", "Level", "p1")
+	two["http"].offline_override = false
+	two["http"].routes[KEY_WRITE] = [{"held": true, "status": 401, "text": "{}"}, {"text": _KEY_RESPONSE}]
+	two_provider.flush_pending_writes()
+	await t.settle()
+	two["session"].adopt({"player_id": "p-2", "access_token": "access-p2", "refresh_token": "r2"}, "email")
+	two["http"].offline_override = true
+	two_provider.update_player_data_field("row-2", "Level", "p2")
+	two["http"].offline_override = false
+	t.equal((await t.await_request(two_provider.flush_pending_writes())).value.sent, 1)
+	t.equal(_values_sent(two, KEY_WRITE), ["p1", "p2"])
+	two["session"].adopt({"player_id": "p-1", "access_token": "access-p1", "refresh_token": "r1"}, "email")
+	two["http"].release()
+	await _until_queue_settles(t, two_provider)
+	t.equal(two_provider.pending_write_count(), 0)
+	t.equal(_values_sent(two, KEY_WRITE), ["p1", "p2", "p1"])
+
+	t.test("a queue whose replay stopped after its player signed in again is sent by itself")
+	var again := _kit(t)
+	again["http"].routes = _route_table()
+	var again_provider := _provider(again, _player_of(again))
+	again["http"].offline_override = true
+	again_provider.update_player_data_field("row-1", "Level", "kept")
+	again["http"].offline_override = false
+	again["http"].routes[KEY_WRITE] = [{"held": true, "status": 401, "text": "{}"}, {"text": _KEY_RESPONSE}]
+	again_provider.flush_pending_writes()
+	await t.settle()
+	again["session"].adopt({"player_id": "p-1", "access_token": "access-new", "refresh_token": "r1"}, "email")
+	again["http"].release()
+	await _until_queue_settles(t, again_provider)
+	t.equal(again_provider.pending_write_count(), 0)
+
+	t.test("many writes waiting when the player signs out are all answered")
+	var many := _kit(t)
+	many["http"].routes = _route_table()
+	var many_provider := _provider(many, _player_of(many))
+	many["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}]
+	var all: Array[FlockRequest] = []
+	for index in 2000:
+		all.append(many_provider.update_player_data_field("row-1", "Level", "x"))
+	await t.settle()
+	many["session"].adopt({"player_id": "p-2", "access_token": "access-p2", "refresh_token": "r2"}, "email")
+	many["http"].release()
+	await t.await_request(all[-1])
+	t.check(all.all(func(request: FlockRequest) -> bool: return request.is_done()))
+	t.equal(many["http"].count(KEY_WRITE), 1)
+
+	t.test("the next player's queue does not wait for the last player's write")
+	var next_up := _kit(t)
+	next_up["http"].routes = _route_table()
+	var next_provider := _provider(next_up, _player_of(next_up))
+	next_up["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}, {"text": _KEY_RESPONSE}]
+	next_provider.update_player_data_field("row-1", "Level", "p1-live")
+	await t.settle()
+	next_up["http"].offline_override = true
+	next_provider.update_player_data_field("row-1", "Level", "p1-queued")
+	next_up["http"].offline_override = false
+	next_provider.flush_pending_writes()
+	next_up["session"].adopt({"player_id": "p-2", "access_token": "access-p2", "refresh_token": "r2"}, "email")
+	next_up["http"].offline_override = true
+	next_provider.update_player_data_field("row-2", "Level", "p2-queued")
+	next_up["http"].offline_override = false
+	t.equal((await t.await_request(next_provider.flush_pending_writes())).value.sent, 1)
+	t.equal(_values_sent(next_up, KEY_WRITE), ["p1-live", "p2-queued"])
+	next_up["http"].release()
+	await t.settle()
+
+	t.test("a waiting write is on the device as soon as the connection drops, a cancelled one is not")
+	var lost := _kit(t)
+	lost["http"].routes = _route_table()
+	var lost_provider := _provider(lost, _player_of(lost))
+	lost["http"].routes[KEY_WRITE] = [{"held": true, "text": _KEY_RESPONSE}, {"text": _KEY_RESPONSE}]
+	lost_provider.update_player_data_field("row-1", "Level", "live")
+	await t.settle()
+	lost_provider.update_player_data_field("row-1", "Level", "waited")
+	lost_provider.update_player_data_field("row-1", "Level", "cancelled").cancel()
+	lost["http"].offline_override = true
+	lost_provider._on_offline_changed(true)
+	t.equal(lost_provider.pending_write_count(), 1)
+
 	t.test("a write still waiting when its player changes is not sent as the next player")
 	var switching := _kit(t)
 	switching["http"].routes = _route_table()
@@ -1306,7 +1484,7 @@ func _budget(t) -> void:
 	for i in saves:
 		await t.await_request(outage_provider.update_player_data_field("row-1", "test", i))
 		for _frame in 20:
-			if outage_provider._running_flush == null:
+			if outage_provider._running_flushes.is_empty():
 				break
 			await t.settle()
 	t.check(outage["http"].count(KEY_WRITE) >= saves, "the precondition: every save replayed the queue")
@@ -1570,7 +1748,7 @@ func _player_of(kit: Dictionary) -> FlockPlayerProvider:
 ## Waits, a bounded number of frames, for a replay started for the test to finish.
 func _until_queue_settles(t, provider: FlockCommandProvider) -> void:
 	for i in 50:
-		if provider._running_flush == null and provider._pending.is_empty():
+		if provider._running_flushes.is_empty() and provider._pending.is_empty():
 			return
 		await t.settle()
 

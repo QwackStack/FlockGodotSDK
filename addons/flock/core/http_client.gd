@@ -497,13 +497,16 @@ func compute_retry_delay(retry_index: int) -> float:
 ## [b]The idempotency check is not redundant with transience.[/b] A grant of funds that
 ## timed out may already have been applied server-side, so re-sending it can
 ## credit a player twice — the failure being transient is exactly when that is
-## most tempting and most dangerous.
+## most tempting and most dangerous. A route marked `retry_after_429` is sent again after
+## that answer alone: nothing was done.
 func _should_retry(state: Dictionary, result: FlockResult) -> bool:
 	if int(state["attempt"]) + 1 >= int(state.get("attempts", max_attempts)):
 		return false
-	if not bool((state["endpoint"] as Dictionary)["retryable"]):
+	if result.error == null or not result.error.is_transient():
 		return false
-	return result.error != null and result.error.is_transient()
+	var endpoint: Dictionary = state["endpoint"]
+	return bool(endpoint["retryable"]) \
+		or (result.error.status == 429 and bool(endpoint.get("retry_after_429", false)))
 
 
 ## Whether [param state] was sent under the configuration now in force.

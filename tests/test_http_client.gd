@@ -695,6 +695,15 @@ func _concurrency(t) -> void:
 	made_after.cancel()
 	waiting.queue_free()
 
+	t.test("of the routes that are never sent twice, only a transaction record goes again after a 429")
+	var after_429 := FlockEndpoints.ALL.keys().filter(func(key: String) -> bool:
+		return FlockEndpoints.ALL[key].get("retry_after_429", false))
+	t.equal(after_429, ["record_transaction"])
+	var granting := _make(t, [{"status": 429, "text": "{}"}])
+	await t.await_request(granting.send("add_game_funds", {}))
+	t.equal(granting.attempts, 1, "the counter-case: a grant of funds is not sent again")
+	granting.queue_free()
+
 	# A provider sends with a handle of its own; the game cancels the one it holds.
 	for game_cancels in [true, false]:
 		t.test("a request whose game handle is %s while it waits for a slot is %s" % [

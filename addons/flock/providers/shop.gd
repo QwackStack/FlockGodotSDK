@@ -498,7 +498,7 @@ func _report_purchase(item: FlockShopItem, shop_item_id: String, status: String,
 		"quantity": 1,
 		"transaction_type": FlockAnalyticsProvider.TRANSACTION_PURCHASE,
 		"status": status,
-	})
+	}, true)
 
 
 # ── Inventory ────────────────────────────────────────────────────────────────

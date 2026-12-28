@@ -1741,6 +1741,25 @@ func _purchase_analytics(t) -> void:
 		t.equal(fail_reported[1], FlockAnalyticsProvider.STATUS_FAILED,
 			"a purchase that did not happen must not be reported as Purchased")
 
+	t.test("a purchase's own records waiting to be sent again after a 429 are dropped by a withdrawal")
+	for withdraws in [true, false]:
+		var busy := _analytics_kit(t, {
+			ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+			TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+			TRANSACTIONS: [{"status": 429, "text": "{}"}],
+		})
+		busy["http"].retry_base_delay_seconds = 0.6
+		busy["http"].retry_use_jitter = false
+		busy["http"].max_attempts = 2
+		t.check((await t.await_request(busy["shop"].purchase("si-1"))).ok, "a refused record never fails the purchase")
+		await t.settle()
+		t.equal(_statuses_sent(busy["http"]).size(), 2, "the precondition: both records sent once")
+		if withdraws:
+			busy["shop"]._analytics.withdraw_consent()
+		await t.create_timer(1.0).timeout
+		await t.settle()
+		t.equal(_statuses_sent(busy["http"]).size(), 2 if withdraws else 4, "withdrawn: %s" % [withdraws])
+
 	t.test("a purchase whose outcome is unknown records Started and no failure")
 	# It may have gone through: recording it as failed would tell the dashboard
 	# about a purchase that did not happen when it may well have.

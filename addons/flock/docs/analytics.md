@@ -258,6 +258,11 @@ Sent immediately rather than saved to be sent later. Transactions are rare, and 
 transaction id on the response — waiting would mean an id that arrives minutes later or not at all, and that id is
 the one value you may need promptly to reconcile against a store receipt.
 
+A transaction is sent again only when the server answers 429 (too many requests), up to
+`FlockConfig.max_attempts` sends: nothing was recorded then. If the last send is answered 429
+too (`result.error.status`), as when the studio is over its plan's limit, nothing was recorded and the game may call
+again later. After any other failure it may be recorded already, so the SDK does not send it again.
+
 **Transactions are exempt from the consent gate**, and deliberately so: a transaction record is part
 of the commercial record of a purchase rather than behavioural telemetry, and is kept under a
 different basis. Gated, a player who opted out of analytics would silently stop generating the records
@@ -268,7 +273,7 @@ this for them. Each is recorded for the player who bought and that player's sess
 the purchase started, even if another player has signed in by the time it answers; a purchase made for
 another player with `purchase_for_player()` is recorded under that player. Unlike a call you make yourself, those automatic records wait for consent: while
 `Flock.analytics.is_collecting()` is false (consent not granted, or `analytics_enabled` off) a purchase
-records nothing. A purchase that stopped because its item could not be read was never sent, and
+records nothing, and one still waiting to be sent is dropped when consent is withdrawn or `clear_local_data()` runs. A purchase that stopped because its item could not be read was never sent, and
 records nothing either.
 
 ## Consent
@@ -288,7 +293,7 @@ Withdrawing stops collection and drops the live session, and any session end sti
 reporting them. It does **not** erase
 the events already waiting to be sent; objecting to further processing and demanding erasure are different
 requests, and `clear_local_data()` is the second one. It erases the events and session ends waiting to be sent and the crash marker of every
-game on the install, not only the running game's. The live session is erased too and is not ended on the server, so it
+game on the install, not only the running game's, and the errors this running game captured and has not reported. The live session is erased too and is not ended on the server, so it
 stays open there; with a player signed in and `analytics_auto_start_session` on, a new session starts.
 
 The decision is kept once for the install, not per game: it is the player's privacy decision on this

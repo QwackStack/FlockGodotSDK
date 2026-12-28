@@ -54,7 +54,8 @@ const ALL_SHAPES := [
 ##
 ## `retryable` is false wherever a re-send could apply a mutation the server has
 ## already accepted; the retry policy must honour it even for an otherwise
-## transient failure. `bearer` records whether the route declares an
+## transient failure. The one exception is `retry_after_429`, for a route whose 429 is
+## always answered before anything is done. `bearer` records whether the route declares an
 ## Authorization header.
 ##
 ## [b]"Money mutation" is too narrow a test, and reading it that way already got
@@ -222,8 +223,9 @@ const ALL := {
 	# longer a candidate, so a second send would move them out of it into another.
 	"quick_join_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions/quick-join", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true, "strip_nulls": false},
 	# Not retryable: every send records a transaction, so a re-send after a reply
-	# lost in transit records one purchase twice.
-	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	# lost in transit records one purchase twice. A 429 is answered before anything is
+	# recorded, so after one it is sent again.
+	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": false, "retry_after_429": true, "bearer": false},
 	# Never retried: the server rotates both tokens as it answers, so a second
 	# attempt after a lost reply carries a refresh token that is already dead and
 	# is refused — which would end a sign-in that was never in trouble. This flag

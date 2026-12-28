@@ -72,6 +72,9 @@ automatically, on reconnection or on the next sign-in. The queue is per player, 
 and survives a game-version bump. Every write needs a signed-in player: made while nobody is signed
 in, it fails with `flock.not_signed_in` and is neither sent nor queued.
 
+A player's writes go out one at a time: each waits until the one before it is done or gives up, its retries included. Offline
+nothing waits: a write, and any still waiting, is saved on the device at once.
+
 ```gdscript
 var pending := Flock.player.pending_write_count()
 var result: FlockResult = await Flock.player.flush_pending_writes().completed
