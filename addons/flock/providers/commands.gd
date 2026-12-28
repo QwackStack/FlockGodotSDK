@@ -36,8 +36,9 @@ const _TAG_ACHIEVEMENT := "achievement"
 ##
 ## [b]A backstop, not a policy[/b] — see [member FlockPendingCommand.attempts]
 ## for why it exists and why only an answered exchange counts. A failure that
-## passes on its own (a 5xx, 408 or 429) does not count either, so an outage of any
-## length keeps a player's writes; this is low enough that one the classifier
+## passes on its own (a 5xx, 408 or 429) does not count either, nor does a refusal of
+## the game's key or version, so neither an outage nor a wrong version of any length
+## costs a player's writes; this is low enough that one the classifier
 ## misread eventually stops holding up everything behind it.
 const _MAX_REPLAY_ATTEMPTS := 50
 
@@ -452,10 +453,12 @@ func _flush_next(out: FlockRequest, flushed: FlockFlushResult) -> void:
 
 			# Counted only when the server answered with something that will not pass on
 			# its own: a 401 clears on the next sign-in, and a 5xx, 408 or 429 once the
-			# server recovers. Every write replays the queue, so counting those would
-			# spend the budget in minutes of ordinary saving while the server is down.
+			# server recovers, and a refused key or version once the game's setup is fixed.
+			# Every write replays the queue, so counting those would spend the budget in
+			# minutes of ordinary saving.
 			var counted := result.error != null and result.error.status != 0 \
-				and result.error.status != 401 and not result.error.is_transient()
+				and result.error.status != 401 and not result.error.is_transient() \
+				and not result.error._is_about_the_games_key_or_version()
 			if counted:
 				_pending[0].attempts += 1
 			var attempts := _pending[0].attempts

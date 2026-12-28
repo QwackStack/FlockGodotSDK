@@ -409,7 +409,7 @@ func unlock_achievement(achievement_name: String) -> FlockRequest:
 
 ## Sends the signed-in player's queued writes, oldest first.
 ##
-## Stops at the first failure the server did not answer, leaving that write and
+## Stops at the first failure that is not a refusal of the write itself, leaving that write and
 ## everything behind it queued in order. Drops one the server refused for good,
 ## since it will never succeed and would otherwise block everything after it.
 ##

@@ -44,8 +44,9 @@ var player_data_id: String = ""
 ## latch lapses every 30 seconds, so a game left open with no network retries on
 ## its own every half-minute and a budget counting those would throw the player's
 ## change away after less than half an hour of being on a plane. A failure that
-## passes on its own (a 5xx, 408 or 429) is not counted either, so an outage of any
-## length keeps the write.
+## passes on its own (a 5xx, 408 or 429) is not counted either, nor is a refusal of
+## the game's key or version, so an outage or a wrong version of any length keeps the
+## write.
 var attempts: int = 0
 
 

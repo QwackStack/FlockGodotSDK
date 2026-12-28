@@ -674,7 +674,7 @@ While the server cannot send changes (busy, or out of reach), the search is read
 | `matchmaking.party_too_large` | The party has more players than the queue's matches hold |
 | `matchmaking.player_not_eligible` | The queue only takes some players (the dashboard's segments) |
 | `matchmaking.version_mismatch` | A party member runs another game version than the leader, or reported none, on a queue that matches the same version only |
-| `matchmaking.search_input_required` | The queue matches by region or skill, and the player the message names sent none: pass a `FlockMatchRules` with it, for every member of a party |
+| `matchmaking.search_input_required` | The queue matches by region or skill, and the player the message names sent none: pass a `FlockMatchRules` with it, for every member of a party, or, if the game has no such value, turn off "Same region only" (or "Similar skill only") on the queue in the dashboard |
 | `party.not_found` | The party searching no longer exists |
 | `flock.invalid_argument` | Refused before sending: an empty queue name, `attributes` JSON cannot carry, a rule out of range (see above), rules for other players on a search alone, a member's rules with `attributes`, a second `find_match()` before the first answered, or a search that has ended |
 

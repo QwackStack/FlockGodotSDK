@@ -1087,14 +1087,16 @@ func _send_batch(kind: String, batch: Array[FlockSpooledEvent], done: Callable) 
 			done.call(_REFUSED_FOR_ITS_CONTENT, "")
 			return
 
-		var counts := _counts_against_the_wait(error)
+		var answered := _counts_against_the_wait(error)
+		# A refused version makes the next send wait longer, but spends no try (a refused key is a 401: neither).
+		var counts := answered and not error._is_about_the_games_key_or_version()
 		if counts:
 			_spool.count_failed_send(batch)
 		var exhausted := counts and batch[0].attempts >= _MAX_SEND_ATTEMPTS
 
 		if not refused and not exhausted:
 			# Kept, and the drain stops, so the order the events happened in survives.
-			_send_stopped_on_an_answer = counts
+			_send_stopped_on_an_answer = answered
 			done.call(_KEPT, "")
 			return
 
@@ -1135,10 +1137,6 @@ func _wait_longer_before_the_next_send() -> void:
 	_next_interval_flush_at_msec = Time.get_ticks_msec() + int(_flush_wait_seconds * 1000.0)
 
 
-## Whether [param error] is a failure the server answered, which counts against a
-## batch's send budget and the wait. Not one refused for good, nor one nobody
-## answered; a 401 or a bare 403 is about the key or the sign-in, and a 2xx that
-## cannot be read is not the server's answer (a captive portal's page).
 ## [param result] when it is the server's own answer, `{"ok": true, ...}`; otherwise, for
 ## a success, an unreadable-response failure. A 2xx with an empty body (a proxy or a
 ## captive portal answering for the server) says nothing about whether anything arrived,
@@ -1150,6 +1148,10 @@ static func _as_servers_answer(result: FlockResult) -> FlockResult:
 		"The server's answer was empty or not the one it sends, so whether it took this is unknown; it is kept and sent again.")
 
 
+## Whether [param error] is a failure the server answered, which makes the next send
+## wait longer. Not one refused for good, nor one nobody answered; a 401 or a bare
+## 403 is about the key or the sign-in, and a 2xx that cannot be read is not the
+## server's answer (a captive portal's page).
 static func _counts_against_the_wait(error: FlockError) -> bool:
 	return error != null and not error.is_permanently_refused() and error.status != 0 \
 		and error.status != 401 and error.code != FlockError.INVALID_RESPONSE \

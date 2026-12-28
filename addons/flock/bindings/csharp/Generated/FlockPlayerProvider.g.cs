@@ -208,7 +208,7 @@ namespace Flock
 
         /// <summary>Sends the signed-in player's queued writes, oldest first.</summary>
         /// <remarks>
-        /// <para>Stops at the first failure the server did not answer, leaving that write and everything behind it queued in order. Drops one the server refused for good, since it will never succeed and would otherwise block everything after it.</para>
+        /// <para>Stops at the first failure that is not a refusal of the write itself, leaving that write and everything behind it queued in order. Drops one the server refused for good, since it will never succeed and would otherwise block everything after it.</para>
         /// <para>Called for you when the transport stops believing it is offline, when a player signs in and when a write is queued behind earlier ones, so a game rarely needs this. Asked while one is running, it completes with that one's result, as <c>FlockAnalyticsProvider.FlushAsync</c> does.</para>
         /// <para>Completes with a <see cref="FlockFlushResult"/>: how many queued writes the server took, and how many were dropped, with why the first went.</para>
         /// </remarks>

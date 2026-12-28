@@ -2077,18 +2077,27 @@ func _queue_correctness(t) -> void:
 	# A version id of another game (404 game_version.game_version_not_found) or an
 	# address the server does not have would refuse every batch alike: dropping
 	# would empty the queue for a setup mistake.
+	# The version refusal spends no try; the address one does, so an address never
+	# fixed cannot hold them forever. Both make the next send wait longer.
 	for canned in [
-			{"status": 404, "text": '{"detail":{"code":"game_version.game_version_not_found","message":"no such version"}}'},
-			{"status": 404, "text": ''}]:
+			{"status": 404, "tries": 0, "text": '{"detail":{"code":"game_version.game_version_not_found","message":"no such version"}}'},
+			{"status": 404, "tries": 1, "text": ''}]:
 		var setup := _kit(t)
+		setup["config"].analytics_event_buffer_flush_interval_seconds = 10.0
 		setup["http"].routes = {EVENTS_BATCH: [canned]}
 		setup["provider"].record_event("a")
 		setup["provider"].record_event("b")
 		var setup_report: FlockFlushResult = (await t.await_request(setup["provider"].flush())).value
 		t.equal(setup_report.refused, 0, "nothing dropped (%s)" % [canned["text"]])
 		t.equal(setup["provider"].waiting_event_count(), 2, "both kept")
-		t.equal(setup["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 1)[0].attempts, 1,
-			"and the send counts toward the 50, so a setup never fixed cannot hold them forever")
+		var first: Array = setup["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 1)
+		t.check(first.size() == 1 and first[0].attempts == canned["tries"], "tries spent (%s)" % [canned["text"]])
+		t.check(setup["provider"]._flush_wait_seconds > 0.0, "the next send waits longer (%s)" % [canned["text"]])
+		if canned["tries"] == 0:
+			for entry in setup["provider"]._spool.take(FlockSpooledEvent.KIND_EVENT, 2):
+				entry.attempts = FlockAnalyticsProvider._MAX_SEND_ATTEMPTS
+			await t.await_request(setup["provider"].flush())
+			t.equal(setup["provider"].waiting_event_count(), 2, "never given up on, however many tries were spent before")
 		_teardown(setup)
 		_cleanup()
 

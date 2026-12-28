@@ -1249,10 +1249,9 @@ func _budget(t) -> void:
 		"a plane journey would otherwise discard the player's change")
 
 	t.test("a failure the server did answer, and that will not pass on its own, does spend budget")
-	# Not a refusal of the write (the game's setup), so the classifier keeps it: the
-	# budget is all that stops it holding up the queue forever.
-	kit["http"].routes[KEY_WRITE] = [{"status": 404,
-		"text": '{"detail":{"code":"game_version.game_version_not_found","message":"Game version not found"}}'}]
+	# Not a refusal of the write (an address the server does not have), so the classifier
+	# keeps it: the budget is all that stops it holding up the queue forever.
+	kit["http"].routes[KEY_WRITE] = [{"status": 404, "text": ""}]
 	await t.await_request(provider.flush_pending_writes())
 	t.equal(provider._pending[0].attempts, 1)
 	await t.await_request(provider.flush_pending_writes())
@@ -1268,6 +1267,29 @@ func _budget(t) -> void:
 	await t.await_request(provider.flush_pending_writes())
 	t.equal(provider.pending_write_count(), 0,
 		"one verdict the classifier got wrong must not wedge the queue forever")
+
+	t.test("a refused key or game version spends none of a queued write's budget, and it is sent once fixed")
+	var setup := _kit(t)
+	setup["http"].routes = _route_table()
+	var setup_provider := _provider(setup, _player_of(setup))
+	setup["http"].offline_override = true
+	await t.await_request(setup_provider.update_player_data_field("row-1", "test", "kept"))
+	setup["http"].offline_override = false
+	# One try left: a refusal that spent it would drop the write.
+	setup_provider._pending[0].attempts = FlockCommandProvider._MAX_REPLAY_ATTEMPTS - 1
+	for code in ["game_version.game_version_not_found", "game.game_not_found"]:
+		setup["http"].routes[KEY_WRITE] = [{"status": 404,
+			"text": '{"detail":{"code":"%s","message":"not found"}}' % [code]}]
+		for i in 2:
+			var refused: FlockFlushResult = (await t.await_request(setup_provider.flush_pending_writes())).value
+			t.equal(refused.refused, 0, code)
+		t.check(setup_provider.pending_write_count() == 1
+			and setup_provider._pending[0].attempts == FlockCommandProvider._MAX_REPLAY_ATTEMPTS - 1,
+			"%s: kept, and no try spent" % [code])
+	setup["http"].routes[KEY_WRITE] = _route_table()[KEY_WRITE]
+	var fixed: FlockFlushResult = (await t.await_request(setup_provider.flush_pending_writes())).value
+	t.equal(fixed.sent, 1, "sent once the version is right")
+	t.equal(setup_provider.pending_write_count(), 0)
 
 	# Every write replays the queue, so a game saving through minutes of a server
 	# answering 503 replays the head far more often than the budget allows.

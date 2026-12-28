@@ -337,8 +337,12 @@ How a failed send is handled:
 
 - **The server refuses a batch for what it holds** (400, 409, 413, 422): each entry is sent again on
   its own, and only an entry the server refuses alone is dropped.
-- **The server refuses the request itself** (the game's version or key, or an address it does not
-  have): the entries are kept for when the setup is fixed, and each such send counts toward the 50.
+- **The server refuses the game's key or version** (a `game.*` or `game_version.*` code): the entries
+  are kept, up to `analytics_max_cached_events`, and such a send spends none of the 50. They are sent
+  once the version is right, or the server accepts the same key again. A refused version also makes
+  the interval flush wait longer, as a failing server does below.
+- **The address is one the server does not have** (a 404 with no code): the entries are kept, and each
+  such send counts toward the 50.
 - **Each batch holds one player's events.** The server refuses a whole batch for one event whose
   player it cannot find, so one deleted player never costs another's events.
 - **The server fails** (a 5xx, a 408, a 429): the entries are kept, and the interval flush waits twice

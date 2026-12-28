@@ -29,8 +29,8 @@ var body: Dictionary = {}
 ## How many times sending this has come back a failure [b]the server
 ## answered[/b].
 ##
-## Only answered exchanges count, for the reason spelled out on
-## [member FlockPendingCommand.attempts]: the offline latch lapses every 30
+## Only answered exchanges count, and not a refusal of the game's key or version, for
+## the reason spelled out on [member FlockPendingCommand.attempts]: the offline latch lapses every 30
 ## seconds, so counting unanswered failures would aim the backstop at a player
 ## on a plane rather than at an entry the server keeps refusing.
 var attempts: int = 0

@@ -859,7 +859,8 @@ const HINTS := {
 		+ "search carried no value for the player the message names. Pass a `FlockMatchRules` with "
 		+ "`region` (or `skill`) set to `find_match()`, for every player: in "
 		+ "`FlockParty.find_match()` the leader's values count for every member, and "
-		+ "`set_for_member()` gives a member their own.",
+		+ "`set_for_member()` gives a member their own. If the game has no such value, turn off "
+		+ "\"Same region only\" (or \"Similar skill only\") on the queue in the Flock dashboard.",
 	"matchmaking.version_mismatch":
 		"A party member runs another game version than the leader, or has not reported one yet (a "
 		+ "member's game reports it on signing in, or on reading the party), and this queue matches "

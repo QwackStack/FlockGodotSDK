@@ -471,8 +471,7 @@ func is_permanently_refused() -> bool:
 	# About the game's setup, not what was sent: the key, the version, or an address
 	# no Flock route answers. Every request is refused the same way until the setup is
 	# fixed, and then the same request succeeds.
-	if code.begins_with("game.") or code.begins_with("game_version.") \
-			or (status == 404 and code.begins_with("flock.")):
+	if _is_about_the_games_key_or_version() or (status == 404 and code.begins_with("flock.")):
 		return false
 	if code in [PAYMENT_PROVIDER_RECEIPT_PENDING, PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED,
 			PAYMENT_PROVIDER_PROVIDER_NOT_FOUND]:
@@ -484,6 +483,12 @@ func is_permanently_refused() -> bool:
 	if status == 408 or status == 429:
 		return false
 	return status >= 400 and status < 500
+
+
+## Whether the server refused the game's API key or its version, rather than what was
+## sent: a queued entry it answered for is kept and spends none of its tries.
+func _is_about_the_games_key_or_version() -> bool:
+	return code.begins_with("game.") or code.begins_with("game_version.")
 
 
 ## What to do about this failure: the [member fix] given where it was made, else

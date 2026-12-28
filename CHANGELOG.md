@@ -5,6 +5,23 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.20.1] - 2026-12-28
+
+A game version that belongs to another game no longer costs a player their queued saves.
+
+### Fixed
+
+- **A queued save, analytics event or log entry spends none of its 50 tries while the server refuses the game version**
+  (`game_version.game_version_not_found`, when `FlockConfig.game_version_id` belongs to another game than the API key).
+  Each such answer used to spend one, so the entry was dropped after 50; now it is sent once the version is right. The
+  same holds for every `game.*` and `game_version.*` code; a refused API key (a 401) already spent none. The analytics
+  flush still waits longer after each refused version.
+
+### Changed
+
+- The fix for `matchmaking.search_input_required` also says which queue setting to turn off in the dashboard
+  when the game has no region or no skill to send.
+
 ## [1.20.0] - 2026-12-28
 
 ### Added
