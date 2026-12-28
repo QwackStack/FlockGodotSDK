@@ -15,13 +15,45 @@ if not bought.ok:
     push_warning(bought.error.describe())   # what went wrong, then "Fix: ..."
 if bought.ok:
     if bought.value.has_wallet():
-        show_balance(bought.value.wallet)
+        show_balance(bought.value.balances.balance_of("Gold"))
     for grant in bought.value.granted:
         print("granted ", grant.amount, " ", grant.code)
 
 await Flock.shop.consume(inventory_entry_id).completed
 var inventory: FlockResult = await Flock.shop.get_my_inventory().completed
 ```
+
+## A shop screen
+
+```gdscript
+var wallet_read: FlockResult = await Flock.player.get_wallet().completed
+var owned_read: FlockResult = await Flock.shop.get_owned_item_counts().completed
+if wallet_read.ok and owned_read.ok:
+    var wallet: FlockWallet = wallet_read.value
+    var owned: Dictionary = owned_read.value
+    for item in shop.shop_items:   # a FlockShop, such as the value of Flock.shop.get_by_name()
+        show_item(item, wallet.can_afford(item), owned.get(item.id, 0))
+```
+
+```csharp
+var wallet = await FlockClient.Player.GetWalletAsync();
+var owned = await FlockClient.Shop.GetOwnedItemCountsAsync();
+if (wallet.Ok && owned.Ok)
+    foreach (FlockShopItem item in shop.ShopItems)
+        ShowItem(item, wallet.Value.CanAfford(item), owned.Value.TryGetValue(item.Id, out long held) ? held : 0);
+```
+
+| Call | What it answers |
+|---|---|
+| `Flock.player.get_wallet()` | A `FlockWallet`: `game_currencies` and `real_currencies` by code, `balance_of(code)`, `holds(code)` and `can_afford(item)`, which is false for a real-money item. Codes are case-sensitive. |
+| `Flock.shop.get_owned_item_counts()` | How many unused entries of each shop item the player holds, by shop item id. An item they hold none of is not in it. |
+| `Flock.shop.owns(shop_item_id)` | Whether they hold one. It reads the whole inventory, so for a screen of items use the counts. |
+| `Flock.shop.consume_one(shop_item_id)` | Uses up one, without reading the inventory yourself. With none left it uses nothing and answers `FlockError.ITEM_NOT_OWNED`. |
+
+The wallet is read once per launch and kept: this game's purchases, consumes and grants of funds update it. For a
+balance changed elsewhere (another device, the dashboard, a dashboard trigger), call `Flock.player.clear_player_data_cache()` first.
+A `FlockWallet` you hold does not change; ask again after buying, or read the purchase's own
+`balances`. The inventory calls always ask the server.
 
 ## Items that cost real money
 
@@ -73,11 +105,28 @@ The catalogue is cached; **nothing player-side is** — an inventory read while 
 than answering a stale one. `get_items_by_shop(shop_id, patch_id)` lists only the items set to that
 game patch in the dashboard; leave `patch_id` empty for all of them.
 
-A purchase or a consume is sent once. When it fails with no answer (a timeout, a lost connection),
-a server failure or an answer that could not be read, it may still have gone through: its fix says
-so, and the next wallet read comes from the server, so read the wallet and the inventory before
-offering it again. The one refusal either is sent again after is `player.expired_token`, once the
+**A purchase is sent again when no answer comes or the server fails, and the player is charged once.** Each call to
+`purchase()` carries a key of its own, and the server answers a repeat of a key with the purchase it
+already made. Up to `max_attempts` sends are made, with a growing wait (about two minutes with the default settings
+when nothing answers), and fewer when the game cancels the
+call or the player signs out or changes. Calling `purchase()` again is a new purchase with a new key.
+
+**A consume is sent once.** The one refusal it is sent again after is `player.expired_token`, once the
 sign-in is renewed: the server checks the token before it does anything.
+
+When a purchase or a consume fails and may still have gone through (no answer, a server failure, an
+answer that could not be read), `error.outcome_unknown` is true (`OutcomeUnknown` in C#) and the next
+wallet read comes from the server. Read the wallet and the inventory before offering it again:
+
+```gdscript
+var bought: FlockResult = await Flock.shop.purchase(shop_item_id).completed
+if not bought.ok and bought.error.outcome_unknown:
+    refresh_shop_screen()   # it may have been bought: show what the server says now
+```
+
+A call the game cancels itself answers `flock.cancelled` at once. `outcome_unknown` is true when the purchase,
+consume or grant had already been sent, and false when nothing was. When it is true, call
+`Flock.player.clear_player_data_cache()`, then read the wallet and the inventory before offering it again.
 
 An item, or a shop, set to Inactive in the dashboard is left out of what `get_all()`, `get_by_name()`
 and `get_items_by_shop()` list (`get_item()` still reads it), and buying it is refused with
@@ -99,5 +148,5 @@ the signed-in player when that player signs out or changes during the read: it a
 player signed in by the time it is sent must be the one it names.
 
 Offer an inventory row to consume while its `status` is `FlockPlayerInventory.STATUS_UNUSED`. A row
-taken back by a refund reads `revoked`; if it was never consumed it has no consumption time, so
+taken back by a refund reads `FlockPlayerInventory.STATUS_REVOKED`; if it was never consumed it has no consumption time, so
 `is_used()` is false for it, and consuming it is still refused with `player_inventory.already_used`.

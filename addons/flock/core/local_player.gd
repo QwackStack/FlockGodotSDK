@@ -91,12 +91,20 @@ func _init(http: FlockHttpClient, cache: FlockCache, verbose_logging: bool,
 # with the fix above.
 func _release(reason: String, fix: String = _ENDED_FIX) -> void:
 	_removed = true
+	# Ended by something else than its own sign-out, which has already said so.
+	if _session.is_signed_in():
+		events._raise(events.signed_out)
 	# Clears the in-memory saved sign-in too, so nothing can restore it.
 	_session.clear()
 	_http.close(reason, fix)
 	# The surfaces connect closures to this player's own events, and each closure
 	# holds its surface: a loop that would keep the player alive for good. The
-	# player has ended, so nothing still needs to hear from these events.
-	for event in events.get_signal_list():
-		for connection in events.get_signal_connection_list(event["name"]):
-			events.disconnect(event["name"], connection["callable"])
+	# player has ended, so nothing needs to hear from these events after the one above,
+	# which is raised on a later frame.
+	_stop_events.call_deferred(events)
+
+
+static func _stop_events(hub: FlockEvents) -> void:
+	for event in hub.get_signal_list():
+		for connection in hub.get_signal_connection_list(event["name"]):
+			hub.disconnect(event["name"], connection["callable"])

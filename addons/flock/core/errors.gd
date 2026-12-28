@@ -37,6 +37,9 @@ const NOT_SIGNED_IN := "flock.not_signed_in"
 const PLAYER_ALREADY_SIGNED_IN := "flock.player_already_signed_in"
 ## A caller-supplied argument was rejected before anything was sent.
 const INVALID_ARGUMENT := "flock.invalid_argument"
+## [method FlockShopProvider.consume_one] found no unused entry of the item in the
+## player's inventory, so nothing was used.
+const ITEM_NOT_OWNED := "flock.item_not_owned"
 ## The caller cancelled the request.
 const CANCELLED := "flock.cancelled"
 ## Anything not otherwise classified.
@@ -282,6 +285,13 @@ var server_message: String = ""
 ## Empty otherwise; [method hint] is the one to read.
 var fix: String = ""
 
+## True when a call that spends or grants may have gone through even though it
+## failed: no answer came back, the server failed, or its answer could not be read.
+## Set by a purchase, a consume and a grant of funds, and by any call that writes when,
+## once it was sent, the game cancelled it or Flock's node left the scene tree. Read the
+## wallet and the inventory before offering the same thing again.
+var outcome_unknown: bool = false
+
 
 static func make(p_code: String, p_message: String, p_status: int = 0, p_server_message: String = "") -> FlockError:
 	var e := FlockError.new()
@@ -419,7 +429,7 @@ func reached_server() -> bool:
 ## bug to fix, not a condition to wait out.
 ##
 ## Idempotency is a separate question this does not answer: a transient failure on
-## a non-idempotent route (a purchase, a funds grant) still must not be re-sent,
+## a non-idempotent route (a consume, a funds grant) still must not be re-sent,
 ## because the server may already have applied it.
 func is_transient() -> bool:
 	if code == NETWORK_UNREACHABLE or code == TIMEOUT:

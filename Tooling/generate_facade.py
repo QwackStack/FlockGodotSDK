@@ -50,7 +50,7 @@ VAR_LINE = re.compile(r"^var ([a-z][a-z0-9_]*)\b.*$", re.M)
 CONST = re.compile(r"^const (\w+)\s*:?=\s*(.+)$", re.M)
 
 DOC_COMPLETES = re.compile(
-    r"[Cc]ompletes with (?:(?:an?|this)\s+)?\[?([A-Za-z]\w*)\]?(?:\s+of\s+\[?([A-Za-z]\w*)\]?)?")
+    r"[Cc]ompletes with (?:(?:an?|this)\s+)?(?:\[code\])?\[?(Dictionary\[String, int\]|[A-Za-z]\w*)\]?(?:\s+of\s+\[?([A-Za-z]\w*)\]?)?")
 BODY_MODEL = re.compile(r"\b(Flock[A-Z]\w+)\.(from_dict|from_wire|list_from|make|queued)\s*\(")
 DELEGATES = re.compile(r"^\treturn ([a-z_][a-z0-9_]*)\(", re.M)
 
@@ -103,6 +103,7 @@ SCALARS = {
     "bool": ("bool", "AsBool()"),
     "Dictionary": ("Godot.Collections.Dictionary", "AsGodotDictionary()"),
     "Dictionary[String, String]": ("Godot.Collections.Dictionary<string, string>", "AsGodotDictionary<string, string>()"),
+    "Dictionary[String, int]": ("Godot.Collections.Dictionary<string, long>", "AsGodotDictionary<string, long>()"),
     "Array": ("Godot.Collections.Array", "AsGodotArray()"),
     "Variant": ("Variant", ""),
     # Engine types, added by C1. A completion type is only accepted from a doc
@@ -149,7 +150,8 @@ VARIANT_PARAMS = {("update", "data"): "Godot.Collections.Dictionary"}
 # Members written by hand in a partial class beside the generated one, as (class, member): the
 # generator leaves them out. FlockMultiplayerSession.approve_joining_player is typed and awaitable in
 # C# (FlockMultiplayerSessionApproval.cs), where a Callable could only answer at once.
-HAND_WRITTEN_MEMBERS = {("FlockMultiplayerSession", "approve_joining_player")}
+# FlockWallet.can_afford takes a FlockShopItem there (FlockWallet.cs), where it would take a Variant.
+HAND_WRITTEN_MEMBERS = {("FlockMultiplayerSession", "approve_joining_player"), ("FlockWallet", "can_afford")}
 
 # C# types that are values: a null default makes no `?` for them.
 VALUE_TYPES = {"long", "double", "bool", "Variant"}
@@ -842,7 +844,7 @@ def emit_model(path):
 
     for m, _ in bodies(src):
         mname, raw, ret = m.group(1), m.group(2), m.group(3)
-        if mname.startswith("_"):
+        if mname.startswith("_") or (name, mname) in HAND_WRITTEN_MEMBERS:
             continue
         sig, args = params_of(raw, {}, mname)
         call_args = "".join(f", {a}" for a in args)

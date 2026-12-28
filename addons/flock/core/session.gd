@@ -166,7 +166,7 @@ func is_access_token_expired() -> bool:
 func adopt(response: Variant, method: String = "") -> bool:
 	if _was_replaced_by_a_new_client:
 		return false
-	if not _take_tokens(response, method):
+	if not _take_tokens(response, method, "", _pair_in_force()):
 		return false
 	_times_signed_in = _next_sign_in_number()
 	return true
@@ -179,7 +179,43 @@ func adopt(response: Variant, method: String = "") -> bool:
 func take_handed_over_tokens(response: Variant) -> bool:
 	if _was_replaced_by_a_new_client:
 		return false
-	return _take_tokens(response, "", _player_id)
+	return _take_tokens(response, "", _player_id, _pair_in_force())
+
+
+## The pair this session held before another sign-in of the same player replaced it.
+## Two sign-ins whose answers arrive out of order leave the older pair in force, which
+## the server refuses, while this is the one it still takes: a refused renewal tries it
+## once. Saved with the sign-in, as the next renewal is often a later launch's. Emptied by
+## every other change of tokens.
+var _pair_held_before: Dictionary = {}
+
+
+func _pair_in_force() -> Dictionary:
+	if _refresh_token.is_empty():
+		return {}
+	return {FlockTokenStore.KEY_PLAYER_ID: _player_id, FlockTokenStore.KEY_ACCESS_TOKEN: _access_token,
+		FlockTokenStore.KEY_REFRESH_TOKEN: _refresh_token}
+
+
+## Saves the tokens another sign-in was just given over the saved ones, when those are
+## the same player's and that sign-in was made with the API key in force. For a sign-in
+## nobody here keeps (its local player was removed, or Flock was initialized again): the
+## server has just replaced the saved pair, and restoring it would sign the player out.
+func _save_over_the_same_players_tokens(response: Dictionary, api_key_hash: String) -> void:
+	if api_key_hash != _api_key_hash():
+		return
+	var saved := _store.read_tokens()
+	if saved.is_empty() or str(saved.get(FlockTokenStore.KEY_API_KEY_HASH, "")) != api_key_hash \
+			or saved.get(FlockTokenStore.KEY_PLAYER_ID) != response.get(FlockTokenStore.KEY_PLAYER_ID):
+		return
+	var held := {FlockTokenStore.KEY_PLAYER_ID: saved[FlockTokenStore.KEY_PLAYER_ID]}
+	for key in [FlockTokenStore.KEY_ACCESS_TOKEN, FlockTokenStore.KEY_REFRESH_TOKEN]:
+		if str(response.get(key, "")).is_empty():
+			return
+		held[key] = saved.get(key, "")
+		saved[key] = response[key]
+	saved[FlockTokenStore.KEY_HELD_BEFORE] = held
+	_store.write_tokens(saved)
 
 
 ## Takes the tokens from a response without starting a new sign-in.
@@ -188,7 +224,8 @@ func take_handed_over_tokens(response: Variant) -> bool:
 ## player id, the pair, the bearer, the stored copy and
 ## [member _times_token_changed], which moves on every token change, a renewal
 ## included.
-func _take_tokens(response: Variant, method: String, only_for_player: String = "") -> bool:
+func _take_tokens(response: Variant, method: String, only_for_player: String = "",
+		held_before: Dictionary = {}) -> bool:
 	if typeof(response) != TYPE_DICTIONARY:
 		return false
 
@@ -204,6 +241,7 @@ func _take_tokens(response: Variant, method: String, only_for_player: String = "
 	if not only_for_player.is_empty() and answered_for != only_for_player:
 		return false
 
+	_pair_held_before = held_before if held_before.get(FlockTokenStore.KEY_PLAYER_ID) == answered_for else {}
 	_player_id = answered_for
 	_access_token = access
 	_refresh_token = str(response.get(FlockTokenStore.KEY_REFRESH_TOKEN, _refresh_token))
@@ -252,6 +290,7 @@ func delete_saved_sign_in() -> void:
 func forget_tokens_in_memory(replaced_by_a_new_client: bool = false) -> void:
 	if replaced_by_a_new_client:
 		_was_replaced_by_a_new_client = true
+	_pair_held_before = {}
 	_player_id = ""
 	_access_token = ""
 	_refresh_token = ""
@@ -324,6 +363,10 @@ func restore_from_store() -> bool:
 		and restored_player == _player_id \
 		and restored_refresh == _refresh_token
 
+	var held_before: Variant = stored.get(FlockTokenStore.KEY_HELD_BEFORE)
+	_pair_held_before = held_before if typeof(held_before) == TYPE_DICTIONARY \
+		and held_before.get(FlockTokenStore.KEY_PLAYER_ID) == restored_player \
+		and not str(held_before.get(FlockTokenStore.KEY_REFRESH_TOKEN, "")).is_empty() else {}
 	_player_id = restored_player
 	_access_token = access
 	_refresh_token = restored_refresh
@@ -465,6 +508,7 @@ func _take_a_newer_saved_sign_in(sent_refresh_token: String) -> bool:
 	var access := str(saved.get(FlockTokenStore.KEY_ACCESS_TOKEN, ""))
 	if access.is_empty():
 		return false
+	_pair_held_before = {}
 	_access_token = access
 	_refresh_token = saved_refresh
 	_times_token_changed += 1
@@ -541,6 +585,10 @@ func _finish_refresh(out: FlockRequest, result: FlockResult, for_sign_in_number:
 		if _take_a_newer_saved_sign_in(sent_refresh_token):
 			_events._raise(_events.sign_in_renewed)
 			out._complete(FlockResult.success())
+			return
+		if not _pair_held_before.is_empty():
+			_take_tokens(_pair_held_before, "", sent_for_player)
+			_when_sending_is_done(_refresh_for_sign_in(for_sign_in_number), out)
 			return
 		clear()
 		_events._raise(_events.sign_in_expired)
@@ -676,13 +724,16 @@ func _save_renewed_pair_where_the_sent_one_is_saved(
 
 
 func _persist() -> void:
-	_store.write_tokens({
+	var tokens := {
 		FlockTokenStore.KEY_PLAYER_ID: _player_id,
 		FlockTokenStore.KEY_ACCESS_TOKEN: _access_token,
 		FlockTokenStore.KEY_REFRESH_TOKEN: _refresh_token,
 		FlockTokenStore.KEY_AUTH_METHOD: _auth_method,
 		FlockTokenStore.KEY_API_KEY_HASH: _api_key_hash(),
-	})
+	}
+	if not _pair_held_before.is_empty():
+		tokens[FlockTokenStore.KEY_HELD_BEFORE] = _pair_held_before
+	_store.write_tokens(tokens)
 
 
 ## The API key this session's sign-ins are made with, as the hash saved beside them.

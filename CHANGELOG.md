@@ -5,6 +5,55 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.21.0] - 2026-12-28
+
+What a shop screen needs in one call each, and a purchase whose answer is lost is no longer left unknown.
+
+### Added
+
+- `Flock.player.get_wallet()`: the player's balances by currency code, as a `FlockWallet` with `game_currencies`,
+  `real_currencies`, `balance_of()`, `holds()` and `can_afford()`. Read once per launch and kept current by this game's
+  purchases, consumes and grants of funds. A player with no wallet is `shop.wallet_not_found`.
+- `Flock.shop.get_owned_item_counts()` and `Flock.shop.owns()`: how many unused entries of each shop item the player
+  holds, from every page of the inventory.
+- `Flock.shop.consume_one()`: uses up one entry of a shop item without reading the inventory first. An entry used
+  meanwhile on another device is passed over for the next. With none left it answers the new
+  `FlockError.ITEM_NOT_OWNED` (`flock.item_not_owned`).
+- `balances` on `FlockPurchaseResult` and `FlockConsumeResult`: the wallet they report, by currency code.
+- `FlockError.outcome_unknown` (`OutcomeUnknown` in C#): true when a purchase, a consume or a grant of funds failed but
+  may have gone through, one the game cancelled after it was sent included.
+- `FlockPlayerInventory.STATUS_REVOKED`: an entry taken back by a refund.
+
+### Changed
+
+- **A purchase that gets no answer, or meets a server failure, is sent again, and the player is charged once.** Each `Flock.shop.purchase()` carries
+  a key, and the server answers a repeat with the purchase it already made. It used to be sent once and
+  reported as unknown. Up to `FlockConfig.max_attempts` sends are made, so with the default settings a
+  purchase nothing answers can take about two minutes to fail. This needs a server that knows purchase keys; Flock's own
+  does. A consume and a grant of funds are still never sent again after a failure that may have gone through.
+- A purchase or consume answered with a success that names no purchase or entry is a failure with an unknown outcome
+  (`flock.invalid_response`). It used to be a success with empty fields.
+- The fixes for `shop.insufficient_funds` and `shop.idempotency_key_reused`, and for a purchase, consume or grant whose
+  outcome is unknown, name the new calls.
+
+### Fixed
+
+- `Flock.player.get_my_data_by_template()` and `get_my_data_by_tag()` answer `flock.cancelled` when the player signs out or
+  changes while they read. They could answer the previous player's row, or the next player's.
+- **A call no longer waits for ever when Flock's node leaves the scene tree while the game runs.** Calls and asset downloads
+  under way, and any made while it is out of the tree, end with `flock.cancelled` and a fix. A purchase, consume or grant that was
+  already sent has `outcome_unknown`. A game that quits is told nothing, as before.
+- Push notifications for a player who left without signing out no longer reach the next player on the device: signing in
+  as another player unregisters the earlier player's push tokens.
+- Two sign-ins as the same player whose answers arrive out of order (a double tap on a sign-in button, say) no longer end the
+  sign-in at its next renewal, in this launch or a later one.
+- A sign-in answered after `Flock.initialize()` ran again, for the player whose sign-in is saved, no longer makes the saved sign-in fail
+  on the next launch.
+- Local players: one ended by the main player signing in as them, or by `Flock.initialize()`, raises `signed_out` on its own events; a
+  sign-in answered while the local player is being removed no longer signs them in; and a removed local player's reads fail as
+  documented even right after the server was unreachable.
+- The playtest feedback sample stops telling Protokite a session ended after 30 refusals of the API key (`401`), and warns what to check.
+
 ## [1.20.2] - 2026-12-28
 
 A session's end is no longer lost when the next launch cannot send it.

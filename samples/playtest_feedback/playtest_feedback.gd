@@ -100,6 +100,10 @@ const COLLECTED := [
 ## How long after an end call Protokite did not answer the next one is made.
 const END_AGAIN_AFTER_MSEC := 10000
 
+## How many 401 answers to the session's end are tried again (five minutes of them) before
+## the key itself is taken as refused.
+const MOST_REFUSED_ENDS := 30
+
 ## The characters Python's `str.strip()` takes off, which is how Protokite trims an answer and
 ## decides it is blank. Godot's `strip_edges()` leaves the ones past U+0020, a full-width or a
 ## no-break space among them.
@@ -215,6 +219,7 @@ var _timer_asked: bool = false
 var _time_is_up: bool = false
 var _ending: bool = false
 var _end_again_at_msec: int = 0
+var _refused_ends: int = 0
 var _paused_for_form: bool = false
 ## The file holding this session's last send, while it may still be waiting.
 var _kept_for_session: String = ""
@@ -499,7 +504,13 @@ func _post_end() -> void:
 	_ending = false
 	# Made again after no answer and after one that may pass: Protokite says 401 whenever Flock does
 	# not vouch for the key, a Flock outage included.
-	if ended["status"] in [0, 401, 408, 429] or ended["status"] >= 500:
+	if ended["status"] == 401:
+		_refused_ends += 1
+	if _refused_ends >= MOST_REFUSED_ENDS:
+		session_id = ""
+		push_warning(("Playtest feedback: Protokite was not told this session ended (%s). Check "
+			+ "FlockConfig.api_key is the key of the game this playtest belongs to.") % [_describe(ended)])
+	elif ended["status"] in [0, 401, 408, 429] or ended["status"] >= 500:
 		_end_again_at_msec = _now_msec.call() + END_AGAIN_AFTER_MSEC
 	else:
 		session_id = ""

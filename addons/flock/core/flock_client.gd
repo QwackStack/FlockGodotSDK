@@ -535,6 +535,8 @@ func add_local_player() -> FlockLocalPlayer:
 	add_child(connection, true)
 	connection.apply_config(_config)
 	var local := FlockLocalPlayer.new(connection, _cache, _config.verbose_logging, _session_signed_in_as)
+	local.auth._keep_tokens_for_the_same_player = \
+		_keep_tokens_for_the_same_player.bind(local._session._api_key_hash_when_built)
 	_local_players.append(local)
 	return local
 
@@ -552,6 +554,8 @@ func remove_local_player(local: FlockLocalPlayer) -> FlockRequest:
 			).with_fix("Remove each local player once. After Flock.initialize(), add and sign in the players again.")))
 	_local_players.erase(local)
 	_local_players_being_removed.append(local)
+	local.auth._refuse_sign_ins_with = FlockResult.failure(FlockError.make(FlockError.NOT_SIGNED_IN,
+		FlockLocalPlayer._REMOVED_REASON).with_fix(FlockLocalPlayer._ENDED_FIX))
 	# A request of its own, completed only once the player is released. Handing
 	# back the sign-out's request would not do: it reads as done before its signal
 	# fires, and a caller that takes the result on is_done() would carry on with
@@ -583,6 +587,16 @@ func _session_signed_in_as(player_id: String, asking: FlockSession) -> FlockSess
 	return null
 
 
+# For a sign-in nobody keeps: hands its tokens to the session signed in here as the same
+# player, or else saves them over that player's saved sign-in.
+func _keep_tokens_for_the_same_player(response: Dictionary, api_key_hash: String) -> void:
+	var holder := _session_signed_in_as(str(response.get(FlockTokenStore.KEY_PLAYER_ID, "")), null)
+	if holder != null:
+		holder.take_handed_over_tokens(response)
+	elif _session != null:
+		_session._save_over_the_same_players_tokens(response, api_key_hash)
+
+
 func _release_local_player(local: FlockLocalPlayer, reason: String,
 		fix: String = FlockLocalPlayer._ENDED_FIX) -> void:
 	local._release(reason, fix)
@@ -612,6 +626,8 @@ func _wire_auth() -> void:
 		auth._add_sign_out_step(multiplayer_service._cancel_search_before_signing_out)
 	if auth != null:
 		auth._end_local_players_signed_in_as = _end_local_players_signed_in_as
+		auth._keep_tokens_for_the_same_player = \
+			_keep_tokens_for_the_same_player.bind(_session._api_key_hash_when_built)
 
 
 # Ends every local player signed in as [param player_id], because the main player

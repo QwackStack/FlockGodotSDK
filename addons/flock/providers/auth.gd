@@ -27,6 +27,14 @@ var _session_signed_in_as: Callable = Callable()
 ## id, once the main player has signed in as them. Empty for a local player.
 var _end_local_players_signed_in_as: Callable = Callable()
 
+## Given the tokens of a sign-in nobody here keeps, for the session or the saved sign-in
+## of the same player: the server has just replaced the pair they hold.
+var _keep_tokens_for_the_same_player: Callable = Callable()
+
+## The failure every sign-in answered from now on gets, once this local player is being
+## removed: the sign-out under way would not end the new one. Null until then.
+var _refuse_sign_ins_with: FlockResult = null
+
 # ── Email ────────────────────────────────────────────────────────────────────
 
 ## Signs in with an email address and password.
@@ -731,13 +739,15 @@ func _authenticate(request: FlockRequest, method: String) -> FlockRequest:
 				return
 		# A sign-in answered after its connection was closed (a removed local
 		# player) must not sign that player back in.
-		if _http.is_closed():
-			out._complete(_http.closed_failure())
+		if _http.is_closed() or _refuse_sign_ins_with != null:
+			_keep_for_the_same_player(result.value)
+			out._complete(_http.closed_failure() if _http.is_closed() else _refuse_sign_ins_with)
 			return
 		if not _session.adopt(result.value, method):
 			# Flock was initialized again while this sign-in was on its way; the answer
 			# itself was fine.
 			if _session.was_replaced_by_a_new_client():
+				_keep_for_the_same_player(result.value)
 				out._complete(FlockSession.belongs_to_an_earlier_client("Signing in"))
 				return
 			out._complete(FlockResult.fail(
@@ -753,6 +763,11 @@ func _authenticate(request: FlockRequest, method: String) -> FlockRequest:
 		return out
 	request.completed.connect(on_done, CONNECT_ONE_SHOT)
 	return out
+
+
+func _keep_for_the_same_player(response: Variant) -> void:
+	if _keep_tokens_for_the_same_player.is_valid() and typeof(response) == TYPE_DICTIONARY:
+		_keep_tokens_for_the_same_player.call(response)
 
 
 ## Raises [signal FlockEvents.signed_in] and answers what it carries.

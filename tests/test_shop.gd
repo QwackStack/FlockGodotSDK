@@ -152,10 +152,9 @@ func _endpoint_table(t) -> void:
 		t.equal(FlockEndpoints.get_endpoint(key)["shape"], FlockEndpoints.SHAPE_ROOT,
 			key + " answers its model at the root")
 
-	t.test("buying and consuming are the two writes that must never be re-sent")
-	# Both move currency. A re-send after an ambiguous failure charges or spends
-	# twice, and the server answers a second consume with a conflict rather than
-	# repeating the first result.
+	t.test("the transport never re-sends buying or consuming by itself")
+	# Both move currency. The server answers a second consume with a conflict rather
+	# than repeating the first result; a purchase is re-sent by the provider, under its key.
 	t.check(not FlockEndpoints.get_endpoint("perform_transaction")["retryable"])
 	t.check(not FlockEndpoints.get_endpoint("consume_inventory_entry")["retryable"])
 	t.check(FlockEndpoints.get_endpoint("get_player_inventory_by_player")["retryable"],
@@ -178,7 +177,8 @@ func _endpoint_table(t) -> void:
 		# that boundary (`get_shop` is a method here and a route key there) and they are no longer
 		# spelled alike. The keys are asserted separately, in _endpoint_table.
 		"get_all", "get_by_id", "get_by_name", "get_items_by_shop", "get_item",
-		"purchase", "consume", "get_player_inventory", "get_my_inventory", "clear_cache",
+		"purchase", "consume", "consume_one", "get_player_inventory", "get_my_inventory",
+		"get_owned_item_counts", "owns", "clear_cache",
 	]:
 		t.check(provider.has_method(name), "missing " + name)
 
@@ -739,15 +739,14 @@ func _purchase(t) -> void:
 	await t.await_request(named)
 	t.equal(kit_named["http"].count(TRANSACTION), 1, "the named player's purchase went out")
 
-	t.test("a purchase that meets a transient failure is sent exactly once")
-	# The money rule, proven behaviourally rather than by reading the flag: the
-	# transport must honour retryable=false even for a failure it would normally
-	# retry.
+	t.test("a purchase that meets a transient failure is sent again, up to max_attempts and no further")
+	# By the provider, under the purchase's key (test_wallet_and_shop_screen.gd): the
+	# transport retrying as well would multiply the two.
 	var kit5 := _kit(t, false, false, true)
 	kit5["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}], TRANSACTION: [{"status": 500, "text": "{}"}]}
 	var p5 := FlockShopProvider.new(kit5["http"], kit5["session"], kit5["events"], kit5["cache"])
 	await t.await_request(p5.purchase("si-1"))
-	t.equal(kit5["http"].count(TRANSACTION), 1, "a purchase must never be re-sent")
+	t.equal(kit5["http"].count(TRANSACTION), kit5["http"].max_attempts)
 
 	t.test("but a read still exhausts its attempts")
 	var kit6 := _kit(t, false, false, true)
@@ -927,20 +926,20 @@ func _expired_token(t) -> void:
 			t.equal(statuses.count(FlockAnalyticsProvider.STATUS_PURCHASED), 1,
 				"the counter-case: sent again and bought, it is recorded: %s" % [statuses])
 
-	t.test("a purchase that fails any other way is sent once and never renewed for")
+	t.test("a purchase that fails any other way is never renewed for")
 	var other_failures := [
-		["a server failure", {"status": 500, "text": "{}"}],
-		["a timeout", {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}],
-		["an unreadable token", {"status": 401, "text": _INVALID_TOKEN}],
+		["a server failure", {"status": 500, "text": "{}"}, 4],
+		["a timeout", {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}, 4],
+		["an unreadable token", {"status": 401, "text": _INVALID_TOKEN}, 1],
 	]
 	for failure in other_failures:
 		var once := _kit(t, false, false, true)
 		once["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}],
-			TRANSACTION: [failure[1], {"text": _PURCHASE_PLAIN}], REFRESH: [{"text": _RENEWED}]}
+			TRANSACTION: [failure[1]], REFRESH: [{"text": _RENEWED}]}
 		var once_shop := FlockShopProvider.new(once["http"], once["session"], once["events"], once["cache"])
 		var failed: FlockResult = await t.await_request(once_shop.purchase("si-1"))
 		t.check(not failed.ok, "%s: answered as it came" % [failure[0]])
-		t.equal(once["http"].count(TRANSACTION), 1, "%s: a purchase that may have landed is not sent again" % [failure[0]])
+		t.equal(once["http"].count(TRANSACTION), failure[2], "%s: sent again only while no answer came" % [failure[0]])
 		t.equal(once["http"].count(REFRESH), 0, "%s: no renewal" % [failure[0]])
 
 	t.test("a consume refused for an expired token is renewed and sent once more")
@@ -978,7 +977,7 @@ func _outcome_unknown(t) -> void:
 		var kit := _kit(t, true, false, true)
 		kit["http"].routes = _route_table()
 		kit["http"].routes[WALLET_ROW] = [{"text": _ENVELOPED_WALLET}]
-		kit["http"].routes[TRANSACTION] = [failure[1], {"text": _PURCHASE_PLAIN}]
+		kit["http"].routes[TRANSACTION] = [failure[1]]
 		var player := FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 		var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"], player)
 		await t.await_request(player.get_data_by_id("pd-w"))
@@ -986,9 +985,8 @@ func _outcome_unknown(t) -> void:
 		t.equal(lost.error_code(), failure[2])
 		t.equal(lost.error.hint(), FlockShopProvider._FIX_PURCHASE_OUTCOME_UNKNOWN)
 		t.check(lost.error.hint().contains("`Flock.shop.get_my_inventory()`")
-			and lost.error.hint().contains("`Flock.player.get_my_data_by_tag(\"currency\")`"),
+			and lost.error.hint().contains("`Flock.player.get_wallet()`"),
 			"the fix names the reads a game makes")
-		t.equal(kit["http"].count(TRANSACTION), 1, "and it was not sent again")
 		var reads: int = kit["http"].count(WALLET_ROW)
 		await t.await_request(player.get_data_by_id("pd-w"))
 		t.equal(kit["http"].count(WALLET_ROW) - reads, 1, "the wallet read next comes from the server")
@@ -1758,6 +1756,19 @@ func _purchase_analytics(t) -> void:
 		t.equal(_statuses_sent(unknown["http"]), [FlockAnalyticsProvider.STATUS_STARTED] as Array[String],
 			"Started, and nothing after it")
 
+	t.test("after a send with no answer, only a refusal that proves nothing was bought is recorded as a failure")
+	for case in [["shop.item_not_found", [FlockAnalyticsProvider.STATUS_STARTED]],
+			["shop.insufficient_funds", [FlockAnalyticsProvider.STATUS_STARTED, FlockAnalyticsProvider.STATUS_FAILED]]]:
+		var after_lost := _analytics_kit(t, {
+			ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+			TRANSACTION: [{"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0},
+				{"status": 422, "text": '{"detail":{"code":"%s","message":"refused"}}' % [case[0]]}],
+			TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+		})
+		t.equal((await t.await_request(after_lost["shop"].purchase("si-1"))).error_code(), case[0])
+		await t.settle()
+		t.equal(Array(_statuses_sent(after_lost["http"])), case[1], case[0])
+
 	t.test("a purchase the game cancelled before it was sent records no failure")
 	# One connection: the first purchase holds it, so the second waits and is cancelled
 	# there. It was never sent, so it did not fail; the first, which went through, is
@@ -1905,7 +1916,7 @@ func _purchase_analytics(t) -> void:
 var _analytics_kits: int = 0
 
 const ITEM_FIXTURE := '{"id":"si-1","name":"Sword","price":250,"currency":"Gold","shop_id":"shop-1"}'
-const BOUGHT_FIXTURE := '{"inventory":null,"granted":[],"wallet":null}'
+const BOUGHT_FIXTURE := '{"purchase_id":"pur-1","inventory":null,"granted":[],"wallet":null}'
 const ACK_FIXTURE := '{"ok":true,"transaction_id":"01TXN"}'
 
 

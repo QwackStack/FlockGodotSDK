@@ -271,7 +271,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Remote config, patches, player features | ✅ | ✅ |
 | Player data, templates, bans | ✅ | ✅ |
 | Writes, the offline write queue, money rules | ✅ | ✅ |
-| Shop, items (real-money ones with their store product ids), purchases, inventory | ✅ | ✅ |
+| Shop, items (real-money ones with their store product ids), purchases, inventory, the wallet and what the player owns | ✅ | ✅ |
 | Leaderboards — boards, standings, rank, around-me | ✅ | ✅ |
 | Assets — library, downloads, textures, audio, binary cache | ✅ | ✅ |
 | Notifications — inbox, unread count, mark read, arrival signals | ✅ | ✅ |

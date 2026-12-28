@@ -976,7 +976,7 @@ func _token_renewal(t) -> void:
 		var lost: FlockResult = await t.await_request(unknown_provider.add_game_funds("Gold", 25))
 		t.equal(lost.error_code(), failure[2])
 		t.equal(lost.error.hint(), FlockCommandProvider._FIX_GRANT_OUTCOME_UNKNOWN)
-		t.check(lost.error.hint().contains("`Flock.player.get_my_data_by_tag(\"currency\")`"),
+		t.check(lost.error.hint().contains("`Flock.player.get_wallet()`"),
 			"the fix names the read a game makes")
 		t.equal(unknown["http"].count(FUNDS), 1, "and it was not sent again")
 		var reads: int = unknown["http"].count(ROWS)

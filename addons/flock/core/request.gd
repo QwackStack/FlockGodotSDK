@@ -44,6 +44,10 @@ var result: FlockResult = null
 var _done: bool = false
 var _cancelled: bool = false
 
+## True once a write made for this call has been sent, so cancelling it may come too late.
+## Set by [FlockHttpClient].
+var _write_was_sent: bool = false
+
 ## Holds this handle alive between [method _complete] and the deferred emit.
 ##
 ## [b]Without it, a handle nothing else references is freed before its own signal
@@ -112,12 +116,15 @@ static func _following(shared: FlockRequest) -> FlockRequest:
 ##
 ## In-flight network work is not guaranteed to stop, and a mutation the server has
 ## already accepted still happened — cancelling reports that the caller stopped
-## caring, not that the operation was undone.
+## caring, not that the operation was undone. [member FlockError.outcome_unknown] is true
+## when a purchase or another write had already been sent.
 func cancel() -> void:
 	if _done:
 		return
 	_cancelled = true
-	_complete(FlockResult.fail(FlockError.CANCELLED, "Request was cancelled by the caller"))
+	var stopped := FlockResult.fail(FlockError.CANCELLED, "Request was cancelled by the caller")
+	stopped.error.outcome_unknown = _write_was_sent
+	_complete(stopped)
 
 
 ## True once [signal completed] has been scheduled. It may not have fired yet.

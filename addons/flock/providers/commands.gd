@@ -24,7 +24,7 @@ const _PENDING_KEY := "pending_writes"
 ## The fix a grant answers when it may have gone through: see [method _outcome_unknown].
 const _FIX_GRANT_OUTCOME_UNKNOWN := "The outcome is unknown: the funds may have been granted, and " \
 	+ "a grant is never sent again on its own. Before granting them again, read the player's wallet " \
-	+ "with `Flock.player.get_my_data_by_tag(\"currency\")`: it now comes from the server."
+	+ "with `Flock.player.get_wallet()`: it now comes from the server."
 
 ## The player template whose row [method add_game_funds] credits.
 const _TAG_CURRENCY := "currency"
@@ -151,6 +151,7 @@ func add_game_funds(currency: String, amount: int, currency_template_id: String 
 					if not result.ok and _outcome_unknown(result.error):
 						# The wallet the fix tells the game to read must be the server's.
 						result.error.fix = _FIX_GRANT_OUTCOME_UNKNOWN
+						result.error.outcome_unknown = true
 						if _player != null:
 							_player.clear_player_data_cache()
 					out._complete(result)),
@@ -271,7 +272,7 @@ var _last_live_write_sign_in: int = 0
 func _send_or_queue(endpoint_key: String, body: Dictionary, context: String,
 		player_data_id: String, overlay: Dictionary, caller: FlockRequest, finished: FlockRequest) -> FlockRequest:
 	_load_queue()
-	if _http.is_likely_offline() or not _pending.is_empty():
+	if is_instance_valid(_http) and (_http.is_likely_offline() or not _pending.is_empty()):
 		finished._complete(FlockResult.success())
 		var queued := _enqueue(endpoint_key, body, context, player_data_id, overlay)
 		_trigger_flush()

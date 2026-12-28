@@ -13,7 +13,7 @@ extends RefCounted
 ##     for reward in purchase.granted:
 ##         print("+%d %s" % [reward.amount, reward.code])
 ##     if purchase.has_wallet():
-##         print("balance now ", purchase.wallet.data.get_int("game_currencies.Gold", 0))
+##         print("balance now ", purchase.balances.balance_of("Gold"))
 ## [/codeblock]
 ##
 ## [b]Both [member inventory] and [member wallet] are legitimately absent.[/b]
@@ -44,6 +44,10 @@ var granted: Array[FlockShopItemReward] = []
 ## Carrying it is what lets a shop show the new balance without a second call.
 var wallet: FlockPlayerData = null
 
+## The balances in [member wallet], by currency code. Never null; empty when
+## [method has_wallet] is false, which says nothing moved, not that the player has nothing.
+var balances: FlockWallet = null
+
 
 ## True when the purchase created a row the player now owns.
 ##
@@ -67,7 +71,8 @@ func has_grants() -> bool:
 
 static func from_dict(dict: Dictionary) -> FlockPurchaseResult:
 	var result := FlockPurchaseResult.new()
-	result.purchase_id = str(dict.get("purchase_id", ""))
+	# A null id would read as the text "<null>", a purchase that seems to have a name.
+	result.purchase_id = str(dict["purchase_id"]) if dict.get("purchase_id") != null else ""
 	result.item_type = str(dict.get("item_type", ""))
 
 	# `inventory` and `wallet` are declared nullable and arrive as explicit
@@ -78,6 +83,7 @@ static func from_dict(dict: Dictionary) -> FlockPurchaseResult:
 	var wallet_value: Variant = dict.get("wallet")
 	result.wallet = FlockPlayerData.from_dict(wallet_value) \
 		if typeof(wallet_value) == TYPE_DICTIONARY else FlockPlayerData.new()
+	result.balances = FlockWallet._from_row(result.wallet)
 
 	result.granted = FlockShopItemReward.list_from_wire(dict.get("granted"))
 	return result

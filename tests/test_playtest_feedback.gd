@@ -497,6 +497,20 @@ func _timer(t) -> void:
 	t.equal(protokite.calls_to("/end").size(), 3)
 	sample.free()
 
+	t.test("a key Protokite keeps refusing stops after MOST_REFUSED_ENDS calls, saying what to check")
+	protokite = _protokite(t)
+	protokite.answers["/playtest-session/"] = Sample.read_answer(401, '{"detail":"Invalid API Key"}')
+	sample = await _playing(protokite, clock, 2.0, true)
+	clock["now"] += 2 * _MINUTE
+	sample.tick()
+	sample.close_form()
+	for i in Sample.MOST_REFUSED_ENDS + 5:
+		await t.settle()
+		clock["now"] += Sample.END_AGAIN_AFTER_MSEC
+		sample.tick()
+	t.equal(protokite.calls_to("/end").size(), Sample.MOST_REFUSED_ENDS)
+	sample.free()
+
 	await _timer_started_by_the_game(t)
 
 

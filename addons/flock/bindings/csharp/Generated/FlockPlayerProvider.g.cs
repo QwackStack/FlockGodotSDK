@@ -150,6 +150,19 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockPlayerData(o)));
         }
 
+        /// <summary>The signed-in player's wallet: what they hold, by currency code.</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockWallet"/>, or fails with <c>FlockError.SHOP_WALLET_NOT_FOUND</c> for a player who has none.</para>
+        /// <para>Read from the server once per launch and kept, like the player's other rows, so a shop screen can ask every time it opens. The SDK's own purchases, consumes and grants of funds keep it current. A balance changed anywhere else (another device, the dashboard, a dashboard trigger) is not noticed: call <c>ClearPlayerDataCache</c> first to read it from the server again.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockWallet>> GetWalletAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("get_wallet").AsGodotObject();
+            return new FlockResult<FlockWallet>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockWallet(o)));
+        }
+
         /// <summary>Replaces the values in one player-data row.</summary>
         /// <remarks>
         /// <para><b>This replaces the whole row, and every field the template declares is required — nullable ones included.</b> Measured against the running server: leaving a field out answers <c>game_command.template_validation_failed</c> naming it, whether or not the template says it may be null. So build <paramref name="fields"/> from <c>FlockStructuredData.ToDictionary</c> on the row you read, as above, and change what you mean to change. Writing a partial object is not a partial update — it is a rejected one. Use <c>UpdatePlayerDataFieldAsync</c> to set a single field without reading first.</para>

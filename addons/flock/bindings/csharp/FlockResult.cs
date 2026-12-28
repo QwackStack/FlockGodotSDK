@@ -19,6 +19,7 @@ namespace Flock
         public const string NOT_SIGNED_IN = "flock.not_signed_in";
         public const string PLAYER_ALREADY_SIGNED_IN = "flock.player_already_signed_in";
         public const string INVALID_ARGUMENT = "flock.invalid_argument";
+        public const string ITEM_NOT_OWNED = "flock.item_not_owned";
         public const string CANCELLED = "flock.cancelled";
         public const string UNKNOWN = "flock.unknown";
         public const string ASSET_URL_EXPIRED = "flock.asset_url_expired";
@@ -209,6 +210,13 @@ namespace Flock
         /// <summary>True when the server refused the call for good: sending it again changes nothing.</summary>
         public bool IsPermanentlyRefused { get; }
 
+        /// <summary>
+        /// True when a purchase, a consume or a grant of funds may have gone through even though it failed. Read
+        /// the wallet and the inventory before offering the same thing again. True as well when the game cancelled
+        /// a call that writes after it was sent.
+        /// </summary>
+        public bool OutcomeUnknown { get; }
+
         /// <summary>One line naming the code, the cause and the fix, for a log.</summary>
         public string Describe() => ToString();
 
@@ -238,6 +246,7 @@ namespace Flock
             ReachedServer = error.Call("reached_server").AsBool();
             IsTransient = error.Call("is_transient").AsBool();
             IsPermanentlyRefused = error.Call("is_permanently_refused").AsBool();
+            OutcomeUnknown = error.Get("outcome_unknown").AsBool();
         }
 
         public override string ToString()

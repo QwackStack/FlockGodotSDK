@@ -38,6 +38,17 @@ const SHOP_ITEM_ID_FROM_SHOP := "`Flock.shop.purchase()` and `Flock.shop.get_ite
 const WALLET_HOLDS_TEMPLATE_CURRENCIES := "A wallet holds the currencies of its game version's " \
 	+ "currency template, each starting at zero when the player registers."
 
+## Why a player has no wallet and how they get one: the fix of a purchase refused for it, and of
+## `Flock.player.get_wallet()`.
+const PLAYER_HAS_NO_WALLET := "This player has no wallet in this game version. The server makes a " \
+	+ "player's wallet when the player registers, from the version's currency template, and moves it to a " \
+	+ "new game version when the player signs in again (with a sign-in call, not a restored session). So " \
+	+ "a player who registered under another game version gets theirs by signing in again under " \
+	+ "this build's version (`FlockConfig.game_version_id`). A player who registered before any " \
+	+ "currency template existed has no wallet and is never given one: create the template " \
+	+ "before players register. After signing a player in again, call " \
+	+ "`Flock.player.clear_player_data_cache()` so their wallet is read again."
+
 ## Where a game's payment providers are connected, paused and given their keys.
 const PAYMENTS_PAGE := "Monetization > Payments in the dashboard"
 
@@ -206,6 +217,11 @@ const HINTS := {
 		+ "old host that forwards to a new one, answers every call with a redirect. " + API_URL_ALONE,
 	FlockError.INVALID_ARGUMENT:
 		"Change the argument the message names, then make the call again.",
+	FlockError.ITEM_NOT_OWNED:
+		"The player holds no unused entry of that shop item: it was never bought, or its entries were "
+		+ "used (on another device, say) or taken back by a refund. Offer to use an item only while "
+		+ "`Flock.shop.get_owned_item_counts()` counts it. `consume_one()` takes the shop item's id "
+		+ "(`FlockShopItem.id`), not an inventory entry's.",
 	FlockError.CANCELLED:
 		"Nothing needs fixing if the game cancelled this call or the player signed out; otherwise "
 		+ "make the call again.",
@@ -305,15 +321,10 @@ const HINTS := {
 		+ "player; a player id from another game or another backend is not found."
 		+ PAID_IN_THE_STORE_ALREADY,
 	"shop.insufficient_funds":
-		"The player cannot afford this item. Read the wallet balance before offering the purchase.",
+		"The player cannot afford this item. Offer it only while `can_afford(item)` is true on the wallet "
+		+ "`Flock.player.get_wallet()` answers.",
 	"shop.wallet_not_found":
-		"This player has no wallet in this game version. The server makes a player's wallet when "
-		+ "the player registers, from the version's currency template, and moves it to a new game "
-		+ "version when the player signs in again (with a sign-in call, not a restored session). So "
-		+ "a player who registered under another game version gets theirs by signing in again under "
-		+ "this build's version (`FlockConfig.game_version_id`). A player who registered before any "
-		+ "currency template existed has no wallet and is never given one: create the template "
-		+ "before players register." + PAID_IN_THE_STORE_ALREADY,
+		PLAYER_HAS_NO_WALLET + PAID_IN_THE_STORE_ALREADY,
 	"shop.currency_template_not_found":
 		"This game version has no currency template (a player-data template tagged currency), so no "
 		+ "player has a wallet to pay from. Create one in the dashboard under the version this build "
@@ -446,10 +457,9 @@ const HINTS := {
 		+ "sends this code, with status 422, for a purchase list asked for by a status it does not "
 		+ "have: ask for pending, paid, failed, expired or refunded.",
 	"shop.idempotency_key_reused":
-		"Nothing was bought: this purchase's idempotency key was already used to buy another shop "
-		+ "item. A key belongs to one purchase attempt: the same attempt sent again with its key is "
-		+ "answered with the purchase it made, and a new purchase needs a new key. If it keeps "
-		+ "happening, two purchases are sharing one key, which is a fault to report.",
+		"Nothing was bought: the server already used this purchase's key for another shop item. The SDK "
+		+ "makes a new key for every purchase, so call `Flock.shop.purchase()` again; if it keeps "
+		+ "happening, it is a fault in the SDK to report.",
 	"game_command.currency_not_found":
 		"The player's wallet has no currency by that code. " + WALLET_HOLDS_TEMPLATE_CURRENCIES
 		+ " Use one of those codes, letter case included, or add the currency to the currency "
