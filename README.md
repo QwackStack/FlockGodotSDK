@@ -271,7 +271,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Remote config, patches, player features | ✅ | ✅ |
 | Player data, templates, bans | ✅ | ✅ |
 | Writes, the offline write queue, money rules | ✅ | ✅ |
-| Shop, items, purchases, inventory | ✅ | ✅ |
+| Shop, items (real-money ones with their store product ids), purchases, inventory | ✅ | ✅ |
 | Leaderboards — boards, standings, rank, around-me | ✅ | ✅ |
 | Assets — library, downloads, textures, audio, binary cache | ✅ | ✅ |
 | Notifications — inbox, unread count, mark read, arrival signals | ✅ | ✅ |
@@ -297,7 +297,7 @@ each version is in the [CHANGELOG](CHANGELOG.md).
 
 Not in this release, and planned for the ones that follow:
 
-- **Payment validation**: store receipts checked by the server, real-money shop items, web checkout.
+- **Payment validation**: store receipts checked by the server, buying real-money items, web checkout.
 - **Push tokens from the platform**: today the game passes the token its push plugin gives it.
 - **Assets**: lookup by name, preloading and download progress.
 - **Facebook and Discord sign-in.**

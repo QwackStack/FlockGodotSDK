@@ -237,9 +237,13 @@ func settle() -> void:
 
 ## Waits real time, for the few behaviours that turn on a clock rather than on a
 ## frame — the offline window expiring, for one. Keep the durations small: this
-## is wall-clock time added to every CI run.
+## is wall-clock time added to every CI run. The timer alone is not enough: after one
+## slow frame it ends up to 0.15 s early by the clock the behaviours are timed on.
 func wait(seconds: float) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
 	await create_timer(seconds).timeout
+	while Time.get_ticks_msec() < until:
+		await process_frame
 
 
 # ── Scaffolding — the wiring every feature assumes ───────────────────────────

@@ -5,6 +5,29 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.20.0] - 2026-12-28
+
+### Added
+
+- `FlockShopItem.is_real_money`: whether an item is paid with real money instead of the player's wallet, as the
+  server says. False when the server does not say (an older one). In C#, `IsRealMoney`.
+- `FlockShopItem.store_product_ids`: the item's product id in each store, by store name, as entered in the dashboard. In
+  C#, `StoreProductIds`, a dictionary of string to string.
+- Constants on `FlockShopItem` for the payment providers (`PAYMENT_PROVIDER_APPLE_APP_STORE`,
+  `PAYMENT_PROVIDER_GOOGLE_PLAY`, `PAYMENT_PROVIDER_STRIPE`, `PAYMENT_PROVIDER_TAP`, `PAYMENT_PROVIDER_MOYASAR`) and for
+  the third item kind, `ITEM_TYPE_CONSUMABLE`.
+
+The new fields and constants only describe an item. No call buys a real-money item yet, and `Flock.shop.purchase()` is
+still refused with `shop.real_currency_needs_checkout` for one.
+
+### Changed
+
+- The fix for `shop.real_currency_needs_checkout` says to check `FlockShopItem.is_real_money` before calling
+  `Flock.shop.purchase()`. That refusal also drops the cached shops, as `shop.item_not_for_sale` does, so the next read
+  carries the item's current `is_real_money`.
+- `FlockShopItem.price` is documented with its unit: whole units for a game currency, the currency's smallest unit for
+  real money (199 in USD is $1.99). It said whole units for both.
+
 ## [1.19.0] - 2026-12-14
 
 ### Added

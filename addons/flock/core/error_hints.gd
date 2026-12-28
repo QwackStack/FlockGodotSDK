@@ -330,8 +330,9 @@ const HINTS := {
 		+ "currency template in the dashboard." + PAID_IN_THE_STORE_ALREADY,
 	"shop.real_currency_needs_checkout":
 		"This item is priced in a currency the game's currency config lists as real money, and "
-		+ "`Flock.shop.purchase()` only spends game currencies from the player's wallet. Price the "
-		+ "item in a game currency in the dashboard, or leave it out of what the game sells this way.",
+		+ "`Flock.shop.purchase()` only spends game currencies from the player's wallet. Check "
+		+ "`FlockShopItem.is_real_money` before calling it, and leave such an item out of what the "
+		+ "game sells this way. To sell it for game currency, price it in a game currency in the dashboard.",
 
 	# ── Payments: store receipts, web checkouts and the purchase reads ──────
 	"payment_provider.receipt_invalid":

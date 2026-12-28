@@ -44,7 +44,7 @@ ENUM = re.compile(r"^enum (\w+) \{\n(.*?)^\}", re.M | re.S)
 ENUM_VALUE = re.compile(r"((?:[ \t]*##.*\n)*)[ \t]*([A-Z][A-Z0-9_]*),?\n")
 FUNC = re.compile(r"^func ([a-z_][a-z0-9_]*)\((.*?)\)\s*->\s*([\w\[\]]+):", re.M | re.S)
 CLASS_NAME = re.compile(r"^class_name (\w+)", re.M)
-VAR = re.compile(r"^var ([a-z_][a-z0-9_]*)\s*:\s*([\w\[\]]+)", re.M)
+VAR = re.compile(r"^var ([a-z_][a-z0-9_]*)\s*:\s*(\w+(?:\[[^\]\n]*\])?)", re.M)
 # Any public var, read or not: one VAR cannot read (`var x := 1`, no declared type) is ledgered.
 VAR_LINE = re.compile(r"^var ([a-z][a-z0-9_]*)\b.*$", re.M)
 CONST = re.compile(r"^const (\w+)\s*:?=\s*(.+)$", re.M)
@@ -102,6 +102,7 @@ SCALARS = {
     "float": ("double", "AsDouble()"),
     "bool": ("bool", "AsBool()"),
     "Dictionary": ("Godot.Collections.Dictionary", "AsGodotDictionary()"),
+    "Dictionary[String, String]": ("Godot.Collections.Dictionary<string, string>", "AsGodotDictionary<string, string>()"),
     "Array": ("Godot.Collections.Array", "AsGodotArray()"),
     "Variant": ("Variant", ""),
     # Engine types, added by C1. A completion type is only accepted from a doc

@@ -225,14 +225,14 @@ func _cursor_and_resync(t) -> void:
 	t.test("an empty answer faster than a second waits before holding again")
 	loop.answer_at_once(200, _NOTHING)
 	t.equal(loop.sent.size(), 4, "not at once")
-	await t.create_timer(1.15).timeout
+	await t.wait(1.15)
 	t.equal(loop.sent.size(), 5, "after the second")
 
 	t.test("so does a resync that came straight back, and it is read once")
 	loop.answer_at_once(200, _FIRST)
 	t.equal(a.read_again, 2)
 	t.equal(loop.sent.size(), 5, "not at once")
-	await t.create_timer(1.15).timeout
+	await t.wait(1.15)
 	t.equal(loop.sent.size(), 6, "after the second")
 
 	t.test("an answer without its cursor is a failure: nothing delivered, the cursor kept")
@@ -240,7 +240,7 @@ func _cursor_and_resync(t) -> void:
 	t.equal(a.updates.size(), 1)
 	t.equal(loop._cursor, "1796295865914-0")
 	t.equal(loop.sent.size(), 6, "held again only after a pause")
-	await t.create_timer(1.4).timeout
+	await t.wait(1.4)
 	t.equal(loop.sent.size(), 7)
 	_free(kit)
 
@@ -355,13 +355,13 @@ func _when_the_server_cannot_hold(t) -> void:
 	t.equal(loop.sent.size(), 2)
 
 	t.test("meanwhile each listener reads again at its own interval")
-	await t.create_timer(2.5).timeout
+	await t.wait(2.5)
 	t.check(heard.read_again >= 1 and heard.read_again <= 2, "read %d times" % heard.read_again)
 	t.equal(loop.sent.size(), 2, "still not holding, never before Retry-After")
 
 	t.test("after Retry-After it holds again, with the cursor it had")
 	# Retry-After is spread only later, by a quarter at most: 3.75 s.
-	await t.create_timer(1.6).timeout
+	await t.wait(1.6)
 	t.equal(loop.sent.size(), 3)
 	t.check(str(loop.sent[2]["url"]).ends_with("after=1796295865914-0"), str(loop.sent[2]["url"]))
 	t.check(not (kit["http"] as FlockHttpClient).is_likely_offline(), "never marks the game offline")
@@ -379,7 +379,7 @@ func _when_the_server_cannot_hold(t) -> void:
 	never.read_again = 0
 	counted.read_again = 0
 	loop.answer(503, _DISABLED, PackedStringArray(["Retry-After: 3"]))
-	await t.create_timer(2.5).timeout
+	await t.wait(2.5)
 	t.check(counted.read_again >= 1, "the control reads at its interval")
 	t.equal(never.read_again, 0)
 	_free(kit)
@@ -402,9 +402,9 @@ func _when_the_server_cannot_hold(t) -> void:
 	_listen(loop, heard, 1.0)
 	loop.answer(429, _RATE_LIMITED, PackedStringArray(["retry-after: 2"]))
 	t.check(not loop._is_holding())
-	await t.create_timer(1.9).timeout
+	await t.wait(1.9)
 	t.equal(loop.sent.size(), 1, "not before Retry-After")
-	await t.create_timer(0.8).timeout
+	await t.wait(0.8)
 	t.equal(loop.sent.size(), 2)
 	_free(kit)
 
@@ -414,7 +414,7 @@ func _when_the_server_cannot_hold(t) -> void:
 	heard = Heard.new()
 	_listen(loop, heard)
 	loop.answer(503, _GATEWAY_503)
-	await t.create_timer(1.4).timeout
+	await t.wait(1.4)
 	t.equal(loop.sent.size(), 2, "held again after the first pause, not after 300 s")
 	_free(kit)
 
@@ -428,10 +428,10 @@ func _when_the_server_cannot_hold(t) -> void:
 	heard = Heard.new()
 	_listen(loop, heard, 1.0)
 	t.equal(loop.sent.size(), 1)
-	await t.create_timer(1.9).timeout
+	await t.wait(1.9)
 	t.check(heard.read_again >= 1, "the new listener is read again meanwhile")
 	t.equal(loop.sent.size(), 1)
-	await t.create_timer(0.8).timeout
+	await t.wait(0.8)
 	t.equal(loop.sent.size(), 2, "and holds once the pause is over")
 	_free(kit)
 
@@ -444,7 +444,7 @@ func _when_the_server_cannot_hold(t) -> void:
 	loop._listeners[id]["next_read_again_milliseconds"] = Time.get_ticks_msec() + 300
 	loop._tick()  # as a timer ending early would: nothing is due yet
 	t.equal(heard.read_again, 0, "not read before it is due")
-	await t.create_timer(0.7).timeout
+	await t.wait(0.7)
 	t.equal(heard.read_again, 1, "read about 300 ms later, not at the next whole second or the pause's end")
 	_free(kit)
 
@@ -471,20 +471,20 @@ func _failures(t) -> void:
 	loop.answer(0, "", PackedStringArray(), HTTPRequest.RESULT_TIMEOUT)
 	t.equal(loop.sent.size(), 1, "not at once")
 	t.check(not (kit["http"] as FlockHttpClient).is_likely_offline())
-	await t.create_timer(1.4).timeout
+	await t.wait(1.4)
 	t.equal(loop.sent.size(), 2)
 
 	t.test("the pause grows with each failure in a row")
 	loop.answer(0, "", PackedStringArray(), HTTPRequest.RESULT_CONNECTION_ERROR)
-	await t.create_timer(1.4).timeout
+	await t.wait(1.4)
 	t.equal(loop.sent.size(), 2, "the second pause is two seconds, give or take a quarter")
-	await t.create_timer(1.3).timeout
+	await t.wait(1.3)
 	t.equal(loop.sent.size(), 3)
 
 	t.test("a refused cursor starts over without one")
 	loop.answer(200, _FIRST)
 	loop.answer(422, _BAD_CURSOR)
-	await t.create_timer(1.4).timeout
+	await t.wait(1.4)
 	t.equal(str(loop.sent[-1]["url"]), "https://api.example.test/v1/live/updates?wait=20")
 	_free(kit)
 
@@ -497,7 +497,7 @@ func _failures(t) -> void:
 	heard.read_again = 0
 	for i in 3:
 		loop.answer(404, '{"detail":"Not Found"}')
-		await t.create_timer(1.4 if i == 0 else 2.6).timeout
+		await t.wait(1.4 if i == 0 else 2.6)
 	t.check(heard.read_again >= 2, "read %d times while the route kept failing" % heard.read_again)
 	_free(kit)
 
@@ -516,16 +516,16 @@ func _renewal(t) -> void:
 	var renewing_heard := Heard.new()
 	_listen(loop, renewing_heard)
 	loop.answer(401, _TOKEN_EXPIRED)
-	await t.create_timer(0.2).timeout
+	await t.wait(0.2)
 	t.equal(http.count(REFRESH), 1)
 	t.equal(loop.sent.size(), 2)
 	t.check((loop.sent[1]["headers"] as PackedStringArray).has("Authorization: Bearer " + str(renewed["access_token"])))
 
 	t.test("a 401 straight after a renewal that worked waits a pause before trying again")
 	loop.answer(401, _TOKEN_EXPIRED)
-	await t.create_timer(0.3).timeout
+	await t.wait(0.3)
 	t.equal(loop.sent.size(), 2, "not at network speed")
-	await t.create_timer(2.4).timeout
+	await t.wait(2.4)
 	t.equal(loop.sent.size(), 3, "after the pause")
 	_free(kit)
 
@@ -537,7 +537,7 @@ func _renewal(t) -> void:
 	_listen(loop, renewing_heard)
 	(kit["session"] as FlockSession).take_handed_over_tokens(kit["auth"]._login_payload(PLAYER, 9000.0))
 	loop.answer(401, _TOKEN_EXPIRED)
-	await t.create_timer(0.2).timeout
+	await t.wait(0.2)
 	t.equal(http.count(REFRESH), 0)
 	t.equal(loop.sent.size(), 2)
 	_free(kit)

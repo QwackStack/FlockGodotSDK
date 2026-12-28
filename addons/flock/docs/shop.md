@@ -23,6 +23,47 @@ await Flock.shop.consume(inventory_entry_id).completed
 var inventory: FlockResult = await Flock.shop.get_my_inventory().completed
 ```
 
+## Items that cost real money
+
+`is_real_money` says an item is paid with real money instead of the player's wallet. `purchase()` cannot
+buy such an item: the server refuses it with `shop.real_currency_needs_checkout`. That refusal also drops the
+cached catalogue, so the next read carries the item's current `is_real_money`.
+
+```gdscript
+# shop is a FlockShop, such as the value of Flock.shop.get_by_name().
+for item in shop.shop_items:
+    if item.is_real_money:
+        # "" when the item has no Google Play product id in the dashboard.
+        var product_id: String = item.store_product_ids.get(FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY, "")
+        print(item.name, " costs real money, Google Play product: ", product_id)
+    else:
+        print(item.name, " costs ", item.price, " ", item.currency)
+```
+
+```csharp
+foreach (FlockShopItem item in shop.ShopItems)
+{
+    if (!item.IsRealMoney)
+        GD.Print($"{item.Name} costs {item.Price} {item.Currency}");
+    else if (item.StoreProductIds.TryGetValue(FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY, out var productId))
+        GD.Print($"{item.Name} costs real money, Google Play product: {productId}");
+}
+```
+
+| Field | What it holds |
+|---|---|
+| `is_real_money` | The server's answer, from the real currencies in the game version's currency config. False when the server does not say (an older one). |
+| `store_product_ids` | The item's product id by store name, as entered in the dashboard: `PAYMENT_PROVIDER_APPLE_APP_STORE`, `PAYMENT_PROVIDER_GOOGLE_PLAY`. An item can have product ids without costing real money. |
+| `price` | For real money, the amount in the currency's smallest unit: 199 in USD is $1.99. For a game currency, whole units. |
+| `type` | `ITEM_TYPE_STANDARD` and `ITEM_TYPE_CONSUMABLE` are owned after buying, a consumable granting its rewards when consumed; `ITEM_TYPE_CURRENCY_PACK` grants them during the purchase. Other values can come later. |
+
+The payment providers' names are constants on `FlockShopItem` too: the two stores above, and
+`PAYMENT_PROVIDER_STRIPE`, `PAYMENT_PROVIDER_TAP` and `PAYMENT_PROVIDER_MOYASAR` for web checkout. The
+server does not list which of them an item can be paid with. This version reads real-money items; it has
+no call that buys one yet.
+
+## Buying, consuming and the inventory
+
 `get_player_inventory(player_id)` reads another player's inventory, and `purchase_for_player(shop_item_id,
 player_id)` buys for a player you name, which the server allows only while nobody else is signed in.
 

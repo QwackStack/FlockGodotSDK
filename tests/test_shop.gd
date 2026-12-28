@@ -90,6 +90,8 @@ func run(t) -> void:
 	_cleanup()
 	_endpoint_table(t)
 	_models(t)
+	await _real_money_items(t)
+	_cleanup()
 	await _guards(t)
 	await _routing(t)
 	await _shadowing(t)
@@ -235,7 +237,7 @@ func _models(t) -> void:
 
 	t.test("an unfamiliar item type passes through rather than being rejected")
 	# The API declares this field as a plain string with no vocabulary at all,
-	# so the two constants are what has been seen, not what is allowed.
+	# so the constants are what has been seen, not what is allowed.
 	var future := FlockShopItem.from_dict(_parse(
 		'{"id":"x","name":"n","status":"active","shop_id":"s","price":1,' +
 		'"currency":"Gold","type":"bundle","patch_id":null,"rewards":[],"data":{},' +
@@ -273,6 +275,110 @@ func _models(t) -> void:
 	var none := FlockPlayerInventory.from_wire(null)
 	t.check(not none.exists())
 	t.equal(none.id, "")
+
+
+# ── Real-money items ─────────────────────────────────────────────────────────
+
+func _real_money_items(t) -> void:
+	t.section("G23 — real-money shop items")
+
+	t.test("the flag and the product ids are what the server sent")
+	var sword := FlockShopItem.from_dict(_parse(_PROBE_SWORD))
+	t.equal(sword.is_real_money, false, "a game-currency item with a store product id is not real money")
+	t.equal(sword.store_product_ids, {"apple_app_store": "com.flock.pv00.sword"})
+	var pack := FlockShopItem.from_dict(_parse(_PROBE_PACK))
+	t.equal(pack.is_real_money, true)
+	t.equal(pack.price, 199, "the price stays in the currency's smallest unit")
+	t.equal(pack.store_product_ids.get(FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY, ""), "com.flock.pv00.gems")
+	t.equal(pack.store_product_ids.get(FlockShopItem.PAYMENT_PROVIDER_APPLE_APP_STORE, ""), "com.flock.pv00.gems")
+	t.equal(pack.store_product_ids.size(), 2)
+	var bare := FlockShopItem.from_dict(_parse(_PROBE_PACK_WITHOUT_IDS))
+	t.equal(bare.is_real_money, true, "real money without a product id")
+	t.equal(bare.store_product_ids, {})
+
+	t.test("a flag that is not a JSON true reads false, and never fails the read")
+	for value in ["null", "\"true\"", "1", "{}", "[true]", "false"]:
+		var odd := FlockShopItem.from_dict(_parse('{"id":"x","currency":"USD","is_real_money":%s}' % [value]))
+		t.equal(odd.id, "x", value + ": the item is still read")
+		t.equal(odd.is_real_money, false, value)
+	var older := FlockShopItem.from_dict(_parse(
+		'{"id":"x","currency":"USD","store_skus":{"google_play":"com.game.gems"}}'))
+	t.equal(older.is_real_money, false, "a server that does not say: never guessed from the currency or the ids")
+
+	t.test("product ids are kept as sent, and only text is one")
+	var kept := FlockShopItem.from_dict(_parse('{"id":"x","store_skus":' +
+		'{"google_play":"Com.Game.Gems_100","new_store":" gems ","tap":7,"stripe":null,"moyasar":{}}}'))
+	t.equal(kept.store_product_ids, {"google_play": "Com.Game.Gems_100", "new_store": " gems "},
+		"letter case, spaces and a store with no constant kept; a number, a null and an object left out")
+	for value in ["null", "[]", "\"x\""]:
+		t.equal(FlockShopItem.from_dict(_parse('{"id":"x","store_skus":%s}' % [value])).store_product_ids, {}, value)
+	t.equal(FlockShopItem.from_dict({}).store_product_ids, {}, "absent")
+
+	t.test("the constants are spelled as the server spells them")
+	# Read from the backend: shop_item/enums.py ShopItemType, payment_provider/enums.py PaymentProvider.
+	t.equal([FlockShopItem.ITEM_TYPE_STANDARD, FlockShopItem.ITEM_TYPE_CURRENCY_PACK, FlockShopItem.ITEM_TYPE_CONSUMABLE],
+		["standard", "currency_pack", "consumable"])
+	t.equal([FlockShopItem.PAYMENT_PROVIDER_APPLE_APP_STORE, FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY,
+		FlockShopItem.PAYMENT_PROVIDER_STRIPE, FlockShopItem.PAYMENT_PROVIDER_TAP, FlockShopItem.PAYMENT_PROVIDER_MOYASAR],
+		["apple_app_store", "google_play", "stripe", "tap", "moyasar"])
+
+	t.test("the refusal's fix names the field that tells these items apart")
+	t.check(FlockErrorHints.for_code(FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT).contains("FlockShopItem.is_real_money"))
+
+	t.test("the wallet purchase of a real-money item is sent, and the server refuses it")
+	# Refused by the server, not by the SDK: its answer is the one that knows the currency config.
+	var buying := _kit(t, true, false, true)
+	buying["http"].routes = {
+		"/v1/shop_item/" + pack.id: [{"text": _PROBE_PACK}],
+		TRANSACTION: [{"status": 422, "text":
+			'{"detail":{"code":"shop.real_currency_needs_checkout","message":"refused"}}'}],
+	}
+	var buyer := FlockShopProvider.new(buying["http"], buying["session"], buying["events"], buying["cache"])
+	var refused: FlockResult = await t.await_request(buyer.purchase(pack.id))
+	t.equal(refused.error_code(), FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT)
+	t.equal(buying["http"].count(TRANSACTION), 1, "purchases sent")
+
+	var pack_id := pack.id
+	var routes := {
+		SHOP_BY_NAME: [{"text": _PROBE_SHOP}],
+		ITEMS_BY_SHOP: [{"text": _enveloped_raw(_PROBE_ITEMS)}],
+		"/v1/shop_item/" + pack_id: [{"text": _PROBE_PACK}],
+		SHOP_ONE: [{"text": _PROBE_SHOP}],
+		SHOPS: [{"text": '{"items":[' + _PROBE_SHOP + '],"total":1,"page":1,"limit":10}'}],
+	}
+	# Each read, then the pack out of its answer.
+	var reads := {
+		"get_all": func(shop): return shop.get_all(),
+		"get_by_name": func(shop): return shop.get_by_name("pv00-shop"),
+		"get_by_id": func(shop): return shop.get_by_id("shop-1"),
+		"get_items_by_shop": func(shop): return shop.get_items_by_shop("shop-1"),
+		"get_item": func(shop): return shop.get_item(pack_id),
+	}
+	for offline: bool in [false, true]:
+		t.test("every read carries both fields, %s" % ["from the offline copy" if offline else "from the server"])
+		for read: String in reads:
+			# A provider of its own per read, so none answers from another's memory; offline
+			# reads what the online pass wrote to disk.
+			var kit := _kit(t, true, offline)
+			kit["http"].routes = {} if offline else routes
+			var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+			var result: FlockResult = await t.await_request(reads[read].call(provider))
+			t.check(result.ok, "%s failed: %s" % [read, result.error_code()])
+			t.equal(kit["http"].calls.size(), 0 if offline else 1, read + ": requests sent")
+			if not result.ok:
+				continue
+			var found: FlockShopItem = null
+			if result.value is FlockShopItem:
+				found = result.value
+			else:
+				var listed: Array = result.value if result.value is Array else \
+					(result.value.items[0] if result.value is FlockShopPage else result.value).shop_items
+				for item: FlockShopItem in listed:
+					if item.id == pack_id:
+						found = item
+			t.check(found != null and found.is_real_money, read + ": the flag")
+			t.equal(found.store_product_ids if found != null else null,
+				{"google_play": "com.flock.pv00.gems", "apple_app_store": "com.flock.pv00.gems"}, read)
 
 
 # ── Guards ───────────────────────────────────────────────────────────────────
@@ -1239,10 +1345,12 @@ func _clear_cache(t) -> void:
 ## still offer it until something tells the provider, and the refusal is the only
 ## thing that does.
 func _item_not_for_sale(t) -> void:
-	t.section("G9 — a purchase refused as not for sale drops the cached shops")
+	t.section("G9 — a purchase refused as not for sale, or as real money, drops the cached shops")
 
 	for case in [
 		{"code": "shop.item_not_for_sale", "status": 409, "drops": true},
+		# The item's currency was made real money after the shops were read.
+		{"code": "shop.real_currency_needs_checkout", "status": 422, "drops": true},
 		# The counter-case: any other refusal leaves the catalogue alone.
 		{"code": "shop.insufficient_funds", "status": 422, "drops": false},
 	]:
@@ -1411,6 +1519,27 @@ const _ITEM_PACK := '{"id":"si-2","name":"RewardTest","status":"active","type":"
 	'"shop_id":"shop-1","patch_id":null,"price":100,"currency":"Gold",' + \
 	'"rewards":[{"type":"currency","code":"200","amount":50}],"data":{},' + \
 	'"created_at":"2026-06-19T12:24:37.354307","updated_at":"2026-06-24T11:21:37.528697"}'
+
+## The items of a shop selling for both real money and game currency, as the local backend
+## sent them on 2026-10-26 (Libraries/Backend/payment-route-probes/wire-shop-items).
+const _PROBE_SWORD := '{"id":"01M5EM6PVZ7ZMR42VRKY3HPHYD","name":"pv00 sword","status":"active","type":"standard","shop_id":"01M5EM6PVCVP955VDV3FJ8N3BH","patch_id":null,' + \
+	'"price":10,"currency":"Gold","is_real_money":false,"rewards":[],"store_skus":{"apple_app_store":"com.flock.pv00.sword"},"data":{},"created_at":"2026-10-21T07:00:57.855275Z","updated_at":"2026-10-21T07:00:57.855276Z"}'
+
+const _PROBE_SHIELD := '{"id":"01M5EM6PVZPG7EWSZ49TXARBYV","name":"pv00 shield","status":"active","type":"standard","shop_id":"01M5EM6PVCVP955VDV3FJ8N3BH","patch_id":null,' + \
+	'"price":10,"currency":"Gold","is_real_money":false,"rewards":[],"store_skus":{},"data":{},"created_at":"2026-10-21T07:00:57.855309Z","updated_at":"2026-10-21T07:00:57.855311Z"}'
+
+const _PROBE_PACK := '{"id":"01M5EM6PVZN764Q4NWT3PRGM3T","name":"pv00 gems pack","status":"active","type":"currency_pack","shop_id":"01M5EM6PVCVP955VDV3FJ8N3BH","patch_id":null,' + \
+	'"price":199,"currency":"USD","is_real_money":true,"rewards":[{"type":"currency","code":"Gold","amount":100}],"store_skus":{"google_play":"com.flock.pv00.gems","apple_app_store":"com.flock.pv00.gems"},"data":{},"created_at":"2026-10-21T07:00:57.855168Z","updated_at":"2026-10-21T07:00:57.855173Z"}'
+
+const _PROBE_PACK_WITHOUT_IDS := '{"id":"01M5EM6PVZJT2C0K06M61RZFGB","name":"pv00 gems pack without product ids","status":"active","type":"currency_pack","shop_id":"01M5EM6PVCVP955VDV3FJ8N3BH","patch_id":null,' + \
+	'"price":199,"currency":"USD","is_real_money":true,"rewards":[{"type":"currency","code":"Gold","amount":100}],"store_skus":{},"data":{},"created_at":"2026-10-21T07:00:57.855245Z","updated_at":"2026-10-21T07:00:57.855247Z"}'
+
+const _PROBE_ITEMS := "[" + _PROBE_SWORD + "," + _PROBE_SHIELD + "," + _PROBE_PACK + "," + \
+	_PROBE_PACK_WITHOUT_IDS + "]"
+
+const _PROBE_SHOP := '{"id":"shop-1","name":"pv00-shop","status":"active","game_id":"g-1",' + \
+	'"game_version_id":"gv-1","data":{"stats":null,"web_shop_url":null,"pwa_shop_url":null},' + \
+	'"shop_items":' + _PROBE_ITEMS + ',"created_at":"","updated_at":""}'
 
 const _SHOP := '{"id":"shop-1","name":"TestShop","status":"active","game_id":"g-1",' + \
 	'"game_version_id":"gv-1","data":{"stats":{},"web_shop_url":null,"pwa_shop_url":null},' + \

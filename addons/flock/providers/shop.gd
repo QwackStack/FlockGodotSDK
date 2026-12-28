@@ -243,11 +243,13 @@ func get_item(shop_item_id: String) -> FlockRequest:
 ## sign-in is renewed: the server checks the token before it does anything. A
 ## purchase the game cancels while its sign-in is renewed is not sent again.
 ##
-## [b]Not cached itself, and it invalidates nothing here but for one refusal.[/b]
+## [b]Not cached itself, and it invalidates nothing here but for two refusals.[/b]
 ## The catalogue is unchanged by a purchase, and nothing on the player's side of
 ## this provider is cached. A refusal with [code]shop.item_not_for_sale[/code] means
 ## the item or its shop was set to Inactive in the dashboard after the catalogue was
-## read, so it calls [method clear_cache]: the next read lists what is sold now.
+## read, and one with [code]shop.real_currency_needs_checkout[/code] that the cached
+## [member FlockShopItem.is_real_money] may be out of date, so both call
+## [method clear_cache]: the next read lists what is sold now, and for what.
 ## It does update one thing elsewhere: the wallet it reports is handed to the
 ## player surface, which does cache it — so a balance read after a purchase is
 ## the balance after the purchase.
@@ -319,8 +321,10 @@ func _purchase(shop_item_id: String, buyer: String, for_signed_in_player: bool) 
 					_apply_wallet(bought.wallet)
 				return bought),
 			func(result: FlockResult) -> void:
-				# Switched off in the dashboard: the cached shops still offer it, so forget them.
-				if result.error_code() == FlockError.SHOP_ITEM_NOT_FOR_SALE:  # the item, or its shop, set to Inactive
+				# Switched off, or its currency made real money, in the dashboard: the cached shops
+				# still say otherwise, so forget them.
+				if result.error_code() in [FlockError.SHOP_ITEM_NOT_FOR_SALE,
+						FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT]:
 					clear_cache()
 				# Spent elsewhere (another device, the dashboard): the balance a game reads
 				# before offering the item must come from the server next time.

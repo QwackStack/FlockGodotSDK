@@ -7,7 +7,8 @@ extends RefCounted
 ## var result: FlockResult = await Flock.shop.get_by_name("TestShop").completed
 ## if result.ok:
 ##     for item in result.value.shop_items:
-##         print(item.name, " ", item.price, " ", item.currency)
+##         if not item.is_real_money:
+##             print(item.name, " ", item.price, " ", item.currency)
 ## [/codeblock]
 ##
 ## [b][member shop_items] arrives inline and is kept whole.[/b] Every route that
