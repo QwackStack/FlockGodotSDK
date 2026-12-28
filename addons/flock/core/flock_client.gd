@@ -274,8 +274,8 @@ func initialize(config: FlockConfig) -> FlockResult:
 		_analytics_launches.release()
 		_analytics_launches = null
 
-	# Analytics owns three pieces of persisted state (the spool, the consent
-	# decision, the crash marker) and one Node. The pump is parented here for the
+	# Analytics owns four pieces of persisted state (the spool, the consent
+	# decision, the crash marker, the unsent session ends) and one Node. The pump is parented here for the
 	# same reason the downloader is — it needs _process and _notification, which
 	# a RefCounted provider cannot have, and parenting during _init hangs this
 	# engine outright.
@@ -312,15 +312,15 @@ func initialize(config: FlockConfig) -> FlockResult:
 		FlockConsentStore.new(_cache, config.analytics_require_explicit_consent),
 		_analytics_tracker,
 		_lifecycle_pump)
-	# Before anything can arm a marker of its own: a marker found after arming
-	# would be this process's, and reporting it would invent a crash.
-	analytics._report_lost_session()
-	# The ends of earlier launches' sessions the replaced provider could not send are
-	# on no disk: the same game's new provider sends them when the server is back.
+	# The same game's new provider takes over the session ends the replaced one could
+	# not send, before it sends any of its own: the answer to one on its way is its.
 	# And this is still the same launch, so its app_open is not recorded twice.
 	if replaced_analytics != null and previous_game_key == game_key:
 		analytics._take_lost_session_ends_from(replaced_analytics)
 		analytics._launch_events_recorded = replaced_analytics._launch_events_recorded
+	# Before anything can arm a marker of its own: a marker found after arming
+	# would be this process's, and reporting it would invent a crash.
+	analytics._report_lost_session()
 	analytics._record_launch_events()
 	# Built after the player provider because it writes through to it: the wallet
 	# a purchase reports updates a row that provider may be holding an older copy of.

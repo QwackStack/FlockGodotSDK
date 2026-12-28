@@ -2612,6 +2612,262 @@ func _lost_sessions_and_failed_starts(t) -> void:
 			t.equal(_patches_for(kit["http"], "s-lost"), 2, "and once delivered, not again")
 		_teardown(kit)
 
+	var no_connection := {"result_code": HTTPRequest.RESULT_CANT_CONNECT, "status": 0}
+	var taken := {"status": 200, "text": '{"ok":true}'}
+	var gone := {"status": 404, "text": '{"detail":{"code":"analytics.session_not_found","message":"no such session"}}'}
+
+	t.test("a session's end no launch could send is kept on disk for the next, until the server answers for it")
+	for settled_by in [taken, gone]:
+		var root := ROOT + "/kept-on-disk-%d" % [settled_by["status"]]
+		_leave_a_crashed_session(root, "s-lost")
+		for launch in 2:
+			var offline := await _launch_reporting(t, root, [no_connection])
+			t.equal(_patches_for(offline["http"], "s-lost"), 1, "offline launch %d tries it" % [launch + 1])
+			_end_kit(offline)
+		var online := await _launch_reporting(t, root, [settled_by])
+		var sent := _patch_bodies_for(online["http"], "s-lost")
+		t.equal(sent.size(), 1, "the launch the server answers sends it")
+		if sent.size() == 1:
+			t.check('"duration_seconds":5' in sent[0] and not '"duration_seconds":5.0' in sent[0]
+				and "ended_at" in sent[0], "the same end, whole numbers included: " + str(sent[0]))
+		_end_kit(online)
+		var after := await _launch_reporting(t, root, [taken])
+		t.equal(_patches_for(after["http"], "s-lost"), 0, "and the next does not (HTTP %d)" % [settled_by["status"]])
+		_end_kit(after)
+
+	t.test("the ends that wait are sent one at a time")
+	var many_root := ROOT + "/one-at-a-time"
+	var earlier_launch := _launch(_cache_at(many_root), 9401)
+	earlier_launch["tracker"].save_unsent_session_ends({"s-one": {}, "s-two": {}, "s-three": {}})
+	_crash(earlier_launch)
+	var busy_end := {"status": 503, "text": '{"detail":{"code":"request.failed","message":"busy"}}'}
+	var many := await _launch_reporting(t, many_root, [busy_end])
+	t.equal(many["http"].count(SESSIONS), 1, "a failure stops the rest, so an outage meets one request")
+	many["http"].routes = {SESSIONS: [taken]}
+	many["events"]._raise(many["events"].offline_changed, [false])
+	for i in 6:
+		await t.settle()
+	var order: Array = many["http"].sent.map(func(sent: Dictionary) -> String: return str(sent["url"]).get_file())
+	order = order.filter(func(id: String) -> bool: return id.begins_with("s-"))
+	t.equal(order.size(), 4, "then the failed one again and the two others, once each: %s" % [order])
+	for id in ["s-one", "s-two", "s-three"]:
+		t.check(id in order.slice(1), id)
+	t.check(order.size() > 1 and order[0] != order[1], "the one that failed goes last, so it holds back no other")
+	_end_kit(many)
+
+	t.test("erasing the data or withdrawing consent leaves no unsent session end on disk")
+	for case in ["cleared", "withdrawn", "kept"]:
+		var root := ROOT + "/ends-erased-" + str(case)
+		_leave_a_crashed_session(root, "s-lost")
+		var offline := await _launch_reporting(t, root, [no_connection])
+		if case == "cleared":
+			offline["provider"].clear_local_data()
+		elif case == "withdrawn":
+			offline["provider"].withdraw_consent()
+			offline["provider"].grant_consent()
+		_end_kit(offline)
+		var found := []
+		_find_text_in_files(root, ["s-lost"], found)
+		# A withdrawal keeps the events that wait, so only the file of ends is looked for.
+		found = found.filter(func(path) -> bool: return FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY in str(path))
+		t.equal(found.is_empty(), case != "kept", "%s: %s" % [case, found])
+
+	t.test("a request waiting for its retry is not sent once the data is erased or consent withdrawn")
+	for what in ["lost end", "own end", "events"]:
+		for case in ["cleared", "withdrawn", "kept"]:
+			var root := ROOT + "/retry-%s-%s" % [what, case]
+			var kit := _kit(t, root)
+			var route := EVENTS_BATCH if what == "events" else SESSIONS
+			kit["config"].analytics_auto_start_session = false
+			kit["http"].retry_base_delay_seconds = 0.2
+			kit["http"].retry_use_jitter = false
+			kit["http"].max_attempts = 2
+			var provider: FlockAnalyticsProvider = kit["provider"]
+			var method := "PATCH"
+			if what == "lost end":
+				kit["http"].routes = {SESSIONS: [busy_end]}
+				provider._lost_session_ends = {"s-retry": {}}
+				provider._send_lost_session_ends()
+			elif what == "own end":
+				kit["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-retry"}'}, busy_end]}
+				await t.await_request(provider.start_session())
+				provider.end_session()
+			else:
+				method = "POST"
+				kit["http"].routes = {EVENTS_BATCH: [busy_end]}
+				provider.record_event("before")
+				provider.flush()
+			await t.settle()
+			var requests := func() -> int: return kit["http"].sent.filter(func(sent: Dictionary) -> bool:
+				return route in str(sent["url"]) and ("s-retry" in str(sent["url"]) or method == "POST")).size()
+			t.equal(requests.call(), 1, "%s, %s: the precondition: sent once, its retry due" % [what, case])
+			if case == "cleared":
+				provider.clear_local_data()
+			elif case == "withdrawn":
+				provider.withdraw_consent()
+			await t.create_timer(0.35).timeout
+			await t.settle()
+			t.equal(requests.call(), 2 if case == "kept" else 1, "%s, %s" % [what, case])
+			_end_kit(kit)
+
+	t.test("a request waiting for a connection is dropped by a withdrawal, except a transaction")
+	for withdraws in [true, false]:
+		var full := _kit(t, ROOT + "/queued-" + str(withdraws))
+		full["config"].analytics_auto_start_session = false
+		full["http"].max_concurrent_requests = 1
+		full["http"].routes = {
+			EVENTS_BATCH: [{"status": 200, "text": '{"ok":true}', "held": true}, taken],
+			TRANSACTIONS: [{"status": 200, "text": '{"ok":true,"transaction_id":"01TXN"}'}], SESSIONS: [taken]}
+		full["provider"].record_event("fills_the_connection")
+		full["provider"].flush()
+		await _until_held(t, full["http"])
+		full["provider"]._lost_session_ends = {"s-queued": {}}
+		full["provider"]._send_lost_session_ends()
+		var transaction: FlockRequest = full["provider"].record_transaction(4.99, "USD")
+		if withdraws:
+			full["provider"].withdraw_consent()
+		full["http"].release_oldest()
+		var recorded: FlockResult = await t.await_request(transaction)
+		t.check(recorded.ok, "the transaction is sent, withdrawn %s: %s" % [withdraws, recorded.error_code()])
+		await t.settle()
+		t.equal(_patches_for(full["http"], "s-queued"), 0 if withdraws else 1, "the end, withdrawn %s" % [withdraws])
+		_end_kit(full)
+
+	t.test("events whose retry a withdrawal stopped stay queued, and are sent after a new yes")
+	var again := _kit(t, ROOT + "/events-after-a-new-yes")
+	again["config"].analytics_auto_start_session = false
+	again["http"].retry_base_delay_seconds = 0.1
+	again["http"].max_attempts = 2
+	again["http"].routes = {EVENTS_BATCH: [busy_end, taken]}
+	again["provider"].record_event("before")
+	var stopped_flush: FlockRequest = again["provider"].flush()
+	await t.settle()
+	again["provider"].withdraw_consent()
+	t.check((await t.await_request(stopped_flush)).ok, "the flush is answered")
+	t.equal(again["provider"].waiting_event_count(), 1, "the event is kept")
+	again["provider"].grant_consent()
+	await t.await_request(again["provider"].flush())
+	t.equal(again["provider"].waiting_event_count(), 0, "and sent once consent is back")
+	_end_kit(again)
+
+	t.test("an end kept after the data was erased is sent once the erased one's request is over")
+	var behind := _kit(t, ROOT + "/end-behind-an-erased-one")
+	behind["config"].analytics_auto_start_session = false
+	behind["http"].retry_base_delay_seconds = 0.1
+	behind["http"].max_attempts = 2
+	behind["http"].routes = {SESSIONS: [busy_end, taken]}
+	behind["provider"]._lost_session_ends = {"s-erased": {}}
+	behind["provider"]._send_lost_session_ends()
+	await t.settle()
+	behind["provider"].clear_local_data()
+	behind["provider"]._keep_lost_session_end("s-new", {})
+	behind["provider"]._send_lost_session_ends()
+	await t.create_timer(0.25).timeout
+	await t.settle()
+	t.equal(_patches_for(behind["http"], "s-new"), 1)
+	t.equal(_patches_for(behind["http"], "s-erased"), 1, "and the erased one never again")
+	_end_kit(behind)
+
+	t.test("a provider with no crash marker drops the ends it took over when it may not collect")
+	var unmarked := _kit(t, ROOT + "/no-marker", true)
+	unmarked["provider"]._termination = null
+	unmarked["provider"]._lost_session_ends = {"s-replaced": {}}
+	unmarked["provider"]._report_lost_session()
+	t.check(unmarked["provider"]._lost_session_ends.is_empty())
+	_end_kit(unmarked)
+
+	t.test("a launch that may not collect drops the ends it finds, also for a later yes")
+	for collects in [false, true]:
+		var root := ROOT + "/ends-no-consent-" + str(collects)
+		var earlier := _launch(_cache_at(root), 9401)
+		earlier["tracker"].save_unsent_session_ends({"s-lost": {}})
+		_crash(earlier)
+		var asked := _kit(t, root, not collects)
+		asked["config"].analytics_auto_start_session = false
+		asked["http"].max_attempts = 1
+		asked["http"].routes = {SESSIONS: [no_connection]}
+		asked["provider"]._lost_session_ends = {"s-replaced": {}}
+		asked["provider"]._report_lost_session()
+		asked["provider"].grant_consent()
+		asked["events"]._raise(asked["events"].offline_changed, [false])
+		await t.settle()
+		t.equal(asked["http"].count(SESSIONS) > 0, collects, "sent only when it may collect: " + str(collects))
+		var found := []
+		_find_text_in_files(root, ["s-lost"], found)
+		t.equal(found.is_empty(), not collects, "and on disk only then: %s" % [found])
+		_end_kit(asked)
+
+	t.test("a damaged file of ends costs only what is damaged")
+	for damaged in [["s-lost"], {"s-bad": 5, "s-lost": {}}]:
+		var root := ROOT + "/ends-damaged-%d" % [typeof(damaged)]
+		var earlier := _launch(_cache_at(root), 9401)
+		_cache_at(root).store().write(earlier["launches"].own_scope(), FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY, damaged)
+		_crash(earlier)
+		var next := await _launch_reporting(t, root, [taken])
+		t.equal(next["http"].count(SESSIONS), 1 if damaged is Dictionary else 0, str(damaged))
+		_end_kit(next)
+
+	t.test("the ends an ended launch left stay in its folder until this launch has saved them")
+	var order_root := ROOT + "/ends-saved-first"
+	var dying := _launch(_cache_at(order_root), 9401)
+	dying["tracker"].save_unsent_session_ends({"s-lost": {}})
+	_crash(dying)
+	FlockAnalyticsLaunches.start(_cache_at(order_root).store(), GAME_KEY)
+	var still_there := []
+	_find_text_in_files(order_root, ["s-lost"], still_there)
+	t.equal(still_there.size(), 1, "a launch that dies before the hand-over loses none")
+
+	t.test("an end still on its way when the next session starts is on disk until its answer")
+	for answered in [false, true]:
+		var root := ROOT + "/own-end-on-its-way-" + str(answered)
+		var switching := _kit(t, root)
+		switching["http"].max_attempts = 1
+		switching["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-own"}'},
+			{"status": 200, "text": '{"ok":true}', "held": true}, {"status": 200, "text": '{"session_id":"s-next"}'}]}
+		await t.await_request(switching["provider"].start_session())
+		switching["provider"].end_session()
+		await _until_held(t, switching["http"])
+		await t.await_request(switching["provider"].start_session())
+		t.equal(_patches_for(switching["http"], "s-own"), 1, "kept, not sent a second time")
+		if answered:
+			switching["http"].release_oldest()
+			await t.settle()
+		_end_kit(switching)
+		var after := await _launch_reporting(t, root, [taken])
+		t.equal(_patches_for(after["http"], "s-own"), 0 if answered else 1, "the next launch, answered %s" % [answered])
+		_end_kit(after)
+
+	t.test("erasing the data removes the ends another ended launch holds")
+	var elsewhere := _cache_at(ROOT + "/ends-elsewhere")
+	var elsewhere_scope := FlockAnalyticsState.game_scope("other") + "/launches/l-1"
+	elsewhere.store().write(elsewhere_scope, FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY, {"s-lost": {}})
+	FlockAnalyticsState.erase_every_game(elsewhere.store())
+	t.check(not elsewhere.store().has(elsewhere_scope, FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY))
+
+	t.test("a launch that moves to a new folder takes its unsent session ends along")
+	var moving := _launch(_cache_at(ROOT + "/ends-move"), 9451)
+	moving["tracker"].save_unsent_session_ends({"s-lost": {"duration_seconds": 5}})
+	var new_scope := FlockAnalyticsLaunches.launches_scope(GAME_KEY) + "/moved"
+	moving["tracker"].move_to(new_scope)
+	t.check(_cache_at(ROOT + "/ends-move").store().has(new_scope, FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY))
+	moving["launches"].release()
+
+	t.test("this launch's own session end that failed twice is left to the next launch")
+	var twice_root := ROOT + "/own-end-twice"
+	var twice := _kit(t, twice_root)
+	twice["http"].max_attempts = 1
+	twice["http"].routes = {SESSIONS: [{"status": 200, "text": '{"session_id":"s-own"}'}, no_connection,
+		{"status": 200, "text": '{"session_id":"s-next"}'}, no_connection]}
+	await t.await_request(twice["provider"].start_session())
+	await t.await_request(twice["provider"].end_session())
+	await t.await_request(twice["provider"].start_session())
+	await t.settle()
+	t.equal(_patches_for(twice["http"], "s-own"), 2, "the precondition: sent twice, failed twice")
+	_end_kit(twice)
+	var next_launch := await _launch_reporting(t, twice_root, [taken])
+	t.equal(_patches_for(next_launch["http"], "s-own"), 1)
+	_end_kit(next_launch)
+
 	t.test("a lost session's end waiting to be sent again is erased with the data")
 	for case in ["cleared", "withdrawn", "kept"]:
 		var root := ROOT + "/lost-erased-" + str(case)
@@ -2668,12 +2924,14 @@ func _lost_sessions_and_failed_starts(t) -> void:
 			config.api_key = OTHER_API_KEY
 		client.initialize(config)
 		await t.settle()
+		if same_game:
+			t.equal(_patches_for(client._http, "s-lost"), 2, "the new provider tries it at once")
 		client._http.routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}'}]}
 		client.events._raise(client.events.offline_changed, [false])
 		await t.settle()
 		await t.settle()
 		if same_game:
-			t.equal(_patches_for(client._http, "s-lost"), 2, "the new provider sends it once the server is back")
+			t.equal(_patches_for(client._http, "s-lost"), 3, "and sends it once the server is back")
 		else:
 			t.equal(_patches_for(client._http, "s-lost"), 1,
 				"the counter-case: another game's provider does not send the first game's end")
@@ -2719,14 +2977,15 @@ func _lost_sessions_and_failed_starts(t) -> void:
 		_teardown(kit)
 
 	t.test("a lost session's end still on its way at a re-initialize is the new provider's when it fails")
-	for case in ["same game", "another game", "erased after"]:
+	for case in ["same game", "delivered", "another game", "erased after"]:
 		var directory: String = ROOT + "/lost-in-flight-" + case.replace(" ", "-")
 		var crashed := _launch(_cache_at(directory), 9441, FlockConfig.game_key_of(API_URL, API_KEY))
 		crashed["tracker"].arm({"session_id": "s-lost", "duration_seconds": 50.0,
 			"started_at": "2026-12-01T10:00:00Z"})
 		_crash(crashed)
 		var client := _client_with_fake_transport(t)
-		client._http.routes = {SESSIONS: [{"result_code": HTTPRequest.RESULT_CANT_CONNECT, "status": 0, "held": true}]}
+		client._http.routes = {SESSIONS: [{"status": 200, "text": '{"ok":true}', "held": true} if case == "delivered"
+			else {"result_code": HTTPRequest.RESULT_CANT_CONNECT, "status": 0, "held": true}]}
 		var config := FlockConfig.new()
 		config.api_url = API_URL
 		config.api_key = API_KEY
@@ -3401,6 +3660,31 @@ func _launch_scopes_holding(directory: String, game: String, key: String) -> Arr
 
 func _cache_at(directory: String) -> FlockCache:
 	return FlockCache.new(FlockSnapshotStore.new(directory), func() -> bool: return false)
+
+
+## Leaves [param session_id] as a crashed launch would.
+func _leave_a_crashed_session(root: String, session_id: String) -> void:
+	var crashed := _launch(_cache_at(root), 9401)
+	crashed["tracker"].arm({"session_id": session_id, "duration_seconds": 5.0, "started_at": "2026-12-01T10:00:00Z"})
+	_crash(crashed)
+
+
+## A launch that has reported what earlier ones left, its session routes answering [param answers].
+func _launch_reporting(t, root: String, answers: Array) -> Dictionary:
+	var kit := _kit(t, root)
+	kit["config"].analytics_auto_start_session = false
+	kit["http"].max_attempts = 1
+	kit["http"].routes = {SESSIONS: answers}
+	kit["provider"]._report_lost_session()
+	for i in 3:
+		await t.settle()
+	return kit
+
+
+## Ends [param kit]'s launch, so the next one takes over its folder.
+func _end_kit(kit: Dictionary) -> void:
+	kit["launches"].release()
+	_teardown(kit)
 
 
 ## One launch of [param game]'s analytics over [param cache], as the client makes

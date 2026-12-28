@@ -293,7 +293,7 @@ namespace Flock
             set => Resource.Set("analytics_bounce_threshold_seconds", Variant.From(value));
         }
 
-        /// <summary>Keep the live session on disk: its number between launches, and the marker that reports a quit or a crash on the next launch. Off, neither is kept, so a session ended by a quit or a crash stays open on the server.</summary>
+        /// <summary>Keep the live session on disk: its number between launches, the marker that reports a quit or a crash on the next launch, and the ends not sent yet. Off, none is kept, so a session ended by a quit or a crash stays open on the server.</summary>
         public bool AnalyticsPersistSession
         {
             get => Resource.Get("analytics_persist_session").AsBool();

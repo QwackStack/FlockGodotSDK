@@ -255,7 +255,7 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockFlushResult(o)));
         }
 
-        /// <summary>Deletes everything held locally: the waiting events and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
+        /// <summary>Deletes everything held locally: the waiting events, the unsent session ends and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
         /// <remarks>
         /// <para><b>Every game's, not only this one's.</b> Analytics state is kept per game (by the API URL and the API key), and a player asking for their data to be erased means all of it, whichever backend the game was pointed at when it was recorded.</para>
         /// <para>The live session is erased with the rest and is not ended on the server, so it stays open there. With a player signed in, collection on and <c>FlockConfig.AnalyticsAutoStartSession</c> on, a new session starts.</para>

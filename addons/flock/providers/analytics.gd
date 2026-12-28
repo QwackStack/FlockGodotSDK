@@ -208,15 +208,26 @@ var _unsent_ends: Dictionary = {}
 ## The session `session_paused` was raised for, so the resume is announced only
 ## for that same session.
 var _paused_session: FlockAnalyticsSession = null
+## Session id -> the end of a session of this launch whose first answer has not come and
+## which waits in the marker, not yet among the lost ones below.
+var _ends_on_their_way: Dictionary = {}
 ## Counts `clear_local_data()` and withdrawals: an end sent before one is never
 ## sent again after it.
 var _erasures: int = 0
-## Session id -> the end of a session an earlier launch left, whose send failed.
-## Its marker is gone, so this is its only copy: sent again when the server is
-## reachable again, and on the periodic send.
+## Given as its caller to every request but a transaction's (consent does not gate
+## those), and cancelled by the same two: a request still waiting for a retry or a
+## connection then is never sent.
+var _sending: FlockRequest = FlockRequest.new()
+## Session id -> the end of a session already over that the server has not taken or
+## refused: an earlier launch's, or one of this launch's that the marker no longer
+## holds. Kept on disk too, so a launch that cannot send one leaves
+## it to the next. Sent one at a time, when the server is reachable again and on the
+## periodic send.
 var _lost_session_ends: Dictionary = {}
+## Whether one of the ends above is being sent now; the next waits for its answer.
+var _lost_session_end_on_its_way: bool = false
 ## The provider a re-initialize of the same game made, which took over the ends
-## above, and its erasure count then: an end still on its way here that fails is its.
+## above, and its erasure count then: the answer to one still on its way is its.
 var _lost_session_ends_taken_by: FlockAnalyticsProvider = null
 var _erasures_when_taken: int = 0
 ## Whether a session start failed and no session has gone live since, so it is tried
@@ -356,13 +367,23 @@ func withdraw_consent() -> void:
 
 
 func _drop_what_a_withdrawal_drops() -> void:
-	_session_state = null
-	_unsent_ends.clear()
-	_lost_session_ends.clear()
-	_erasures += 1
+	_forget_the_sessions()
 	if _termination != null:
 		_termination.disarm()
 	_events._raise(_events.consent_changed, [false])
+
+
+## Drops the live session and every end that waits, on disk too, and stops the retries
+## of what was already being sent.
+func _forget_the_sessions() -> void:
+	_session_state = null
+	_unsent_ends.clear()
+	_ends_on_their_way.clear()
+	_lost_session_ends.clear()
+	_save_lost_session_ends()
+	_erasures += 1
+	_sending.cancel()
+	_sending = FlockRequest.new()
 
 
 ## Reads the player's decision again: another copy of the game running beside this
@@ -440,11 +461,11 @@ func start_session() -> FlockRequest:
 		body["game_version_id"] = _config.game_version_id
 
 	var out := FlockRequest.new()
-	_when_done(_send("start_session", body, {}, {}, false), func(result: FlockResult) -> void:
+	_when_done(_send("start_session", body, {}, {}, false, 0, _sending), func(result: FlockResult) -> void:
 		if _session_state != starting:
 			# Dropped while the request was in flight. Adopting the id would resurrect a
 			# session something has deliberately ended, or overwrite a newer one; the
-			# server keeps one open that closes itself as any abandoned session does.
+			# server keeps that one open, as it does any abandoned session.
 			out._complete(FlockResult.fail(FlockError.CANCELLED,
 				"The analytics session was ended or replaced before the server answered its start."))
 			return
@@ -526,12 +547,14 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_ENDED_BY_THE_GAME
 	# method cleared first and had exactly that hole.
 	if _termination != null:
 		_termination.mark_ended(summary, str(body["ended_at"]))
+		_ends_on_their_way[state.session_id] = body
 
 	var out := FlockRequest.new()
 	var erasures_at_send := _erasures
-	_when_done(_send("end_session", body, {"session_id": state.session_id}, {}, false),
+	_when_done(_send("end_session", body, {"session_id": state.session_id}, {}, false, 0, _sending),
 		func(answer: FlockResult) -> void:
 			var result := _as_servers_answer(answer)
+			var in_marker_only := _ends_on_their_way.erase(state.session_id)
 			_events._raise(_events.session_ended, [FlockSessionSummary.from_dict(summary)])
 			if not result.ok:
 				# Left on disk deliberately. The next launch delivers it, and it is
@@ -542,13 +565,17 @@ func end_session(reason: String = FlockAnalyticsSession.REASON_ENDED_BY_THE_GAME
 				if _termination != null and _erasures == erasures_at_send:
 					if _termination.holds(state.session_id):
 						_unsent_ends[state.session_id] = body
-					else:
+					elif in_marker_only:
 						_send_end_again(state.session_id, body)
+					else:
+						_send_lost_session_ends()
 				out._complete(result)
 				return
 			# Only this session's marker: a session started since has armed its own.
 			if _termination != null:
 				_termination.disarm_for_session(state.session_id)
+			if _lost_session_ends.erase(state.session_id):
+				_save_lost_session_ends()
 			out._complete(FlockResult.success(FlockAnalyticsAck.from_wire(result.value))))
 	return out
 
@@ -953,8 +980,8 @@ func flush() -> FlockRequest:
 	return FlockRequest._following(out)
 
 
-## Deletes everything held locally: the waiting events and the crash marker of every game
-## this install has run, and the live session. Does not touch consent, which is
+## Deletes everything held locally: the waiting events, the unsent session ends and the crash
+## marker of every game this install has run, and the live session. Does not touch consent, which is
 ## the player's decision rather than cached data.
 ##
 ## [b]Every game's, not only this one's.[/b] Analytics state is kept per game (by
@@ -972,10 +999,7 @@ func clear_local_data() -> void:
 		_termination.disarm()
 	if _cache != null and _cache.is_enabled():
 		FlockAnalyticsState.erase_every_game(_cache.store())
-	_session_state = null
-	_unsent_ends.clear()
-	_lost_session_ends.clear()
-	_erasures += 1
+	_forget_the_sessions()
 	_start_session_if_auto_start_would()
 
 
@@ -1067,7 +1091,7 @@ func _send_batch(kind: String, batch: Array[FlockSpooledEvent], done: Callable) 
 		bodies.append(entry.body)
 	var endpoint := "track_events" if kind == FlockSpooledEvent.KIND_EVENT else "create_log_events"
 
-	_when_done(_send(endpoint, {"events": bodies}, {}, {}, false), func(answer: FlockResult) -> void:
+	_when_done(_send(endpoint, {"events": bodies}, {}, {}, false, 0, _sending), func(answer: FlockResult) -> void:
 		var result := _as_servers_answer(answer)
 		if result.ok:
 			_spool.remove(batch)
@@ -1294,7 +1318,7 @@ func _on_flush_due() -> void:
 	# leaves the foreground still gets its session and delivers the end.
 	if _start_failed:
 		_start_session_if_auto_start_would()
-	_send_lost_session_ends_again()
+	_send_lost_session_ends()
 	if _spool.count() > 0:
 		flush()
 
@@ -1480,26 +1504,24 @@ func _on_crashed() -> void:
 
 
 ## Sends again the failed end that is waiting in the marker, before the next
-## session arms over it. An end still being sent is not in the map:
-## its own answer sends it again if it fails.
-## shortcut: one more send, then the end is lost if that fails too; a queue of ended
-## sessions on disk would keep every one until delivered, if offline ends matter.
+## session arms over it. An end still being sent is kept, not sent again here: its
+## own answer does that if it fails, and the next launch does if that answer never comes.
 func _send_waiting_end_before_it_is_overwritten() -> void:
 	for session_id in _unsent_ends.keys():
 		if _termination.holds(session_id):
 			_send_end_again(session_id, _unsent_ends[session_id])
 	_unsent_ends.clear()
+	for session_id in _ends_on_their_way.keys():
+		if _termination.holds(session_id):
+			_keep_lost_session_end(session_id, _ends_on_their_way[session_id])
+			_ends_on_their_way.erase(session_id)
 
 
 ## The same end request again, with the time the session really ended.
 func _send_end_again(session_id: String, body: Dictionary) -> void:
 	_unsent_ends.erase(session_id)
-	# Replaced by a re-initialize: sending now would race the new provider, so it keeps it.
-	if _retired:
-		_keep_lost_session_end(session_id, body, _erasures, false)
-		return
-	if is_collecting():
-		_send("end_session", body, {"session_id": session_id}, {}, false)
+	_keep_lost_session_end(session_id, body)
+	_send_lost_session_ends()
 
 
 ## Signing out ends the session, because it stops being that player's session.
@@ -1549,7 +1571,7 @@ func _on_offline_changed(is_offline: bool) -> void:
 		return
 	if _start_failed:
 		_start_session_if_auto_start_would()
-	_send_lost_session_ends_again()
+	_send_lost_session_ends()
 	flush()
 
 
@@ -1596,14 +1618,20 @@ func _record_launch_events() -> void:
 ## collection off the sessions are dropped unreported: their markers already left
 ## the disk when they were taken over, so nothing is read again every launch.
 func _report_lost_session() -> void:
+	if not is_collecting():
+		_lost_session_ends.clear()
 	if _termination == null:
 		return
+	if is_collecting():
+		_lost_session_ends.merge(_termination.unsent_session_ends())
 	while true:
 		var lost := _termination.take_unreported()
 		if lost.is_empty():
 			break
 		if is_collecting():
 			_report_one_lost_session(lost)
+	_save_lost_session_ends()
+	_send_lost_session_ends()
 	# This launch's own marker, from now until it quits.
 	if _config != null and _config.analytics_enabled:
 		_termination.begin_launch()
@@ -1667,7 +1695,7 @@ func _report_one_lost_session(lost: Dictionary) -> void:
 		_record_default_event(EVENT_SESSION_END, FlockAnalyticsSession.end_event_properties_of(
 				lost, FlockAnalyticsSession.REASON_UNEXPECTED_EXIT, _bounce_threshold()),
 				CATEGORY_SESSION, player, parameters, id, str(body["ended_at"]))
-	_send_lost_session_end(id, body)
+	_lost_session_ends[id] = body
 
 
 ## The `extra_data` of the `app_termination` entry for [param lost]; without
@@ -1693,47 +1721,63 @@ func _termination_details(lost: Dictionary, session_id: String) -> Dictionary:
 	return details
 
 
-## Sends the end of a session an earlier launch left. Its marker is gone, so a
-## failed send is kept and sent again when the server is reachable again and on the
-## periodic send; never once the server refused it for good or the data was erased.
-func _send_lost_session_end(session_id: String, body: Dictionary) -> void:
-	var erasures_at_send := _erasures
-	_when_done(_send("end_session", body, {"session_id": session_id}, {}, false),
-		func(answer: FlockResult) -> void:
-			var result := _as_servers_answer(answer)
-			if not result.ok and not (result.error != null and result.error.is_permanently_refused()):
-				_keep_lost_session_end(session_id, body, erasures_at_send, _counts_against_the_wait(result.error)))
-
-
-## Keeps a lost session's end whose send failed, unless the data was erased since
-## [param erasures_at_send]; one the server answered makes the next try wait longer.
-## Once a re-initialize of the same game has taken this provider's ends over, it is
-## the new provider's to keep.
-func _keep_lost_session_end(session_id: String, body: Dictionary, erasures_at_send: int,
-		answered: bool) -> void:
-	if _erasures != erasures_at_send:
+## Sends one end that waits, then the next once the server has answered for it.
+## Stops at a failure that may pass, so one that lasts is met with one request at a
+## time; the end stays, on disk too, until the server takes it or refuses it for good.
+func _send_lost_session_ends() -> void:
+	if _lost_session_end_on_its_way or _lost_session_ends.is_empty() or not is_collecting():
 		return
+	var session_id: String = _lost_session_ends.keys()[0]
+	_lost_session_end_on_its_way = true
+	_when_done(_send("end_session", _lost_session_ends[session_id], {"session_id": session_id}, {}, false, 0, _sending),
+		func(answer: FlockResult) -> void: _on_lost_session_end_answered(session_id, _as_servers_answer(answer)))
+
+
+func _on_lost_session_end_answered(session_id: String, result: FlockResult) -> void:
 	if _lost_session_ends_taken_by != null:
-		_lost_session_ends_taken_by._keep_lost_session_end(session_id, body,
-				_erasures_when_taken, answered)
+		_lost_session_ends_taken_by._on_lost_session_end_answered(session_id, result)
 		return
+	_lost_session_end_on_its_way = false
+	if result.ok or result.error.is_permanently_refused():
+		_lost_session_ends.erase(session_id)
+		_save_lost_session_ends()
+		_send_lost_session_ends()
+		return
+	if not _lost_session_ends.has(session_id):
+		# Erased meanwhile: its answer says nothing about the ends kept since.
+		_send_lost_session_ends()
+		return
+	# Last in line now, so in this launch an end the server never settles holds back no other.
+	var body: Dictionary = _lost_session_ends[session_id]
+	_lost_session_ends.erase(session_id)
 	_lost_session_ends[session_id] = body
-	if answered:
+	if _counts_against_the_wait(result.error):
 		_wait_longer_before_the_next_send()
 
 
-func _send_lost_session_ends_again() -> void:
-	var waiting := _lost_session_ends
-	_lost_session_ends = {}
-	for session_id in waiting:
-		_send_lost_session_end(session_id, waiting[session_id])
+## Keeps a session's end for a later send. Once a re-initialize of the same game has
+## taken this provider's ends over, it is the new provider's to keep, unless the data
+## was erased since.
+func _keep_lost_session_end(session_id: String, body: Dictionary) -> void:
+	if _lost_session_ends_taken_by != null:
+		if _lost_session_ends_taken_by._erasures == _erasures_when_taken:
+			_lost_session_ends_taken_by._keep_lost_session_end(session_id, body)
+	elif is_collecting():
+		_lost_session_ends[session_id] = body
+		_save_lost_session_ends()
 
 
-## Takes over the lost sessions' ends [param replaced] still waits to send, for the
-## same game: their markers are gone, so the replaced provider held their only copy.
-## One still on its way there is kept here if it fails.
+## Not once replaced: this launch's folder is then a later launch's to read.
+func _save_lost_session_ends() -> void:
+	if _termination != null and not _retired:
+		_termination.save_unsent_session_ends(_lost_session_ends)
+
+
+## Takes over the ends [param replaced] still waits to send, for the same game, the one
+## on its way included: its answer comes here.
 func _take_lost_session_ends_from(replaced: FlockAnalyticsProvider) -> void:
 	_lost_session_ends.merge(replaced._lost_session_ends)
+	_lost_session_end_on_its_way = replaced._lost_session_end_on_its_way
 	replaced._lost_session_ends = {}
 	replaced._lost_session_ends_taken_by = self
 	replaced._erasures_when_taken = _erasures
@@ -1848,7 +1892,7 @@ func _last_alive_at(marker: Dictionary) -> String:
 ## What this device still holds from before this launch and has not delivered, for
 ## the server's tracking health check: events, log entries and session ends, and when
 ## the oldest was recorded. Empty when nothing waits, so the start leaves it out.
-## This launch's own new records are not counted: they are not late.
+## This launch's own new events and log entries are not counted: they are not late.
 func _pending_records() -> Dictionary:
 	var none := {"events": 0, "log_events": 0, "oldest_at": ""}
 	var out := _spool.waiting_from_before(_launch_started_at) if _spool != null else none

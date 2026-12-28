@@ -5,6 +5,25 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.20.2] - 2026-12-28
+
+A session's end is no longer lost when the next launch cannot send it.
+
+### Fixed
+
+- **A session's end that a launch could not send is kept on disk** until the server takes it or refuses it for good. The
+  launch after a crash or a quit used to hold it in memory only, so if that launch was offline and closed too, the end
+  was lost and the session stayed open on the server. An end of the running launch that is not delivered
+  before the next session starts is kept the same way. `clear_local_data()` and withdrawing consent erase the ends that wait.
+- **Withdrawing consent or calling `clear_local_data()` also stops what was already being sent**: an analytics request
+  waiting for its retry or for a free connection used to go out all the same. Transactions are still sent: consent does
+  not gate them.
+
+### Changed
+
+- Session ends that wait are sent one at a time, and the rest wait after a failure. A re-initialize of the
+  same game tries them again without waiting for the server to be reachable again.
+
 ## [1.20.1] - 2026-12-28
 
 A game version that belongs to another game no longer costs a player their queued saves.

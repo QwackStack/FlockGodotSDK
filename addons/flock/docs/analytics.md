@@ -73,7 +73,9 @@ playtime.
 A session that ends in a crash is still reported. The SDK leaves a marker on disk while a session is
 live; the next launch of the same game finds it, knows the previous process never reached its quit
 path, and reports that session before starting a new one. A quit uses the same marker: the quit
-records the session's end in it, and the next launch sends that end. With
+records the session's end in it, and the next launch sends that end. An end that launch cannot send
+either stays on disk, and each later launch tries it until the server takes it or refuses it for good. A launch
+that may not collect (no consent, or `analytics_enabled` off) deletes it unsent. With
 `analytics_auto_end_on_quit` off, a quit ends nothing and clears the marker as the game closes, so
 the session stays open on the server and no crash is reported; a crash before then still is.
 
@@ -282,9 +284,10 @@ Flock.analytics.withdraw_consent()
 With `FlockConfig.analytics_require_explicit_consent` on, every recording path is a no-op until the
 player agrees — and "nothing is collected" includes disk, not just the network.
 
-Withdrawing stops collection and drops the live session without reporting it. It does **not** erase
+Withdrawing stops collection and drops the live session, and any session end still waiting to be sent, without
+reporting them. It does **not** erase
 the events already waiting to be sent; objecting to further processing and demanding erasure are different
-requests, and `clear_local_data()` is the second one. It erases the events waiting to be sent and the crash marker of every
+requests, and `clear_local_data()` is the second one. It erases the events and session ends waiting to be sent and the crash marker of every
 game on the install, not only the running game's. The live session is erased too and is not ended on the server, so it
 stays open there; with a player signed in and `analytics_auto_start_session` on, a new session starts.
 
@@ -361,7 +364,7 @@ The events waiting to be sent survive a version bump: they are state, not cache,
 `FlockConfig.analytics_max_cached_events`, oldest dropped first, and `dropped_count()` reports what
 that cost this run.
 
-The events waiting to be sent, the crash marker and the session number are kept **per game**, the game being the backend
+The events and session ends waiting to be sent, the crash marker and the session number are kept **per game**, the game being the backend
 and the API key (`api_url` and `api_key`, `FlockConfig.game_key()`). A project pointed at another
 backend or key starts with its own, and what it recorded before waits for that game to start again:
 another backend has never seen the player and would refuse it. Consent is kept for the install.

@@ -67,7 +67,8 @@ class FakeRelay extends Node:
 
 	func open() -> int:
 		# TCP listens on the UDP port's number, which another program may hold for TCP: tried until both are free.
-		for attempt in 20:
+		# Windows keeps blocks of 100 TCP ports for itself and hands UDP ports out in order, so 20 tries can all miss.
+		for attempt in 1000:
 			udp.bind(0, "127.0.0.1")
 			if tcp_server.listen(udp.get_local_port(), "127.0.0.1") == OK:
 				break
@@ -317,7 +318,7 @@ func run(t) -> void:
 func _relay(t) -> FakeRelay:
 	var relay := FakeRelay.new()
 	t.root.add_child(relay)
-	t.check(relay.open() != 0, "the stand-in relay opened (no port of 20 tried was free for both UDP and TCP)")
+	t.check(relay.open() != 0, "the stand-in relay opened (no port of 1000 tried was free for both UDP and TCP)")
 	return relay
 
 

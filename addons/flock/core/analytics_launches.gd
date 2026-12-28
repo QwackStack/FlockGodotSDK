@@ -8,6 +8,7 @@ extends RefCounted
 ## _state/analytics/<game key>/launches/<UTC time>-<8 hex>/in-use.lock
 ## _state/analytics/<game key>/launches/<UTC time>-<8 hex>/spooled_events
 ## _state/analytics/<game key>/launches/<UTC time>-<8 hex>/termination_marker
+## _state/analytics/<game key>/launches/<UTC time>-<8 hex>/unsent_session_ends
 ## [/codeblock]
 ##
 ## [b]Why.[/b] Two copies of one game on one machine — two windows side by side,
@@ -20,9 +21,9 @@ extends RefCounted
 ## [b]Taken over once, at start, before anything is recorded:[/b] each ended
 ## launch's termination marker is read and deleted from its folder at once — it is
 ## reported from memory, so a launch that dies mid-start never reports it twice —
-## and its unsent events join this launch's spool. The ended folder is deleted
-## once its events are safely in this launch's spool, and kept for a later launch
-## when they could not be saved.
+## and its unsent session ends and events join this launch's. The ended folder is
+## deleted once both are safely in this launch's folder; what could not be saved
+## stays in it for a later launch.
 ##
 ## [b]What stays outside the launch folders:[/b] the consent decision (the
 ## install's) and the session number (the game's), as [FlockAnalyticsState] says.
@@ -44,6 +45,9 @@ var _folders_taken_over: Array[Dictionary] = []
 
 ## The termination markers found, oldest launch first, not yet handed over.
 var _markers: Array[Dictionary] = []
+
+## The unsent session ends found in ended launches, by session id.
+var _unsent_session_ends: Dictionary = {}
 
 ## The spooled rows found in ended launches, oldest launch first.
 var _rows: Array = []
@@ -117,26 +121,34 @@ func ended_launch_count() -> int:
 
 
 ## Hands what the ended launches left to this launch: their unsent events into
-## [param spool], their termination markers to [param tracker]. Then deletes each
-## ended launch, or lets go of it with its events still inside, for a later launch,
-## when they could not be saved into [param spool] — or when spooling is off: off
-## holds nothing, and it does not erase what was recorded while it was on either.
+## [param spool], their termination markers and unsent session ends to [param tracker].
+## Then deletes each ended launch, or lets go of it with what could not be saved still
+## inside, for a later launch — its events also when spooling is off: off holds
+## nothing, and it does not erase what was recorded while it was on either.
 ##
 ## Once only: a second call hands nothing over.
 func hand_over(spool: FlockEventSpool, tracker: FlockTerminationTracker) -> void:
+	var ends_saved := true
 	if tracker != null:
 		tracker.receive_markers(_markers)
+		if not _unsent_session_ends.is_empty():
+			ends_saved = tracker.save_unsent_session_ends(_unsent_session_ends)
 	_markers = []
+	_unsent_session_ends = {}
 	var saved := _rows.is_empty()
 	if not saved and spool != null and spool.is_enabled():
 		saved = spool.add_rows(_rows)
 	_rows = []
 	for taken in _folders_taken_over:
 		var folder: FlockLaunchFolder = taken["folder"]
-		if saved:
+		if saved and ends_saved:
 			folder.delete_everything()
-		else:
-			folder.release()
+			continue
+		if saved:
+			_store.delete(taken["scope"], FlockAnalyticsState.SPOOLED_EVENTS_KEY)
+		if ends_saved:
+			_store.delete(taken["scope"], FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY)
+		folder.release()
 	_folders_taken_over = []
 
 
@@ -215,6 +227,7 @@ func _take_over_ended_launches() -> void:
 			continue
 		# The folder's own name, which a claim of a folder with no lock changes.
 		var scope := "%s/%s" % [launches_scope(_game_key), folder.directory.get_file()]
+		_collect_unsent_session_ends(scope)
 		_collect_marker(scope)
 		var hit := _store.read(scope, FlockAnalyticsState.SPOOLED_EVENTS_KEY)
 		if hit.found:
@@ -235,3 +248,13 @@ func _collect_marker(scope: String) -> void:
 	_store.delete(scope, key)
 	if hit.found and typeof(hit.data) == TYPE_DICTIONARY:
 		_markers.append(hit.data)
+
+
+## Reads the unsent session ends at [param scope]; [method hand_over] deletes them there.
+func _collect_unsent_session_ends(scope: String) -> void:
+	var key := FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY
+	var hit := _store.read(scope, key)
+	if hit.found and typeof(hit.data) == TYPE_DICTIONARY:
+		for session_id in hit.data:
+			if typeof(hit.data[session_id]) == TYPE_DICTIONARY:
+				_unsent_session_ends[session_id] = FlockProviderBase._normalize(hit.data[session_id])

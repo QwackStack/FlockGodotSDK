@@ -227,9 +227,9 @@ extends Resource
 ## Sessions shorter than this are flagged as bounces.
 @export_range(0.0, 600.0, 1.0) var analytics_bounce_threshold_seconds: float = 10.0
 
-## Keep the live session on disk: its number between launches, and the marker
-## that reports a quit or a crash on the next launch. Off, neither is kept, so a
-## session ended by a quit or a crash stays open on the server.
+## Keep the live session on disk: its number between launches, the marker that
+## reports a quit or a crash on the next launch, and the ends not sent yet. Off, none
+## is kept, so a session ended by a quit or a crash stays open on the server.
 @export var analytics_persist_session: bool = true
 
 ## Sample and report frame-rate metrics.
