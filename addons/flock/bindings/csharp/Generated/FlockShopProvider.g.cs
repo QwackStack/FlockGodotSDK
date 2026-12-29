@@ -116,6 +116,46 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockPurchaseResult(o)));
         }
 
+        /// <summary>The value to attach to a store purchase <i>before the player pays</i>, so the store keeps whose it is: Google Play's obfuscated account id, or the App Store's app account token (it is a UUID). Redeeming the purchase as anyone else is then refused with <c>FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER</c>.</summary>
+        /// <remarks>
+        /// <para>Completes with a <c>String</c>, the same for a player every time, so the server is asked once per sign-in. Kept in memory only. Needs a signed-in player.</para>
+        /// </remarks>
+        public async Task<FlockResult<string>> GetStoreAccountTokenAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("get_store_account_token").AsGodotObject();
+            return new FlockResult<string>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => v.AsString());
+        }
+
+        /// <summary>Delivers a shop item the signed-in player bought in Google Play: Flock asks Google whether <paramref name="purchaseToken"/> is a paid purchase of <paramref name="productId"/>, then grants the item. Both are the store's, exactly as it gave them; <paramref name="shopItemId"/> is the shop item's (<c>FlockShopItem.Id</c>).</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockPurchaseResult"/>, as <c>PurchaseAsync</c> does.</para>
+        /// <para><b>One-time products only, one at a time.</b> Sell no subscriptions this way and leave multi-quantity purchases off in the store: a renewal or a second unit is not delivered.</para>
+        /// <para><b>Finish the store's purchase only once this succeeds.</b> After any failure leave it unfinished, whatever <c>FlockError.IsPermanentlyRefused</c> says: the player has paid the store, and <c>FlockError.Hint</c> says what to do. Flock acknowledges the purchase to Google; consuming it, so the player can buy the product again, is the game's.</para>
+        /// <para><b>Safe to call again:</b> one store purchase is delivered once, and a repeat answers what the first delivered. So it is also sent again by itself when no answer came or the server failed, up to <c>FlockConfig.MaxAttempts</c> sends, until the game cancels it or the player signs out or changes. Never queued offline.</para>
+        /// <para>A failure that may still have delivered has <c>FlockError.OutcomeUnknown</c> set: redeem it again while the player who paid is signed in. The server records the sale itself, so do not record it with <c>FlockClient.Analytics.RecordTransactionAsync()</c>.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockPurchaseResult>> RedeemGooglePlayPurchaseAsync(string shopItemId, string productId, string purchaseToken, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("redeem_google_play_purchase", shopItemId, productId, purchaseToken).AsGodotObject();
+            return new FlockResult<FlockPurchaseResult>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockPurchaseResult(o)));
+        }
+
+        /// <summary>Delivers a shop item the signed-in player bought in the App Store, by the store's <paramref name="transactionId"/>, exactly as it gave it. Everything else is as <c>RedeemGooglePlayPurchaseAsync</c> describes, but finishing the transaction is all the game's: do it once this succeeds.</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockPurchaseResult"/>.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockPurchaseResult>> RedeemAppStorePurchaseAsync(string shopItemId, string transactionId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("redeem_app_store_purchase", shopItemId, transactionId).AsGodotObject();
+            return new FlockResult<FlockPurchaseResult>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockPurchaseResult(o)));
+        }
+
         /// <summary>Consumes one entry the player owns, granting whatever it carries. To use one of an item without reading the inventory first, call <c>ConsumeOneAsync</c>.</summary>
         /// <remarks>
         /// <para>Completes with a <see cref="FlockConsumeResult"/>. The row comes back updated rather than removed — consuming marks it used and stamps the time.</para>

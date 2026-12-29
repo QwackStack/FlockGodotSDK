@@ -213,7 +213,8 @@ namespace Flock
         /// <summary>
         /// True when a purchase, a consume or a grant of funds may have gone through even though it failed. Read
         /// the wallet and the inventory before offering the same thing again. True as well when the game cancelled
-        /// a call that writes after it was sent.
+        /// a call that writes after it was sent. A store purchase's redemption sets it too: leave the store's purchase
+        /// unfinished and redeem it again.
         /// </summary>
         public bool OutcomeUnknown { get; }
 

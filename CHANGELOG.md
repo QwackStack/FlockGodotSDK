@@ -5,6 +5,26 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.22.0] - 2026-12-29
+
+A game can sell in Google Play and the App Store: Flock checks the purchase with the store and delivers the item.
+
+### Added
+
+- `Flock.shop.redeem_google_play_purchase()` and `Flock.shop.redeem_app_store_purchase()`: deliver a shop item the player
+  paid for in the store, from the ids the store gave the game. They work with any store plugin. One store purchase is
+  delivered once, so they are safe to call again, and are sent again by themselves when no answer came.
+- `Flock.shop.get_store_account_token()`: the value to attach to a store purchase before the player pays, so it is
+  delivered to no other player.
+
+### Changed
+
+- The fixes for store purchase failures, and for `shop.real_currency_needs_checkout`, name the calls to use.
+
+### Fixed
+
+- `purchase()` called after Flock's node was freed now answers with a failure instead of never answering.
+
 ## [1.21.1] - 2026-12-28
 
 ### Fixed

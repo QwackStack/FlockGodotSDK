@@ -175,8 +175,8 @@ func _stopped_for_cancel_or_player_change(out: FlockRequest, sign_in: int) -> bo
 ##
 ## [b]That refusal is the one failure known to have changed nothing:[/b] the
 ## server checks the token before the route does anything. Every other failure is
-## the answer here; only a purchase is sent again after one, under its key, by the
-## shop provider. The renewal and the second send are
+## the answer here; only a purchase, under its key, and a store purchase's redemption are
+## sent again after one, by the shop provider. The renewal and the second send are
 ## [method _on_attempt_done]'s, so nothing is sent for a player who signed out or
 ## changed meanwhile, nor once the game cancelled [param caller], the call it holds.
 func _send_money(endpoint_key: String, body: Variant, path_params: Dictionary = {},

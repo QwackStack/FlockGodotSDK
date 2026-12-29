@@ -91,8 +91,89 @@ foreach (FlockShopItem item in shop.ShopItems)
 
 The payment providers' names are constants on `FlockShopItem` too: the two stores above, and
 `PAYMENT_PROVIDER_STRIPE`, `PAYMENT_PROVIDER_TAP` and `PAYMENT_PROVIDER_MOYASAR` for web checkout. The
-server does not list which of them an item can be paid with. This version reads real-money items; it has
-no call that buys one yet.
+server does not list which of them an item can be paid with.
+
+## Google Play and App Store purchases
+
+The player pays through a store plugin of your choice, and Flock delivers the item: it asks the store
+whether the purchase is real, paid and for that item. Connect the store under Monetization > Payments in the dashboard,
+and enter the item's product id for it under Store product IDs.
+
+```gdscript
+# Your store plugin reports a paid purchase. All three ids are text.
+func _on_google_play_purchase(shop_item_id: String, product_id: String, purchase_token: String) -> void:
+    var redeemed: FlockResult = await Flock.shop.redeem_google_play_purchase(shop_item_id, product_id, purchase_token).completed
+    if redeemed.ok:
+        finish_store_purchase(purchase_token)   # only now: consume it if the player can buy it again
+    else:
+        print(redeemed.error.describe())        # leave the store's purchase unfinished
+```
+
+```csharp
+FlockResult<FlockPurchaseResult> redeemed =
+    await FlockClient.Shop.RedeemGooglePlayPurchaseAsync(shopItemId, productId, purchaseToken);
+if (redeemed.Ok)
+    FinishStorePurchase(purchaseToken);   // only now: consume it if the player can buy it again
+else
+    GD.Print(redeemed.Error);             // leave the store's purchase unfinished
+```
+
+| Call | The ids it takes, exactly as the store gave them |
+|---|---|
+| `Flock.shop.redeem_google_play_purchase(shop_item_id, product_id, purchase_token)` | Google Play's product id and purchase token |
+| `Flock.shop.redeem_app_store_purchase(shop_item_id, transaction_id)` | The App Store's transaction id |
+
+`shop_item_id` is Flock's id for the item (`FlockShopItem.id`). Both answer a `FlockPurchaseResult`, as `purchase()` does,
+and deliver to the signed-in player, so redeem while the player who paid is signed in.
+
+**One-time products only, one at a time.** Sell no subscriptions this way, and leave multi-quantity purchases off in the store:
+a renewal, or a second unit in one purchase, is not delivered.
+
+**Finish the store's purchase only after the redemption succeeds**, whatever the failure: the player has already paid.
+
+- **Google Play:** Flock acknowledges the purchase itself. Consume it with your plugin if the player can buy the product
+  again. Google refunds a purchase nobody acknowledged after three days.
+- **App Store:** finish the transaction with your plugin.
+
+**At every launch, once the player is signed in, redeem what the store still lists as unfinished.** Find the
+shop item by the store's product id, in each item's `store_product_ids`. That is how a purchase cut
+off by a crash or a lost connection is delivered. It is safe: one store purchase is delivered once, and redeeming it
+again answers what the first redemption delivered.
+
+**Tell the store who is paying.** The store's account belongs to the device, so on a device several players share the store can list
+one player's unfinished purchase while another is signed in. Before the store's payment screen opens, read the player's account
+token and hand it to your plugin, as Google Play's obfuscated account id or the App Store's app account token. Flock then
+refuses the purchase to every other player (`payment_provider.receipt_belongs_to_another_player`), instead of delivering it to
+whoever redeems it first.
+
+```gdscript
+var token: FlockResult = await Flock.shop.get_store_account_token().completed
+if token.ok:
+    start_store_purchase(product_id, token.value)   # your plugin's call
+```
+
+```csharp
+FlockResult<string> token = await FlockClient.Shop.GetStoreAccountTokenAsync();
+if (token.Ok)
+    StartStorePurchase(productId, token.Value);   // your plugin's call
+```
+
+A redemption is sent again by itself when no answer comes, the store is out of reach or the server fails, up to `max_attempts` sends, until the
+game cancels it or the player signs out or changes. When it may have gone through and nobody knows,
+`error.outcome_unknown` is true: leave the store's purchase unfinished and redeem it again. That holds for a redemption
+the game cancels too. Redemptions are never
+queued offline.
+
+| Failure | What to do |
+|---|---|
+| `payment_provider.receipt_pending` | Google is still waiting for the player's payment. Redeem it again later. |
+| `payment_provider.store_unavailable` | The store was busy or down. Redeem it again later. |
+| `payment_provider.receipt_invalid` | The store did not confirm the purchase; `error.message` says why. A store's bad moment, or a wrong package name or bundle id, can clear: do what `error.hint()` says. A refunded or cancelled purchase does not. |
+| `payment_provider.receipt_belongs_to_another_player` | Another player bought it or already redeemed it. Leave it unfinished until the player who bought it signs in. |
+| `payment_provider.receipt_product_mismatch` | Redeem it for the shop item that sells that store product, or correct the item's product id in the dashboard. |
+| `payment_provider.provider_not_found`, `store_credentials_rejected`, `credentials_unreadable` | The game's store setup needs fixing; `error.hint()` says where. The purchase redeems once it is. |
+
+Flock's server records the sale itself: do not record it with `Flock.analytics.record_transaction()`, or it counts twice.
 
 ## Buying, consuming and the inventory
 

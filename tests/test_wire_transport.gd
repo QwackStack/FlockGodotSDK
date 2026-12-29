@@ -19,7 +19,7 @@ func _endpoints(t) -> void:
 	t.section("FlockEndpoints")
 
 	t.test("the table covers the whole /v1 surface")
-	t.equal(FlockEndpoints.ALL.size(), 118)
+	t.equal(FlockEndpoints.ALL.size(), 120)
 
 	t.test("every entry is complete and well-formed")
 	var valid_shapes := [
@@ -94,7 +94,7 @@ func _endpoints(t) -> void:
 	t.test("a search is re-sent after a lost answer: the re-send is refused as already queued and replaces it")
 	t.check(FlockEndpoints.get_endpoint("create_ticket")["retryable"])
 
-	t.test("the non-retryable set is exactly these twenty-nine and nothing else")
+	t.test("the non-retryable set is exactly these thirty and nothing else")
 	# Named rather than counted: a count would pass just as happily if nineteen
 	# entirely different routes had been flipped. `schedule_notification` joined in
 	# N2 — a re-send is a second reminder the game can never cancel.
@@ -108,7 +108,8 @@ func _endpoints(t) -> void:
 	# hand-over is refused (session not found, not the host). Two joined in 1.15.0:
 	# a second kick is refused (not in the session) after the first worked, and a
 	# second quick join may move the player out of the session the first seated
-	# them in, once it is full.
+	# them in, once it is full. `validate_receipt` joined in 1.22.0: the shop sends it
+	# again itself, keeping what an earlier send left unknown.
 	var expected := [
 		"add_game_funds", "perform_transaction", "consume_inventory_entry",
 		"player_link_device", "player_link_email", "player_link_oauth", "player_unlink",
@@ -120,6 +121,7 @@ func _endpoints(t) -> void:
 		"create_party", "kick_party_member", "transfer_party_leadership", "disband_party",
 		"create_multiplayer_session", "end_multiplayer_session", "transfer_session_host",
 		"kick_multiplayer_session_player", "quick_join_multiplayer_session",
+		"validate_receipt",
 	]
 	var non_retryable: Array[String] = []
 	for key in FlockEndpoints.ALL:

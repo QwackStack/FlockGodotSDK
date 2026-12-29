@@ -55,7 +55,10 @@ const PAYMENTS_PAGE := "Monetization > Payments in the dashboard"
 ## A receipt the store has not settled yet is never finished at the store, so it
 ## comes back to be sent again.
 const SEND_THE_RECEIPT_AGAIN_LATER := "leave the store's purchase unfinished and redeem the same " \
-	+ "receipt again later."
+	+ "receipt again later with " + REDEEM_CALLS + "."
+
+## The calls that redeem a store's purchase.
+const REDEEM_CALLS := "`Flock.shop.redeem_google_play_purchase()` or `Flock.shop.redeem_app_store_purchase()`"
 
 ## Google refunds a purchase nobody finished within three days, so a fix the
 ## studio makes has that long to save the sale.
@@ -66,7 +69,7 @@ const GOOGLE_REFUNDS_UNFINISHED := "Google Play refunds a purchase left unfinish
 ## store, and nothing was kept.
 const PAID_IN_THE_STORE_ALREADY := " If this came from redeeming a store receipt, the player has " \
 	+ "already paid the store: leave the store's purchase unfinished, and the same receipt redeems " \
-	+ "once this is fixed. " + GOOGLE_REFUNDS_UNFINISHED
+	+ "once this is fixed, with " + REDEEM_CALLS + ". " + GOOGLE_REFUNDS_UNFINISHED
 
 ## A store refusing the game's own keys is fixed by the studio, never by the player.
 const STORE_KEYS_FIX := "check the App Store or Google Play keys under " + PAYMENTS_PAGE \
@@ -224,7 +227,8 @@ const HINTS := {
 		+ "(`FlockShopItem.id`), not an inventory entry's.",
 	FlockError.CANCELLED:
 		"Nothing needs fixing if the game cancelled this call or the player signed out; otherwise "
-		+ "make the call again.",
+		+ "make the call again. If it was redeeming a store purchase, redeem it again "
+		+ "while the player who paid is signed in.",
 	FlockError.VALIDATION_FAILED:
 		"The server rejected the request as malformed. An SDK-side bug rather than a player one.",
 	FlockError.RATE_LIMITED:
@@ -343,7 +347,9 @@ const HINTS := {
 		"This item is priced in a currency the game's currency config lists as real money, and "
 		+ "`Flock.shop.purchase()` only spends game currencies from the player's wallet. Check "
 		+ "`FlockShopItem.is_real_money` before calling it, and leave such an item out of what the "
-		+ "game sells this way. To sell it for game currency, price it in a game currency in the dashboard.",
+		+ "game sells this way. To sell it for real money, let the player pay in Google Play or the App "
+		+ "Store and deliver it with " + REDEEM_CALLS + ". To sell it for game currency, price it in a "
+		+ "game currency in the dashboard.",
 
 	# ── Payments: store receipts, web checkouts and the purchase reads ──────
 	"payment_provider.receipt_invalid":
@@ -367,7 +373,7 @@ const HINTS := {
 	"payment_provider.store_unavailable":
 		"Flock could not ask the store about this receipt: the store was busy, down or out of reach, "
 		+ "or Flock could not get its own Google token just then. Nothing is known about the purchase "
-		+ "yet and nothing was granted, and it is neither a fake receipt nor a setting, so "
+		+ "yet and this call granted nothing, and it is neither a fake receipt nor a setting, so "
 		+ SEND_THE_RECEIPT_AGAIN_LATER,
 	"payment_provider.store_credentials_rejected":
 		"The store refused this game's own keys, so the receipt could not be checked; it may well be "
@@ -386,7 +392,7 @@ const HINTS := {
 		+ "for another Flock player, so leave it unfinished until that player signs in on this "
 		+ "device; or the game set a value of its own as the store's account token (Google Play's "
 		+ "obfuscated account id, the App Store's app account token), which Flock never matches: set "
-		+ "the player's Flock account token there, or the player id, or nothing. \"redeemed by "
+		+ "what `Flock.shop.get_store_account_token()` answers there. \"redeemed by "
 		+ "another player\": another player already redeemed this receipt, and it delivers nothing "
 		+ "more. Redeem a receipt while the player who bought it is signed in.",
 	"payment_provider.receipt_product_mismatch":

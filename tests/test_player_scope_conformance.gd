@@ -66,6 +66,8 @@ const METHOD_EXEMPT := {
 	"notifications.register_device_token": "a write: which player a token is remembered for, across a switch and a sign-out, is the N2 suite's",
 	"notifications.unregister_device_token": "a write, covered by the N2 suite",
 	"shop.purchase": "a write: never cached, queued or coalesced, covered by the P5 suite",
+	"shop.redeem_google_play_purchase": "a write: never cached, queued or coalesced; a player switch before it is sent again is the store purchases suite's",
+	"shop.redeem_app_store_purchase": "as redeem_google_play_purchase",
 	"shop.consume_one": "a write: never cached, queued or coalesced; a player switch while it reads or uses is the wallet and shop screen suite's",
 	"shop.get_owned_item_counts": "reads through get_my_inventory, specified here; a player switch between its pages is the wallet and shop screen suite's",
 	"shop.owns": "answers from get_owned_item_counts",
@@ -133,6 +135,13 @@ func _specs() -> Array:
 			"routes": func(player: String) -> Dictionary: return {"/v1/player_inventory/player/": [{"text": _inventory_page(player)}]},
 			"read": func(p, _kit) -> FlockRequest: return p.get_my_inventory(),
 			"owner": func(v) -> String: return "" if (v as FlockPlayerInventoryPage).items.is_empty() else (v as FlockPlayerInventoryPage).items[0].player_id,
+		},
+		{
+			"name": "shop.get_store_account_token", "file": "shop.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockShopProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/shop/account-token": [{"text": '{"player_id":"%s","account_token":"%s"}' % [player, player]}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_store_account_token(),
+			"owner": func(v) -> String: return v,
 		},
 		{
 			"name": "leaderboard.get_my_rank", "file": "leaderboard.gd", "clears_on_session_end": false,

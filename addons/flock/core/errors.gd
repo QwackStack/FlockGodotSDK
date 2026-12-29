@@ -287,9 +287,10 @@ var fix: String = ""
 
 ## True when a call that spends or grants may have gone through even though it
 ## failed: no answer came back, the server failed, or its answer could not be read.
-## Set by a purchase, a consume and a grant of funds, and by any call that writes when,
-## once it was sent, the game cancelled it or Flock's node left the scene tree. Read the
-## wallet and the inventory before offering the same thing again.
+## Set by a purchase, a store purchase's redemption, a consume and a grant of funds, and by
+## any call that writes when, once it was sent, the game cancelled it or Flock's node left the
+## scene tree. Read the wallet and the inventory before offering the same thing again; a
+## redemption is made again instead, the store's purchase left unfinished meanwhile.
 var outcome_unknown: bool = false
 
 

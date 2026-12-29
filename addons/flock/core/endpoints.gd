@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 118 rows — 117 distinct `/v1` operations plus the one documented alias row
+## 120 rows — 119 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 71, ENVELOPED_NULLABLE 2, PAGINATED 6, ROOT 39.
+## EMPTY 0, ENVELOPED 71, ENVELOPED_NULLABLE 2, PAGINATED 6, ROOT 41.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -127,6 +127,7 @@ const ALL := {
 	"end_session": {"method": "PATCH", "path": "/v1/analytics/sessions/{session_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	# Retryable: asking while a search for replacement players is open answers the session unchanged.
 	"find_session_replacement_players": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/backfill", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"get_account_token": {"method": "GET", "path": "/v1/shop/account-token", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"get_around_me": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/around-me", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_asset": {"method": "GET", "path": "/v1/asset/{asset_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_assets": {"method": "GET", "path": "/v1/asset", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
@@ -270,6 +271,8 @@ const ALL := {
 	# when either is dropped.
 	"update_player_data": {"method": "POST", "path": "/v1/game_command/update_player_data", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
 	"update_player_data_key": {"method": "POST", "path": "/v1/game_command/update_player_data_key", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
+	# Safe to send again, as one store purchase is delivered once; the shop does that, not the transport.
+	"validate_receipt": {"method": "POST", "path": "/v1/shop/validate-receipt", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"verify_join_token": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/verify-join-token", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# Held by the server until something changes. Sent only by FlockLiveUpdates, on its own
 	# HTTPRequest and never through the transport, so `retryable` is never read: the loop
