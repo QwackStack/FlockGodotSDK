@@ -79,6 +79,12 @@ namespace Flock
         /// <summary>Analytics consent was granted or revoked.</summary>
         public event Action<bool> ConsentChanged;
 
+        /// <summary>A web checkout was paid and Flock delivered it: one bought just now, one the game stopped waiting for, or one an earlier launch left that was still open when found. Raised once for each; read the wallet and the inventory again here. <paramref name="item"/> is null when the item can no longer be read. <paramref name="purchase"/> carries no wallet: see <c>FlockPurchaseResult.Wallet</c>.</summary>
+        public event Action<FlockShopItem, FlockPurchaseResult> PurchaseCompleted;
+
+        /// <summary>The player paid a phone's store for something Flock could not deliver; it is sent again later. Never raised by a web checkout, whose item Flock's server delivers itself, and so not raised by this version, which cannot start a phone's store.</summary>
+        public event Action<FlockUndeliveredPurchase> PurchaseNotDelivered;
+
         /// <summary>The player's unread count changed, as reported by the server. Edge-triggered per player, so an unchanged count after a refresh is silent while a different player's first count is always reported.</summary>
         public event Action<long> UnreadCountChanged;
 
@@ -106,6 +112,8 @@ namespace Flock
             hub.Connect("session_paused", Callable.From(() => FlockConvert.Raise(ref SessionPaused, handler => handler())));
             hub.Connect("session_resumed", Callable.From(() => FlockConvert.Raise(ref SessionResumed, handler => handler())));
             hub.Connect("consent_changed", Callable.From((Variant granted) => FlockConvert.Raise(ref ConsentChanged, handler => handler(granted.AsBool()))));
+            hub.Connect("purchase_completed", Callable.From((Variant item, Variant purchase) => FlockConvert.Raise(ref PurchaseCompleted, handler => handler(FlockConvert.Model(item, o => new FlockShopItem(o)), FlockConvert.Model(purchase, o => new FlockPurchaseResult(o))))));
+            hub.Connect("purchase_not_delivered", Callable.From((Variant purchase) => FlockConvert.Raise(ref PurchaseNotDelivered, handler => handler(FlockConvert.Model(purchase, o => new FlockUndeliveredPurchase(o))))));
             hub.Connect("unread_count_changed", Callable.From((Variant count) => FlockConvert.Raise(ref UnreadCountChanged, handler => handler(count.AsInt64()))));
             hub.Connect("notification_received", Callable.From((Variant notification) => FlockConvert.Raise(ref NotificationReceived, handler => handler(FlockConvert.Model(notification, o => new FlockNotification(o))))));
         }

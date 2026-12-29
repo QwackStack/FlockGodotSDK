@@ -134,6 +134,20 @@ signal session_resumed
 ## Analytics consent was granted or revoked.
 signal consent_changed(granted: bool)
 
+# ── Real-money purchases ─────────────────────────────────────────────────────
+# Both wired by FlockStoreProvider, and raised only while it is started.
+
+## A web checkout was paid and Flock delivered it: one bought just now, one the game stopped waiting
+## for, or one an earlier launch left that was still open when found. Raised once for each; read the
+## wallet and the inventory again here. [param item] is null when the item can no longer be read.
+## [param purchase] carries no wallet: see [member FlockPurchaseResult.wallet].
+signal purchase_completed(item: FlockShopItem, purchase: FlockPurchaseResult)
+
+## The player paid a phone's store for something Flock could not deliver; it is sent again later.
+## Never raised by a web checkout, whose item Flock's server delivers itself, and so not raised by this
+## version, which cannot start a phone's store.
+signal purchase_not_delivered(purchase: FlockUndeliveredPurchase)
+
 # ── Notifications ────────────────────────────────────────────────────────────
 # Both wired by FlockNotificationProvider, and both derived from reads the game
 # already makes: there is no realtime channel and the SDK never polls, so

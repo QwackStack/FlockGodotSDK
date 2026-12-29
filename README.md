@@ -260,7 +260,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 |---|---|---|
 | Configuration and startup | ✅ | ✅ |
 | HTTP transport, retry, reachability | ✅ | ✅ |
-| Events hub — 17 signals | ✅ | ✅ |
+| Events hub — 19 signals | ✅ | ✅ |
 | Offline snapshot cache | ✅ | ✅ |
 | Player sign-in — email, device, renewal, restoring a saved sign-in | ✅ | ✅ |
 | Encrypted sign-in storage | ✅ | ✅ |
@@ -272,6 +272,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Player data, templates, bans | ✅ | ✅ |
 | Writes, the offline write queue, money rules | ✅ | ✅ |
 | Shop, items (real-money ones with their store product ids), purchases, inventory, the wallet and what the player owns | ✅ | ✅ |
+| Real-money items paid on a web page, on desktop and the web, through Stripe, Moyasar or Tap | ✅ | ✅ |
 | Google Play and App Store purchases checked with the store and delivered, through any store plugin | ✅ | ✅ |
 | Leaderboards — boards, standings, rank, around-me | ✅ | ✅ |
 | Assets — library, downloads, textures, audio, binary cache | ✅ | ✅ |
@@ -298,7 +299,7 @@ each version is in the [CHANGELOG](CHANGELOG.md).
 
 Not in this release, and planned for the ones that follow:
 
-- **Payments**: starting a store purchase from the SDK, and web checkout.
+- **Payments**: starting a Google Play or App Store purchase from the SDK.
 - **Push tokens from the platform**: today the game passes the token its push plugin gives it.
 - **Assets**: lookup by name, preloading and download progress.
 - **Facebook and Discord sign-in.**

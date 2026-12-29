@@ -45,7 +45,7 @@ var _done: bool = false
 var _cancelled: bool = false
 
 ## True once a write made for this call has been sent, so cancelling it may come too late.
-## Set by [FlockHttpClient].
+## Set by [FlockHttpClient], and by [FlockStoreProvider] as a payment page opens.
 var _write_was_sent: bool = false
 
 ## Holds this handle alive between [method _complete] and the deferred emit.

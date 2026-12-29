@@ -322,8 +322,8 @@ func _real_money_items(t) -> void:
 		FlockShopItem.PAYMENT_PROVIDER_STRIPE, FlockShopItem.PAYMENT_PROVIDER_TAP, FlockShopItem.PAYMENT_PROVIDER_MOYASAR],
 		["apple_app_store", "google_play", "stripe", "tap", "moyasar"])
 
-	t.test("the refusal's fix names the field that tells these items apart")
-	t.check(FlockErrorHints.for_code(FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT).contains("FlockShopItem.is_real_money"))
+	t.test("the refusal's fix names the call that makes these items sellable")
+	t.check(FlockErrorHints.for_code(FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT).contains("Flock.store.start()"))
 
 	t.test("the wallet purchase of a real-money item is sent, and the server refuses it")
 	# Refused by the server, not by the SDK: its answer is the one that knows the currency config.

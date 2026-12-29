@@ -66,9 +66,10 @@ var price: int = 0
 var currency: String = ""
 
 ## Whether the item is paid with real money instead of the player's wallet, as the
-## server says. [code]Flock.shop.purchase()[/code] cannot buy such an item: the server
-## refuses it with [constant FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT]. False when
-## the server does not say.
+## server says. [method FlockShopProvider.purchase] buys such an item only once
+## [method FlockStoreProvider.start] was called; before that the server refuses it with
+## [constant FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT]. Show its price with
+## [method FlockStoreProvider.get_price_text]. False when the server does not say.
 var is_real_money: bool = false
 
 ## The item's product id in each store, by store name

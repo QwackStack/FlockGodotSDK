@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 120 rows — 119 distinct `/v1` operations plus the one documented alias row
+## 123 rows — 122 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 71, ENVELOPED_NULLABLE 2, PAGINATED 6, ROOT 41.
+## EMPTY 0, ENVELOPED 71, ENVELOPED_NULLABLE 2, PAGINATED 7, ROOT 43.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -164,6 +164,8 @@ const ALL := {
 	"get_player_template_by_name": {"method": "GET", "path": "/v1/player_template/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_player_template_player_data": {"method": "GET", "path": "/v1/player_template/{player_template_id}/player-data", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_player_templates": {"method": "GET", "path": "/v1/player_template", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_purchase": {"method": "GET", "path": "/v1/shop/purchases/{purchase_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"get_purchases": {"method": "GET", "path": "/v1/shop/purchases", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": true},
 	"get_player_unread_count": {"method": "GET", "path": "/v1/notification/unread_count", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_shop": {"method": "GET", "path": "/v1/shop/{shop_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"get_shop_by_name": {"method": "GET", "path": "/v1/shop/by-name/{name}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
@@ -246,6 +248,8 @@ const ALL := {
 	# Not retryable: every send creates a row, so a re-send after a reply lost in
 	# transit is a second reminder — and the game only ever learns one id to cancel.
 	"schedule_notification": {"method": "POST", "path": "/v1/notification/schedule", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
+	# Not retryable: a second send opens a second checkout, and the player could pay both.
+	"start_checkout": {"method": "POST", "path": "/v1/shop/checkout", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	# Not retryable: each start the server takes opens a session, so a re-send after a
 	# lost reply counts one play twice. The analytics provider tries a failed start
 	# again on its send interval, waiting longer after each one that may have reached

@@ -135,13 +135,14 @@ SCALARS = {
 # as unreachable), even though its statics alone would be emitted as C# statics on the script.
 #
 # Hand-written is also the better C# here: a static class with static methods, no interop at all.
-HAND_WRITTEN_MODELS = {"leaderboard_window.gd", "multiplayer_session_settings.gd", "match_rules.gd"}
+HAND_WRITTEN_MODELS = {"leaderboard_window.gd", "multiplayer_session_settings.gd", "match_rules.gd",
+                       "store_settings.gd"}
 
 # Models the GAME builds and passes in, rather than ones a response hands out. A wrapper around a
 # handle cannot be constructed from C#, so each is a hand-written plain C# class whose static
 # ToVariant builds the GDScript object (a null stays null); a parameter of the type is passed
 # through it. Each one's file is in HAND_WRITTEN_MODELS too.
-INPUT_MODELS = {"FlockMultiplayerSessionSettings", "FlockMatchRules"}
+INPUT_MODELS = {"FlockMultiplayerSessionSettings", "FlockMatchRules", "FlockStoreSettings"}
 
 # A GDScript parameter typed Variant because GDScript has no Dictionary that can be null, keyed by
 # (function, parameter): C# takes the type it holds, null meaning "keep", and sends a null as nil.
@@ -150,8 +151,10 @@ VARIANT_PARAMS = {("update", "data"): "Godot.Collections.Dictionary"}
 # Members written by hand in a partial class beside the generated one, as (class, member): the
 # generator leaves them out. FlockMultiplayerSession.approve_joining_player is typed and awaitable in
 # C# (FlockMultiplayerSessionApproval.cs), where a Callable could only answer at once.
-# FlockWallet.can_afford takes a FlockShopItem there (FlockWallet.cs), where it would take a Variant.
-HAND_WRITTEN_MEMBERS = {("FlockMultiplayerSession", "approve_joining_player"), ("FlockWallet", "can_afford")}
+# FlockWallet.can_afford (FlockWallet.cs) and FlockStoreProvider.get_price_text (FlockStoreSettings.cs)
+# take a FlockShopItem there, where they would take a Variant.
+HAND_WRITTEN_MEMBERS = {("FlockMultiplayerSession", "approve_joining_player"), ("FlockWallet", "can_afford"),
+                        ("FlockStoreProvider", "get_price_text")}
 
 # C# types that are values: a null default makes no `?` for them.
 VALUE_TYPES = {"long", "double", "bool", "Variant"}
@@ -164,6 +167,7 @@ PROVIDERS = [
     ("player", "FlockPlayerProvider", "player.gd",
      "Player data, writing it, the offline write queue behind it, and bans."),
     ("shop", "FlockShopProvider", "shop.gd", "Shops, what they sell, buying it and what a player owns."),
+    ("store", "FlockStoreProvider", "store.gd", "Taking real money, so the shop sells real-money items too."),
     ("leaderboard", "FlockLeaderboardProvider", "leaderboard.gd", "Boards, standings and where the player stands."),
     ("assets", "FlockAssetProvider", "assets.gd", "The game's asset library, its bytes, and the cache behind them."),
     ("analytics", "FlockAnalyticsProvider", "analytics.gd", "Sessions, events, transactions and crash reports."),
@@ -622,7 +626,7 @@ def emit_provider(member, class_name, filename, blurb, report):
 
     for m, body in bodies(src):
         name, raw, ret = m.group(1), m.group(2), m.group(3)
-        if name.startswith("_"):
+        if name.startswith("_") or (class_name, name) in HAND_WRITTEN_MEMBERS:
             continue
         doc = doc_above(src, m.start())
         sig, args = params_of(raw, consts, name)

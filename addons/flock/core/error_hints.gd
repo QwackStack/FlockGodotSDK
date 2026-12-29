@@ -227,7 +227,8 @@ const HINTS := {
 		+ "(`FlockShopItem.id`), not an inventory entry's.",
 	FlockError.CANCELLED:
 		"Nothing needs fixing if the game cancelled this call or the player signed out; otherwise "
-		+ "make the call again. If it was redeeming a store purchase, redeem it again "
+		+ "make the call again. When `outcome_unknown` is true it may still go through: read the "
+		+ "player's wallet and inventory before offering the same thing again. If it was redeeming a store purchase, redeem it again "
 		+ "while the player who paid is signed in.",
 	FlockError.VALIDATION_FAILED:
 		"The server rejected the request as malformed. An SDK-side bug rather than a player one.",
@@ -345,11 +346,10 @@ const HINTS := {
 		+ "currency template in the dashboard." + PAID_IN_THE_STORE_ALREADY,
 	"shop.real_currency_needs_checkout":
 		"This item is priced in a currency the game's currency config lists as real money, and "
-		+ "`Flock.shop.purchase()` only spends game currencies from the player's wallet. Check "
-		+ "`FlockShopItem.is_real_money` before calling it, and leave such an item out of what the "
-		+ "game sells this way. To sell it for real money, let the player pay in Google Play or the App "
-		+ "Store and deliver it with " + REDEEM_CALLS + ". To sell it for game currency, price it in a "
-		+ "game currency in the dashboard.",
+		+ "`Flock.shop.purchase()` takes real money only for the signed-in player, once "
+		+ "`Flock.store.start()` was called. If it was, buy again: the item became real money after the "
+		+ "game read it. On Android and iOS, let the player pay in the phone's store and deliver it with "
+		+ REDEEM_CALLS + ". To sell it for game currency, price it in a game currency in the dashboard.",
 
 	# ── Payments: store receipts, web checkouts and the purchase reads ──────
 	"payment_provider.receipt_invalid":
@@ -450,8 +450,8 @@ const HINTS := {
 		"The server could not tell which web checkout provider to use; the message says why. \"does "
 		+ "not open web checkouts\": the provider named is a store (apple_app_store, google_play) or "
 		+ "a name Flock does not know; name stripe, tap or moyasar, in lower case. \"Several payment "
-		+ "providers are active\": name one of those the message lists, or pause the others under "
-		+ PAYMENTS_PAGE + ".",
+		+ "providers are active\": name one of those the message lists in "
+		+ "`FlockStoreSettings.payment_provider`, or pause the others under " + PAYMENTS_PAGE + ".",
 	"shop.invalid_purchase_status":
 		"Purchases were listed by a status the server does not have, so nothing was read. Ask for "
 		+ "pending, paid, failed, expired or refunded, in lower case, or leave the status out for "
@@ -483,6 +483,15 @@ const HINTS := {
 		"No asset with that id in this game. Assets are addressed by id — read the ids from "
 		+ "`Flock.assets.get_all()` rather than hardcoding one, since a re-upload through the "
 		+ "dashboard keeps the id but a delete-and-re-add does not.",
+	"flock.store_not_available":
+		"On Android and iOS, let the player pay with a store plugin and deliver the purchase with "
+		+ REDEEM_CALLS + ". `Flock.store.start()` takes payments on a web page, on Windows, macOS, Linux "
+		+ "and the web; name `stripe`, `tap` or `moyasar` there, or no provider at all.",
+	"flock.payment_declined":
+		"Let the player buy again: that opens a new checkout. Unless the payment was refunded, the page that "
+		+ "opened may still take another card, so ask the player to close it first.",
+	"flock.checkout_expired":
+		"Let the player buy again: that opens a new checkout.",
 	"flock.asset_url_expired":
 		"The download link had expired. Links are signed for about eight minutes, and the SDK "
 		+ "already refetches the record and retries once — seeing this means the second link "

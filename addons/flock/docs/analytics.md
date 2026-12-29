@@ -268,7 +268,8 @@ of the commercial record of a purchase rather than behavioural telemetry, and is
 different basis. Gated, a player who opted out of analytics would silently stop generating the records
 a refund or a chargeback is resolved from. `FlockConfig.analytics_enabled` still switches them off.
 
-Purchases made with `Flock.shop.purchase()` and `purchase_for_player()` report themselves here automatically — you do not need to call
+A real-money item is recorded by Flock's server, not by the SDK: do not record one either. Other purchases
+made with `Flock.shop.purchase()` and `purchase_for_player()` report themselves here automatically — you do not need to call
 this for them. Each is recorded for the player who bought and that player's session, as they were when
 the purchase started, even if another player has signed in by the time it answers; a purchase made for
 another player with `purchase_for_player()` is recorded under that player. Unlike a call you make yourself, those automatic records wait for consent: while

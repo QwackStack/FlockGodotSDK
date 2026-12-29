@@ -84,6 +84,12 @@ var player: FlockPlayerProvider
 ## reading an inventory do when no player is named.
 var shop: FlockShopProvider
 
+## Taking real money, so [member shop] sells real-money items too. See [FlockStoreProvider].
+##
+## Off until the game calls [method FlockStoreProvider.start], and again after another
+## [method initialize].
+var store: FlockStoreProvider
+
 ## Boards, standings and where the player stands. See [FlockLeaderboardProvider].
 ##
 ## Reading a board's configuration or its standings needs no signed-in player;
@@ -324,7 +330,10 @@ func initialize(config: FlockConfig) -> FlockResult:
 	analytics._record_launch_events()
 	# Built after the player provider because it writes through to it: the wallet
 	# a purchase reports updates a row that provider may be holding an older copy of.
+	if store != null:
+		store.stop()
 	shop = FlockShopProvider.new(_http, _session, events, _cache, player, analytics)
+	store = FlockStoreProvider.new(_http, _session, events, shop)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
 	# The old loop listens for the session just replaced: stopped, so no answer to
@@ -384,6 +393,9 @@ func initialize(config: FlockConfig) -> FlockResult:
 ## so calling it from here is the one path that cannot lose the race.
 ## [method FlockAnalyticsProvider._shutdown] is idempotent, so both firing is fine.
 func _exit_tree() -> void:
+	# A purchase waiting for its payment page is answered, not left waiting for a node that is gone.
+	if store != null:
+		store.stop()
 	# A search still running would seat a player who has gone.
 	if multiplayer_service != null:
 		multiplayer_service._cancel_search_and_wait_briefly()
@@ -474,9 +486,9 @@ func sdk_version() -> String:
 ## Replaces the token store, for a game that keeps the sign-in somewhere of its
 ## own; null goes back to the store [method initialize] builds. Call [b]before[/b]
 ## [method initialize]; called after it, the sign-in starts over signed out.
-func set_token_store(store: FlockTokenStore) -> void:
-	_token_store_injected = store != null
-	_token_store = store if store != null or _config == null else _build_token_store(_config)
+func set_token_store(token_store: FlockTokenStore) -> void:
+	_token_store_injected = token_store != null
+	_token_store = token_store if token_store != null or _config == null else _build_token_store(_config)
 	if _session != null:
 		# Ends the old session's sign-in before dropping it, so a renewal still on
 		# its way is discarded rather than written into the session replacing it.
@@ -491,7 +503,7 @@ func set_token_store(store: FlockTokenStore) -> void:
 		# Every other provider holds the session too. Rebuilding only auth left
 		# them on the old one, so after a swap a read on any of them refused a
 		# player auth had just signed in, as "not signed in".
-		for provider in [game, game_config, player, shop, leaderboard,
+		for provider in [game, game_config, player, shop, store, leaderboard,
 				assets, analytics, notifications, multiplayer_service]:
 			if provider != null and "_session" in provider:
 				provider._session = _session
@@ -500,6 +512,9 @@ func set_token_store(store: FlockTokenStore) -> void:
 		if _live_updates != null:
 			_live_updates._stop()
 			_live_updates._session = _session
+		# Its payments waited for belonged to the old session's player.
+		if store != null:
+			store._end_earlier_sign_ins()
 		# Its party and session belonged to the old session's player.
 		if multiplayer_service != null:
 			multiplayer_service._end_what_an_ended_sign_in_held()

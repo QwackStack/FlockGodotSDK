@@ -32,7 +32,10 @@ var purchase_id: String = ""
 var item_type: String = ""
 
 ## The row the purchase created. Never null; an empty record when the item
-## granted its contents outright. Ask [method has_inventory_row] first.
+## granted its contents outright. Ask [method has_inventory_row] first. After a real-money
+## purchase paid on a web page only its [member FlockPlayerInventory.id] and
+## [member FlockPlayerInventory.shop_item_id] are filled: read the rest from
+## [method FlockShopProvider.get_my_inventory].
 var inventory: FlockPlayerInventory = null
 
 ## What the purchase granted immediately. Empty for a plain item, never null.
@@ -41,7 +44,9 @@ var granted: Array[FlockShopItemReward] = []
 ## Balances after the charge and any grant. Never null; an empty record when the
 ## purchase moved no currency. Ask [method has_wallet] first.
 ##
-## Carrying it is what lets a shop show the new balance without a second call.
+## Carrying it is what lets a shop show the new balance without a second call. A real-money
+## purchase paid on a web page never reports it, whatever it granted: read
+## [method FlockPlayerProvider.get_wallet].
 var wallet: FlockPlayerData = null
 
 ## The balances in [member wallet], by currency code. Never null; empty when
@@ -67,6 +72,22 @@ func has_wallet() -> bool:
 ## True when the purchase granted anything immediately.
 func has_grants() -> bool:
 	return not granted.is_empty()
+
+
+## The result of a purchase paid on a web page, which the server reports as one of the player's
+## purchases: its wallet is not part of that, and of its inventory row only the ids are.
+static func _from_paid(purchase: FlockPlayerPurchase) -> FlockPurchaseResult:
+	var result := FlockPurchaseResult.new()
+	result.purchase_id = purchase.id
+	result.item_type = purchase.item_type
+	result.granted = purchase.granted
+	result.inventory = FlockPlayerInventory.none()
+	if not purchase.player_inventory_id.is_empty():
+		result.inventory.id = purchase.player_inventory_id
+		result.inventory.shop_item_id = purchase.shop_item_id
+	result.wallet = FlockPlayerData.new()
+	result.balances = FlockWallet._from_row(result.wallet)
+	return result
 
 
 static func from_dict(dict: Dictionary) -> FlockPurchaseResult:

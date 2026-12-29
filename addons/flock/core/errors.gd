@@ -42,6 +42,19 @@ const INVALID_ARGUMENT := "flock.invalid_argument"
 const ITEM_NOT_OWNED := "flock.item_not_owned"
 ## The caller cancelled the request.
 const CANCELLED := "flock.cancelled"
+
+## Real money cannot be taken here: [method FlockStoreProvider.start] was called on a phone, whose
+## own store this version cannot start yet; the store is not started; or the device has no browser
+## to open the payment page in. The message says which.
+const STORE_NOT_AVAILABLE := "flock.store_not_available"
+
+## The payment failed, or it was refunded. After a failed one [member FlockError.outcome_unknown] is true:
+## the payment page may still take another card.
+const PAYMENT_DECLINED := "flock.payment_declined"
+
+## A checkout ended without being paid.
+const CHECKOUT_EXPIRED := "flock.checkout_expired"
+
 ## Anything not otherwise classified.
 const UNKNOWN := "flock.unknown"
 

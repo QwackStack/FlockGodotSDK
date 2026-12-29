@@ -52,13 +52,14 @@ if (wallet.Ok && owned.Ok)
 
 The wallet is read once per launch and kept: this game's purchases, consumes and grants of funds update it. For a
 balance changed elsewhere (another device, the dashboard, a dashboard trigger), call `Flock.player.clear_player_data_cache()` first.
-A `FlockWallet` you hold does not change; ask again after buying, or read the purchase's own
+A `FlockWallet` you hold does not change; ask again after buying, or read a wallet purchase's own
 `balances`. The inventory calls always ask the server.
 
 ## Items that cost real money
 
-`is_real_money` says an item is paid with real money instead of the player's wallet. `purchase()` cannot
-buy such an item: the server refuses it with `shop.real_currency_needs_checkout`. That refusal also drops the
+`is_real_money` says an item is paid with real money instead of the player's wallet. On desktop and the web,
+`purchase()` buys it [on a payment page](#paying-on-a-web-page) once `Flock.store.start()` was called. Without that the
+server refuses it with `shop.real_currency_needs_checkout`, which also drops the
 cached catalogue, so the next read carries the item's current `is_real_money`.
 
 ```gdscript
@@ -67,7 +68,7 @@ for item in shop.shop_items:
     if item.is_real_money:
         # "" when the item has no Google Play product id in the dashboard.
         var product_id: String = item.store_product_ids.get(FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY, "")
-        print(item.name, " costs real money, Google Play product: ", product_id)
+        print(item.name, " costs ", Flock.store.get_price_text(item), ", Google Play product: ", product_id)
     else:
         print(item.name, " costs ", item.price, " ", item.currency)
 ```
@@ -78,7 +79,7 @@ foreach (FlockShopItem item in shop.ShopItems)
     if (!item.IsRealMoney)
         GD.Print($"{item.Name} costs {item.Price} {item.Currency}");
     else if (item.StoreProductIds.TryGetValue(FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY, out var productId))
-        GD.Print($"{item.Name} costs real money, Google Play product: {productId}");
+        GD.Print($"{item.Name} costs {FlockClient.Store.GetPriceText(item)}, Google Play product: {productId}");
 }
 ```
 
@@ -86,12 +87,120 @@ foreach (FlockShopItem item in shop.ShopItems)
 |---|---|
 | `is_real_money` | The server's answer, from the real currencies in the game version's currency config. False when the server does not say (an older one). |
 | `store_product_ids` | The item's product id by store name, as entered in the dashboard: `PAYMENT_PROVIDER_APPLE_APP_STORE`, `PAYMENT_PROVIDER_GOOGLE_PLAY`. An item can have product ids without costing real money. |
-| `price` | For real money, the amount in the currency's smallest unit: 199 in USD is $1.99. For a game currency, whole units. |
+| `price` | For real money, the amount in the currency's smallest unit: 199 in USD is $1.99. For a game currency, whole units. `Flock.store.get_price_text(item)` writes either for the player: `USD 1.99`, `250 Gold`. |
 | `type` | `ITEM_TYPE_STANDARD` and `ITEM_TYPE_CONSUMABLE` are owned after buying, a consumable granting its rewards when consumed; `ITEM_TYPE_CURRENCY_PACK` grants them during the purchase. Other values can come later. |
 
 The payment providers' names are constants on `FlockShopItem` too: the two stores above, and
 `PAYMENT_PROVIDER_STRIPE`, `PAYMENT_PROVIDER_TAP` and `PAYMENT_PROVIDER_MOYASAR` for web checkout. The
 server does not list which of them an item can be paid with.
+
+## Paying on a web page
+
+On desktop and in a Web game, the player pays on the page of a payment gateway: Stripe, Moyasar or Tap. Connect one under
+Monetization > Payments in the dashboard, its webhook included: without the webhook a payment is delivered up to about 15 minutes
+late. Moyasar takes prices in SAR or USD and charges riyals; the others charge the item's own currency.
+
+**Never in a build sold on Steam:** Steam requires its own payments for anything bought inside the game.
+
+Start the store once a launch, and buy as you buy anything else:
+
+```gdscript
+var buying: FlockRequest
+
+func _ready() -> void:
+    Flock.events.purchase_completed.connect(_on_purchase_completed)
+    var started: FlockResult = await Flock.store.start().completed
+    if not started.ok:
+        push_warning(started.error.describe())
+
+func _on_buy_pressed(item: FlockShopItem) -> void:
+    show_waiting_for_payment()
+    buying = Flock.shop.purchase(item.id)   # opens the page, then waits
+    var bought: FlockResult = await buying.completed
+    hide_waiting_for_payment()
+    if not bought.ok:
+        show_message(bought.error.message)
+
+func _on_stop_waiting_pressed() -> void:   # the player closed the payment page
+    buying.cancel()
+
+func _on_purchase_completed(item: FlockShopItem, _purchase: FlockPurchaseResult) -> void:
+    refresh_shop_screen()   # paid and delivered: read the wallet and the inventory again
+```
+
+```csharp
+FlockClient.Events.PurchaseCompleted += (item, purchase) => RefreshShopScreen();
+FlockResult started = await FlockClient.Store.StartAsync();
+if (!started.Ok)
+    GD.PushWarning(started.Error.ToString());
+
+// Opens the page, then waits. Cancel stopWaiting (a CancellationTokenSource) when the player closed the payment page.
+FlockResult<FlockPurchaseResult> bought = await FlockClient.Shop.PurchaseAsync(item.Id, stopWaiting.Token);
+if (!bought.Ok)
+    ShowMessage(bought.Error.Message);
+```
+
+**Give the waiting screen a button that cancels.** Neither the game nor Flock sees the player close the payment page: Flock ends a
+checkout nobody paid an hour later at the earliest, once the gateway says it is dead, and after seven days at the latest.
+A checkout paid after the cancel is still delivered, and `purchase_completed` reports it.
+
+Flock's server hears from the gateway and delivers the item, so `purchase()` completes a little after the player paid.
+Its result has no wallet and `has_wallet()` is false: read the wallet again, as above.
+
+`start()` takes a `FlockStoreSettings`, whose every setting can be left as it is:
+
+| Setting | What it does |
+|---|---|
+| `payment_provider` | The gateway to pay through, such as `FlockShopItem.PAYMENT_PROVIDER_STRIPE`. Needed only when several are active in the dashboard: without it those purchases fail with `shop.webhook_provider_unknown`. |
+| `return_url`, `cancel_url` | Where the player's browser goes after paying, and after giving up. Set a page of your own: left empty, the player lands on Flock's dashboard site. Tap uses `return_url` for both. |
+| `open_payment_page` | A `Callable` given the page's address, to open it yourself. |
+| `check_every_seconds` | How often a waiting `purchase()` reads its checkout in the first hour; 3 by default. A checkout no call waits for is read once a minute. |
+
+**In a Web game, buy from the player's click.** The browser blocks a page opened too long after it (Chrome after
+about 5 seconds, others sooner), and the SDK cannot see that it did. To be safe on a slow connection, show the page behind a button of its own:
+
+```gdscript
+var payment_page := ""
+
+func _ready() -> void:
+    pay_button.pressed.connect(func() -> void:
+        pay_button.hide()
+        OS.shell_open(payment_page))
+    var settings := FlockStoreSettings.new()
+    settings.open_payment_page = func(address: String) -> void:
+        payment_page = address
+        pay_button.show()
+    await Flock.store.start(settings).completed
+```
+
+| Failure | What happened |
+|---|---|
+| `flock.payment_declined` | The payment failed, or the player cancelled it on the gateway's page. That page may still take another card, so ask the player to close it before buying again. |
+| `flock.checkout_expired` | The checkout ended without being paid. The player can buy again. |
+| `flock.store_not_available` | On Android or iOS, from `start()`: a phone's payments go through [its own store](#google-play-and-app-store-purchases). From `purchase()`: no browser could be opened. |
+| `flock.cancelled` | The game cancelled the call, `stop()` was called, or the player signed out or changed. |
+| `flock.invalid_argument` | The item is already being bought, or the store is already started. |
+
+`error.outcome_unknown` is true when the page had opened and may still be paid, after a declined card too. Flock then delivers the item if it is
+paid, unless `error.hint()` says the player should not pay.
+
+**A checkout still open is found again** when the player signs in with the store started, on any device, and
+`purchase_completed` reports it once it is paid. `Flock.store.restore()` looks at once, for a "Restore purchases"
+button. One already paid, declined or expired by then is not looked for: if it was paid, the item is in the wallet or the
+inventory the player sees next.
+
+To show the page and follow the payment yourself, use the single steps:
+
+| Call | What it answers |
+|---|---|
+| `Flock.shop.start_checkout(shop_item_id, provider, return_url, cancel_url)` | A `FlockCheckout` with the page's address. Sent once: after a failure no page was handed over, so call it again. |
+| `Flock.shop.get_purchase(purchase_id)` | A `FlockPlayerPurchase`: its `status`, price and what it granted. An older server can answer `shop.purchase_not_found` for a moment just after the checkout opened. |
+| `Flock.shop.get_purchases(status, page, limit)` | A page of the player's purchases, newest first; leave `status` empty for all. |
+
+`Flock.store.check_setup()` checks nothing on a web checkout, as that would mean opening one: its `not_checked` says how to
+try the gateway with its test card.
+
+Flock's server records the sale itself: do not record it with `Flock.analytics.record_transaction()`, or it counts twice.
 
 ## Google Play and App Store purchases
 
@@ -186,8 +295,8 @@ The catalogue is cached; **nothing player-side is** — an inventory read while 
 than answering a stale one. `get_items_by_shop(shop_id, patch_id)` lists only the items set to that
 game patch in the dashboard; leave `patch_id` empty for all of them.
 
-**A purchase is sent again when no answer comes or the server fails, and the player is charged once.** Each call to
-`purchase()` carries a key of its own, and the server answers a repeat of a key with the purchase it
+**A purchase from the wallet is sent again when no answer comes or the server fails, and the player is charged once.** (A web
+checkout is sent once.) Each call to `purchase()` carries a key of its own, and the server answers a repeat of a key with the purchase it
 already made. Up to `max_attempts` sends are made, with a growing wait (about two minutes with the default settings
 when nothing answers), and fewer when the game cancels the
 call or the player signs out or changes. Calling `purchase()` again is a new purchase with a new key.

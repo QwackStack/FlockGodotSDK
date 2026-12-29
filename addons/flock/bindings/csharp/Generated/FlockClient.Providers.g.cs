@@ -19,6 +19,7 @@ namespace Flock
         private static FlockGameConfigProvider _gameConfig;
         private static FlockPlayerProvider _player;
         private static FlockShopProvider _shop;
+        private static FlockStoreProvider _store;
         private static FlockLeaderboardProvider _leaderboard;
         private static FlockAssetProvider _assets;
         private static FlockAnalyticsProvider _analytics;
@@ -92,6 +93,20 @@ namespace Flock
                     _shop = new FlockShopProvider(current);
                 }
                 return _shop;
+            }
+        }
+
+        /// <summary>Taking real money, so the shop sells real-money items too.</summary>
+        public static FlockStoreProvider Store
+        {
+            get
+            {
+                GodotObject current = Provider("store");
+                if (_store == null || !_store.Wraps(current))
+                {
+                    _store = new FlockStoreProvider(current);
+                }
+                return _store;
             }
         }
 
@@ -201,6 +216,7 @@ namespace Flock
             _gameConfig = null;
             _player = null;
             _shop = null;
+            _store = null;
             _leaderboard = null;
             _assets = null;
             _analytics = null;

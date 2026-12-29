@@ -56,7 +56,7 @@ namespace Flock
         /// <summary>Which currency pays for it, as the game version's currency configuration names it. Not the same namespace a reward's <c>FlockShopItemReward.Code</c> is drawn from — an item is normally bought with a game currency and may grant a real one.</summary>
         public string Currency { get; }
 
-        /// <summary>Whether the item is paid with real money instead of the player's wallet, as the server says. <c>FlockClient.Shop.PurchaseAsync()</c> cannot buy such an item: the server refuses it with <c>FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT</c>. False when the server does not say.</summary>
+        /// <summary>Whether the item is paid with real money instead of the player's wallet, as the server says. <c>FlockShopProvider.PurchaseAsync</c> buys such an item only once <c>FlockStoreProvider.StartAsync</c> was called; before that the server refuses it with <c>FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT</c>. Show its price with <c>FlockStoreProvider.GetPriceText</c>. False when the server does not say.</summary>
         public bool IsRealMoney { get; }
 
         /// <summary>The item's product id in each store, by store name (<c>PAYMENT_PROVIDER_APPLE_APP_STORE</c>, <c>PAYMENT_PROVIDER_GOOGLE_PLAY</c>). Empty when none is set; a store with no constant here is kept too. Having product ids does not mean the item costs real money: <c>IsRealMoney</c> says that.</summary>

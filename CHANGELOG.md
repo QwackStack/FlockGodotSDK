@@ -5,6 +5,28 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.23.0] - 2026-12-29
+
+Desktop and Web games can sell for real money: the player pays on a web page, and Flock delivers the item.
+
+### Added
+
+- `Flock.store.start()`: after it, `Flock.shop.purchase()` buys real-money items too. It opens the payment page of the game's
+  gateway (Stripe, Moyasar or Tap) and completes once the player paid. `FlockStoreSettings` names the gateway, the
+  pages the browser returns to, and another way to show the page. On Android and iOS it is refused, as a phone's
+  payments go through its own store.
+- A checkout still open when the game closed is found again at the player's next sign-in, or with `Flock.store.restore()`.
+- Event `purchase_completed`, for a web checkout paid while the game runs, one found still open included. Event
+  `purchase_not_delivered` is for phone stores, and is not raised yet.
+- `Flock.store.get_price_text(item)`: an item's price as text to show, such as `SAR 4.59` or `250 Gold`.
+- `Flock.store.check_setup()`, `stop()`, `is_started()` and `is_web_checkout()`.
+- `Flock.shop.start_checkout()`, `get_purchase()` and `get_purchases()`, for a game that shows the payment page itself.
+- Error codes `flock.store_not_available`, `flock.payment_declined` and `flock.checkout_expired`.
+
+### Changed
+
+- The fix for `shop.real_currency_needs_checkout` names `Flock.store.start()`.
+
 ## [1.22.0] - 2026-12-29
 
 A game can sell in Google Play and the App Store: Flock checks the purchase with the store and delivers the item.
