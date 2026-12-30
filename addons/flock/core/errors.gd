@@ -43,9 +43,9 @@ const ITEM_NOT_OWNED := "flock.item_not_owned"
 ## The caller cancelled the request.
 const CANCELLED := "flock.cancelled"
 
-## Real money cannot be taken here: [method FlockStoreProvider.start] was called on a phone, whose
-## own store this version cannot start yet; the store is not started; or the device has no browser
-## to open the payment page in. The message says which.
+## Real money cannot be taken here: [method FlockStoreProvider.start] was called on iOS, whose store this
+## version cannot start yet; Google Play or its plugin is missing or did not answer; the store is not
+## started; or the device has no browser to open the payment page in. The message says which.
 const STORE_NOT_AVAILABLE := "flock.store_not_available"
 
 ## The payment failed, or it was refunded. After a failed one [member FlockError.outcome_unknown] is true:
@@ -54,6 +54,17 @@ const PAYMENT_DECLINED := "flock.payment_declined"
 
 ## A checkout ended without being paid.
 const CHECKOUT_EXPIRED := "flock.checkout_expired"
+
+## Google Play is waiting for the payment, such as cash at a shop or a parent's approval. The player does
+## not have the item yet: [signal FlockEvents.purchase_completed] reports it once it is paid.
+const PAYMENT_PENDING := "flock.payment_pending"
+
+## The player's Google account already owns this item, or a purchase of it is still to be delivered.
+const ITEM_ALREADY_OWNED := "flock.item_already_owned"
+
+## The phone's store does not sell the item: it has no product id there, or the store has no active
+## product with that id.
+const PRODUCT_NOT_IN_STORE := "flock.product_not_in_store"
 
 ## Anything not otherwise classified.
 const UNKNOWN := "flock.unknown"

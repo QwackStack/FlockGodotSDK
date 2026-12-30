@@ -2750,7 +2750,9 @@ func _lost_sessions_and_failed_starts(t) -> void:
 			["a timeout", [{"result_code": HTTPRequest.RESULT_TIMEOUT}, recorded_once], "", 1, false]]:
 		var paying := _kit(t, ROOT + "/transaction-again-" + str(case[0]).md5_text())
 		paying["config"].analytics_auto_start_session = false
-		paying["http"].retry_base_delay_seconds = 0.3
+		# Long where the test acts before the second try: on a busy computer a short one leaves first.
+		var retry_after := 2.0 if not case[2] in ["", "shop"] else 0.3
+		paying["http"].retry_base_delay_seconds = retry_after
 		paying["http"].retry_use_jitter = false
 		paying["http"].routes = {TRANSACTIONS: case[1]}
 		var paid: FlockRequest = paying["provider"]._record_transaction_for("p-1", "", 4.99, "USD", {}, true) \
@@ -2760,7 +2762,7 @@ func _lost_sessions_and_failed_starts(t) -> void:
 			paying["provider"].withdraw_consent()
 		elif case[2] == "cancel":
 			paid.cancel()
-		await t.create_timer(1.2).timeout
+		await t.create_timer(retry_after + 0.9).timeout
 		await t.settle()
 		t.equal(paying["http"].sent.filter(func(sent: Dictionary) -> bool: return TRANSACTIONS in str(sent["url"])).size(),
 			case[3], "%s: times sent" % [case[0]])
@@ -2810,7 +2812,7 @@ func _lost_sessions_and_failed_starts(t) -> void:
 	t.test("an end kept after the data was erased is sent once the erased one's request is over")
 	var behind := _kit(t, ROOT + "/end-behind-an-erased-one")
 	behind["config"].analytics_auto_start_session = false
-	behind["http"].retry_base_delay_seconds = 0.1
+	behind["http"].retry_base_delay_seconds = 1.0
 	behind["http"].max_attempts = 2
 	behind["http"].routes = {SESSIONS: [busy_end, taken]}
 	behind["provider"]._lost_session_ends = {"s-erased": {}}
@@ -2819,7 +2821,7 @@ func _lost_sessions_and_failed_starts(t) -> void:
 	behind["provider"].clear_local_data()
 	behind["provider"]._keep_lost_session_end("s-new", {})
 	behind["provider"]._send_lost_session_ends()
-	await t.create_timer(0.25).timeout
+	await t.create_timer(1.25).timeout
 	await t.settle()
 	t.equal(_patches_for(behind["http"], "s-new"), 1)
 	t.equal(_patches_for(behind["http"], "s-erased"), 1, "and the erased one never again")

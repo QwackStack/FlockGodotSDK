@@ -19,9 +19,14 @@ extends FlockProviderBase
 ## waits, reading the checkout until it is paid, declined or expired; Flock's server delivers the
 ## item. A checkout still open when the game closed is found again at the player's next sign-in.
 ##
-## [b]On Android and iOS [method start] is refused[/b] with [constant FlockError.STORE_NOT_AVAILABLE]:
-## the phone's own store must take the payment there, never a web page. Deliver such purchases with
-## [method FlockShopProvider.redeem_google_play_purchase] and [method FlockShopProvider.redeem_app_store_purchase].
+## [b]On Android the player pays in Google Play[/b], through the GodotGooglePlayBilling plugin the
+## game installs. Flock delivers the item and only then finishes the purchase in Google Play, so one
+## cut off by a crash or a lost connection is sent again by itself, and
+## [signal FlockEvents.purchase_completed] reports it.
+##
+## [b]On iOS [method start] is refused[/b] with [constant FlockError.STORE_NOT_AVAILABLE]: the App Store
+## must take the payment there, never a web page. Deliver such purchases with
+## [method FlockShopProvider.redeem_app_store_purchase].
 ##
 ## [b]A checkout is never opened twice for one call.[/b] A failure with
 ## [member FlockError.outcome_unknown] set may still be paid: its fix says what to read first.
@@ -99,21 +104,34 @@ var _look_again_seconds: float = 30.0
 ## The platform the game runs on. A test names another.
 var _platform: String = OS.get_name()
 
+## Google Play while started on Android; null on a web checkout.
+var _google_play: FlockGooglePlay = null
 
-func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents, shop: FlockShopProvider = null) -> void:
-	super(http, session, events)
+var _pump: FlockLifecyclePump
+
+
+func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents, shop: FlockShopProvider = null,
+		cache: FlockCache = null, pump: FlockLifecyclePump = null) -> void:
+	super(http, session, events, cache)
 	_shop = shop
+	_pump = pump
 
 
 # ── Starting and stopping ────────────────────────────────────────────────────
 
 ## Starts taking real money, once a launch, before or after sign-in: from then on
 ## [method FlockShopProvider.purchase] buys real-money items. [param settings] left null uses
-## the game's one active payment gateway and opens its page in the player's browser.
+## the game's one active payment gateway and opens its page in the player's browser. They are for a
+## web checkout: on Android the player pays in Google Play whatever they say.
 ##
 ## Completes with nothing. Refused while already started, and with
-## [constant FlockError.STORE_NOT_AVAILABLE] on a phone. Nothing is asked of the server about the
-## gateway: a game with none connected learns it at the first purchase.
+## [constant FlockError.STORE_NOT_AVAILABLE] on iOS. On a web checkout nothing is asked of the server
+## about the gateway: a game with none connected learns it at the first purchase.
+##
+## [b]On Android[/b] it completes once Google Play answered with the prices of the game's items.
+## Without the GodotGooglePlayBilling plugin it is refused. When Google Play or Flock cannot
+## be reached it fails with the reason and [b]stays started[/b], trying again every 30 seconds, so do
+## not call it again.
 ##
 ## [code]Flock.initialize()[/code] stops it, so call this again after one.
 func start(settings: FlockStoreSettings = null) -> FlockRequest:
@@ -123,10 +141,15 @@ func start(settings: FlockStoreSettings = null) -> FlockRequest:
 		return _refused(FlockError.INVALID_ARGUMENT, "The store is already started.",
 			"Call `Flock.store.start()` once a launch, or `Flock.store.stop()` before starting it with other settings.")
 	var chosen := settings if settings != null else FlockStoreSettings.new()
-	if _platform in ["Android", "iOS", "visionOS"] or chosen.payment_provider in _PHONE_STORES:
+	var on_android := _platform == "Android"
+	if _platform in ["iOS", "visionOS"] or (not on_android and chosen.payment_provider in _PHONE_STORES):
 		return FlockRequest._failed(FlockError.STORE_NOT_AVAILABLE,
-			"This version of the SDK cannot start a phone's own store, and a phone's payments must go through it.")
-	if not chosen.payment_provider.is_empty() and not chosen.payment_provider in _WEB_GATEWAYS:
+			"A phone's payments must go through its own store, and this version of the SDK starts only Google Play, on Android.")
+	if on_android and not Engine.has_singleton(FlockGooglePlay.PLUGIN):
+		return _refused(FlockError.STORE_NOT_AVAILABLE,
+			"Google Play is reached through the GodotGooglePlayBilling plugin, which this build does not have.",
+			FlockGooglePlay._FIX_NO_PLUGIN)
+	if not on_android and not chosen.payment_provider.is_empty() and not chosen.payment_provider in _WEB_GATEWAYS:
 		return _refused(FlockError.INVALID_ARGUMENT,
 			"`%s` is not a payment gateway Flock pays through." % [chosen.payment_provider],
 			"Leave `FlockStoreSettings.payment_provider` empty for the game's one active gateway, or name "
@@ -139,22 +162,35 @@ func start(settings: FlockStoreSettings = null) -> FlockRequest:
 	if not is_finite(_settings.check_every_seconds) or _settings.check_every_seconds <= 0.0:
 		_settings.check_every_seconds = _DEFAULT_CHECK_EVERY_SECONDS
 
-	_shop._buy_with_real_money = _buy
 	_events.signed_in.connect(_on_signed_in)
 	_events.signed_out.connect(_end_earlier_sign_ins)
 	_events.sign_in_expired.connect(_end_earlier_sign_ins)
-	_look_for_open_checkouts()
-	return FlockRequest._succeeded()
+	if not on_android:
+		_shop._buy_with_real_money = _buy
+		_look_for_open_checkouts()
+		return FlockRequest._succeeded()
+	_google_play = FlockGooglePlay.new(_http, _session, _events, _cache, _shop,
+		Engine.get_singleton(FlockGooglePlay.PLUGIN))
+	_shop._buy_with_real_money = _google_play.buy
+	if _pump != null:
+		_pump.resumed.connect(_on_resumed)
+	return _google_play.start()
 
 
 ## Stops taking real money. A purchase still waiting for its payment completes with
-## [constant FlockError.CANCELLED]; paid afterwards, it is still delivered, but
-## [signal FlockEvents.purchase_completed] does not report it.
+## [constant FlockError.CANCELLED]. Paid afterwards on a web page, it is still delivered, but
+## [signal FlockEvents.purchase_completed] does not report it; paid in Google Play, it is
+## delivered and reported once the store is started again with the same player signed in.
 func stop() -> void:
 	if _settings == null:
 		return
 	_settings = null
 	_shop._buy_with_real_money = Callable()
+	if _google_play != null:
+		_google_play.stop()
+		_google_play = null
+		if _pump != null:
+			_pump.resumed.disconnect(_on_resumed)
 	_events.signed_in.disconnect(_on_signed_in)
 	_events.signed_out.disconnect(_end_earlier_sign_ins)
 	_events.sign_in_expired.disconnect(_end_earlier_sign_ins)
@@ -171,7 +207,7 @@ func is_started() -> bool:
 
 ## True while started and paying on a gateway's web page, rather than in a phone's own store.
 func is_web_checkout() -> bool:
-	return is_started()
+	return is_started() and _google_play == null
 
 
 # ── What the shop screen shows ───────────────────────────────────────────────
@@ -179,11 +215,16 @@ func is_web_checkout() -> bool:
 ## The price of [param item] to show the player: [code]SAR 4.59[/code] for real money, which
 ## [member FlockShopItem.price] counts in the currency's smallest unit, and [code]250 Gold[/code]
 ## for a game currency. Empty for null.
+##
+## [b]On Android a real-money price is Google Play's own[/b], in the player's currency, as that is what
+## the player pays: empty until the store started, and for an item Google Play does not sell.
 func get_price_text(item: FlockShopItem) -> String:
 	if item == null:
 		return ""
 	if not item.is_real_money:
 		return "%d %s" % [item.price, item.currency]
+	if _platform == "Android":
+		return _google_play.price_text(item) if _google_play != null else ""
 	var currency := item.currency.to_upper()
 	if currency in _WHOLE_UNIT_CURRENCIES:
 		return "%s %d" % [currency, item.price]
@@ -200,11 +241,18 @@ func get_price_text(item: FlockShopItem) -> String:
 ## one that is paid is reported by [signal FlockEvents.purchase_completed]. The same happens by
 ## itself at every sign-in.
 ##
-## Completes with a [FlockStoreRestore], once the open checkouts are found, not once they end.
+## On Android it asks Google Play what the player's Google account bought. A purchase Flock had not
+## delivered yet is delivered and reported by the event; a one-time item bought earlier, such as before
+## the game was installed again, is in [member FlockStoreRestore.restored].
+##
+## Completes with a [FlockStoreRestore]: on a web checkout once the open checkouts are found, not
+## once they end.
 func restore() -> FlockRequest:
 	var refused := _refusal("Restoring purchases")
 	if refused != null:
 		return refused
+	if _google_play != null:
+		return _google_play.restore()
 	var out := FlockRequest.new()
 	_list_open_checkouts(out, _session._sign_in_number(), 1)
 	return out
@@ -214,11 +262,15 @@ func restore() -> FlockRequest:
 ## money. Buys nothing.
 ##
 ## Completes with a [FlockStoreSetupCheck]. On a web checkout nothing can be asked without
-## opening one, so its [member FlockStoreSetupCheck.not_checked] says how to try the gateway.
+## opening one, so its [member FlockStoreSetupCheck.not_checked] says how to try the gateway. On
+## Android it looks every real-money item up in Google Play, and has Flock's server ask Google about a
+## made-up purchase, which shows whether the keys in the Flock dashboard work.
 func check_setup() -> FlockRequest:
 	var refused := _refusal("Checking the store's setup")
 	if refused != null:
 		return refused
+	if _google_play != null:
+		return _google_play.check_setup()
 	var check := FlockStoreSetupCheck.new()
 	check.not_checked = _NOT_CHECKED_ON_THE_WEB
 	return FlockRequest._succeeded(check)
@@ -297,7 +349,7 @@ func _read_until_it_ends(purchase_id: String, shop_item_id: String, item: FlockS
 
 
 func _read_in_a_moment(checkout: OpenCheckout) -> void:
-	var tree := _http.get_tree() if is_instance_valid(_http) and _http.is_inside_tree() else null
+	var tree := _tree()
 	if tree == null:
 		_end_unread(checkout, FlockHttpClient._left_the_tree_failure().error)
 		return
@@ -412,11 +464,23 @@ func _stop_waiting(checkout: OpenCheckout, why: String) -> void:
 # ── Sign-ins ─────────────────────────────────────────────────────────────────
 
 func _on_signed_in(_info: FlockAuthInfo) -> void:
-	_look_for_open_checkouts()
+	if _google_play != null:
+		_end_earlier_sign_ins()
+		_google_play.catch_up()
+	else:
+		_look_for_open_checkouts()
+
+
+## A payment left pending can be paid while the game is in the background.
+func _on_resumed(_away_seconds: float) -> void:
+	_google_play.catch_up()
 
 
 ## A sign-in that ended takes its waits and reads with it.
 func _end_earlier_sign_ins() -> void:
+	if _google_play != null:
+		_google_play._session = _session  # a game that sets a token store replaces it
+		_google_play.end_earlier_sign_ins()
 	var sign_in := _session._sign_in_number()
 	for checkout: OpenCheckout in _open.values():
 		if checkout.sign_in != sign_in:
@@ -435,7 +499,7 @@ func _look_for_open_checkouts() -> void:
 	_when_done(restore(), func(found: FlockResult) -> void:
 		if found.ok or found.error_code() == FlockError.CANCELLED:
 			return
-		var tree := _http.get_tree() if is_instance_valid(_http) and _http.is_inside_tree() else null
+		var tree := _tree()
 		if tree != null and (found.error.is_transient() or found.error_code() in _READ_AGAIN_AFTER):
 			# Such as a launch with no connection: looked for again until the list answers.
 			tree.create_timer(_look_again_seconds, true, false, true).timeout.connect(func() -> void:

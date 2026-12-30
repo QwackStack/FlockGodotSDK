@@ -314,7 +314,7 @@ namespace Flock
             set => Resource.Set("analytics_fps_sample_interval_seconds", Variant.From(value));
         }
 
-        /// <summary>Record the SDK's own events: <c>session_end</c>, <c>app_open</c>, <c>first_launch</c>, <c>app_update</c> and <c>screen_view</c>. Off, it records none of them (sessions are still started and ended, and screens still counted); the game's own events still carry the <c>flock_</c> parameters.</summary>
+        /// <summary>Record the SDK's own events: <c>session_end</c>, <c>app_open</c>, <c>first_launch</c>, <c>app_update</c>, <c>screen_view</c> and <c>store_purchase</c>. Off, it records none of them (sessions are still started and ended, and screens still counted); the game's own events still carry the <c>flock_</c> parameters.</summary>
         public bool AnalyticsSendDefaultEvents
         {
             get => Resource.Get("analytics_send_default_events").AsBool();

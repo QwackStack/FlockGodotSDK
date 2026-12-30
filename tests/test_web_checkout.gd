@@ -199,15 +199,15 @@ func _steps(t) -> void:
 func _starting(t) -> void:
 	t.section("Web checkout — starting the store")
 
-	t.test("a phone is refused, whatever gateway is named, and so is a phone's store anywhere")
-	for case in [["Android", ""], ["iOS", ""], ["Android", "stripe"], ["Windows", "google_play"], ["Web", "apple_app_store"]]:
+	t.test("iOS is refused, whatever gateway is named, and so is a phone's store on a desktop or the web")
+	for case in [["iOS", ""], ["visionOS", "stripe"], ["Windows", "google_play"], ["Web", "apple_app_store"]]:
 		var kit := _kit(t, [], {}, true, false)
 		kit["store"]._platform = case[0]
 		var settings := FlockStoreSettings.new()
 		settings.payment_provider = case[1]
 		var refused: FlockResult = await t.await_request(kit["store"].start(settings))
 		t.equal(refused.error_code(), FlockError.STORE_NOT_AVAILABLE, str(case))
-		t.check(refused.error.hint().contains("redeem_google_play_purchase"), refused.error.hint())
+		t.check(refused.error.hint().contains("redeem_app_store_purchase"), refused.error.hint())
 		t.check(not kit["store"].is_started())
 
 	t.test("a name Flock does not pay through is refused, letter case included")

@@ -126,6 +126,31 @@ var _analytics: FlockAnalyticsProvider = null
 
 # ── The catalogue ────────────────────────────────────────────────────────────
 
+## Reads [param item]'s shop from the server, never from the cache, and completes with the item as it is
+## sold now: a store is about to take real money for it. Fails, and drops the cached shops, when the
+## shop is switched off or no longer lists it, or sells it for a game currency.
+func _read_item_for_sale(item: FlockShopItem) -> FlockRequest:
+	var out := FlockRequest.new()
+	_when_done(_send("get_shop", null, {"shop_id": item.shop_id}, {}, false), func(read: FlockResult) -> void:
+		if not read.ok and read.error_code() != FlockError.SHOP_SHOP_NOT_FOUND:
+			out._complete(read)
+			return
+		if read.ok and not read.value is Dictionary:
+			out._complete(FlockResult.fail(FlockError.INVALID_RESPONSE, "The server's answer held no shop."))
+			return
+		var listed: Array = _remember(FlockShop.from_dict(read.value)).shop_items if read.ok else []
+		var now: Array = listed.filter(func(other: FlockShopItem) -> bool: return other.id == item.id)
+		if not now.is_empty() and now[0].is_real_money:
+			out._complete(FlockResult.success(now[0]))
+			return
+		clear_cache()
+		out._complete(FlockResult.fail(FlockError.SHOP_ITEM_NOT_FOR_SALE,
+			"The shop no longer sells `%s`, so nothing was bought." % [item.name]) if now.is_empty()
+			else FlockResult.fail(FlockError.SHOP_NOT_A_REAL_CURRENCY_ITEM,
+			"`%s` is now sold for a game currency, so no payment was started." % [item.name])))
+	return out
+
+
 ## A page of this game's shops.
 ##
 ## Each shop arrives with its items nested inside it, so this one call is
@@ -272,14 +297,21 @@ func get_item(shop_item_id: String) -> FlockRequest:
 ## game reads next comes from the server.
 ##
 ## [b]A real-money item ([member FlockShopItem.is_real_money])[/b] is bought once
-## [method FlockStoreProvider.start] was called: the player pays on the gateway's web page, and
+## [method FlockStoreProvider.start] was called. The server records the sale itself, so nothing is
+## recorded in analytics here. Before the store is started the server refuses it with
+## [code]shop.real_currency_needs_checkout[/code].
+##
+## [i]On Android[/i] the player pays in Google Play, one purchase at a time. This completes once Flock
+## delivered the item, or with [constant FlockError.CANCELLED] when the player closed the payment
+## screen, [constant FlockError.PAYMENT_PENDING], [constant FlockError.ITEM_ALREADY_OWNED] or
+## [constant FlockError.PRODUCT_NOT_IN_STORE].
+##
+## [i]Elsewhere[/i] the player pays on the gateway's web page, and
 ## this completes when they did, or with [constant FlockError.PAYMENT_DECLINED] or
 ## [constant FlockError.CHECKOUT_EXPIRED]. For a page the player left that takes an hour at least
 ## and up to seven days, until the gateway says how it ended: let the player cancel it, and
 ## [signal FlockEvents.purchase_completed] still reports one paid afterwards. Its checkout is sent
-## once, one item is bought once at a time, and the server records the sale itself, so nothing is
-## recorded in analytics here. Before the store is started the server refuses it with
-## [code]shop.real_currency_needs_checkout[/code].
+## once, and one item is bought once at a time.
 ##
 ## [b]Not cached itself, and it invalidates nothing here but for a few refusals.[/b]
 ## The catalogue is unchanged by a purchase, and nothing on the player's side of
@@ -419,7 +451,7 @@ func _send_purchase_attempt(out: FlockRequest, endpoint_key: String, body: Dicti
 		var unanswered := earlier_unanswered or (_outcome_unknown(result.error)
 			and not result.error.code.begins_with("payment_provider."))
 		result.error.outcome_unknown = unanswered and not result.error.code in _CODES_NOTHING_WAS_BOUGHT
-		var tree := _http.get_tree() if is_instance_valid(_http) and _http.is_inside_tree() else null
+		var tree := _tree()
 		if tree == null or not result.error.is_transient() or attempt >= _http.max_attempts:
 			out._complete(result)
 			return

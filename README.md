@@ -39,7 +39,7 @@ and 4.7.2. Godot 4.3 and older are not supported: the SDK loads MP3 and WAV asse
 
 Exported games are tested on Windows, Linux, Android and the Web, in release exports of the standard and
 .NET builds (the Web in the standard build only: Godot has no .NET Web export). macOS and iOS are not tested
-yet. An Android export needs no setup for the SDK: the addon turns on the INTERNET permission itself.
+yet. An Android export needs no setup for the SDK, except [to sell in Google Play](addons/flock/docs/shop.md#paying-in-google-play): the addon turns on the INTERNET permission itself.
 
 ## Installation
 
@@ -273,6 +273,7 @@ in the [GDScript and C# guide](addons/flock/docs/csharp.md).**
 | Writes, the offline write queue, money rules | ✅ | ✅ |
 | Shop, items (real-money ones with their store product ids), purchases, inventory, the wallet and what the player owns | ✅ | ✅ |
 | Real-money items paid on a web page, on desktop and the web, through Stripe, Moyasar or Tap | ✅ | ✅ |
+| Real-money items paid in Google Play, on Android, through the GodotGooglePlayBilling plugin | ✅ | ✅ |
 | Google Play and App Store purchases checked with the store and delivered, through any store plugin | ✅ | ✅ |
 | Leaderboards — boards, standings, rank, around-me | ✅ | ✅ |
 | Assets — library, downloads, textures, audio, binary cache | ✅ | ✅ |
@@ -299,7 +300,7 @@ each version is in the [CHANGELOG](CHANGELOG.md).
 
 Not in this release, and planned for the ones that follow:
 
-- **Payments**: starting a Google Play or App Store purchase from the SDK.
+- **Payments**: starting an App Store purchase from the SDK.
 - **Push tokens from the platform**: today the game passes the token its push plugin gives it.
 - **Assets**: lookup by name, preloading and download progress.
 - **Facebook and Discord sign-in.**

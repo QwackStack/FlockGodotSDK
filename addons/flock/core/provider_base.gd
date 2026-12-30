@@ -427,6 +427,11 @@ func _finish_read(reading: FlockRequest, expected: int, build: Callable) -> Floc
 	return out
 
 
+## The scene tree timers run in, or null once Flock left it.
+func _tree() -> SceneTree:
+	return _http.get_tree() if is_instance_valid(_http) and _http.is_inside_tree() else null
+
+
 ## Runs [param callback] with [param request]'s result, finished or not.
 ##
 ## The synchronous branch matters: a guard failure or an in-memory hit completes

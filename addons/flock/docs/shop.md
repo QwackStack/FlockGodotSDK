@@ -57,9 +57,9 @@ A `FlockWallet` you hold does not change; ask again after buying, or read a wall
 
 ## Items that cost real money
 
-`is_real_money` says an item is paid with real money instead of the player's wallet. On desktop and the web,
-`purchase()` buys it [on a payment page](#paying-on-a-web-page) once `Flock.store.start()` was called. Without that the
-server refuses it with `shop.real_currency_needs_checkout`, which also drops the
+`is_real_money` says an item is paid with real money instead of the player's wallet. Once `Flock.store.start()` was
+called, `purchase()` buys it: [on a payment page](#paying-on-a-web-page) on desktop and the web, [in Google
+Play](#paying-in-google-play) on Android. Without that the server refuses it with `shop.real_currency_needs_checkout`, which also drops the
 cached catalogue, so the next read carries the item's current `is_real_money`.
 
 ```gdscript
@@ -87,7 +87,7 @@ foreach (FlockShopItem item in shop.ShopItems)
 |---|---|
 | `is_real_money` | The server's answer, from the real currencies in the game version's currency config. False when the server does not say (an older one). |
 | `store_product_ids` | The item's product id by store name, as entered in the dashboard: `PAYMENT_PROVIDER_APPLE_APP_STORE`, `PAYMENT_PROVIDER_GOOGLE_PLAY`. An item can have product ids without costing real money. |
-| `price` | For real money, the amount in the currency's smallest unit: 199 in USD is $1.99. For a game currency, whole units. `Flock.store.get_price_text(item)` writes either for the player: `USD 1.99`, `250 Gold`. |
+| `price` | For real money, the amount in the currency's smallest unit: 199 in USD is $1.99. For a game currency, whole units. `Flock.store.get_price_text(item)` writes either for the player: `USD 1.99`, `250 Gold`. On Android a real-money price is Google Play's own. |
 | `type` | `ITEM_TYPE_STANDARD` and `ITEM_TYPE_CONSUMABLE` are owned after buying, a consumable granting its rewards when consumed; `ITEM_TYPE_CURRENCY_PACK` grants them during the purchase. Other values can come later. |
 
 The payment providers' names are constants on `FlockShopItem` too: the two stores above, and
@@ -177,7 +177,7 @@ func _ready() -> void:
 |---|---|
 | `flock.payment_declined` | The payment failed, or the player cancelled it on the gateway's page. That page may still take another card, so ask the player to close it before buying again. |
 | `flock.checkout_expired` | The checkout ended without being paid. The player can buy again. |
-| `flock.store_not_available` | On Android or iOS, from `start()`: a phone's payments go through [its own store](#google-play-and-app-store-purchases). From `purchase()`: no browser could be opened. |
+| `flock.store_not_available` | On iOS, from `start()`: payments there go through [the App Store](#google-play-and-app-store-purchases). From `purchase()`: no browser could be opened. |
 | `flock.cancelled` | The game cancelled the call, `stop()` was called, or the player signed out or changed. |
 | `flock.invalid_argument` | The item is already being bought, or the store is already started. |
 
@@ -202,7 +202,91 @@ try the gateway with its test card.
 
 Flock's server records the sale itself: do not record it with `Flock.analytics.record_transaction()`, or it counts twice.
 
+## Paying in Google Play
+
+On Android the same two calls sell in Google Play: `Flock.store.start()` once a launch, then `Flock.shop.purchase()`. Flock
+opens Google's payment screen, delivers the item, and only then finishes the purchase in Google Play.
+
+**Set it up once:**
+
+1. Install [GodotGooglePlayBilling](https://github.com/godot-sdk-integrations/godot-google-play-billing) 3.3.0 or later in
+   `addons`, and enable it under **Project > Project Settings > Plugins**.
+2. Install the Android build template (**Project > Install Android Build Template**), and in the Android export preset turn
+   on **Use Gradle Build** and **Internet**, and set **Target SDK** to 36, which Google Play asks of new builds.
+3. **On Godot 4.4.1 only**, also set `compileSdk` to 35 in `android/build/config.gradle`, and **Min SDK** to 23 in the preset.
+4. In Google Play Console, create a **one-time product** for each item, turn multi-quantity off, and activate it.
+5. In the Flock dashboard, connect Google Play under **Monetization > Payments**, and enter each item's product id under **Store
+   product IDs**. Give every item its own product.
+6. Run `Flock.store.check_setup()` in a build installed from a Google Play test track, signed in as a test player.
+
+```gdscript
+func _ready() -> void:
+    Flock.events.purchase_completed.connect(_on_purchase_completed)
+    Flock.events.purchase_not_delivered.connect(_on_purchase_not_delivered)
+    var started: FlockResult = await Flock.store.start().completed
+    if not started.ok:
+        push_warning(started.error.describe())   # out of reach: tried again by itself. No plugin: not started
+
+func _on_buy_pressed(item: FlockShopItem) -> void:
+    var bought: FlockResult = await Flock.shop.purchase(item.id).completed
+    if bought.error_code() == FlockError.PAYMENT_PENDING:
+        show_message("It arrives as soon as the payment goes through.")
+    elif not bought.ok and bought.error_code() != FlockError.CANCELLED:
+        show_message(bought.error.message)
+
+func _on_purchase_completed(item: FlockShopItem, _purchase: FlockPurchaseResult) -> void:
+    refresh_shop_screen()   # paid and delivered: read the wallet and the inventory again
+
+func _on_purchase_not_delivered(purchase: FlockUndeliveredPurchase) -> void:
+    push_warning(purchase.error.describe())   # paid, not delivered yet: Flock sends it again
+```
+
+```csharp
+FlockClient.Events.PurchaseCompleted += (item, purchase) => RefreshShopScreen();
+FlockClient.Events.PurchaseNotDelivered += purchase => GD.PushWarning(purchase.Error.ToString());
+FlockResult started = await FlockClient.Store.StartAsync();
+
+FlockResult<FlockPurchaseResult> bought = await FlockClient.Shop.PurchaseAsync(item.Id);
+if (!bought.Ok && bought.Error.Code != FlockError.CANCELLED)
+    ShowMessage(bought.Error.Message);
+```
+
+- **Start it without waiting for a connection.** When Google Play or Flock cannot be reached, `start()` answers with the
+  failure, stays started, and tries again every 30 seconds.
+- **Show Google's price.** `Flock.store.get_price_text(item)` answers what Google Play charges, in the player's currency.
+  It is empty until Google Play answered, and for an item Google Play does not sell.
+- **Nothing paid is lost.** A purchase cut off by a crash, a lost connection or a sign-out is sent again when the player who
+  bought it is signed in and the store is started, and `purchase_completed` reports it. Google Play refunds one
+  that stays undelivered for three days.
+- **Keep a sold item in its shop until its purchases are delivered.** Flock remembers on the device what it sold there, but not with
+  `offline_cache_enabled` off, and then leaves such a purchase alone, as it cannot tell it from the game's own. With it
+  off, a one-time item whose delivery was cut off may also come back only with `Flock.store.restore()`.
+- **Offer a "Restore purchases" button** that calls `Flock.store.restore()`. A one-time item bought earlier on the same Flock
+  account is in `restored`; one bought on another Flock account is in `not_delivered`.
+- **A game that also uses the plugin itself** must not consume or acknowledge the products of Flock items: the player would
+  have paid for something Flock never delivers. Flock leaves every other product alone. The plugin sells only what its latest
+  product query named, and Flock makes its own before each purchase, so query yours just before you sell it.
+- The web checkout's `FlockStoreSettings` change nothing here, so one `start(settings)` serves Android, desktop and the web.
+
+| Failure of `purchase()` | What happened |
+|---|---|
+| `flock.cancelled` | The player closed Google's payment screen, the game cancelled the call, `stop()` was called, or the player signed out or changed. |
+| `flock.payment_pending` | The payment is still to come, such as cash at a shop or a parent's approval. Give nothing yet: `purchase_completed` reports it once it is paid. |
+| `flock.item_already_owned` | The player's Google account already owns the item. Call `Flock.store.restore()`. |
+| `flock.product_not_in_store` | The item has no product id for Google Play, or Google Play has no active product with it. |
+| `flock.store_not_available` | Google Play could not be reached or could not take the payment; `error.message` says what happened. |
+| `shop.item_not_for_sale`, `shop.not_a_real_currency_item` | The dashboard changed since the game read the shops: the item is off sale, or sold for a game currency. No payment was started; read the shops again. |
+| `flock.invalid_argument` | Another purchase is under way: Google shows one payment screen at a time. |
+| `payment_provider.*` | The player paid and Flock could not deliver it: [the table below](#google-play-and-app-store-purchases) says why. Flock keeps it in Google Play and sends it again: do not redeem or consume it yourself. |
+| Any other code | With `outcome_unknown`, the player paid and Flock could not be reached: it is sent again by itself. Without it, no payment was started. |
+
+`error.outcome_unknown` is true when the player may have paid, or did: Flock then finds the purchase in Google Play and
+delivers it, so read the inventory before offering the item again.
+
 ## Google Play and App Store purchases
+
+**On Android, `Flock.store.start()` does all of this for you**, as described above. Use these calls on iOS, or on Android with
+another store plugin; never both on one platform.
 
 The player pays through a store plugin of your choice, and Flock delivers the item: it asks the store
 whether the purchase is real, paid and for that item. Connect the store under Monetization > Payments in the dashboard,

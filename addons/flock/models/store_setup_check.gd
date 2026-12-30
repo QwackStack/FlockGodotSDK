@@ -2,8 +2,7 @@ class_name FlockStoreSetupCheck
 extends RefCounted
 
 ## What [method FlockStoreProvider.check_setup] found, for a developer: what still has to be set
-## up before the game can sell for real money. On a web checkout, the only way to pay this version can
-## start, just [member not_checked] is filled.
+## up before the game can sell for real money. On a web checkout just [member not_checked] is filled.
 
 ## The real-money items whose product the phone's store does not have.
 var not_found_in_store: Array[FlockShopItem] = []

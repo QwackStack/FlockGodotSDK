@@ -92,6 +92,7 @@ about itself needs an event to travel on.
 | `app_update` | `app` | the first launch after the game's version (`application/config/version`) changed | `previous_app_version` |
 | `session_end` | `session` | every session end, including a timeout rotation and a crash | `reason`, `duration_seconds` (whole seconds), `screens_viewed`, `is_bounce`, `session_number`, `is_first_session`, `pause_count`, `average_fps`, `min_fps` |
 | `screen_view` | `screen` | each `record_screen()` call | `screen_name` |
+| `store_purchase` | `store` | a payment in Google Play the player closed, that failed, or that waits to be paid (`Flock.store`); a paid purchase is recorded by the server | `outcome` (`cancelled`, `failed` or `deferred`), `store` (`google_play`), `item_id`, `product_id` |
 | `performance_window` | `playtest` | every ten seconds of play, with `analytics_track_performance` on | frame times (median, 95th and 99th percentile), hitches (frames of `analytics_hitch_frame_time_ms` or more, 60 by default), memory, and the scene as `map` |
 | `level_loaded` | `playtest` | each change of the current scene, with `analytics_track_performance` on | `map`, `previous_map`, `load_seconds` |
 

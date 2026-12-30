@@ -333,7 +333,7 @@ func initialize(config: FlockConfig) -> FlockResult:
 	if store != null:
 		store.stop()
 	shop = FlockShopProvider.new(_http, _session, events, _cache, player, analytics)
-	store = FlockStoreProvider.new(_http, _session, events, shop)
+	store = FlockStoreProvider.new(_http, _session, events, shop, _cache, _lifecycle_pump)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
 	# The old loop listens for the session just replaced: stopped, so no answer to

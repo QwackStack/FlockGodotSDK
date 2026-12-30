@@ -103,6 +103,9 @@ const EVENT_APP_OPEN := "app_open"
 const EVENT_FIRST_LAUNCH := "first_launch"
 const EVENT_APP_UPDATE := "app_update"
 
+## Event name recorded when a payment in Google Play ends without being paid. A paid one is the server's to record.
+const EVENT_STORE_PURCHASE := "store_purchase"
+
 ## Event names of the tracking plan's calls ([method record_level_start] and the rest).
 const EVENT_LEVEL_START := "level_start"
 const EVENT_LEVEL_COMPLETE := "level_complete"
@@ -128,6 +131,7 @@ const CATEGORY_SYSTEM := "system"
 const CATEGORY_SESSION := "session"
 const CATEGORY_SCREEN := "screen"
 const CATEGORY_APP := "app"
+const CATEGORY_STORE := "store"
 const CATEGORY_GAMEPLAY := "gameplay"
 const CATEGORY_UI := "ui"
 ## Kept so code written for 1.0 still compiles; `screen_view` is now sent under [constant CATEGORY_SCREEN].
@@ -139,7 +143,7 @@ const CATEGORY_NAVIGATION := "screen"
 ## [member FlockConfig.analytics_send_default_events] off.
 const RESERVED_EVENT_NAMES: Array[String] = [
 	"session_started", EVENT_SESSION_END, EVENT_APP_OPEN, EVENT_FIRST_LAUNCH, EVENT_APP_UPDATE,
-	"store_purchase", EVENT_SCREEN_VIEW,
+	EVENT_STORE_PURCHASE, EVENT_SCREEN_VIEW,
 	"performance_window", "level_loaded",
 ]
 

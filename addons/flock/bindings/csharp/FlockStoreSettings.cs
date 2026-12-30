@@ -6,7 +6,8 @@ using Godot;
 namespace Flock
 {
     /// <summary>
-    /// How <see cref="FlockStoreProvider.StartAsync"/> takes real money. Every setting can be left as it is.
+    /// How <see cref="FlockStoreProvider.StartAsync"/> takes real money on a web page. Every setting can be left as it
+    /// is, and none changes anything on Android, where the player pays in Google Play.
     /// </summary>
     /// <remarks>
     /// <code>
@@ -61,7 +62,7 @@ namespace Flock
     {
         /// <summary>The price of <paramref name="item"/> to show the player: "SAR 4.59" for real money, which
         /// <see cref="FlockShopItem.Price"/> counts in the currency's smallest unit, and "250 Gold" for a game
-        /// currency. Empty for null.</summary>
+        /// currency. Empty for null. On Android a real-money price is Google Play's own, empty until Google Play answered.</summary>
         // Written by hand: a generated parameter cannot take one of the SDK's own models.
         public string GetPriceText(FlockShopItem? item) =>
             item == null ? "" : _provider.Call("get_price_text", item.Handle).AsString();

@@ -24,9 +24,10 @@ namespace Flock
         internal bool Wraps(GodotObject provider) =>
             GodotObject.IsInstanceValid(_provider) && _provider.GetInstanceId() == provider.GetInstanceId();
 
-        /// <summary>Starts taking real money, once a launch, before or after sign-in: from then on <c>FlockShopProvider.PurchaseAsync</c> buys real-money items. <paramref name="settings"/> left null uses the game's one active payment gateway and opens its page in the player's browser.</summary>
+        /// <summary>Starts taking real money, once a launch, before or after sign-in: from then on <c>FlockShopProvider.PurchaseAsync</c> buys real-money items. <paramref name="settings"/> left null uses the game's one active payment gateway and opens its page in the player's browser. They are for a web checkout: on Android the player pays in Google Play whatever they say.</summary>
         /// <remarks>
-        /// <para>Completes with nothing. Refused while already started, and with <c>FlockError.STORE_NOT_AVAILABLE</c> on a phone. Nothing is asked of the server about the gateway: a game with none connected learns it at the first purchase.</para>
+        /// <para>Completes with nothing. Refused while already started, and with <c>FlockError.STORE_NOT_AVAILABLE</c> on iOS. On a web checkout nothing is asked of the server about the gateway: a game with none connected learns it at the first purchase.</para>
+        /// <para><b>On Android</b> it completes once Google Play answered with the prices of the game's items. Without the GodotGooglePlayBilling plugin it is refused. When Google Play or Flock cannot be reached it fails with the reason and <b>stays started</b>, trying again every 30 seconds, so do not call it again.</para>
         /// <para><c>FlockClient.Initialize()</c> stops it, so call this again after one.</para>
         /// </remarks>
         public async Task<FlockResult> StartAsync(FlockStoreSettings? settings = null, CancellationToken cancellationToken = default)
@@ -36,7 +37,7 @@ namespace Flock
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken));
         }
 
-        /// <summary>Stops taking real money. A purchase still waiting for its payment completes with <c>FlockError.CANCELLED</c>; paid afterwards, it is still delivered, but <c>FlockEvents.PurchaseCompleted</c> does not report it.</summary>
+        /// <summary>Stops taking real money. A purchase still waiting for its payment completes with <c>FlockError.CANCELLED</c>. Paid afterwards on a web page, it is still delivered, but <c>FlockEvents.PurchaseCompleted</c> does not report it; paid in Google Play, it is delivered and reported once the store is started again with the same player signed in.</summary>
         public void Stop() => _provider.Call("stop");
 
         /// <summary>True after <c>StartAsync</c> succeeded, until <c>Stop</c>.</summary>
@@ -49,7 +50,8 @@ namespace Flock
 
         /// <summary>Looks for purchases the player paid for that the game has not heard about, such as from a "Restore purchases" button. On a web checkout it reads the player's open checkouts again; one that is paid is reported by <c>FlockEvents.PurchaseCompleted</c>. The same happens by itself at every sign-in.</summary>
         /// <remarks>
-        /// <para>Completes with a <see cref="FlockStoreRestore"/>, once the open checkouts are found, not once they end.</para>
+        /// <para>On Android it asks Google Play what the player's Google account bought. A purchase Flock had not delivered yet is delivered and reported by the event; a one-time item bought earlier, such as before the game was installed again, is in <c>FlockStoreRestore.Restored</c>.</para>
+        /// <para>Completes with a <see cref="FlockStoreRestore"/>: on a web checkout once the open checkouts are found, not once they end.</para>
         /// </remarks>
         public async Task<FlockResult<FlockStoreRestore>> RestoreAsync(CancellationToken cancellationToken = default)
         {
@@ -61,7 +63,7 @@ namespace Flock
 
         /// <summary>Checks, for a developer, what still has to be set up before the game can sell for real money. Buys nothing.</summary>
         /// <remarks>
-        /// <para>Completes with a <see cref="FlockStoreSetupCheck"/>. On a web checkout nothing can be asked without opening one, so its <c>FlockStoreSetupCheck.NotChecked</c> says how to try the gateway.</para>
+        /// <para>Completes with a <see cref="FlockStoreSetupCheck"/>. On a web checkout nothing can be asked without opening one, so its <c>FlockStoreSetupCheck.NotChecked</c> says how to try the gateway. On Android it looks every real-money item up in Google Play, and has Flock's server ask Google about a made-up purchase, which shows whether the keys in the Flock dashboard work.</para>
         /// </remarks>
         public async Task<FlockResult<FlockStoreSetupCheck>> CheckSetupAsync(CancellationToken cancellationToken = default)
         {

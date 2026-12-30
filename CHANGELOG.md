@@ -5,6 +5,31 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.24.0] - 2026-12-30
+
+Android games can sell for real money in Google Play with the same calls as on desktop: `Flock.store.start()`, then
+`Flock.shop.purchase()`.
+
+### Added
+
+- `Flock.store.start()` on Android: the player pays in Google Play, Flock delivers the item, and only then is the purchase
+  finished in Google Play. The game installs the GodotGooglePlayBilling plugin (3.3.0 or later); without it the start is
+  refused and says so. When Google Play or Flock cannot be reached, it is tried again every 30 seconds.
+- A purchase cut off by a crash, a lost connection or a sign-out is sent again by itself, and `purchase_completed` reports
+  it. `purchase_not_delivered` is now raised, for a paid Google Play purchase Flock could not deliver.
+- `Flock.store.get_price_text(item)` shows Google Play's own price on Android, `restore()` brings back one-time items the
+  player bought before, and `check_setup()` looks every real-money item up in Google Play and checks that
+  Flock's server can ask Google about a purchase.
+- `FlockPurchaseResult.status`: `refunded` when a store purchase is sent again after its money went back.
+- Error codes `flock.payment_pending` (cash or a parent's approval still to come), `flock.item_already_owned` and
+  `flock.product_not_in_store`.
+- Analytics event `store_purchase`, one of the SDK's own: a payment in Google Play the player closed, that failed, or that
+  waits to be paid.
+
+### Changed
+
+- The fixes for `flock.store_not_available` and `shop.real_currency_needs_checkout` name Google Play.
+
 ## [1.23.0] - 2026-12-29
 
 Desktop and Web games can sell for real money: the player pays on a web page, and Flock delivers the item.

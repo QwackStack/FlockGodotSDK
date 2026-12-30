@@ -43,6 +43,8 @@ namespace Flock
         public const string EVENT_APP_OPEN = "app_open";
         public const string EVENT_FIRST_LAUNCH = "first_launch";
         public const string EVENT_APP_UPDATE = "app_update";
+        /// <summary>Event name recorded when a payment in Google Play ends without being paid. A paid one is the server's to record.</summary>
+        public const string EVENT_STORE_PURCHASE = "store_purchase";
         /// <summary>Event names of the tracking plan's calls (<c>RecordLevelStart</c> and the rest).</summary>
         public const string EVENT_LEVEL_START = "level_start";
         public const string EVENT_LEVEL_COMPLETE = "level_complete";
@@ -64,6 +66,7 @@ namespace Flock
         public const string CATEGORY_SESSION = "session";
         public const string CATEGORY_SCREEN = "screen";
         public const string CATEGORY_APP = "app";
+        public const string CATEGORY_STORE = "store";
         public const string CATEGORY_GAMEPLAY = "gameplay";
         public const string CATEGORY_UI = "ui";
         /// <summary>Kept so code written for 1.0 still compiles; <c>screen_view</c> is now sent under <c>CATEGORY_SCREEN</c>.</summary>

@@ -239,7 +239,7 @@ extends Resource
 @export_range(0.1, 60.0, 0.1) var analytics_fps_sample_interval_seconds: float = 1.0
 
 ## Record the SDK's own events: `session_end`, `app_open`, `first_launch`,
-## `app_update` and `screen_view`. Off, it
+## `app_update`, `screen_view` and `store_purchase`. Off, it
 ## records none of them (sessions are still started and ended, and screens still
 ## counted); the game's own events still carry the `flock_` parameters.
 @export var analytics_send_default_events: bool = true

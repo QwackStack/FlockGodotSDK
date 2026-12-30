@@ -2,8 +2,7 @@ class_name FlockStoreRestore
 extends RefCounted
 
 ## What [method FlockStoreProvider.restore] brought back from a phone's store. Both lists are
-## empty on a web checkout, whose purchases Flock's server already holds, the only way
-## to pay this version can start.
+## empty on a web checkout, whose purchases Flock's server already holds.
 
 ## The one-time items the signed-in player holds from this store account's purchases.
 var restored: Array[FlockShopItem] = []

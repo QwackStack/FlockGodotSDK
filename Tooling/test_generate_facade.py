@@ -236,7 +236,7 @@ class LongLivedObjects(unittest.TestCase):
         self.assertEqual(party.count("FlockConvert.Weakly(this, "), 6, "every one through a weak reference")
         self.assertEqual(party.count("FlockConvert.Raise(ref self."), 6,
                          "every one raising each handler on its own, a freed node's dropped")
-        self.assertEqual(files["FlockEvents.g.cs"].count("FlockConvert.Raise(ref "), 17, "the events hub too")
+        self.assertEqual(files["FlockEvents.g.cs"].count("FlockConvert.Raise(ref "), 19, "the events hub too")
         self.assertIn("public event Action<FlockMultiplayerSession> Matched;", files["FlockMatchSearch.g.cs"])
 
     def test_every_call_answers_the_one_wrapper(self):

@@ -12,12 +12,12 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>A purchase the player paid a phone's store for that Flock could not deliver. It stays unfinished in the store and is sent again. Never made by a web checkout, which Flock's server delivers by itself, and so not made by this version, which cannot start a phone's store.</summary>
+    /// <summary>A purchase the player paid a phone's store for that Flock could not deliver. It stays unfinished in the store and is sent again, at the latest at the player's next sign-in. Never made by a web checkout, which Flock's server delivers by itself. A one-time item another Flock player bought and holds, which <c>FlockStoreProvider.RestoreAsync</c> lists here too, is not sent again.</summary>
     public sealed partial class FlockUndeliveredPurchase
     {
         private readonly GodotObject _handle;
 
-        /// <summary>The shop item. Null when no shop item sells the product any more.</summary>
+        /// <summary>The shop item. Null when it can no longer be read, or when two items sell the product.</summary>
         public FlockShopItem Item { get; }
 
         /// <summary>The store's product id.</summary>

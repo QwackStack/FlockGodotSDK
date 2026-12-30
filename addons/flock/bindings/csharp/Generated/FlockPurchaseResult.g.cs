@@ -38,6 +38,9 @@ namespace Flock
         /// </remarks>
         public FlockPlayerData? Wallet { get; }
 
+        /// <summary>Where the purchase got to, such as <c>FlockPlayerPurchase.STATUS_PAID</c>. A store purchase sent again after it was refunded answers <c>FlockPlayerPurchase.STATUS_REFUNDED</c> with what it once delivered, which the player no longer has. Empty when the server does not say (an older one).</summary>
+        public string Status { get; }
+
         /// <summary>The balances in <c>Wallet</c>, by currency code. Never null; empty when <c>HasWallet</c> is false, which says nothing moved, not that the player has nothing.</summary>
         public FlockWallet? Balances { get; }
 
@@ -53,6 +56,7 @@ namespace Flock
             Inventory = FlockConvert.Model(handle.Get("inventory"), o => new FlockPlayerInventory(o));
             Granted = FlockConvert.Array(handle.Get("granted"), o => new FlockShopItemReward(o));
             Wallet = FlockConvert.Model(handle.Get("wallet"), o => new FlockPlayerData(o));
+            Status = handle.Get("status").AsString();
             Balances = FlockConvert.Model(handle.Get("balances"), o => new FlockWallet(o));
         }
 

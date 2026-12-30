@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>What <c>FlockStoreProvider.CheckSetupAsync</c> found, for a developer: what still has to be set up before the game can sell for real money. On a web checkout, the only way to pay this version can start, just <c>NotChecked</c> is filled.</summary>
+    /// <summary>What <c>FlockStoreProvider.CheckSetupAsync</c> found, for a developer: what still has to be set up before the game can sell for real money. On a web checkout just <c>NotChecked</c> is filled.</summary>
     public sealed partial class FlockStoreSetupCheck
     {
         private readonly GodotObject _handle;

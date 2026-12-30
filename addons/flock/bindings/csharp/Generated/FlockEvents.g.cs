@@ -79,10 +79,10 @@ namespace Flock
         /// <summary>Analytics consent was granted or revoked.</summary>
         public event Action<bool> ConsentChanged;
 
-        /// <summary>A web checkout was paid and Flock delivered it: one bought just now, one the game stopped waiting for, or one an earlier launch left that was still open when found. Raised once for each; read the wallet and the inventory again here. <paramref name="item"/> is null when the item can no longer be read. <paramref name="purchase"/> carries no wallet: see <c>FlockPurchaseResult.Wallet</c>.</summary>
+        /// <summary>The player paid and Flock delivered the item: one bought just now, one the game stopped waiting for, one paid after it was pending, or one an earlier launch left. Raised once for each, or again in a later launch when Google Play did not hear that it was finished: show it, never count it. Read the wallet and the inventory again here. <paramref name="item"/> is null when the item can no longer be read. On a web checkout <paramref name="purchase"/> carries no wallet: see <c>FlockPurchaseResult.Wallet</c>.</summary>
         public event Action<FlockShopItem, FlockPurchaseResult> PurchaseCompleted;
 
-        /// <summary>The player paid a phone's store for something Flock could not deliver; it is sent again later. Never raised by a web checkout, whose item Flock's server delivers itself, and so not raised by this version, which cannot start a phone's store.</summary>
+        /// <summary>The player paid Google Play for something Flock could not deliver; it is sent again later. Raised once a sign-in for each purchase. Never raised by a web checkout, whose item Flock's server delivers itself.</summary>
         public event Action<FlockUndeliveredPurchase> PurchaseNotDelivered;
 
         /// <summary>The player's unread count changed, as reported by the server. Edge-triggered per player, so an unchanged count after a refresh is silent while a different player's first count is always reported.</summary>

@@ -49,6 +49,11 @@ var granted: Array[FlockShopItemReward] = []
 ## [method FlockPlayerProvider.get_wallet].
 var wallet: FlockPlayerData = null
 
+## Where the purchase got to, such as [constant FlockPlayerPurchase.STATUS_PAID]. A store purchase sent
+## again after it was refunded answers [constant FlockPlayerPurchase.STATUS_REFUNDED] with what it once
+## delivered, which the player no longer has. Empty when the server does not say (an older one).
+var status: String = ""
+
 ## The balances in [member wallet], by currency code. Never null; empty when
 ## [method has_wallet] is false, which says nothing moved, not that the player has nothing.
 var balances: FlockWallet = null
@@ -80,6 +85,7 @@ static func _from_paid(purchase: FlockPlayerPurchase) -> FlockPurchaseResult:
 	var result := FlockPurchaseResult.new()
 	result.purchase_id = purchase.id
 	result.item_type = purchase.item_type
+	result.status = purchase.status
 	result.granted = purchase.granted
 	result.inventory = FlockPlayerInventory.none()
 	if not purchase.player_inventory_id.is_empty():
@@ -95,6 +101,7 @@ static func from_dict(dict: Dictionary) -> FlockPurchaseResult:
 	# A null id would read as the text "<null>", a purchase that seems to have a name.
 	result.purchase_id = str(dict["purchase_id"]) if dict.get("purchase_id") != null else ""
 	result.item_type = str(dict.get("item_type", ""))
+	result.status = str(dict["status"]) if dict.get("status") != null else ""
 
 	# `inventory` and `wallet` are declared nullable and arrive as explicit
 	# nulls, so `get(key, default)` returns the stored null and never the

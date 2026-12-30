@@ -1,7 +1,8 @@
 class_name FlockStoreSettings
 extends RefCounted
 
-## How [method FlockStoreProvider.start] takes real money. Every setting can be left as it is.
+## How [method FlockStoreProvider.start] takes real money on a web page. Every setting can be left as it
+## is, and none changes anything on Android, where the player pays in Google Play.
 ## [codeblock]
 ## var settings := FlockStoreSettings.new()
 ## settings.return_url = "https://example.com/thanks"

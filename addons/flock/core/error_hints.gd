@@ -347,9 +347,9 @@ const HINTS := {
 	"shop.real_currency_needs_checkout":
 		"This item is priced in a currency the game's currency config lists as real money, and "
 		+ "`Flock.shop.purchase()` takes real money only for the signed-in player, once "
-		+ "`Flock.store.start()` was called. If it was, buy again: the item became real money after the "
-		+ "game read it. On Android and iOS, let the player pay in the phone's store and deliver it with "
-		+ REDEEM_CALLS + ". To sell it for game currency, price it in a game currency in the dashboard.",
+		+ "`Flock.store.start()` was called and not refused: on Android it takes the payment in Google Play. If it "
+		+ "was, buy again: the item became real money after the game read it. On iOS, or with another store plugin, "
+		+ "let the player pay there and deliver it with " + REDEEM_CALLS + ". To sell it for game currency, price it in a game currency in the dashboard.",
 
 	# ── Payments: store receipts, web checkouts and the purchase reads ──────
 	"payment_provider.receipt_invalid":
@@ -484,9 +484,19 @@ const HINTS := {
 		+ "`Flock.assets.get_all()` rather than hardcoding one, since a re-upload through the "
 		+ "dashboard keeps the id but a delete-and-re-add does not.",
 	"flock.store_not_available":
-		"On Android and iOS, let the player pay with a store plugin and deliver the purchase with "
-		+ REDEEM_CALLS + ". `Flock.store.start()` takes payments on a web page, on Windows, macOS, Linux "
-		+ "and the web; name `stripe`, `tap` or `moyasar` there, or no provider at all.",
+		"`Flock.store.start()` takes payments in Google Play on Android, and on a web page on Windows, macOS, "
+		+ "Linux and the web: name `stripe`, `tap` or `moyasar` there, or no provider at all. On iOS, or with another "
+		+ "store plugin, let the player pay there and deliver the purchase with " + REDEEM_CALLS + ".",
+	"flock.payment_pending":
+		"Do not give the item yet. Tell the player it arrives once the payment goes through: Flock then delivers it "
+		+ "and `purchase_completed` reports it, in a later launch if need be.",
+	"flock.item_already_owned":
+		"Call `Flock.store.restore()` and read the inventory. A purchase Flock had not delivered is sent by itself, and "
+		+ "`purchase_completed` reports it. If this Google account bought it for another Flock player, only that player has it.",
+	"flock.product_not_in_store":
+		"Check the item's Google Play product id under Store product IDs in the Flock dashboard against Google Play "
+		+ "Console: same spelling, a one-time product, active, and sold in the player's country. A new product can take a few "
+		+ "hours to appear. `Flock.store.check_setup()` lists every such item.",
 	"flock.payment_declined":
 		"Let the player buy again: that opens a new checkout. Unless the payment was refunded, the page that "
 		+ "opened may still take another card, so ask the player to close it first.",

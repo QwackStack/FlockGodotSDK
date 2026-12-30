@@ -24,6 +24,9 @@ namespace Flock
         public const string STORE_NOT_AVAILABLE = "flock.store_not_available";
         public const string PAYMENT_DECLINED = "flock.payment_declined";
         public const string CHECKOUT_EXPIRED = "flock.checkout_expired";
+        public const string PAYMENT_PENDING = "flock.payment_pending";
+        public const string ITEM_ALREADY_OWNED = "flock.item_already_owned";
+        public const string PRODUCT_NOT_IN_STORE = "flock.product_not_in_store";
         public const string UNKNOWN = "flock.unknown";
         public const string ASSET_URL_EXPIRED = "flock.asset_url_expired";
         public const string ASSET_DECODE_FAILED = "flock.asset_decode_failed";

@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Flock
 {
-    /// <summary>What <c>FlockStoreProvider.RestoreAsync</c> brought back from a phone's store. Both lists are empty on a web checkout, whose purchases Flock's server already holds, the only way to pay this version can start.</summary>
+    /// <summary>What <c>FlockStoreProvider.RestoreAsync</c> brought back from a phone's store. Both lists are empty on a web checkout, whose purchases Flock's server already holds.</summary>
     public sealed partial class FlockStoreRestore
     {
         private readonly GodotObject _handle;
