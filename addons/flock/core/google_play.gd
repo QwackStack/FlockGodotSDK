@@ -478,16 +478,28 @@ func _on_purchase_updated(answer: Dictionary) -> void:
 		return
 	for purchase: Dictionary in purchases:
 		var buying: Buying = null
-		if _buying != null and _buying.opened and _buying.product == _product_in(purchase):
+		var token := str(purchase.get("purchase_token", ""))
+		# One sent before was found in Google Play before this answer came: the screen open now did not sell it.
+		if _is_on_the_payment_screen(_product_in(purchase)) and not _begun.has(_begun_key(token)) \
+				and not _delivered.has(_reported_key(token)):
 			buying = _buying
 			_buying = null
 		if _state_of(purchase) == _PURCHASED:
 			if _deliver(purchase, buying) == null and buying != null:
 				buying.out._complete(_cancelled("The player signed out or changed while Google Play took the payment.", true))
 		elif buying != null:
-			_record_not_paid(buying, "deferred")
-			buying.out._complete(FlockResult.fail(FlockError.PAYMENT_PENDING,
-				"Google Play is waiting for the payment, such as cash at a shop or a parent's approval."))
+			_answer_pending(buying)
+
+
+func _answer_pending(buying: Buying) -> void:
+	_record_not_paid(buying, "deferred")
+	_answer(buying, FlockResult.fail(FlockError.PAYMENT_PENDING,
+		"Google Play is waiting for the payment, such as cash at a shop or a parent's approval."))
+
+
+## Whether [param product] is what the open payment screen sells.
+func _is_on_the_payment_screen(product: String) -> bool:
+	return _buying != null and _buying.opened and _buying.product == product
 
 
 ## Only the device sees a payment that was not made: the server records the paid ones itself.
@@ -546,8 +558,6 @@ func _deliver(purchase: Dictionary, buying: Buying = null) -> Delivery:
 	delivery.sign_in = sign_in
 	var under_way: Delivery = _delivering.get(delivery.key())
 	if under_way != null:
-		if buying != null:
-			under_way.buying = buying
 		return under_way
 	delivery.product = product
 	delivery.acknowledged = bool(purchase.get("is_acknowledged", false))
@@ -557,7 +567,7 @@ func _deliver(purchase: Dictionary, buying: Buying = null) -> Delivery:
 		delivery.item = buying.item
 	elif _items_by_product.has(product):
 		delivery.item = _items_by_product[product][0]
-	var earlier: Delivery = _delivered.get(_reported_key(delivery))
+	var earlier: Delivery = _delivered.get(_reported_key(delivery.token))
 	if earlier != null:
 		delivery.item = earlier.item
 		_finish(delivery)
@@ -566,6 +576,15 @@ func _deliver(purchase: Dictionary, buying: Buying = null) -> Delivery:
 	_delivering[delivery.key()] = delivery
 	# What it was first sent as: the product may have moved to another item since.
 	var begun_as := str(_begun.get(_begun_key(delivery.token), ""))
+	# Google's answer to the payment screen can get lost. A purchase never seen before is then the one it sold.
+	if buying == null and begun_as.is_empty() and not delivery.was_finished and _is_on_the_payment_screen(product):
+		if _buying.sign_in == sign_in:
+			buying = _buying
+			_buying = null
+			delivery.buying = buying
+			delivery.item = buying.item
+		else:
+			_answer(_buying, _cancelled("The player signed out or changed while Google Play took the payment.", true))
 	if buying == null and not begun_as.is_empty() and (delivery.item == null or delivery.item.id != begun_as):
 		_send_as(delivery, begun_as)
 	elif buying == null and begun_as.is_empty() and _items_by_product.get(product, []).size() > 1:
@@ -598,8 +617,8 @@ func _forget_begun(delivery: Delivery) -> void:
 		_keep(_BEGUN_KEY, _begun)
 
 
-func _reported_key(delivery: Delivery) -> String:
-	return "%s %s" % [_session.player_id(), delivery.token]
+func _reported_key(token: String) -> String:
+	return "%s %s" % [_session.player_id(), token]
 
 
 ## Whether nothing is left to do for a purchase but show it as owned.
@@ -636,7 +655,7 @@ func _on_sent(delivery: Delivery, result: FlockResult) -> void:
 			_answer_delivery(delivery, FlockResult.failure(FlockError.make(FlockError.PAYMENT_DECLINED,
 				"The payment was refunded, so nothing was bought.").with_fix("Let the player buy it again.")))
 			return
-		_delivered[_reported_key(delivery)] = delivery
+		_delivered[_reported_key(delivery.token)] = delivery
 		if not delivery.was_finished:
 			_events._raise(_events.purchase_completed, [delivery.item, result.value])
 	else:
@@ -702,7 +721,9 @@ func catch_up() -> void:
 				var refused: bool = _reported_undelivered.get("%d %s" % [_session._sign_in_number(),
 					purchase.get("purchase_token", "")], false)
 				if _state_of(purchase) == _PURCHASED and not _is_finished(purchase) and not refused:
-					_deliver(purchase)))
+					_deliver(purchase)
+				elif _state_of(purchase) == _PENDING and _is_on_the_payment_screen(_product_in(purchase)):
+					_answer_pending(_buying)))
 
 
 static func _may_pass_by_itself(error: FlockError) -> bool:

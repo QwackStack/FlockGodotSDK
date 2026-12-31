@@ -55,6 +55,9 @@ balance changed elsewhere (another device, the dashboard, a dashboard trigger), 
 A `FlockWallet` you hold does not change; ask again after buying, or read a wallet purchase's own
 `balances`. The inventory calls always ask the server.
 
+The [shop sample](https://github.com/QwackStack/FlockGodotSDK/tree/main/samples/shop) is a whole screen to start from: prices, what
+the player holds, wallet and real-money purchases, and restoring them. Copy its folder to `res://samples/shop/`.
+
 ## Items that cost real money
 
 `is_real_money` says an item is paid with real money instead of the player's wallet. Once `Flock.store.start()` was
@@ -175,7 +178,7 @@ func _ready() -> void:
 
 | Failure | What happened |
 |---|---|
-| `flock.payment_declined` | The payment failed, or the player cancelled it on the gateway's page. That page may still take another card, so ask the player to close it before buying again. |
+| `flock.payment_declined` | The payment failed, or the player cancelled it on the gateway's page. That page may still take another card, so ask the player to close it before buying again. Or it was paid and refunded: `error.message` says which. |
 | `flock.checkout_expired` | The checkout ended without being paid. The player can buy again. |
 | `flock.store_not_available` | On iOS, from `start()`: payments there go through [the App Store](#google-play-and-app-store-purchases). From `purchase()`: no browser could be opened. |
 | `flock.cancelled` | The game cancelled the call, `stop()` was called, or the player signed out or changed. |
@@ -212,7 +215,7 @@ opens Google's payment screen, delivers the item, and only then finishes the pur
 1. Install [GodotGooglePlayBilling](https://github.com/godot-sdk-integrations/godot-google-play-billing) 3.3.0 or later in
    `addons`, and enable it under **Project > Project Settings > Plugins**.
 2. Install the Android build template (**Project > Install Android Build Template**), and in the Android export preset turn
-   on **Use Gradle Build** and **Internet**, and set **Target SDK** to 36, which Google Play asks of new builds.
+   on **Use Gradle Build** and set **Target SDK** to 36, which Google Play asks of new builds.
 3. **On Godot 4.4.1 only**, also set `compileSdk` to 35 in `android/build/config.gradle`, and **Min SDK** to 23 in the preset.
 4. In Google Play Console, create a **one-time product** for each item, turn multi-quantity off, and activate it.
 5. In the Flock dashboard, connect Google Play under **Monetization > Payments**, and enter each item's product id under **Store
@@ -261,6 +264,7 @@ if (!bought.Ok && bought.Error.Code != FlockError.CANCELLED)
 - **Keep a sold item in its shop until its purchases are delivered.** Flock remembers on the device what it sold there, but not with
   `offline_cache_enabled` off, and then leaves such a purchase alone, as it cannot tell it from the game's own. With it
   off, a one-time item whose delivery was cut off may also come back only with `Flock.store.restore()`.
+  A new phone or a reinstall has no such record, so there a restore finds a one-time item only while it is in its shop.
 - **Offer a "Restore purchases" button** that calls `Flock.store.restore()`. A one-time item bought earlier on the same Flock
   account is in `restored`; one bought on another Flock account is in `not_delivered`.
 - **A game that also uses the plugin itself** must not consume or acknowledge the products of Flock items: the player would
@@ -272,6 +276,7 @@ if (!bought.Ok && bought.Error.Code != FlockError.CANCELLED)
 |---|---|
 | `flock.cancelled` | The player closed Google's payment screen, the game cancelled the call, `stop()` was called, or the player signed out or changed. |
 | `flock.payment_pending` | The payment is still to come, such as cash at a shop or a parent's approval. Give nothing yet: `purchase_completed` reports it once it is paid. |
+| `flock.payment_declined` | The payment was refunded before Flock delivered the item. The player can buy it again. |
 | `flock.item_already_owned` | The player's Google account already owns the item. Call `Flock.store.restore()`. |
 | `flock.product_not_in_store` | The item has no product id for Google Play, or Google Play has no active product with it. |
 | `flock.store_not_available` | Google Play could not be reached or could not take the payment; `error.message` says what happened. |

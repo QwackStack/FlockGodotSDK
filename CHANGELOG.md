@@ -5,6 +5,26 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.25.0] - 2026-12-30
+
+A shop screen to copy from, for wallet items and real money alike.
+
+### Added
+
+- **A shop sample**, in the repository's `samples/shop/` (not part of the addon download, so a game installs nothing new):
+  one scene that signs in, lists the items of the game's shops with their prices and what the player holds, buys them from
+  the wallet, in Google Play or on a payment page, uses consumables, restores purchases and checks the store's setup. An
+  item the player cannot buy now says why. Copy the folder to `res://samples/shop/` in a project that has the addon
+  enabled and Flock initialized (the scene finds its script there).
+
+### Fixed
+
+- **A Google Play purchase whose answer was lost now ends.** When Google Play took the payment but never told the game, the
+  item was delivered at the next return to the game while `Flock.shop.purchase()` waited for good and every later real-money
+  purchase was refused. The purchase found then answers the call: bought, or `flock.payment_pending` when it is still to be paid.
+- The shop page no longer asks for the **Internet** permission in the Android export preset, which the addon turns on by itself,
+  and says that `flock.payment_declined` also answers for a refunded payment.
+
 ## [1.24.0] - 2026-12-30
 
 Android games can sell for real money in Google Play with the same calls as on desktop: `Flock.store.start()`, then
