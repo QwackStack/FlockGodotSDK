@@ -41,9 +41,11 @@ FlockClient.Events.OfflineChanged += offline => _banner.Visible = offline;
 | `consent_changed` | `granted: bool` | analytics consent was granted or withdrawn |
 | `unread_count_changed` | `count: int` | a read of the notifications reported a different unread count; a player's first count always fires |
 | `notification_received` | `notification: FlockNotification` | a read of the notifications returned one not seen before, once each, oldest first; a player's first read is silent |
+| `purchase_completed` | `item: FlockShopItem, purchase: FlockPurchaseResult` | while `Flock.store` is started: the player paid and Flock delivered the item, including one paid after it was pending and one an earlier launch left. Once each, or again in a later launch when Google Play did not hear that it was finished: read the wallet and the inventory, never count the events; `item` is null when it can no longer be read |
+| `purchase_not_delivered` | `purchase: FlockUndeliveredPurchase` | the player paid Google Play for something Flock could not deliver, once a sign-in for each purchase; it is sent again later. Never raised by a web checkout |
 
 In C# each is an event named in PascalCase (`unread_count_changed` → `UnreadCountChanged`), with the
-same typed argument and an `int` argument as `long`.
+same typed arguments and an `int` argument as `long`.
 
 `when_initialized()` fires even if initialization already happened, which a plain `connect()` cannot —
 useful when your node is created after startup:

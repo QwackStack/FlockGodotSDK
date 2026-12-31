@@ -20,6 +20,7 @@ const DECLARED := [
 	"session_started", "session_ended", "session_paused", "session_resumed",
 	"consent_changed",
 	"unread_count_changed", "notification_received",
+	"purchase_completed", "purchase_not_delivered",
 ]
 
 
@@ -298,6 +299,8 @@ func _typed_payloads(t) -> void:
 	t.equal(_payload_types(hub, "signed_in"), ["FlockAuthInfo"])
 	t.equal(_payload_types(hub, "session_ended"), ["FlockSessionSummary"])
 	t.equal(_payload_types(hub, "notification_received"), ["FlockNotification"])
+	t.equal(_payload_types(hub, "purchase_completed"), ["FlockShopItem", "FlockPurchaseResult"])
+	t.equal(_payload_types(hub, "purchase_not_delivered"), ["FlockUndeliveredPurchase"])
 	t.equal(_payload_types(hub, "account_linked"), ["String"])
 	t.equal(_payload_types(hub, "account_unlinked"), ["String"])
 

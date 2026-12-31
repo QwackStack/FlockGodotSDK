@@ -29,6 +29,9 @@ namespace Flock
         /// <summary>Balances after the grant. Never null; an empty record when consuming moved no currency — which is the ordinary case for an item that grants nothing.</summary>
         public FlockPlayerData? Wallet { get; }
 
+        /// <summary>The balances in <c>Wallet</c>, by currency code. Never null; empty when <c>HasWallet</c> is false, which says nothing moved, not that the player has nothing.</summary>
+        public FlockWallet? Balances { get; }
+
         internal FlockConsumeResult(GodotObject handle)
         {
             _handle = handle;
@@ -39,6 +42,7 @@ namespace Flock
             Inventory = FlockConvert.Model(handle.Get("inventory"), o => new FlockPlayerInventory(o));
             Granted = FlockConvert.Array(handle.Get("granted"), o => new FlockShopItemReward(o));
             Wallet = FlockConvert.Model(handle.Get("wallet"), o => new FlockPlayerData(o));
+            Balances = FlockConvert.Model(handle.Get("balances"), o => new FlockWallet(o));
         }
 
         /// <summary>True when the server reported the wallet, which it does only when currency actually moved.</summary>

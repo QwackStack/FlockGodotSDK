@@ -27,6 +27,10 @@ var granted: Array[FlockShopItemReward] = []
 ## currency — which is the ordinary case for an item that grants nothing.
 var wallet: FlockPlayerData = null
 
+## The balances in [member wallet], by currency code. Never null; empty when
+## [method has_wallet] is false, which says nothing moved, not that the player has nothing.
+var balances: FlockWallet = null
+
 
 ## True when the server reported the wallet, which it does only when currency
 ## actually moved.
@@ -49,6 +53,7 @@ static func from_dict(dict: Dictionary) -> FlockConsumeResult:
 	var wallet_value: Variant = dict.get("wallet")
 	result.wallet = FlockPlayerData.from_dict(wallet_value) \
 		if typeof(wallet_value) == TYPE_DICTIONARY else FlockPlayerData.new()
+	result.balances = FlockWallet._from_row(result.wallet)
 
 	result.granted = FlockShopItemReward.list_from_wire(dict.get("granted"))
 	return result

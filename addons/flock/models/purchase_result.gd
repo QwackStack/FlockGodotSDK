@@ -13,7 +13,7 @@ extends RefCounted
 ##     for reward in purchase.granted:
 ##         print("+%d %s" % [reward.amount, reward.code])
 ##     if purchase.has_wallet():
-##         print("balance now ", purchase.wallet.data.get_int("game_currencies.Gold", 0))
+##         print("balance now ", purchase.balances.balance_of("Gold"))
 ## [/codeblock]
 ##
 ## [b]Both [member inventory] and [member wallet] are legitimately absent.[/b]
@@ -32,7 +32,10 @@ var purchase_id: String = ""
 var item_type: String = ""
 
 ## The row the purchase created. Never null; an empty record when the item
-## granted its contents outright. Ask [method has_inventory_row] first.
+## granted its contents outright. Ask [method has_inventory_row] first. After a real-money
+## purchase paid on a web page only its [member FlockPlayerInventory.id] and
+## [member FlockPlayerInventory.shop_item_id] are filled: read the rest from
+## [method FlockShopProvider.get_my_inventory].
 var inventory: FlockPlayerInventory = null
 
 ## What the purchase granted immediately. Empty for a plain item, never null.
@@ -41,8 +44,19 @@ var granted: Array[FlockShopItemReward] = []
 ## Balances after the charge and any grant. Never null; an empty record when the
 ## purchase moved no currency. Ask [method has_wallet] first.
 ##
-## Carrying it is what lets a shop show the new balance without a second call.
+## Carrying it is what lets a shop show the new balance without a second call. A real-money
+## purchase paid on a web page never reports it, whatever it granted: read
+## [method FlockPlayerProvider.get_wallet].
 var wallet: FlockPlayerData = null
+
+## Where the purchase got to, such as [constant FlockPlayerPurchase.STATUS_PAID]. A store purchase sent
+## again after it was refunded answers [constant FlockPlayerPurchase.STATUS_REFUNDED] with what it once
+## delivered, which the player no longer has. Empty when the server does not say (an older one).
+var status: String = ""
+
+## The balances in [member wallet], by currency code. Never null; empty when
+## [method has_wallet] is false, which says nothing moved, not that the player has nothing.
+var balances: FlockWallet = null
 
 
 ## True when the purchase created a row the player now owns.
@@ -65,10 +79,29 @@ func has_grants() -> bool:
 	return not granted.is_empty()
 
 
+## The result of a purchase paid on a web page, which the server reports as one of the player's
+## purchases: its wallet is not part of that, and of its inventory row only the ids are.
+static func _from_paid(purchase: FlockPlayerPurchase) -> FlockPurchaseResult:
+	var result := FlockPurchaseResult.new()
+	result.purchase_id = purchase.id
+	result.item_type = purchase.item_type
+	result.status = purchase.status
+	result.granted = purchase.granted
+	result.inventory = FlockPlayerInventory.none()
+	if not purchase.player_inventory_id.is_empty():
+		result.inventory.id = purchase.player_inventory_id
+		result.inventory.shop_item_id = purchase.shop_item_id
+	result.wallet = FlockPlayerData.new()
+	result.balances = FlockWallet._from_row(result.wallet)
+	return result
+
+
 static func from_dict(dict: Dictionary) -> FlockPurchaseResult:
 	var result := FlockPurchaseResult.new()
-	result.purchase_id = str(dict.get("purchase_id", ""))
+	# A null id would read as the text "<null>", a purchase that seems to have a name.
+	result.purchase_id = str(dict["purchase_id"]) if dict.get("purchase_id") != null else ""
 	result.item_type = str(dict.get("item_type", ""))
+	result.status = str(dict["status"]) if dict.get("status") != null else ""
 
 	# `inventory` and `wallet` are declared nullable and arrive as explicit
 	# nulls, so `get(key, default)` returns the stored null and never the
@@ -78,6 +111,7 @@ static func from_dict(dict: Dictionary) -> FlockPurchaseResult:
 	var wallet_value: Variant = dict.get("wallet")
 	result.wallet = FlockPlayerData.from_dict(wallet_value) \
 		if typeof(wallet_value) == TYPE_DICTIONARY else FlockPlayerData.new()
+	result.balances = FlockWallet._from_row(result.wallet)
 
 	result.granted = FlockShopItemReward.list_from_wire(dict.get("granted"))
 	return result

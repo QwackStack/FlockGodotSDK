@@ -48,6 +48,28 @@ class StrictGate(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("32-bit", out)
 
+    def test_a_text_to_text_dictionary_keeps_its_types(self):
+        g = importlib.reload(generate_facade)
+        files, _ = g.build()
+        item = files["FlockShopItem.g.cs"]
+        self.assertIn("public Godot.Collections.Dictionary<string, string> StoreProductIds { get; }", item)
+        self.assertIn('StoreProductIds = handle.Get("store_product_ids").AsGodotDictionary<string, string>();', item)
+        # The counter-case: a dictionary type the generator does not know is refused, not left out quietly.
+        code, out = strict(lambda g: g.SCALARS.pop("Dictionary[String, String]"))
+        self.assertEqual(code, 1)
+        self.assertIn("var store_product_ids", out)
+        self.assertIn("Dictionary[String, String]", out)
+
+    def test_a_list_type_is_read_whole_or_refused(self):
+        # Cut short to `Array`, an unknown element type would reach C# untyped and pass --strict.
+        read = generate_facade.VAR.findall("var a: Array[FlockShop.Kind]\nvar b: Dictionary[String, FlockShop.Kind] = {}\n"
+                                           "var c: Dictionary = {}\nvar d: Array[FlockShop] = []\n")
+        self.assertEqual([kind for _, kind in read], ["Array[FlockShop.Kind]", "Dictionary[String, FlockShop.Kind]",
+                                                      "Dictionary", "Array[FlockShop]"])
+        for kind in ("Array[FlockShop.Kind]", "Dictionary[String, FlockShop.Kind]"):
+            self.assertNotIn(kind, generate_facade.SCALARS)
+            self.assertIsNone(generate_facade.TYPED_ARRAY.match(kind))
+
     def test_the_word_float_inside_a_string_is_not_a_type(self):
         self.assertEqual(generate_facade.narrow_numbers(
             {"A.g.cs": 'public const string FIELD_TYPE_FLOAT = "float";'}), [])
@@ -214,7 +236,7 @@ class LongLivedObjects(unittest.TestCase):
         self.assertEqual(party.count("FlockConvert.Weakly(this, "), 6, "every one through a weak reference")
         self.assertEqual(party.count("FlockConvert.Raise(ref self."), 6,
                          "every one raising each handler on its own, a freed node's dropped")
-        self.assertEqual(files["FlockEvents.g.cs"].count("FlockConvert.Raise(ref "), 17, "the events hub too")
+        self.assertEqual(files["FlockEvents.g.cs"].count("FlockConvert.Raise(ref "), 19, "the events hub too")
         self.assertIn("public event Action<FlockMultiplayerSession> Matched;", files["FlockMatchSearch.g.cs"])
 
     def test_every_call_answers_the_one_wrapper(self):

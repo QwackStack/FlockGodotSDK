@@ -40,7 +40,7 @@ mark mail the player never saw.
 
 Analytics events and log entries wait on disk and are sent when the server can be reached (with
 `offline_cache_enabled` and `analytics_cache_failed_events` on, the defaults; with either off, or
-`analytics_max_cached_events` at `0`, nothing is kept). The events waiting to be sent, like the crash marker, are kept per game — per backend and API
+`analytics_max_cached_events` at `0`, nothing is kept). The events and session ends waiting to be sent, like the crash marker, are kept per game — per backend and API
 key — so they are only ever sent to the game they were recorded for; the player's consent is kept once
 for the install. See [Analytics](analytics.md#delivery-offline-and-flushing).
 

@@ -9,7 +9,8 @@ what the status means, such as `The server found nothing at this address`), and 
 to fix it. `server_message` (`ServerMessage` in C#) holds the server's own reason alone, and is empty
 when the failure carries no Flock error code or the server gave no reason. `reached_server()`, `is_transient()` and
 `is_permanently_refused()` (`ReachedServer`, `IsTransient`, `IsPermanentlyRefused`) say whether the server answered, whether
-the same call may work later, and whether it was refused for good. Error codes are constants on `FlockError` in both
+the same call may work later, and whether it was refused for good. `outcome_unknown` (`OutcomeUnknown`) is true when a
+purchase, a store purchase's redemption, a consume or a grant of funds failed, or was cancelled after it was sent, but may have gone through. Error codes are constants on `FlockError` in both
 languages, the SDK's own (`FlockError.TIMEOUT`) and the server's (below), and C#'s `FlockResult<T>.ValueOr(fallback)` gives the value or a fallback. `describe()`
 gives you the message and the hint:
 

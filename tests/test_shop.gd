@@ -90,6 +90,8 @@ func run(t) -> void:
 	_cleanup()
 	_endpoint_table(t)
 	_models(t)
+	await _real_money_items(t)
+	_cleanup()
 	await _guards(t)
 	await _routing(t)
 	await _shadowing(t)
@@ -150,10 +152,9 @@ func _endpoint_table(t) -> void:
 		t.equal(FlockEndpoints.get_endpoint(key)["shape"], FlockEndpoints.SHAPE_ROOT,
 			key + " answers its model at the root")
 
-	t.test("buying and consuming are the two writes that must never be re-sent")
-	# Both move currency. A re-send after an ambiguous failure charges or spends
-	# twice, and the server answers a second consume with a conflict rather than
-	# repeating the first result.
+	t.test("the transport never re-sends buying or consuming by itself")
+	# Both move currency. The server answers a second consume with a conflict rather
+	# than repeating the first result; a purchase is re-sent by the provider, under its key.
 	t.check(not FlockEndpoints.get_endpoint("perform_transaction")["retryable"])
 	t.check(not FlockEndpoints.get_endpoint("consume_inventory_entry")["retryable"])
 	t.check(FlockEndpoints.get_endpoint("get_player_inventory_by_player")["retryable"],
@@ -176,7 +177,8 @@ func _endpoint_table(t) -> void:
 		# that boundary (`get_shop` is a method here and a route key there) and they are no longer
 		# spelled alike. The keys are asserted separately, in _endpoint_table.
 		"get_all", "get_by_id", "get_by_name", "get_items_by_shop", "get_item",
-		"purchase", "consume", "get_player_inventory", "get_my_inventory", "clear_cache",
+		"purchase", "consume", "consume_one", "get_player_inventory", "get_my_inventory",
+		"get_owned_item_counts", "owns", "clear_cache",
 	]:
 		t.check(provider.has_method(name), "missing " + name)
 
@@ -235,7 +237,7 @@ func _models(t) -> void:
 
 	t.test("an unfamiliar item type passes through rather than being rejected")
 	# The API declares this field as a plain string with no vocabulary at all,
-	# so the two constants are what has been seen, not what is allowed.
+	# so the constants are what has been seen, not what is allowed.
 	var future := FlockShopItem.from_dict(_parse(
 		'{"id":"x","name":"n","status":"active","shop_id":"s","price":1,' +
 		'"currency":"Gold","type":"bundle","patch_id":null,"rewards":[],"data":{},' +
@@ -273,6 +275,110 @@ func _models(t) -> void:
 	var none := FlockPlayerInventory.from_wire(null)
 	t.check(not none.exists())
 	t.equal(none.id, "")
+
+
+# ── Real-money items ─────────────────────────────────────────────────────────
+
+func _real_money_items(t) -> void:
+	t.section("G23 — real-money shop items")
+
+	t.test("the flag and the product ids are what the server sent")
+	var sword := FlockShopItem.from_dict(_parse(_PROBE_SWORD))
+	t.equal(sword.is_real_money, false, "a game-currency item with a store product id is not real money")
+	t.equal(sword.store_product_ids, {"apple_app_store": "com.flock.pv00.sword"})
+	var pack := FlockShopItem.from_dict(_parse(_PROBE_PACK))
+	t.equal(pack.is_real_money, true)
+	t.equal(pack.price, 199, "the price stays in the currency's smallest unit")
+	t.equal(pack.store_product_ids.get(FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY, ""), "com.flock.pv00.gems")
+	t.equal(pack.store_product_ids.get(FlockShopItem.PAYMENT_PROVIDER_APPLE_APP_STORE, ""), "com.flock.pv00.gems")
+	t.equal(pack.store_product_ids.size(), 2)
+	var bare := FlockShopItem.from_dict(_parse(_PROBE_PACK_WITHOUT_IDS))
+	t.equal(bare.is_real_money, true, "real money without a product id")
+	t.equal(bare.store_product_ids, {})
+
+	t.test("a flag that is not a JSON true reads false, and never fails the read")
+	for value in ["null", "\"true\"", "1", "{}", "[true]", "false"]:
+		var odd := FlockShopItem.from_dict(_parse('{"id":"x","currency":"USD","is_real_money":%s}' % [value]))
+		t.equal(odd.id, "x", value + ": the item is still read")
+		t.equal(odd.is_real_money, false, value)
+	var older := FlockShopItem.from_dict(_parse(
+		'{"id":"x","currency":"USD","store_skus":{"google_play":"com.game.gems"}}'))
+	t.equal(older.is_real_money, false, "a server that does not say: never guessed from the currency or the ids")
+
+	t.test("product ids are kept as sent, and only text is one")
+	var kept := FlockShopItem.from_dict(_parse('{"id":"x","store_skus":' +
+		'{"google_play":"Com.Game.Gems_100","new_store":" gems ","tap":7,"stripe":null,"moyasar":{}}}'))
+	t.equal(kept.store_product_ids, {"google_play": "Com.Game.Gems_100", "new_store": " gems "},
+		"letter case, spaces and a store with no constant kept; a number, a null and an object left out")
+	for value in ["null", "[]", "\"x\""]:
+		t.equal(FlockShopItem.from_dict(_parse('{"id":"x","store_skus":%s}' % [value])).store_product_ids, {}, value)
+	t.equal(FlockShopItem.from_dict({}).store_product_ids, {}, "absent")
+
+	t.test("the constants are spelled as the server spells them")
+	# Read from the backend: shop_item/enums.py ShopItemType, payment_provider/enums.py PaymentProvider.
+	t.equal([FlockShopItem.ITEM_TYPE_STANDARD, FlockShopItem.ITEM_TYPE_CURRENCY_PACK, FlockShopItem.ITEM_TYPE_CONSUMABLE],
+		["standard", "currency_pack", "consumable"])
+	t.equal([FlockShopItem.PAYMENT_PROVIDER_APPLE_APP_STORE, FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY,
+		FlockShopItem.PAYMENT_PROVIDER_STRIPE, FlockShopItem.PAYMENT_PROVIDER_TAP, FlockShopItem.PAYMENT_PROVIDER_MOYASAR],
+		["apple_app_store", "google_play", "stripe", "tap", "moyasar"])
+
+	t.test("the refusal's fix names the call that makes these items sellable")
+	t.check(FlockErrorHints.for_code(FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT).contains("Flock.store.start()"))
+
+	t.test("the wallet purchase of a real-money item is sent, and the server refuses it")
+	# Refused by the server, not by the SDK: its answer is the one that knows the currency config.
+	var buying := _kit(t, true, false, true)
+	buying["http"].routes = {
+		"/v1/shop_item/" + pack.id: [{"text": _PROBE_PACK}],
+		TRANSACTION: [{"status": 422, "text":
+			'{"detail":{"code":"shop.real_currency_needs_checkout","message":"refused"}}'}],
+	}
+	var buyer := FlockShopProvider.new(buying["http"], buying["session"], buying["events"], buying["cache"])
+	var refused: FlockResult = await t.await_request(buyer.purchase(pack.id))
+	t.equal(refused.error_code(), FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT)
+	t.equal(buying["http"].count(TRANSACTION), 1, "purchases sent")
+
+	var pack_id := pack.id
+	var routes := {
+		SHOP_BY_NAME: [{"text": _PROBE_SHOP}],
+		ITEMS_BY_SHOP: [{"text": _enveloped_raw(_PROBE_ITEMS)}],
+		"/v1/shop_item/" + pack_id: [{"text": _PROBE_PACK}],
+		SHOP_ONE: [{"text": _PROBE_SHOP}],
+		SHOPS: [{"text": '{"items":[' + _PROBE_SHOP + '],"total":1,"page":1,"limit":10}'}],
+	}
+	# Each read, then the pack out of its answer.
+	var reads := {
+		"get_all": func(shop): return shop.get_all(),
+		"get_by_name": func(shop): return shop.get_by_name("pv00-shop"),
+		"get_by_id": func(shop): return shop.get_by_id("shop-1"),
+		"get_items_by_shop": func(shop): return shop.get_items_by_shop("shop-1"),
+		"get_item": func(shop): return shop.get_item(pack_id),
+	}
+	for offline: bool in [false, true]:
+		t.test("every read carries both fields, %s" % ["from the offline copy" if offline else "from the server"])
+		for read: String in reads:
+			# A provider of its own per read, so none answers from another's memory; offline
+			# reads what the online pass wrote to disk.
+			var kit := _kit(t, true, offline)
+			kit["http"].routes = {} if offline else routes
+			var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
+			var result: FlockResult = await t.await_request(reads[read].call(provider))
+			t.check(result.ok, "%s failed: %s" % [read, result.error_code()])
+			t.equal(kit["http"].calls.size(), 0 if offline else 1, read + ": requests sent")
+			if not result.ok:
+				continue
+			var found: FlockShopItem = null
+			if result.value is FlockShopItem:
+				found = result.value
+			else:
+				var listed: Array = result.value if result.value is Array else \
+					(result.value.items[0] if result.value is FlockShopPage else result.value).shop_items
+				for item: FlockShopItem in listed:
+					if item.id == pack_id:
+						found = item
+			t.check(found != null and found.is_real_money, read + ": the flag")
+			t.equal(found.store_product_ids if found != null else null,
+				{"google_play": "com.flock.pv00.gems", "apple_app_store": "com.flock.pv00.gems"}, read)
 
 
 # ── Guards ───────────────────────────────────────────────────────────────────
@@ -633,15 +739,14 @@ func _purchase(t) -> void:
 	await t.await_request(named)
 	t.equal(kit_named["http"].count(TRANSACTION), 1, "the named player's purchase went out")
 
-	t.test("a purchase that meets a transient failure is sent exactly once")
-	# The money rule, proven behaviourally rather than by reading the flag: the
-	# transport must honour retryable=false even for a failure it would normally
-	# retry.
+	t.test("a purchase that meets a transient failure is sent again, up to max_attempts and no further")
+	# By the provider, under the purchase's key (test_wallet_and_shop_screen.gd): the
+	# transport retrying as well would multiply the two.
 	var kit5 := _kit(t, false, false, true)
 	kit5["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}], TRANSACTION: [{"status": 500, "text": "{}"}]}
 	var p5 := FlockShopProvider.new(kit5["http"], kit5["session"], kit5["events"], kit5["cache"])
 	await t.await_request(p5.purchase("si-1"))
-	t.equal(kit5["http"].count(TRANSACTION), 1, "a purchase must never be re-sent")
+	t.equal(kit5["http"].count(TRANSACTION), kit5["http"].max_attempts)
 
 	t.test("but a read still exhausts its attempts")
 	var kit6 := _kit(t, false, false, true)
@@ -821,20 +926,20 @@ func _expired_token(t) -> void:
 			t.equal(statuses.count(FlockAnalyticsProvider.STATUS_PURCHASED), 1,
 				"the counter-case: sent again and bought, it is recorded: %s" % [statuses])
 
-	t.test("a purchase that fails any other way is sent once and never renewed for")
+	t.test("a purchase that fails any other way is never renewed for")
 	var other_failures := [
-		["a server failure", {"status": 500, "text": "{}"}],
-		["a timeout", {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}],
-		["an unreadable token", {"status": 401, "text": _INVALID_TOKEN}],
+		["a server failure", {"status": 500, "text": "{}"}, 4],
+		["a timeout", {"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0}, 4],
+		["an unreadable token", {"status": 401, "text": _INVALID_TOKEN}, 1],
 	]
 	for failure in other_failures:
 		var once := _kit(t, false, false, true)
 		once["http"].routes = {ITEM_ONE: [{"text": _ITEM_PLAIN}],
-			TRANSACTION: [failure[1], {"text": _PURCHASE_PLAIN}], REFRESH: [{"text": _RENEWED}]}
+			TRANSACTION: [failure[1]], REFRESH: [{"text": _RENEWED}]}
 		var once_shop := FlockShopProvider.new(once["http"], once["session"], once["events"], once["cache"])
 		var failed: FlockResult = await t.await_request(once_shop.purchase("si-1"))
 		t.check(not failed.ok, "%s: answered as it came" % [failure[0]])
-		t.equal(once["http"].count(TRANSACTION), 1, "%s: a purchase that may have landed is not sent again" % [failure[0]])
+		t.equal(once["http"].count(TRANSACTION), failure[2], "%s: sent again only while no answer came" % [failure[0]])
 		t.equal(once["http"].count(REFRESH), 0, "%s: no renewal" % [failure[0]])
 
 	t.test("a consume refused for an expired token is renewed and sent once more")
@@ -872,7 +977,7 @@ func _outcome_unknown(t) -> void:
 		var kit := _kit(t, true, false, true)
 		kit["http"].routes = _route_table()
 		kit["http"].routes[WALLET_ROW] = [{"text": _ENVELOPED_WALLET}]
-		kit["http"].routes[TRANSACTION] = [failure[1], {"text": _PURCHASE_PLAIN}]
+		kit["http"].routes[TRANSACTION] = [failure[1]]
 		var player := FlockPlayerProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"])
 		var provider := FlockShopProvider.new(kit["http"], kit["session"], kit["events"], kit["cache"], player)
 		await t.await_request(player.get_data_by_id("pd-w"))
@@ -880,9 +985,8 @@ func _outcome_unknown(t) -> void:
 		t.equal(lost.error_code(), failure[2])
 		t.equal(lost.error.hint(), FlockShopProvider._FIX_PURCHASE_OUTCOME_UNKNOWN)
 		t.check(lost.error.hint().contains("`Flock.shop.get_my_inventory()`")
-			and lost.error.hint().contains("`Flock.player.get_my_data_by_tag(\"currency\")`"),
+			and lost.error.hint().contains("`Flock.player.get_wallet()`"),
 			"the fix names the reads a game makes")
-		t.equal(kit["http"].count(TRANSACTION), 1, "and it was not sent again")
 		var reads: int = kit["http"].count(WALLET_ROW)
 		await t.await_request(player.get_data_by_id("pd-w"))
 		t.equal(kit["http"].count(WALLET_ROW) - reads, 1, "the wallet read next comes from the server")
@@ -1239,10 +1343,12 @@ func _clear_cache(t) -> void:
 ## still offer it until something tells the provider, and the refusal is the only
 ## thing that does.
 func _item_not_for_sale(t) -> void:
-	t.section("G9 — a purchase refused as not for sale drops the cached shops")
+	t.section("G9 — a purchase refused as not for sale, or as real money, drops the cached shops")
 
 	for case in [
 		{"code": "shop.item_not_for_sale", "status": 409, "drops": true},
+		# The item's currency was made real money after the shops were read.
+		{"code": "shop.real_currency_needs_checkout", "status": 422, "drops": true},
 		# The counter-case: any other refusal leaves the catalogue alone.
 		{"code": "shop.insufficient_funds", "status": 422, "drops": false},
 	]:
@@ -1411,6 +1517,27 @@ const _ITEM_PACK := '{"id":"si-2","name":"RewardTest","status":"active","type":"
 	'"shop_id":"shop-1","patch_id":null,"price":100,"currency":"Gold",' + \
 	'"rewards":[{"type":"currency","code":"200","amount":50}],"data":{},' + \
 	'"created_at":"2026-06-19T12:24:37.354307","updated_at":"2026-06-24T11:21:37.528697"}'
+
+## The items of a shop selling for both real money and game currency, as the local backend
+## sent them on 2026-10-26 (Libraries/Backend/payment-route-probes/wire-shop-items).
+const _PROBE_SWORD := '{"id":"01M5EM6PVZ7ZMR42VRKY3HPHYD","name":"pv00 sword","status":"active","type":"standard","shop_id":"01M5EM6PVCVP955VDV3FJ8N3BH","patch_id":null,' + \
+	'"price":10,"currency":"Gold","is_real_money":false,"rewards":[],"store_skus":{"apple_app_store":"com.flock.pv00.sword"},"data":{},"created_at":"2026-10-21T07:00:57.855275Z","updated_at":"2026-10-21T07:00:57.855276Z"}'
+
+const _PROBE_SHIELD := '{"id":"01M5EM6PVZPG7EWSZ49TXARBYV","name":"pv00 shield","status":"active","type":"standard","shop_id":"01M5EM6PVCVP955VDV3FJ8N3BH","patch_id":null,' + \
+	'"price":10,"currency":"Gold","is_real_money":false,"rewards":[],"store_skus":{},"data":{},"created_at":"2026-10-21T07:00:57.855309Z","updated_at":"2026-10-21T07:00:57.855311Z"}'
+
+const _PROBE_PACK := '{"id":"01M5EM6PVZN764Q4NWT3PRGM3T","name":"pv00 gems pack","status":"active","type":"currency_pack","shop_id":"01M5EM6PVCVP955VDV3FJ8N3BH","patch_id":null,' + \
+	'"price":199,"currency":"USD","is_real_money":true,"rewards":[{"type":"currency","code":"Gold","amount":100}],"store_skus":{"google_play":"com.flock.pv00.gems","apple_app_store":"com.flock.pv00.gems"},"data":{},"created_at":"2026-10-21T07:00:57.855168Z","updated_at":"2026-10-21T07:00:57.855173Z"}'
+
+const _PROBE_PACK_WITHOUT_IDS := '{"id":"01M5EM6PVZJT2C0K06M61RZFGB","name":"pv00 gems pack without product ids","status":"active","type":"currency_pack","shop_id":"01M5EM6PVCVP955VDV3FJ8N3BH","patch_id":null,' + \
+	'"price":199,"currency":"USD","is_real_money":true,"rewards":[{"type":"currency","code":"Gold","amount":100}],"store_skus":{},"data":{},"created_at":"2026-10-21T07:00:57.855245Z","updated_at":"2026-10-21T07:00:57.855247Z"}'
+
+const _PROBE_ITEMS := "[" + _PROBE_SWORD + "," + _PROBE_SHIELD + "," + _PROBE_PACK + "," + \
+	_PROBE_PACK_WITHOUT_IDS + "]"
+
+const _PROBE_SHOP := '{"id":"shop-1","name":"pv00-shop","status":"active","game_id":"g-1",' + \
+	'"game_version_id":"gv-1","data":{"stats":null,"web_shop_url":null,"pwa_shop_url":null},' + \
+	'"shop_items":' + _PROBE_ITEMS + ',"created_at":"","updated_at":""}'
 
 const _SHOP := '{"id":"shop-1","name":"TestShop","status":"active","game_id":"g-1",' + \
 	'"game_version_id":"gv-1","data":{"stats":{},"web_shop_url":null,"pwa_shop_url":null},' + \
@@ -1614,6 +1741,25 @@ func _purchase_analytics(t) -> void:
 		t.equal(fail_reported[1], FlockAnalyticsProvider.STATUS_FAILED,
 			"a purchase that did not happen must not be reported as Purchased")
 
+	t.test("a purchase's own records waiting to be sent again after a 429 are dropped by a withdrawal")
+	for withdraws in [true, false]:
+		var busy := _analytics_kit(t, {
+			ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+			TRANSACTION: [{"status": 200, "text": BOUGHT_FIXTURE}],
+			TRANSACTIONS: [{"status": 429, "text": "{}"}],
+		})
+		busy["http"].retry_base_delay_seconds = 0.6
+		busy["http"].retry_use_jitter = false
+		busy["http"].max_attempts = 2
+		t.check((await t.await_request(busy["shop"].purchase("si-1"))).ok, "a refused record never fails the purchase")
+		await t.settle()
+		t.equal(_statuses_sent(busy["http"]).size(), 2, "the precondition: both records sent once")
+		if withdraws:
+			busy["shop"]._analytics.withdraw_consent()
+		await t.create_timer(1.0).timeout
+		await t.settle()
+		t.equal(_statuses_sent(busy["http"]).size(), 2 if withdraws else 4, "withdrawn: %s" % [withdraws])
+
 	t.test("a purchase whose outcome is unknown records Started and no failure")
 	# It may have gone through: recording it as failed would tell the dashboard
 	# about a purchase that did not happen when it may well have.
@@ -1628,6 +1774,19 @@ func _purchase_analytics(t) -> void:
 		await t.settle()
 		t.equal(_statuses_sent(unknown["http"]), [FlockAnalyticsProvider.STATUS_STARTED] as Array[String],
 			"Started, and nothing after it")
+
+	t.test("after a send with no answer, only a refusal that proves nothing was bought is recorded as a failure")
+	for case in [["shop.item_not_found", [FlockAnalyticsProvider.STATUS_STARTED]],
+			["shop.insufficient_funds", [FlockAnalyticsProvider.STATUS_STARTED, FlockAnalyticsProvider.STATUS_FAILED]]]:
+		var after_lost := _analytics_kit(t, {
+			ITEM_ONE: [{"status": 200, "text": ITEM_FIXTURE}],
+			TRANSACTION: [{"result_code": HTTPRequest.RESULT_TIMEOUT, "status": 0},
+				{"status": 422, "text": '{"detail":{"code":"%s","message":"refused"}}' % [case[0]]}],
+			TRANSACTIONS: [{"status": 200, "text": ACK_FIXTURE}],
+		})
+		t.equal((await t.await_request(after_lost["shop"].purchase("si-1"))).error_code(), case[0])
+		await t.settle()
+		t.equal(Array(_statuses_sent(after_lost["http"])), case[1], case[0])
 
 	t.test("a purchase the game cancelled before it was sent records no failure")
 	# One connection: the first purchase holds it, so the second waits and is cancelled
@@ -1776,7 +1935,7 @@ func _purchase_analytics(t) -> void:
 var _analytics_kits: int = 0
 
 const ITEM_FIXTURE := '{"id":"si-1","name":"Sword","price":250,"currency":"Gold","shop_id":"shop-1"}'
-const BOUGHT_FIXTURE := '{"inventory":null,"granted":[],"wallet":null}'
+const BOUGHT_FIXTURE := '{"purchase_id":"pur-1","inventory":null,"granted":[],"wallet":null}'
 const ACK_FIXTURE := '{"ok":true,"transaction_id":"01TXN"}'
 
 

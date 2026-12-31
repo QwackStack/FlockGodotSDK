@@ -24,7 +24,7 @@ const _PENDING_KEY := "pending_writes"
 ## The fix a grant answers when it may have gone through: see [method _outcome_unknown].
 const _FIX_GRANT_OUTCOME_UNKNOWN := "The outcome is unknown: the funds may have been granted, and " \
 	+ "a grant is never sent again on its own. Before granting them again, read the player's wallet " \
-	+ "with `Flock.player.get_my_data_by_tag(\"currency\")`: it now comes from the server."
+	+ "with `Flock.player.get_wallet()`: it now comes from the server."
 
 ## The player template whose row [method add_game_funds] credits.
 const _TAG_CURRENCY := "currency"
@@ -36,8 +36,9 @@ const _TAG_ACHIEVEMENT := "achievement"
 ##
 ## [b]A backstop, not a policy[/b] — see [member FlockPendingCommand.attempts]
 ## for why it exists and why only an answered exchange counts. A failure that
-## passes on its own (a 5xx, 408 or 429) does not count either, so an outage of any
-## length keeps a player's writes; this is low enough that one the classifier
+## passes on its own (a 5xx, 408 or 429) does not count either, nor does a refusal of
+## the game's key or version, so neither an outage nor a wrong version of any length
+## costs a player's writes; this is low enough that one the classifier
 ## misread eventually stops holding up everything behind it.
 const _MAX_REPLAY_ATTEMPTS := 50
 
@@ -63,9 +64,8 @@ var _queue_loaded: bool = false
 ## touch, so one player's writes can never be sent during another's session.
 var _queue_player_id: String = ""
 
-## The replay under way, joined by every [method flush_pending_writes] asked for
-## while it runs.
-var _running_flush: FlockRequest = null
+## The replay running for each player's queue: one player's never waits for another's.
+var _running_flushes: Dictionary = {}
 
 
 func _init(http: FlockHttpClient, session: FlockSession, events: FlockEvents,
@@ -150,6 +150,7 @@ func add_game_funds(currency: String, amount: int, currency_template_id: String 
 					if not result.ok and _outcome_unknown(result.error):
 						# The wallet the fix tells the game to read must be the server's.
 						result.error.fix = _FIX_GRANT_OUTCOME_UNKNOWN
+						result.error.outcome_unknown = true
 						if _player != null:
 							_player.clear_player_data_cache()
 					out._complete(result)),
@@ -186,15 +187,24 @@ func unlock_achievement(achievement_name: String) -> FlockRequest:
 
 ## See [method FlockPlayerProvider.flush_pending_writes], which a game calls.
 func flush_pending_writes() -> FlockRequest:
-	if _running_flush != null:
-		return FlockRequest._following(_running_flush)
 	_load_queue()
+	if _running_flushes.has(_queue_player_id):
+		return FlockRequest._following(_running_flushes[_queue_player_id])
 	if _pending.is_empty() or _http.is_likely_offline():
 		return FlockRequest._succeeded(FlockFlushResult.new())
 
-	# Held in a local: a replay that finishes at once clears _running_flush first.
+	var live := _live_write_under_way()
+	if live != null:
+		# Still being sent, and older than what is queued, so it goes first.
+		var once_sent := FlockRequest.new()
+		live.completed.connect(func(_earlier: FlockResult) -> void:
+			_when_done(flush_pending_writes(), func(result: FlockResult) -> void: once_sent._complete(result)),
+			CONNECT_ONE_SHOT)
+		return once_sent
+
+	# Held in a local: a replay that finishes at once leaves _running_flushes first.
 	var out := FlockRequest.new()
-	_running_flush = out
+	_running_flushes[_queue_player_id] = out
 	_flush_next(out, FlockFlushResult.new())
 	# A handle of the caller's own: cancelling it must not end the replay for others.
 	return FlockRequest._following(out)
@@ -228,22 +238,36 @@ func clear_pending_writes() -> void:
 ##
 ## [b]One live write of a player at a time.[/b] Each waits until the one before it
 ## has finished, retries included, so an older write the transport sends again
-## cannot land after a newer one and overwrite it.
+## cannot land after a newer one and overwrite it. Offline nothing waits: a write is
+## saved in the queue at once, and so is any still waiting, the oldest first.
 func _send_queueable(endpoint_key: String, body: Dictionary, context: String,
 		player_data_id: String, overlay: Dictionary, caller: FlockRequest = null) -> FlockRequest:
 	if not _session.is_signed_in():
 		return _require_sign_in(context)
+	if _goes_into_the_queue():
+		_queue_waiting_writes()
+		return _send_or_queue(endpoint_key, body, context, player_data_id, overlay, caller, null)
 	var sign_in := _session._sign_in_number()
-	var before: FlockRequest = _last_live_write if _last_live_write_sign_in == sign_in else null
+	var before := _live_write_under_way()
 	var finished := FlockRequest.new()
-	_last_live_write = finished
-	_last_live_write_sign_in = sign_in
-	if before == null or before.is_done():
+	_last_live_writes[_session.player_id()] = finished
+	if before == null:
 		return _send_or_queue(endpoint_key, body, context, player_data_id, overlay, caller, finished)
 
 	var out := FlockRequest.new()
 	var held_by_game := caller if caller != null else out
+	var waiting := WaitingWrite.new()
+	waiting.sign_in = sign_in
+	waiting.held_by_game = held_by_game
+	waiting.out = out
+	waiting.entry = FlockPendingCommand.make(endpoint_key, body, context, player_data_id)
+	waiting.overlay = overlay.duplicate(true)
+	_waiting_writes.append(waiting)
 	before.completed.connect(func(_earlier: FlockResult) -> void:
+		_waiting_writes.erase(waiting)
+		if waiting.is_queued:
+			finished._complete(FlockResult.success())
+			return
 		if held_by_game.is_done():
 			# Cancelled while it waited: the game was told nothing was written.
 			finished._complete(FlockResult.success())
@@ -259,19 +283,60 @@ func _send_queueable(endpoint_key: String, body: Dictionary, context: String,
 	return out
 
 
-## The live write of [member _last_live_write_sign_in] sent last, finished once nothing
-## more of it will go out. The next live write of that sign-in waits for it.
-var _last_live_write: FlockRequest = null
-var _last_live_write_sign_in: int = 0
+## A live write waiting for the one before it.
+class WaitingWrite extends RefCounted:
+	var sign_in: int = 0
+	var held_by_game: FlockRequest = null
+	var out: FlockRequest = null
+	var entry: FlockPendingCommand = null
+	var overlay: Dictionary = {}
+	## It went into the queue instead of waiting on.
+	var is_queued: bool = false
+
+
+## Oldest first.
+var _waiting_writes: Array[WaitingWrite] = []
+
+
+## Puts every write waiting its turn into the queue, oldest first, so none is lost if
+## the game closes before then.
+func _queue_waiting_writes() -> void:
+	var waiting := _waiting_writes
+	_waiting_writes = []
+	for write in waiting:
+		if write.sign_in != _session._sign_in_number() or write.held_by_game.is_done():
+			continue
+		write.is_queued = true
+		write.out._complete(FlockResult.success(_enqueue(write.entry.endpoint_key, write.entry.body,
+			write.entry.context, write.entry.player_data_id, write.overlay)))
+
+
+## Whether a write made now is queued: offline, or behind older ones queued already.
+func _goes_into_the_queue() -> bool:
+	_load_queue()
+	# A write being replayed counts although the game cleared the queue under it: it may still be sent again.
+	return is_instance_valid(_http) and (_http.is_likely_offline() or not _pending.is_empty()
+		or _running_flushes.has(_queue_player_id))
+
+
+## Each player's live write sent last, finished once nothing more of it will go out.
+## That player's next live write waits for it, also after someone else played between.
+var _last_live_writes: Dictionary = {}
+
+
+## The signed-in player's live write that still has something to send, or null.
+func _live_write_under_way() -> FlockRequest:
+	var last: FlockRequest = _last_live_writes.get(_session.player_id())
+	return null if last == null or last.is_done() else last
 
 
 ## The sending or queueing half of [method _send_queueable], run once the write before
 ## it has finished. [param finished] completes once nothing more of it will go out.
 func _send_or_queue(endpoint_key: String, body: Dictionary, context: String,
 		player_data_id: String, overlay: Dictionary, caller: FlockRequest, finished: FlockRequest) -> FlockRequest:
-	_load_queue()
-	if _http.is_likely_offline() or not _pending.is_empty():
-		finished._complete(FlockResult.success())
+	if _goes_into_the_queue():
+		if finished != null:
+			finished._complete(FlockResult.success())
 		var queued := _enqueue(endpoint_key, body, context, player_data_id, overlay)
 		_trigger_flush()
 		return FlockRequest._succeeded(queued)
@@ -306,6 +371,8 @@ func _post(endpoint_key: String, body: Dictionary, context: String,
 			var answer := FlockCommandResult.from_dict(result.value)
 			if _player != null:
 				_player._apply_server_player_data(answer.row)
+				if finished != null and answer.row != null:
+					_overlay_queued_writes(answer.row.id)
 			out._complete(FlockResult.success(answer)))
 	return out
 
@@ -419,6 +486,7 @@ func _flush_next(out: FlockRequest, flushed: FlockFlushResult) -> void:
 
 	var head := _pending[0]
 	var flush_player := _queue_player_id
+	var sign_in := _session._sign_in_number()
 	_when_done(_post(head.endpoint_key, head.body, head.context),
 		func(result: FlockResult) -> void:
 			# The queue can be replaced while a replay is in flight, and the
@@ -446,16 +514,21 @@ func _flush_next(out: FlockRequest, flushed: FlockFlushResult) -> void:
 			if result.ok:
 				_pending.remove_at(0)
 				_persist_queue()
+				# The server's row has only this write: the ones still queued behind it stay laid over it.
+				if result.value.row != null:
+					_overlay_queued_writes(result.value.row.id)
 				flushed.sent += 1
 				_flush_next(out, flushed)
 				return
 
 			# Counted only when the server answered with something that will not pass on
 			# its own: a 401 clears on the next sign-in, and a 5xx, 408 or 429 once the
-			# server recovers. Every write replays the queue, so counting those would
-			# spend the budget in minutes of ordinary saving while the server is down.
+			# server recovers, and a refused key or version once the game's setup is fixed.
+			# Every write replays the queue, so counting those would spend the budget in
+			# minutes of ordinary saving.
 			var counted := result.error != null and result.error.status != 0 \
-				and result.error.status != 401 and not result.error.is_transient()
+				and result.error.status != 401 and not result.error.is_transient() \
+				and not result.error._is_about_the_games_key_or_version()
 			if counted:
 				_pending[0].attempts += 1
 			var attempts := _pending[0].attempts
@@ -472,6 +545,9 @@ func _flush_next(out: FlockRequest, flushed: FlockFlushResult) -> void:
 				push_warning("[Flock] Pending write '%s' halted (attempt %d of %d), will retry: %s"
 					% [head.context, attempts, _MAX_REPLAY_ATTEMPTS, result.error.describe()])
 				_finish_flush(out, flushed)
+				if _session._sign_in_number() != sign_in:
+					# The same player signed in again, and that sign-in's trigger found this flush running.
+					_trigger_flush()
 				return
 
 			var why: String
@@ -497,7 +573,7 @@ func _flush_next(out: FlockRequest, flushed: FlockFlushResult) -> void:
 
 
 func _finish_flush(out: FlockRequest, flushed: FlockFlushResult) -> void:
-	_running_flush = null
+	_running_flushes.erase(_running_flushes.find_key(out))
 	out._complete(FlockResult.success(flushed))
 
 
@@ -538,6 +614,19 @@ func _evict_unless_still_queued(player_data_id: String) -> void:
 		if entry.player_data_id == player_data_id:
 			return
 	_player._evict_player_cache_by_row(player_data_id)
+
+
+## Lays the writes still queued for a row over its cached copy, oldest first: an
+## answer to an older write lacks them.
+func _overlay_queued_writes(player_data_id: String) -> void:
+	_load_queue()
+	for entry in _pending:
+		if entry.player_data_id != player_data_id:
+			continue
+		if entry.body.has("data"):
+			_overlay(player_data_id, entry.body["data"])
+		elif entry.body.has("key"):
+			_overlay(player_data_id, {entry.body["key"]: entry.body.get("value")})
 
 
 ## Whether the server authoritatively refused this write, so replaying it can
@@ -630,6 +719,9 @@ func _queue_scope_of(player: String) -> String:
 func _on_offline_changed(is_offline: bool) -> void:
 	if not is_offline:
 		_trigger_flush()
+	elif not _waiting_writes.is_empty():
+		_load_queue()
+		_queue_waiting_writes()
 
 
 func _on_signed_in(_info) -> void:

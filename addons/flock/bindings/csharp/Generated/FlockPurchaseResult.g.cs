@@ -26,7 +26,7 @@ namespace Flock
         /// <summary>What kind of item was bought, echoed from the item. See <c>FlockShopItem.ITEM_TYPE_STANDARD</c>.</summary>
         public string ItemType { get; }
 
-        /// <summary>The row the purchase created. Never null; an empty record when the item granted its contents outright. Ask <c>HasInventoryRow</c> first.</summary>
+        /// <summary>The row the purchase created. Never null; an empty record when the item granted its contents outright. Ask <c>HasInventoryRow</c> first. After a real-money purchase paid on a web page only its <c>FlockPlayerInventory.Id</c> and <c>FlockPlayerInventory.ShopItemId</c> are filled: read the rest from <c>FlockShopProvider.GetMyInventoryAsync</c>.</summary>
         public FlockPlayerInventory? Inventory { get; }
 
         /// <summary>What the purchase granted immediately. Empty for a plain item, never null.</summary>
@@ -34,9 +34,15 @@ namespace Flock
 
         /// <summary>Balances after the charge and any grant. Never null; an empty record when the purchase moved no currency. Ask <c>HasWallet</c> first.</summary>
         /// <remarks>
-        /// <para>Carrying it is what lets a shop show the new balance without a second call.</para>
+        /// <para>Carrying it is what lets a shop show the new balance without a second call. A real-money purchase paid on a web page never reports it, whatever it granted: read <c>FlockPlayerProvider.GetWalletAsync</c>.</para>
         /// </remarks>
         public FlockPlayerData? Wallet { get; }
+
+        /// <summary>Where the purchase got to, such as <c>FlockPlayerPurchase.STATUS_PAID</c>. A store purchase sent again after it was refunded answers <c>FlockPlayerPurchase.STATUS_REFUNDED</c> with what it once delivered, which the player no longer has. Empty when the server does not say (an older one).</summary>
+        public string Status { get; }
+
+        /// <summary>The balances in <c>Wallet</c>, by currency code. Never null; empty when <c>HasWallet</c> is false, which says nothing moved, not that the player has nothing.</summary>
+        public FlockWallet? Balances { get; }
 
         internal FlockPurchaseResult(GodotObject handle)
         {
@@ -50,6 +56,8 @@ namespace Flock
             Inventory = FlockConvert.Model(handle.Get("inventory"), o => new FlockPlayerInventory(o));
             Granted = FlockConvert.Array(handle.Get("granted"), o => new FlockShopItemReward(o));
             Wallet = FlockConvert.Model(handle.Get("wallet"), o => new FlockPlayerData(o));
+            Status = handle.Get("status").AsString();
+            Balances = FlockConvert.Model(handle.Get("balances"), o => new FlockWallet(o));
         }
 
         /// <summary>True when the purchase created a row the player now owns.</summary>

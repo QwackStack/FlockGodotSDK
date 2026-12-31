@@ -73,7 +73,9 @@ playtime.
 A session that ends in a crash is still reported. The SDK leaves a marker on disk while a session is
 live; the next launch of the same game finds it, knows the previous process never reached its quit
 path, and reports that session before starting a new one. A quit uses the same marker: the quit
-records the session's end in it, and the next launch sends that end. With
+records the session's end in it, and the next launch sends that end. An end that launch cannot send
+either stays on disk, and each later launch tries it until the server takes it or refuses it for good. A launch
+that may not collect (no consent, or `analytics_enabled` off) deletes it unsent. With
 `analytics_auto_end_on_quit` off, a quit ends nothing and clears the marker as the game closes, so
 the session stays open on the server and no crash is reported; a crash before then still is.
 
@@ -90,6 +92,7 @@ about itself needs an event to travel on.
 | `app_update` | `app` | the first launch after the game's version (`application/config/version`) changed | `previous_app_version` |
 | `session_end` | `session` | every session end, including a timeout rotation and a crash | `reason`, `duration_seconds` (whole seconds), `screens_viewed`, `is_bounce`, `session_number`, `is_first_session`, `pause_count`, `average_fps`, `min_fps` |
 | `screen_view` | `screen` | each `record_screen()` call | `screen_name` |
+| `store_purchase` | `store` | a payment in Google Play the player closed, that failed, or that waits to be paid (`Flock.store`); a paid purchase is recorded by the server | `outcome` (`cancelled`, `failed` or `deferred`), `store` (`google_play`), `item_id`, `product_id` |
 | `performance_window` | `playtest` | every ten seconds of play, with `analytics_track_performance` on | frame times (median, 95th and 99th percentile), hitches (frames of `analytics_hitch_frame_time_ms` or more, 60 by default), memory, and the scene as `map` |
 | `level_loaded` | `playtest` | each change of the current scene, with `analytics_track_performance` on | `map`, `previous_map`, `load_seconds` |
 
@@ -256,18 +259,25 @@ Sent immediately rather than saved to be sent later. Transactions are rare, and 
 transaction id on the response — waiting would mean an id that arrives minutes later or not at all, and that id is
 the one value you may need promptly to reconcile against a store receipt.
 
+A transaction is sent again only when the server answers 429 (too many requests), up to
+`FlockConfig.max_attempts` sends: nothing was recorded then. If the last send is answered 429
+too (`result.error.status`), as when the studio is over its plan's limit, nothing was recorded and the game may call
+again later. After any other failure it may be recorded already, so the SDK does not send it again.
+
 **Transactions are exempt from the consent gate**, and deliberately so: a transaction record is part
 of the commercial record of a purchase rather than behavioural telemetry, and is kept under a
 different basis. Gated, a player who opted out of analytics would silently stop generating the records
 a refund or a chargeback is resolved from. `FlockConfig.analytics_enabled` still switches them off.
 
-Purchases made through `Flock.shop` report themselves here automatically — you do not need to call
+A real-money item is recorded by Flock's server, not by the SDK: do not record one either. Other purchases
+made with `Flock.shop.purchase()` and `purchase_for_player()` report themselves here automatically — you do not need to call
 this for them. Each is recorded for the player who bought and that player's session, as they were when
 the purchase started, even if another player has signed in by the time it answers; a purchase made for
 another player with `purchase_for_player()` is recorded under that player. Unlike a call you make yourself, those automatic records wait for consent: while
 `Flock.analytics.is_collecting()` is false (consent not granted, or `analytics_enabled` off) a purchase
-records nothing. A purchase that stopped because its item could not be read was never sent, and
-records nothing either.
+records nothing, and one still waiting to be sent is dropped when consent is withdrawn or `clear_local_data()` runs. A purchase that stopped because its item could not be read was never sent, and
+records nothing either. A Google Play or App Store purchase redeemed through `Flock.shop` is recorded by Flock's server:
+do not record it with this call, or the sale counts twice.
 
 ## Consent
 
@@ -282,10 +292,11 @@ Flock.analytics.withdraw_consent()
 With `FlockConfig.analytics_require_explicit_consent` on, every recording path is a no-op until the
 player agrees — and "nothing is collected" includes disk, not just the network.
 
-Withdrawing stops collection and drops the live session without reporting it. It does **not** erase
+Withdrawing stops collection and drops the live session, and any session end still waiting to be sent, without
+reporting them. It does **not** erase
 the events already waiting to be sent; objecting to further processing and demanding erasure are different
-requests, and `clear_local_data()` is the second one. It erases the events waiting to be sent and the crash marker of every
-game on the install, not only the running game's. The live session is erased too and is not ended on the server, so it
+requests, and `clear_local_data()` is the second one. It erases the events and session ends waiting to be sent and the crash marker of every
+game on the install, not only the running game's, and the errors this running game captured and has not reported. The live session is erased too and is not ended on the server, so it
 stays open there; with a player signed in and `analytics_auto_start_session` on, a new session starts.
 
 The decision is kept once for the install, not per game: it is the player's privacy decision on this
@@ -337,8 +348,12 @@ How a failed send is handled:
 
 - **The server refuses a batch for what it holds** (400, 409, 413, 422): each entry is sent again on
   its own, and only an entry the server refuses alone is dropped.
-- **The server refuses the request itself** (the game's version or key, or an address it does not
-  have): the entries are kept for when the setup is fixed, and each such send counts toward the 50.
+- **The server refuses the game's key or version** (a `game.*` or `game_version.*` code): the entries
+  are kept, up to `analytics_max_cached_events`, and such a send spends none of the 50. They are sent
+  once the version is right, or the server accepts the same key again. A refused version also makes
+  the interval flush wait longer, as a failing server does below.
+- **The address is one the server does not have** (a 404 with no code): the entries are kept, and each
+  such send counts toward the 50.
 - **Each batch holds one player's events.** The server refuses a whole batch for one event whose
   player it cannot find, so one deleted player never costs another's events.
 - **The server fails** (a 5xx, a 408, a 429): the entries are kept, and the interval flush waits twice
@@ -357,7 +372,7 @@ The events waiting to be sent survive a version bump: they are state, not cache,
 `FlockConfig.analytics_max_cached_events`, oldest dropped first, and `dropped_count()` reports what
 that cost this run.
 
-The events waiting to be sent, the crash marker and the session number are kept **per game**, the game being the backend
+The events and session ends waiting to be sent, the crash marker and the session number are kept **per game**, the game being the backend
 and the API key (`api_url` and `api_key`, `FlockConfig.game_key()`). A project pointed at another
 backend or key starts with its own, and what it recorded before waits for that game to start again:
 another backend has never seen the player and would refuse it. Consent is kept for the install.

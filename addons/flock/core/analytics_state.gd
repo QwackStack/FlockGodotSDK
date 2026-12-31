@@ -10,9 +10,10 @@ extends RefCounted
 ## _state/analytics/<game key>/launch_facts                         first launch recorded, and the last game version
 ## _state/analytics/<game key>/launches/<launch>/spooled_events     events and log entries not yet sent
 ## _state/analytics/<game key>/launches/<launch>/termination_marker the session a later launch reports
+## _state/analytics/<game key>/launches/<launch>/unsent_session_ends ends of earlier sessions not yet sent
 ## [/codeblock]
 ##
-## [b]The spool and the marker are kept per launch[/b], so two copies of one game
+## [b]The last three are kept per launch[/b], so two copies of one game
 ## running at once never touch each other's — see [FlockAnalyticsLaunches].
 ##
 ## [b]State, not cache[/b], so all of it lives under
@@ -35,6 +36,8 @@ const LEAF := "analytics"
 
 const SPOOLED_EVENTS_KEY := "spooled_events"
 const TERMINATION_MARKER_KEY := "termination_marker"
+## Session id -> its end request, until the server takes or refuses it.
+const UNSENT_SESSION_ENDS_KEY := "unsent_session_ends"
 const SESSION_NUMBER_KEY := "session_number"
 ## Whether `first_launch` was recorded, and the game version the last launch ran.
 const LAUNCH_FACTS_KEY := "launch_facts"
@@ -94,7 +97,7 @@ static func take_over_earlier_state(store: FlockSnapshotStore, game_key: String)
 	return moved
 
 
-## Erases every game's spool and termination marker on this install, and any an
+## Erases every game's spool, termination marker and unsent session ends on this install, and any an
 ## earlier build left in [method install_scope].
 ##
 ## [b]Every game's, not only the running one's[/b], because this is what a player
@@ -114,3 +117,4 @@ static func erase_every_game(store: FlockSnapshotStore) -> void:
 	for scope in scopes:
 		store.delete(scope, SPOOLED_EVENTS_KEY)
 		store.delete(scope, TERMINATION_MARKER_KEY)
+		store.delete(scope, UNSENT_SESSION_ENDS_KEY)

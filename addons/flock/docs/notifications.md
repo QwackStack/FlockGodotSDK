@@ -173,9 +173,9 @@ var retired: FlockResult = await Flock.notifications.unregister_device_token(tok
   sign-in is revoked, so the next player on a shared device is not sent the last one's pushes. The SDK
   remembers those tokens in the offline cache's state, which survives a restart; with
   `offline_cache_enabled = false` it lasts until the game closes. A sign-in that expires, rather than
-  being signed out, cannot unregister anything. Neither can a sign-in that is replaced: when another
-  player signs in without the first signing out, the first player's tokens stay registered until the
-  game registers a token again. Registering while that player's sign-out is under way
+  being signed out, cannot unregister anything by itself; its tokens are unregistered when another
+  player signs in on this device, and so are those of a player who never signed out. Register the
+  device's token again after a sign-in, for the player now signed in. Registering while that player's sign-out is under way
   is refused with `flock.not_signed_in`, and tokens are remembered per backend and API key, so
   switching environment never sends one environment's tokens to another.
 - A push reaches a device only once the game's push credentials — FCM for Android and web, APNs for

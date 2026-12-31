@@ -837,9 +837,16 @@ func _downloader_queue(t) -> void:
 		downloader.download("http://x/y", ""))
 	t.equal(no_dest.error_code(), FlockError.INVALID_ARGUMENT)
 
+	t.test("every download still under way ends when its node leaves the scene tree")
+	t.root.remove_child(downloader)
 	for handle in handles:
-		handle.cancel()
-	downloader.queue_free()
+		var ended: FlockResult = await t.await_request(handle)
+		t.equal(ended.error_code(), FlockError.CANCELLED)
+		t.check(ended.error.hint().contains("scene tree"), ended.error.hint())
+	t.check(downloader.in_flight_count() == 0 and downloader.queued_count() == 0)
+	var outside: FlockResult = await t.await_request(downloader.download("http://127.0.0.1:9/a", "user://flock_test/a.bin"))
+	t.equal(outside.error_code(), FlockError.CANCELLED)
+	downloader.free()
 
 
 # ── The provider ─────────────────────────────────────────────────────────────

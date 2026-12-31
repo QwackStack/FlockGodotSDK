@@ -37,8 +37,35 @@ const NOT_SIGNED_IN := "flock.not_signed_in"
 const PLAYER_ALREADY_SIGNED_IN := "flock.player_already_signed_in"
 ## A caller-supplied argument was rejected before anything was sent.
 const INVALID_ARGUMENT := "flock.invalid_argument"
+## [method FlockShopProvider.consume_one] found no unused entry of the item in the
+## player's inventory, so nothing was used.
+const ITEM_NOT_OWNED := "flock.item_not_owned"
 ## The caller cancelled the request.
 const CANCELLED := "flock.cancelled"
+
+## Real money cannot be taken here: [method FlockStoreProvider.start] was called on iOS, whose store this
+## version cannot start yet; Google Play or its plugin is missing or did not answer; the store is not
+## started; or the device has no browser to open the payment page in. The message says which.
+const STORE_NOT_AVAILABLE := "flock.store_not_available"
+
+## The payment failed, or it was refunded. After a failed one [member FlockError.outcome_unknown] is true:
+## the payment page may still take another card.
+const PAYMENT_DECLINED := "flock.payment_declined"
+
+## A checkout ended without being paid.
+const CHECKOUT_EXPIRED := "flock.checkout_expired"
+
+## Google Play is waiting for the payment, such as cash at a shop or a parent's approval. The player does
+## not have the item yet: [signal FlockEvents.purchase_completed] reports it once it is paid.
+const PAYMENT_PENDING := "flock.payment_pending"
+
+## The player's Google account already owns this item, or a purchase of it is still to be delivered.
+const ITEM_ALREADY_OWNED := "flock.item_already_owned"
+
+## The phone's store does not sell the item: it has no product id there, or the store has no active
+## product with that id.
+const PRODUCT_NOT_IN_STORE := "flock.product_not_in_store"
+
 ## Anything not otherwise classified.
 const UNKNOWN := "flock.unknown"
 
@@ -193,6 +220,16 @@ const PARTY_NOT_A_MEMBER := "party.not_a_member"
 const PARTY_NOT_FOUND := "party.not_found"
 const PARTY_NOT_PARTY_LEADER := "party.not_party_leader"
 const PARTY_TARGET_NOT_A_MEMBER := "party.target_not_a_member"
+const PAYMENT_PROVIDER_CHECKOUT_FAILED := "payment_provider.checkout_failed"
+const PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE := "payment_provider.credentials_unreadable"
+const PAYMENT_PROVIDER_PROVIDER_NOT_FOUND := "payment_provider.provider_not_found"
+const PAYMENT_PROVIDER_PROVIDER_NOT_SUPPORTED_HERE := "payment_provider.provider_not_supported_here"
+const PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER := "payment_provider.receipt_belongs_to_another_player"
+const PAYMENT_PROVIDER_RECEIPT_INVALID := "payment_provider.receipt_invalid"
+const PAYMENT_PROVIDER_RECEIPT_PENDING := "payment_provider.receipt_pending"
+const PAYMENT_PROVIDER_RECEIPT_PRODUCT_MISMATCH := "payment_provider.receipt_product_mismatch"
+const PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED := "payment_provider.store_credentials_rejected"
+const PAYMENT_PROVIDER_STORE_UNAVAILABLE := "payment_provider.store_unavailable"
 const PLAYER_ACCOUNT_ALREADY_LINKED := "player.account_already_linked"
 const PLAYER_ACCOUNT_NOT_LINKED := "player.account_not_linked"
 const PLAYER_APPLE_ACCOUNT_ALREADY_REGISTERED := "player.apple_account_already_registered"
@@ -234,17 +271,23 @@ const REQUEST_UNAUTHORIZED := "request.unauthorized"
 const REQUEST_VALIDATION_FAILED := "request.validation_failed"
 const SHOP_CURRENCY_NOT_HELD := "shop.currency_not_held"
 const SHOP_CURRENCY_TEMPLATE_NOT_FOUND := "shop.currency_template_not_found"
+const SHOP_IDEMPOTENCY_KEY_REUSED := "shop.idempotency_key_reused"
 const SHOP_INSUFFICIENT_FUNDS := "shop.insufficient_funds"
+const SHOP_INVALID_PURCHASE_STATUS := "shop.invalid_purchase_status"
 const SHOP_ITEM_NOT_FOR_SALE := "shop.item_not_for_sale"
 const SHOP_ITEM_NOT_FOUND := "shop.item_not_found"
 const SHOP_MALFORMED_REWARD := "shop.malformed_reward"
+const SHOP_NOT_A_REAL_CURRENCY_ITEM := "shop.not_a_real_currency_item"
 const SHOP_PACK_GRANTS_NOTHING := "shop.pack_grants_nothing"
 const SHOP_PLAYER_MISMATCH := "shop.player_mismatch"
 const SHOP_PLAYER_NOT_FOUND := "shop.player_not_found"
+const SHOP_PURCHASE_NOT_FOUND := "shop.purchase_not_found"
 const SHOP_REAL_CURRENCY_NEEDS_CHECKOUT := "shop.real_currency_needs_checkout"
+const SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE := "shop.real_currency_settlement_unavailable"
 const SHOP_REWARD_CURRENCY_NOT_HELD := "shop.reward_currency_not_held"
 const SHOP_SHOP_NOT_FOUND := "shop.shop_not_found"
 const SHOP_WALLET_NOT_FOUND := "shop.wallet_not_found"
+const SHOP_WEBHOOK_PROVIDER_UNKNOWN := "shop.webhook_provider_unknown"
 const SHOP_ITEM_SHOP_ITEM_NOT_FOUND := "shop_item.shop_item_not_found"
 const SHOP_ITEM_SHOP_NOT_FOUND := "shop_item.shop_not_found"
 
@@ -265,6 +308,14 @@ var server_message: String = ""
 ## than the code does (an answer from asset storage rather than the Flock server).
 ## Empty otherwise; [method hint] is the one to read.
 var fix: String = ""
+
+## True when a call that spends or grants may have gone through even though it
+## failed: no answer came back, the server failed, or its answer could not be read.
+## Set by a purchase, a store purchase's redemption, a consume and a grant of funds, and by
+## any call that writes when, once it was sent, the game cancelled it or Flock's node left the
+## scene tree. Read the wallet and the inventory before offering the same thing again; a
+## redemption is made again instead, the store's purchase left unfinished meanwhile.
+var outcome_unknown: bool = false
 
 
 static func make(p_code: String, p_message: String, p_status: int = 0, p_server_message: String = "") -> FlockError:
@@ -392,8 +443,9 @@ func reached_server() -> bool:
 
 ## True when re-sending the same request could plausibly succeed.
 ##
-## A 5xx is transient except [code]player.game_jwk_not_configured[/code], which no
-## attempt can clear.
+## A 5xx is transient except a setting on the server that no attempt can clear:
+## [code]player.game_jwk_not_configured[/code], a payment provider's stored keys the
+## server cannot use, and a server with no address for a web checkout to confirm into.
 ##
 ## [b]Retry policy depends on this, so the exclusions matter more than the
 ## inclusions.[/b] A 402 is a quota or billing refusal and a 409 is a conflict —
@@ -402,12 +454,13 @@ func reached_server() -> bool:
 ## bug to fix, not a condition to wait out.
 ##
 ## Idempotency is a separate question this does not answer: a transient failure on
-## a non-idempotent route (a purchase, a funds grant) still must not be re-sent,
+## a non-idempotent route (a consume, a funds grant) still must not be re-sent,
 ## because the server may already have applied it.
 func is_transient() -> bool:
 	if code == NETWORK_UNREACHABLE or code == TIMEOUT:
 		return true
-	if code == PLAYER_GAME_JWK_NOT_CONFIGURED:
+	if code in [PLAYER_GAME_JWK_NOT_CONFIGURED, PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE,
+			SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE]:
 		return false
 	if status == 408 or status == 429:
 		return true
@@ -433,6 +486,10 @@ func is_transient() -> bool:
 ## route answers) refuse every request alike and clear when the setup is fixed, so a
 ## queue that dropped its entries for one would lose a player's writes to a typo.
 ##
+## [b]Nor are the payment refusals that are not final[/b]: a store payment still
+## pending, a store refusing the game's own keys, and a payment provider not connected
+## or paused. The same store receipt redeems once the payment or the setup is done.
+##
 ## [b]401 is not a refusal either[/b] — it clears on the next sign-in. And a 403
 ## is only this backend's answer when it carries a coded body; a bare one came
 ## from a proxy or gateway that never consulted the backend at all.
@@ -449,8 +506,10 @@ func is_permanently_refused() -> bool:
 	# About the game's setup, not what was sent: the key, the version, or an address
 	# no Flock route answers. Every request is refused the same way until the setup is
 	# fixed, and then the same request succeeds.
-	if code.begins_with("game.") or code.begins_with("game_version.") \
-			or (status == 404 and code.begins_with("flock.")):
+	if _is_about_the_games_key_or_version() or (status == 404 and code.begins_with("flock.")):
+		return false
+	if code in [PAYMENT_PROVIDER_RECEIPT_PENDING, PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED,
+			PAYMENT_PROVIDER_PROVIDER_NOT_FOUND]:
 		return false
 	if status == 401 or code == UNAUTHORIZED:
 		return false
@@ -459,6 +518,12 @@ func is_permanently_refused() -> bool:
 	if status == 408 or status == 429:
 		return false
 	return status >= 400 and status < 500
+
+
+## Whether the server refused the game's API key or its version, rather than what was
+## sent: a queued entry it answered for is kept and spends none of its tries.
+func _is_about_the_games_key_or_version() -> bool:
+	return code.begins_with("game.") or code.begins_with("game_version.")
 
 
 ## What to do about this failure: the [member fix] given where it was made, else

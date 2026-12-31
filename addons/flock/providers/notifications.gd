@@ -578,7 +578,8 @@ func cancel_all_scheduled() -> FlockRequest:
 ## cache's state directory, so that survives a restart; with
 ## [member FlockConfig.offline_cache_enabled] off it lasts until the game closes. A
 ## session that expires rather than being signed out cannot unregister anything —
-## the server needs the player's token to do it. Registering while that player's
+## the server needs a player's token to do it — so signing in as another player
+## unregisters what earlier players left registered here. Registering while that player's
 ## sign-out is under way is refused with `flock.not_signed_in`, because the token could
 ## not be released. Tokens are remembered per backend and API key, so a game switching
 ## environment never sends one environment's tokens to another.
@@ -608,6 +609,24 @@ func register_device_token(token: String, platform: String = "") -> FlockRequest
 			"This player is signing out, so a token registered now could not be released. "
 			+ "Register it after the next sign-in.")
 
+	# The game may register before the sign-in event reaches this provider.
+	_release_tokens_of_earlier_players(player)
+	# Still being released for the player who was here before: registered now, the
+	# release could reach the server second and turn it off again.
+	var releasing: FlockRequest = _released_for_the_next_player.get(token)
+	if releasing != null and not releasing.is_done():
+		var waiting := FlockRequest.new()
+		_when_done(releasing, func(_result: FlockResult) -> void:
+			if waiting.is_done():
+				return
+			if _player() != player:
+				waiting._complete(FlockResult.fail(FlockError.CANCELLED,
+					"The player signed out or changed before the push token was registered, so it was not."))
+				return
+			_when_done(register_device_token(token, platform),
+				func(result: FlockResult) -> void: waiting._complete(result)))
+		return waiting
+
 	var op := _begin_token_op(token)
 	var registering := FlockRequest.new()
 	# A sign-out waits for the server's answer, not for the game's handle: a game that
@@ -618,6 +637,9 @@ func register_device_token(token: String, platform: String = "") -> FlockRequest
 			# The status proves the server holds the token for this player.
 			if _token_op_is_latest(token, op):
 				_remember_token(token, player, filed_under)
+				# Answered after someone else signed in, whose sign-in found nothing to release.
+				if not _player().is_empty() and _player() != player:
+					_released_for_the_next_player[token] = _unregister(token)
 			var stored := FlockDeviceToken.from_dict(row)
 			if stored.id.is_empty():
 				return _unreadable("device token", "id")
@@ -671,6 +693,7 @@ func _on_signed_in(info) -> void:
 	# what lets a deliberate break come back green.
 	_signed_in_player_id = player
 	_releasing.erase(player)
+	_release_tokens_of_earlier_players(player)
 
 
 func _on_sign_in_restored(restored) -> void:
@@ -1040,6 +1063,26 @@ func _release_device_tokens() -> FlockRequest:
 	var sign_in := _session._sign_in_number()
 	_after_registrations(player, func() -> void: _release_step(out, _tokens_of(player), 0, 0, sign_in))
 	return out
+
+
+## Tokens being released because another player signed in: token -> the call doing it.
+var _released_for_the_next_player: Dictionary = {}
+
+## The sign-in [method _release_tokens_of_earlier_players] last ran for.
+var _released_for_sign_in: int = 0
+
+
+## Unregisters every token this device registered for anyone but [param player], who has
+## just signed in: a player who left without signing out would have their pushes shown
+## here. The server takes it from any player of the game. One that fails stays
+## remembered, for the next sign-in.
+func _release_tokens_of_earlier_players(player: String) -> void:
+	if player.is_empty() or _player() != player or _released_for_sign_in == _session._sign_in_number():
+		return
+	_released_for_sign_in = _session._sign_in_number()
+	for token in _tokens().keys():
+		if str(_tokens()[token].get("player")) != player:
+			_released_for_the_next_player[token] = _unregister(token)
 
 
 ## Runs [param then] once no registration for [param player] is still unanswered.

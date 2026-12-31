@@ -113,6 +113,10 @@ var _scope: String
 ## Markers ended launches left, oldest first, waiting for [method take_unreported].
 var _found_markers: Array[Dictionary] = []
 
+## Ends of sessions already over that wait for the server, by session id: kept on disk
+## beside the marker, which holds one session only.
+var _unsent_session_ends: Dictionary = {}
+
 ## Which process this tracker belongs to.
 ##
 ## [b]Injectable so a test can be a second launch rather than pretend to be
@@ -155,14 +159,32 @@ func receive_markers(markers: Array[Dictionary]) -> void:
 	_found_markers.append_array(markers)
 
 
-## Moves this launch's marker to [param scope], writing it there at once. For a
-## launch that had to move into a new folder — waiting for the next refresh would
+## The ends last saved.
+func unsent_session_ends() -> Dictionary:
+	return _unsent_session_ends.duplicate()
+
+
+## Keeps [param ends] on disk in this launch's folder until told otherwise, for the
+## next launch to send; none left deletes the file. False when they are not on disk.
+func save_unsent_session_ends(ends: Dictionary) -> bool:
+	_unsent_session_ends = ends.duplicate()
+	if not is_enabled():
+		return false
+	if ends.is_empty():
+		_cache.store().delete(_scope, FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY)
+		return true
+	return _cache.store().write(_scope, FlockAnalyticsState.UNSENT_SESSION_ENDS_KEY, _unsent_session_ends)
+
+
+## Moves this launch's marker and unsent session ends to [param scope], writing them
+## there at once. For a launch that had to move into a new folder — waiting for the next refresh would
 ## leave a crash in between unreported, and with the heartbeat off there is none —
 ## and with an empty scope for one that let go of its folder.
 func move_to(scope: String) -> void:
 	_scope = scope
 	if not _last_written.is_empty() and is_enabled():
 		_cache.store().write(_scope, _MARKER_KEY, _last_written)
+	save_unsent_session_ends(_unsent_session_ends)
 
 
 ## Starts this launch's marker, with no session, so a crash before any session

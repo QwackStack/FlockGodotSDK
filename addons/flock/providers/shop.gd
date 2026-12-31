@@ -9,7 +9,7 @@ extends FlockProviderBase
 ## if shop.ok:
 ##     var buying: FlockResult = await Flock.shop.purchase(shop.value.shop_items[0].id).completed
 ##     if buying.ok and buying.value.has_wallet():
-##         print("balance now ", buying.value.wallet.data.get_int("game_currencies.Gold", 0))
+##         print("balance now ", buying.value.balances.balance_of("Gold"))
 ## [/codeblock]
 ##
 ## [b]The catalogue is cached; the player's side never is.[/b] Shops and items
@@ -21,10 +21,10 @@ extends FlockProviderBase
 ## this" is the one answer this surface must never give, the same rule the ban
 ## lookup follows.
 ##
-## [b]Buying and consuming are never retried.[/b] Both move currency, and a
-## re-send after an ambiguous failure can charge or spend twice. The transport
-## honours that from the endpoint table. The one failure either is sent again
-## after is the player's expired token, once renewed: see [method _send_money].
+## [b]One call never spends twice.[/b] A purchase carries a key of its own, so one
+## that got no answer is sent again and the server answers with the purchase it
+## already made: see [method _send_purchase]. A consume has no such key and is never
+## sent again, except once the player's expired token is renewed: see [method _send_money].
 
 ## First segment of every scope this provider writes. The game version leads, as
 ## the snapshot store requires, so a build shipping a new version can drop the
@@ -36,6 +36,7 @@ const _KEY_SHOP := "shop_"
 const _KEY_SHOP_BY_NAME := "shop_name_"
 const _KEY_ITEMS := "items_"
 const _KEY_ITEM := "item_"
+const _KEY_ACCOUNT_TOKEN := "account_token_"
 
 ## What the listing reads ask for when the caller does not say.
 ##
@@ -45,21 +46,47 @@ const _KEY_ITEM := "item_"
 const DEFAULT_PAGE_SIZE := 100
 
 
+## Refusals that also say no earlier send bought anything: the server makes them after it
+## looked for the purchase and found none, or they are true of the store's purchase itself.
+const _CODES_NOTHING_WAS_BOUGHT := [FlockError.SHOP_INSUFFICIENT_FUNDS, FlockError.SHOP_CURRENCY_NOT_HELD,
+	FlockError.SHOP_ITEM_NOT_FOR_SALE, FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT,
+	FlockError.SHOP_PACK_GRANTS_NOTHING, FlockError.SHOP_MALFORMED_REWARD, FlockError.SHOP_REWARD_CURRENCY_NOT_HELD,
+	# A store purchase not paid yet, or another player's, was never delivered to this one.
+	FlockError.PAYMENT_PROVIDER_RECEIPT_PENDING, FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER]
+
 ## Refusals that say the wallet holds less than the SDK's copy of it may show.
 const _CODES_WALLET_OUT_OF_DATE := [FlockError.SHOP_INSUFFICIENT_FUNDS, FlockError.SHOP_CURRENCY_NOT_HELD]
 
 ## The fix a purchase answers when it may have gone through: see [method _outcome_unknown].
 const _FIX_PURCHASE_OUTCOME_UNKNOWN := "The outcome is unknown: the purchase may have gone through, " \
-	+ "and it is never sent again on its own. Before offering the item again, read the player's wallet " \
-	+ "with `Flock.player.get_my_data_by_tag(\"currency\")` and inventory with " \
-	+ "`Flock.shop.get_my_inventory()` (`get_player_inventory()` for a player you named): both now " \
-	+ "come from the server."
+	+ "and calling `Flock.shop.purchase()` again is a new purchase. Before offering the item again, read " \
+	+ "the player's wallet with `Flock.player.get_wallet()` and inventory with " \
+	+ "`Flock.shop.get_my_inventory()` (for a player you named: `Flock.player.get_player_data()` and " \
+	+ "`Flock.shop.get_player_inventory()`): both now come from the server."
+
+## The fix a store purchase's redemption answers when it may have gone through.
+const _FIX_REDEEM_OUTCOME_UNKNOWN := "The outcome is unknown: the item may have been delivered. " \
+	+ "Leave the store's purchase unfinished and redeem it again while the player who paid is signed in: " \
+	+ "it cannot be paid for twice."
 
 ## The fix a consume answers when it may have gone through: see [method _outcome_unknown].
 const _FIX_CONSUME_OUTCOME_UNKNOWN := "The outcome is unknown: the entry may have been used, and it " \
 	+ "is never sent again on its own. Before offering it again, read the inventory with " \
 	+ "`Flock.shop.get_my_inventory()`, where a used entry's `status` is no longer `unused`, and the " \
-	+ "wallet with `Flock.player.get_my_data_by_tag(\"currency\")`: both now come from the server."
+	+ "wallet with `Flock.player.get_wallet()`: both now come from the server."
+
+## Refusals that say the cached shops are out of date: an item switched off, or its
+## currency made real money or a game currency, in the dashboard.
+const _CODES_CATALOG_OUT_OF_DATE := [FlockError.SHOP_ITEM_NOT_FOR_SALE,
+	FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT, FlockError.SHOP_NOT_A_REAL_CURRENCY_ITEM]
+
+## Buys a real-money item, set while [FlockStoreProvider] is started: called with the
+## [FlockShopItem] and the [FlockRequest] to complete.
+var _buy_with_real_money: Callable = Callable()
+
+## The signed-in player's store account token, and the sign-in it was read for.
+var _account_token: String = ""
+var _account_token_sign_in: int = -1
 
 var _shops_by_id: Dictionary = {}
 var _shop_id_by_name: Dictionary = {}
@@ -98,6 +125,31 @@ var _analytics: FlockAnalyticsProvider = null
 
 
 # ── The catalogue ────────────────────────────────────────────────────────────
+
+## Reads [param item]'s shop from the server, never from the cache, and completes with the item as it is
+## sold now: a store is about to take real money for it. Fails, and drops the cached shops, when the
+## shop is switched off or no longer lists it, or sells it for a game currency.
+func _read_item_for_sale(item: FlockShopItem) -> FlockRequest:
+	var out := FlockRequest.new()
+	_when_done(_send("get_shop", null, {"shop_id": item.shop_id}, {}, false), func(read: FlockResult) -> void:
+		if not read.ok and read.error_code() != FlockError.SHOP_SHOP_NOT_FOUND:
+			out._complete(read)
+			return
+		if read.ok and not read.value is Dictionary:
+			out._complete(FlockResult.fail(FlockError.INVALID_RESPONSE, "The server's answer held no shop."))
+			return
+		var listed: Array = _remember(FlockShop.from_dict(read.value)).shop_items if read.ok else []
+		var now: Array = listed.filter(func(other: FlockShopItem) -> bool: return other.id == item.id)
+		if not now.is_empty() and now[0].is_real_money:
+			out._complete(FlockResult.success(now[0]))
+			return
+		clear_cache()
+		out._complete(FlockResult.fail(FlockError.SHOP_ITEM_NOT_FOR_SALE,
+			"The shop no longer sells `%s`, so nothing was bought." % [item.name]) if now.is_empty()
+			else FlockResult.fail(FlockError.SHOP_NOT_A_REAL_CURRENCY_ITEM,
+			"`%s` is now sold for a game currency, so no payment was started." % [item.name])))
+	return out
+
 
 ## A page of this game's shops.
 ##
@@ -232,22 +284,42 @@ func get_item(shop_item_id: String) -> FlockRequest:
 ## session when one is live as the purchase starts — whoever is signed in when it
 ## answers. A purchase whose outcome is unknown records no failure.
 ##
-## [b]Never retried and never queued offline.[/b] A purchase is not idempotent:
-## a re-send after a failure the SDK could not classify may charge the player
-## twice, so an ambiguous failure is surfaced rather than repeated. This is the
-## money rule, and it is enforced by the endpoint table rather than here. A
-## failure that may still have gone through (no answer, a server failure, an
-## answer that could not be read) says so in its fix, and drops the player's
-## cached rows so the wallet a game reads next comes from the server. The one
-## refusal it is sent again after is [code]player.expired_token[/code], once the
-## sign-in is renewed: the server checks the token before it does anything. A
-## purchase the game cancels while its sign-in is renewed is not sent again.
+## [b]Sent again when no answer came, and charged once.[/b] Every purchase paid from the wallet
+## carries a key of its own; the server answers a second send under it with the purchase the first
+## one made. So a lost answer or a server failure is tried again, up to
+## [member FlockConfig.max_attempts] sends with a growing wait. It stops when the game
+## cancels it or the player signs out or changes, except that a send already waiting for
+## a free connection still goes out, for the player who asked. Calling this again is a new
+## purchase, with a new key. Never queued offline.
 ##
-## [b]Not cached itself, and it invalidates nothing here but for one refusal.[/b]
+## A failure that may still have gone through has [member FlockError.outcome_unknown]
+## set and says so in its fix, and drops the player's cached rows so the wallet a
+## game reads next comes from the server.
+##
+## [b]A real-money item ([member FlockShopItem.is_real_money])[/b] is bought once
+## [method FlockStoreProvider.start] was called. The server records the sale itself, so nothing is
+## recorded in analytics here. Before the store is started the server refuses it with
+## [code]shop.real_currency_needs_checkout[/code].
+##
+## [i]On Android[/i] the player pays in Google Play, one purchase at a time. This completes once Flock
+## delivered the item, or with [constant FlockError.CANCELLED] when the player closed the payment
+## screen, [constant FlockError.PAYMENT_PENDING], [constant FlockError.ITEM_ALREADY_OWNED] or
+## [constant FlockError.PRODUCT_NOT_IN_STORE].
+##
+## [i]Elsewhere[/i] the player pays on the gateway's web page, and
+## this completes when they did, or with [constant FlockError.PAYMENT_DECLINED] or
+## [constant FlockError.CHECKOUT_EXPIRED]. For a page the player left that takes an hour at least
+## and up to seven days, until the gateway says how it ended: let the player cancel it, and
+## [signal FlockEvents.purchase_completed] still reports one paid afterwards. Its checkout is sent
+## once, and one item is bought once at a time.
+##
+## [b]Not cached itself, and it invalidates nothing here but for a few refusals.[/b]
 ## The catalogue is unchanged by a purchase, and nothing on the player's side of
 ## this provider is cached. A refusal with [code]shop.item_not_for_sale[/code] means
 ## the item or its shop was set to Inactive in the dashboard after the catalogue was
-## read, so it calls [method clear_cache]: the next read lists what is sold now.
+## read, and one with [code]shop.real_currency_needs_checkout[/code] that the cached
+## [member FlockShopItem.is_real_money] may be out of date, so both call
+## [method clear_cache]: the next read lists what is sold now, and for what.
 ## It does update one thing elsewhere: the wallet it reports is handed to the
 ## player surface, which does cache it — so a balance read after a purchase is
 ## the balance after the purchase.
@@ -305,33 +377,32 @@ func _purchase(shop_item_id: String, buyer: String, for_signed_in_player: bool) 
 			out._complete(found)
 			return
 		var item: FlockShopItem = found.value
+		if for_signed_in_player and item.is_real_money and _buy_with_real_money.is_valid():
+			_buy_with_real_money.call(item, out)
+			return
 		_report_purchase(item, shop_item_id, FlockAnalyticsProvider.STATUS_STARTED, buyer, buyer_session)
 
 		# Both members are required by the API; the server identifies the buyer
 		# from the body rather than from a bearer, so an omitted player id is a 422.
 		_when_done(_uncached(TYPE_DICTIONARY,
 			func() -> FlockRequest:
-				return _send_money("perform_transaction",
-					{"shop_item_id": shop_item_id, "player_id": buyer}, {}, out),
-			func(dict: Dictionary) -> Variant:
-				var bought := FlockPurchaseResult.from_dict(dict)
-				if bought.has_wallet():
-					_apply_wallet(bought.wallet)
-				return bought),
+				return _send_purchase("perform_transaction", {"shop_item_id": shop_item_id, "player_id": buyer,
+					"idempotency_key": FlockTemporaryFiles.random_hex(16)}, out),
+			_read_purchase),
 			func(result: FlockResult) -> void:
-				# Switched off in the dashboard: the cached shops still offer it, so forget them.
-				if result.error_code() == FlockError.SHOP_ITEM_NOT_FOR_SALE:  # the item, or its shop, set to Inactive
+				var unknown := _outcome_unknown(result.error)
+				if result.error_code() in _CODES_CATALOG_OUT_OF_DATE:
 					clear_cache()
 				# Spent elsewhere (another device, the dashboard): the balance a game reads
 				# before offering the item must come from the server next time.
 				elif result.error_code() in _CODES_WALLET_OUT_OF_DATE and _player != null:
 					_player.clear_player_data_cache()
-				elif not result.ok and _outcome_unknown(result.error):
+				elif unknown:
 					_mark_outcome_unknown(result.error, _FIX_PURCHASE_OUTCOME_UNKNOWN)
 				# A purchase that may have gone through is not recorded as failed, and
 				# neither is one the game cancelled: it was never sent, its outcome is as
 				# unknown as a timeout's, or its send again after a renewal was stopped.
-				if result.ok or not (_outcome_unknown(result.error) or out.was_cancelled()
+				if result.ok or not (unknown or out.was_cancelled()
 						or result.error_code() == FlockError.CANCELLED):
 					_report_purchase(item, shop_item_id,
 						FlockAnalyticsProvider.STATUS_PURCHASED if result.ok
@@ -340,15 +411,275 @@ func _purchase(shop_item_id: String, buyer: String, for_signed_in_player: bool) 
 	return out
 
 
-## Consumes something the player owns, granting whatever it carries.
+## Reads the purchase the server answered, and hands its wallet to the player surface.
+func _read_purchase(dict: Dictionary) -> Variant:
+	var bought := FlockPurchaseResult.from_dict(dict)
+	if bought.purchase_id.is_empty():
+		return FlockResult.fail(FlockError.INVALID_RESPONSE,
+			"The server's answer named no purchase, so whether it went through is unknown.")
+	if bought.has_wallet():
+		_apply_wallet(bought.wallet)
+	return bought
+
+
+## Sends a purchase, and again with the same body while no answer said what became
+## of it: the server answers a repeat of a key, or of a store's purchase, with the
+## purchase it made.
+##
+## Once one send went unanswered, only success or one of [constant _CODES_NOTHING_WAS_BOUGHT]
+## settles the purchase. Any other failure comes back with its outcome unknown,
+## whatever it says itself: an expired sign-in refuses this send, not the earlier one.
+##
+## The transport never re-sends these routes by itself (the endpoint table): a purchase
+## sent without a key could charge twice, and its retries would lose what an earlier
+## send left unknown.
+func _send_purchase(endpoint_key: String, body: Dictionary, caller: FlockRequest) -> FlockRequest:
+	if not is_instance_valid(_http):
+		return FlockRequest._completed_with(FlockHttpClient._left_the_tree_failure())
+	var out := FlockRequest.new()
+	_send_purchase_attempt(out, endpoint_key, body, caller, _session._sign_in_number(), _http._configuration, 1, false)
+	return out
+
+
+func _send_purchase_attempt(out: FlockRequest, endpoint_key: String, body: Dictionary, caller: FlockRequest,
+		sign_in: int, configuration: int, attempt: int, earlier_unanswered: bool) -> void:
+	_when_done(_send_money(endpoint_key, body, {}, caller), func(result: FlockResult) -> void:
+		if result.ok:
+			out._complete(result)
+			return
+		# A payment provider's code is the server's own word that this send delivered nothing, a 503 too.
+		var unanswered := earlier_unanswered or (_outcome_unknown(result.error)
+			and not result.error.code.begins_with("payment_provider."))
+		result.error.outcome_unknown = unanswered and not result.error.code in _CODES_NOTHING_WAS_BOUGHT
+		var tree := _tree()
+		if tree == null or not result.error.is_transient() or attempt >= _http.max_attempts:
+			out._complete(result)
+			return
+		# Real time: a game paused with Engine.time_scale = 0 still gets its answer.
+		tree.create_timer(_http.compute_retry_delay(attempt), true, false, true).timeout.connect(func() -> void:
+			# Never for another player, on other settings, for a game told it was cancelled, or once Flock is freed.
+			if not is_instance_valid(_http) or caller.was_cancelled() or _session._sign_in_number() != sign_in \
+					or _http._configuration != configuration:
+				out._complete(result)
+				return
+			_send_purchase_attempt(out, endpoint_key, body, caller, sign_in, configuration, attempt + 1, unanswered),
+			CONNECT_ONE_SHOT))
+
+
+## The value to attach to a store purchase [i]before the player pays[/i], so the store keeps
+## whose it is: Google Play's obfuscated account id, or the App Store's app account token
+## (it is a UUID). Redeeming the purchase as anyone else is then refused with
+## [constant FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER].
+##
+## Completes with a [String], the same for a player every time, so the server is asked once
+## per sign-in. Kept in memory only. Needs a signed-in player.
+func get_store_account_token() -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Reading the store account token")
+	var sign_in := _session._sign_in_number()
+	if _account_token_sign_in == sign_in:
+		return FlockRequest._succeeded(_account_token)
+	var key := _KEY_ACCOUNT_TOKEN + str(sign_in)
+	var joined := _joining(key)
+	if joined != null:
+		return joined
+	var out := FlockRequest.new()
+	_when_done(_uncached(TYPE_DICTIONARY,
+		func() -> FlockRequest: return _send("get_account_token"),
+		func(dict: Dictionary) -> Variant:
+			var token: Variant = dict.get("account_token")
+			if not token is String or token.is_empty():
+				return FlockResult.fail(FlockError.INVALID_RESPONSE, "The server's answer had no account token.")
+			return token),
+		func(read: FlockResult) -> void:
+			# Never one player's token to a game that now has another signed in.
+			if _stopped_for_cancel_or_player_change(out, sign_in):
+				return
+			if read.ok:
+				_account_token = read.value
+				_account_token_sign_in = sign_in
+			out._complete(read))
+	return _share(key, out)
+
+
+## Delivers a shop item the signed-in player bought in Google Play: Flock asks Google
+## whether [param purchase_token] is a paid purchase of [param product_id], then grants
+## the item. Both are the store's, exactly as it gave them; [param shop_item_id] is the
+## shop item's ([member FlockShopItem.id]).
+##
+## Completes with a [FlockPurchaseResult], as [method purchase] does.
+##
+## [b]One-time products only, one at a time.[/b] Sell no subscriptions this way and leave
+## multi-quantity purchases off in the store: a renewal or a second unit is not delivered.
+##
+## [b]Finish the store's purchase only once this succeeds.[/b] After any failure leave it
+## unfinished, whatever [method FlockError.is_permanently_refused] says: the player has
+## paid the store, and [method FlockError.hint] says what to do. Flock acknowledges the
+## purchase to Google; consuming it, so the player can buy the product again, is the game's.
+##
+## [b]Safe to call again:[/b] one store purchase is delivered once, and a repeat answers
+## what the first delivered. So it is also sent again by itself when no answer came or the
+## server failed, up to [member FlockConfig.max_attempts] sends, until the game cancels it
+## or the player signs out or changes. Never queued offline.
+##
+## A failure that may still have delivered has [member FlockError.outcome_unknown] set: redeem
+## it again while the player who paid is signed in. The server records the sale itself, so do not
+## record it with [code]Flock.analytics.record_transaction()[/code].
+func redeem_google_play_purchase(shop_item_id: String, product_id: String, purchase_token: String) -> FlockRequest:
+	return _redeem(shop_item_id, FlockShopItem.PAYMENT_PROVIDER_GOOGLE_PLAY,
+		{"product_id": product_id, "purchase_token": purchase_token})
+
+
+## Delivers a shop item the signed-in player bought in the App Store, by the store's
+## [param transaction_id], exactly as it gave it. Everything else is as
+## [method redeem_google_play_purchase] describes, but finishing the transaction is all
+## the game's: do it once this succeeds.
+##
+## Completes with a [FlockPurchaseResult].
+func redeem_app_store_purchase(shop_item_id: String, transaction_id: String) -> FlockRequest:
+	return _redeem(shop_item_id, FlockShopItem.PAYMENT_PROVIDER_APPLE_APP_STORE, {"transaction_id": transaction_id})
+
+
+## The redemption both calls make. [param receipt] holds the store's ids by wire name.
+func _redeem(shop_item_id: String, store: String, receipt: Dictionary) -> FlockRequest:
+	if shop_item_id.is_empty():
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A shop item id is required.")
+	for id: String in receipt:
+		# Refused, never trimmed: the store would not know a changed id.
+		if receipt[id].is_empty() or receipt[id] != receipt[id].strip_edges():
+			return FlockRequest._failed(FlockError.INVALID_ARGUMENT,
+				"The %s is empty or has spaces around it. Pass it exactly as the store gave it." % [id.replace("_", " ")])
+	if not _session.is_signed_in():
+		return _require_sign_in("Redeeming a store purchase")
+
+	var out := FlockRequest.new()
+	_when_done(_uncached(TYPE_DICTIONARY,
+		func() -> FlockRequest:
+			return _send_purchase("validate_receipt", {"shop_item_id": shop_item_id, "provider": store, "receipt": receipt}, out),
+		_read_purchase),
+		func(result: FlockResult) -> void:
+			# Not _outcome_unknown(): a send answered 503 with the server's own reason delivered nothing.
+			if not result.ok and (result.error.outcome_unknown or result.error.code == FlockError.INVALID_RESPONSE):
+				_mark_outcome_unknown(result.error, _FIX_REDEEM_OUTCOME_UNKNOWN)
+			out._complete(result))
+	return out
+
+
+# ── Web checkouts, one step at a time ────────────────────────────────────────
+
+## Opens a web checkout for a real-money item, for a game that shows the payment page and
+## follows the payment itself. [method purchase] does all of it once
+## [method FlockStoreProvider.start] was called.
+##
+## Completes with a [FlockCheckout]. Nothing is paid or delivered yet: open
+## [member FlockCheckout.payment_url] for the player, then read [method get_purchase] until its
+## status is no longer pending. An older server saves a checkout just after it answers, so the
+## first read can say [code]shop.purchase_not_found[/code] for a moment.
+##
+## [param provider] names the gateway ([constant FlockShopItem.PAYMENT_PROVIDER_STRIPE] and the
+## like); empty uses the game's one active gateway. The player's browser goes to [param return_url]
+## after paying and to [param cancel_url] after giving up, as [FlockStoreSettings] explains.
+##
+## [b]Sent once.[/b] After a failure nothing can be paid, as no page was handed over: call it again.
+func start_checkout(shop_item_id: String, provider: String = "", return_url: String = "",
+		cancel_url: String = "") -> FlockRequest:
+	if shop_item_id.is_empty():
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A shop item id is required.")
+	if not _session.is_signed_in():
+		return _require_sign_in("Buying with real money")
+	var body := {"shop_item_id": shop_item_id}
+	for optional in [["provider", provider], ["return_url", return_url], ["cancel_url", cancel_url]]:
+		if not optional[1].is_empty():
+			body[optional[0]] = optional[1]
+	var sign_in := _session._sign_in_number()
+	var out := FlockRequest.new()
+	_when_done(_uncached(TYPE_DICTIONARY,
+		func() -> FlockRequest: return _send_money("start_checkout", body),
+		func(dict: Dictionary) -> Variant:
+			var checkout := FlockCheckout.from_dict(dict)
+			if checkout.purchase_id.is_empty() or checkout.payment_url.is_empty():
+				return FlockResult.fail(FlockError.INVALID_RESPONSE,
+					"The server's answer had no purchase id or no payment page.")
+			return checkout),
+		func(result: FlockResult) -> void:
+			if result.error_code() in _CODES_CATALOG_OUT_OF_DATE:
+				clear_cache()
+			# Without its page nothing can be paid, whatever became of the checkout.
+			if not result.ok:
+				result.error.outcome_unknown = false
+			# Never one player's payment page to a game that now has another signed in.
+			if not _stopped_for_cancel_or_player_change(out, sign_in):
+				out._complete(result))
+	return out
+
+
+## One of the signed-in player's purchases, read now from the server: a web checkout's says
+## whether it was paid. Another player's answers [code]shop.purchase_not_found[/code].
+##
+## Completes with a [FlockPlayerPurchase].
+func get_purchase(purchase_id: String) -> FlockRequest:
+	if purchase_id.is_empty():
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A purchase id is required.")
+	if not _session.is_signed_in():
+		return _require_sign_in("Reading one of your purchases")
+	return _read_purchases("get_purchase", {"purchase_id": purchase_id}, {}, func(dict: Dictionary) -> Variant:
+		var purchase := FlockPlayerPurchase.from_dict(dict)
+		# Another purchase's answer would report this one paid.
+		if purchase.id != purchase_id or purchase.status.is_empty():
+			return FlockResult.fail(FlockError.INVALID_RESPONSE,
+				"The server's answer was not about the purchase asked for, or had no status.")
+		return purchase)
+
+
+## Forgets the player's cached rows, so the wallet a game reads next is the server's.
+func _clear_player_rows() -> void:
+	if _player != null:
+		_player.clear_player_data_cache()
+
+
+## A page of the signed-in player's purchases, newest first, read now from the server.
+## [param status] keeps only those with it, such as [constant FlockPlayerPurchase.STATUS_PENDING]
+## for checkouts still open; empty lists every purchase. A page holds at most 100.
+##
+## Completes with a [FlockPlayerPurchasePage].
+func get_purchases(status: String = "", page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockRequest:
+	if page < 1:
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "Pages are numbered from 1.")
+	if limit < 1 or limit > 100:
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A page holds 1 to 100 purchases.")
+	if not _session.is_signed_in():
+		return _require_sign_in("Listing your purchases")
+	var query := {"page": page, "limit": limit}
+	if not status.is_empty():
+		query["status"] = status
+	return _read_purchases("get_purchases", {}, query,
+		func(dict: Dictionary) -> Variant: return FlockPlayerPurchasePage.from_dict(dict))
+
+
+## A read of the signed-in player's purchases, never answered to a game that has another
+## player signed in by then.
+func _read_purchases(endpoint_key: String, path_params: Dictionary, query: Dictionary, build: Callable) -> FlockRequest:
+	var sign_in := _session._sign_in_number()
+	var out := FlockRequest.new()
+	_when_done(_uncached(TYPE_DICTIONARY,
+		func() -> FlockRequest: return _send(endpoint_key, null, path_params, query, true, 0, out), build),
+		func(result: FlockResult) -> void:
+			if not _stopped_for_cancel_or_player_change(out, sign_in):
+				out._complete(result))
+	return out
+
+
+# ── Using what was bought ────────────────────────────────────────────────────
+
+## Consumes one entry the player owns, granting whatever it carries. To use one of an
+## item without reading the inventory first, call [method consume_one].
 ##
 ## Completes with a [FlockConsumeResult]. The row comes back updated rather than
 ## removed — consuming marks it used and stamps the time.
 ##
-## [b]Never retried.[/b] Consuming grants currency, so it carries the same
-## double-spend risk as a purchase, and the same exceptions: a failure that may
-## still have gone through says so in its fix, and an expired token is renewed and
-## the consume sent once more. A second consume of the same row answers
+## [b]Sent once.[/b] A consume that got no answer is never sent again: a failure
+## that may still have gone through sets [member FlockError.outcome_unknown] and says
+## so in its fix. The one refusal it is sent again after is an expired token, once renewed. A second consume of the same row answers
 ## [code]player_inventory.already_used[/code] rather than repeating the grant.
 ##
 ## [b]The route takes no request body.[/b] The row is named in the path and
@@ -357,12 +688,60 @@ func consume(inventory_id: String) -> FlockRequest:
 	if inventory_id.is_empty():
 		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "An inventory id is required.")
 
+	return _consume_entry(inventory_id)
+
+
+## Uses up one entry of a shop item the signed-in player owns, granting whatever it
+## carries. [param shop_item_id] is the item's ([member FlockShopItem.id]).
+##
+## Completes with a [FlockConsumeResult].
+##
+## Reads the inventory for an unused entry and consumes it as [method consume] does.
+## An entry used meanwhile on another device is passed over for the next one; any
+## other failure is the answer, so one call never uses two. When the player holds
+## none, nothing is used and it completes with [constant FlockError.ITEM_NOT_OWNED].
+## A call the game cancels, or whose player signs out or changes, while the inventory is
+## read uses nothing.
+func consume_one(shop_item_id: String) -> FlockRequest:
+	if shop_item_id.is_empty():
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A shop item id is required.")
+	if not _session.is_signed_in():
+		return _require_sign_in("Using one of your items")
+
 	var out := FlockRequest.new()
+	var sign_in := _session._sign_in_number()
+	_read_unused_entries(out, sign_in, func(unused: Array) -> void:
+		_consume_first_unused(unused.filter(func(entry: FlockPlayerInventory) -> bool:
+			return entry.shop_item_id == shop_item_id), out, sign_in))
+	return out
+
+
+func _consume_first_unused(entries: Array, out: FlockRequest, sign_in: int) -> void:
+	if entries.is_empty():
+		out._complete(FlockResult.fail(FlockError.ITEM_NOT_OWNED,
+			"The signed-in player holds no unused entry of that shop item, so nothing was used."))
+		return
+	var entry: FlockPlayerInventory = entries.pop_front()
+	_when_done(_consume_entry(entry.id, out), func(result: FlockResult) -> void:
+		if result.error_code() != FlockError.PLAYER_INVENTORY_ALREADY_USED:
+			out._complete(result)
+		elif not _stopped_for_cancel_or_player_change(out, sign_in):
+			_consume_first_unused(entries, out, sign_in))
+
+
+## The one exchange both consume calls make. [param caller] is the handle the game
+## holds, when that is not the one this answers.
+func _consume_entry(inventory_id: String, caller: FlockRequest = null) -> FlockRequest:
+	var out := FlockRequest.new()
+	var held_by_game := caller if caller != null else out
 	_when_done(_uncached(TYPE_DICTIONARY,
 		func() -> FlockRequest:
-			return _send_money("consume_inventory_entry", null, {"inventory_id": inventory_id}, out),
+			return _send_money("consume_inventory_entry", null, {"inventory_id": inventory_id}, held_by_game),
 		func(dict: Dictionary) -> Variant:
 			var eaten := FlockConsumeResult.from_dict(dict)
+			if not eaten.inventory.exists():
+				return FlockResult.fail(FlockError.INVALID_RESPONSE,
+					"The server's answer named no inventory entry, so whether it was used is unknown.")
 			if eaten.has_wallet():
 				_apply_wallet(eaten.wallet)
 			return eaten),
@@ -397,7 +776,7 @@ func _report_purchase(item: FlockShopItem, shop_item_id: String, status: String,
 		"quantity": 1,
 		"transaction_type": FlockAnalyticsProvider.TRANSACTION_PURCHASE,
 		"status": status,
-	})
+	}, true)
 
 
 # ── Inventory ────────────────────────────────────────────────────────────────
@@ -437,6 +816,59 @@ func get_my_inventory(page: int = 1, limit: int = DEFAULT_PAGE_SIZE) -> FlockReq
 	if not _session.is_signed_in():
 		return _require_sign_in("Reading your own inventory")
 	return get_player_inventory(_session.player_id(), page, limit)
+
+
+## How many unused entries of each shop item the signed-in player holds, by shop item
+## id. An item they hold none of is left out; used and refunded entries do not count.
+##
+## Completes with a [code]Dictionary[String, int][/code].
+##
+## Reads every page of the inventory, which is never cached, so each call asks the
+## server: for a screen of items, read this once rather than calling [method owns] for each.
+func get_owned_item_counts() -> FlockRequest:
+	if not _session.is_signed_in():
+		return _require_sign_in("Counting your own items")
+	var out := FlockRequest.new()
+	_read_unused_entries(out, _session._sign_in_number(), func(unused: Array) -> void:
+		var counts: Dictionary[String, int] = {}
+		for entry: FlockPlayerInventory in unused:
+			counts[entry.shop_item_id] = counts.get(entry.shop_item_id, 0) + 1
+		out._complete(FlockResult.success(counts)))
+	return out
+
+
+## Whether the signed-in player holds an unused entry of a shop item, such as a
+## standard item they bought. Reads the inventory as [method get_owned_item_counts] does.
+##
+## Completes with a [bool].
+func owns(shop_item_id: String) -> FlockRequest:
+	if shop_item_id.is_empty():
+		return FlockRequest._failed(FlockError.INVALID_ARGUMENT, "A shop item id is required.")
+	var out := FlockRequest.new()
+	_when_done(get_owned_item_counts(), func(counted: FlockResult) -> void:
+		out._complete(FlockResult.success((counted.value as Dictionary).has(shop_item_id)) if counted.ok else counted))
+	return out
+
+
+## Reads every page of the signed-in player's inventory and calls [param then] with
+## the unused entries, in the server's order. Any failure completes [param out].
+func _read_unused_entries(out: FlockRequest, sign_in: int, then: Callable,
+		page: int = 1, unused: Dictionary = {}) -> void:
+	_when_done(get_my_inventory(page), func(read: FlockResult) -> void:
+		if _stopped_for_cancel_or_player_change(out, sign_in):
+			return
+		if not read.ok:
+			out._complete(read)
+			return
+		var entries: FlockPlayerInventoryPage = read.value
+		for entry in entries.items:
+			# By id: something bought while the pages are read moves an entry onto the next page too.
+			if entry.exists() and not entry.shop_item_id.is_empty() and entry.status == FlockPlayerInventory.STATUS_UNUSED:
+				unused[entry.id] = entry
+		if entries.has_more() and not entries.items.is_empty():
+			_read_unused_entries(out, sign_in, then, page + 1, unused)
+		else:
+			then.call(unused.values()))
 
 
 # ── Cache ────────────────────────────────────────────────────────────────────
@@ -513,8 +945,8 @@ func _apply_wallet(wallet: FlockPlayerData) -> void:
 ## player's cached rows, so the wallet the fix tells the game to read is the server's.
 func _mark_outcome_unknown(error: FlockError, fix: String) -> void:
 	error.fix = fix
-	if _player != null:
-		_player.clear_player_data_cache()
+	error.outcome_unknown = true
+	_clear_player_rows()
 
 
 ## A read that never touches either cache layer, and never coalesces.

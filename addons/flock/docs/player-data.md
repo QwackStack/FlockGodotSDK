@@ -39,6 +39,10 @@ answer the one row for that template or tag, or `null` when there is none. Row v
 **A player with no row is `null`, not an error** — rows are created by the first write, so their
 absence is the ordinary state of a new player.
 
+`Flock.player.get_wallet()` answers the player's balances by currency code: see
+[Shop and inventory](shop.md#a-shop-screen). A player with no wallet is a failure
+there (`FlockError.SHOP_WALLET_NOT_FOUND`), not `null`.
+
 ## Writing player data
 
 
@@ -68,6 +72,9 @@ automatically, on reconnection or on the next sign-in. The queue is per player, 
 and survives a game-version bump. Every write needs a signed-in player: made while nobody is signed
 in, it fails with `flock.not_signed_in` and is neither sent nor queued.
 
+A player's writes go out one at a time: each waits until the one before it is done or gives up, its retries included. Offline
+nothing waits: a write, and any still waiting, is saved on the device at once.
+
 ```gdscript
 var pending := Flock.player.pending_write_count()
 var result: FlockResult = await Flock.player.flush_pending_writes().completed
@@ -81,9 +88,8 @@ the writes the server took; `refused`, the writes it refused for good and that w
 `first_refusal`, why the first went. A call made while a flush is running completes with that flush's
 result.
 
-**`add_game_funds` is never queued and never retried.** Neither is a shop purchase. The SDK cannot
-tell a lost request from a lost reply, so anything that moves currency is sent once and reported
-honestly. The one refusal it is sent again after is `player.expired_token`, once the sign-in is
+**`add_game_funds` is never queued and never retried.** The SDK cannot tell a lost request from a
+lost reply, so a grant is sent once; when it may have gone through, `error.outcome_unknown` is true. The one refusal it is sent again after is `player.expired_token`, once the sign-in is
 renewed: the server checks the token before it credits anything, so nothing was applied.
 
 **A grant waits for nothing, so it is refused while earlier writes are waiting** (`pending_write_count()` above 0),

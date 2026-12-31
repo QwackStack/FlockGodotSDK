@@ -1495,9 +1495,61 @@ func _sign_out_with_an_expired_token(t) -> void:
 	await t.settle()
 	t.equal(dead.error_code(), "player.expired_token", "the revoke's own answer")
 	t.equal(dead_http.count(REVOKE), 1)
+	t.equal(dead_http.count(REFRESH), 1, "a refused token is not sent again")
 	t.check(not dead_auth.is_signed_in())
 	t.equal(dead_told["out"], 1, "the game hears the sign-out it asked for")
-	t.equal(dead_told["expired"], 1)
+	t.equal(dead_told["expired"], 0, "a player signing out is not told their sign-in expired")
+
+	t.test("a renewal refused while the sign-out's own answer is still on its way raises no expiry")
+	# The server took the revoke first and refused the renewal, and the refusal arrived first.
+	FlockSession._forget_every_renewal_on_its_way()
+	var racing_kit := _kit(t)
+	var racing_http: RouteFake = racing_kit["http"]
+	var racing_auth := FlockAuthProvider.new(racing_http, racing_kit["session"], racing_kit["events"])
+	var racing_told := {"out": 0, "expired": 0}
+	racing_kit["events"].signed_out.connect(func() -> void: racing_told["out"] += 1)
+	racing_kit["events"].sign_in_expired.connect(func() -> void: racing_told["expired"] += 1)
+	racing_kit["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	racing_http.max_attempts = 1
+	racing_http.routes = {
+		REVOKE: [{"held": true, "text": '{"revoked":true}'}],
+		REFRESH: [{"status": 401, "text":
+			'{"detail":{"code":"player.invalid_refresh_token","message":"Invalid refresh token"}}'}],
+	}
+	var racing_renewal := racing_auth.renew_sign_in()
+	var racing_out := racing_auth.sign_out()
+	var racing_refused: FlockResult = await t.await_request(racing_renewal)
+	await t.settle()
+	t.check(not racing_out.is_done(), "the precondition: the sign-out is still waiting")
+	t.equal(racing_refused.error_code(), FlockError.NOT_SIGNED_IN, "the ended sign-in, not a fault to act on")
+	t.equal(racing_told, {"out": 0, "expired": 0})
+	racing_http.release()
+	t.check((await t.await_request(racing_out)).ok)
+	await t.settle()
+	t.check(not racing_auth.is_signed_in())
+	t.equal(racing_told, {"out": 1, "expired": 0}, "one sign-out, as asked")
+	t.equal(racing_http.count(REFRESH), 1)
+
+	t.test("a token refused during a sign-out is not sent again by the calls the sign-out still makes")
+	racing_kit["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	racing_http.routes[REVOKE] = [{"held": true, "status": 401,
+		"text": '{"detail":{"code":"player.expired_token","message":"Expired token."}}'}]
+	var dead_renewal := racing_auth.renew_sign_in()
+	var dead_out := racing_auth.sign_out()
+	await t.await_request(dead_renewal)
+	racing_http.release()
+	t.equal((await t.await_request(dead_out)).error_code(), "player.expired_token", "the revoke's own answer")
+	await t.settle()
+	t.equal(racing_http.count(REFRESH), 2, "one renewal for each of the two sign-outs")
+	t.equal(racing_told, {"out": 2, "expired": 0})
+
+	t.test("the counter-case: a refusal after that player signed in again is an expiry")
+	racing_kit["session"].adopt(_login_payload("p-1", 3600.0), FlockAuthInfo.METHOD_EMAIL)
+	var refused_later: FlockResult = await t.await_request(racing_auth.renew_sign_in())
+	await t.settle()
+	t.equal(refused_later.error_code(), FlockError.PLAYER_INVALID_REFRESH_TOKEN)
+	t.check(not racing_auth.is_signed_in())
+	t.equal(racing_told, {"out": 2, "expired": 1})
 
 
 # ── One caller's renewal is its own ──────────────────────────────────────────

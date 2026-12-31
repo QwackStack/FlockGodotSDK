@@ -73,6 +73,9 @@ func _attempt(
 	# the one signed in by the time the answer comes back.
 	var token_change_count := _session._token_change_count()
 	var sign_in_number := _session._sign_in_number()
+	if not is_instance_valid(_http):
+		out._complete(FlockHttpClient._left_the_tree_failure())
+		return
 	var inner := _http.send(endpoint_key, body, path_params, query, attempts, caller if caller != null else out)
 
 	if inner.is_done() and inner.result != null:
@@ -129,8 +132,8 @@ func _on_attempt_done(
 		if not refresh_result.ok:
 			# Report the original rejection, not the renewal's failure — the caller
 			# asked for the first one. If the server refused the token, that already
-			# raised `sign_in_expired`; a renewal that failed any other way left the
-			# session alone on purpose.
+			# raised `sign_in_expired`, or a sign-out under way is ending it; a renewal that
+			# failed any other way left the session alone on purpose.
 			out._complete(result)
 			return
 		# Another player can sign in on the frame the renewal answers. The second send
@@ -156,13 +159,24 @@ static func _was_cancelled(out: FlockRequest, caller: FlockRequest) -> bool:
 	return out.is_done() or (caller != null and caller.was_cancelled())
 
 
+## Whether a call of several requests for the signed-in player must go no further: the
+## game cancelled it, or the player it was made for signed out or changed, which
+## completes [param out] with `flock.cancelled`.
+func _stopped_for_cancel_or_player_change(out: FlockRequest, sign_in: int) -> bool:
+	if not out.is_done() and _session._sign_in_number() != sign_in:
+		out._complete(FlockResult.fail(FlockError.CANCELLED,
+			"The player signed out or changed before this finished, so it stopped."))
+	return out.is_done()
+
+
 
 ## Sends a call that moves currency, and sends it once more only when the server
 ## refused the player's token as expired and the sign-in was renewed.
 ##
 ## [b]That refusal is the one failure known to have changed nothing:[/b] the
 ## server checks the token before the route does anything. Every other failure is
-## the answer and is never sent again. The renewal and the second send are
+## the answer here; only a purchase, under its key, and a store purchase's redemption are
+## sent again after one, by the shop provider. The renewal and the second send are
 ## [method _on_attempt_done]'s, so nothing is sent for a player who signed out or
 ## changed meanwhile, nor once the game cancelled [param caller], the call it holds.
 func _send_money(endpoint_key: String, body: Variant, path_params: Dictionary = {},
@@ -183,7 +197,7 @@ func _send_money(endpoint_key: String, body: Variant, path_params: Dictionary = 
 ## came back, the server or something in front of it failed, or its answer could not
 ## be read. A refusal the server answered with its own reason changed nothing.
 static func _outcome_unknown(error: FlockError) -> bool:
-	return error != null and (not error.reached_server() or error.status >= 500
+	return error != null and (error.outcome_unknown or not error.reached_server() or error.status >= 500
 		or error.code == FlockError.INVALID_RESPONSE)
 
 
@@ -411,6 +425,11 @@ func _finish_read(reading: FlockRequest, expected: int, build: Callable) -> Floc
 		var built: Variant = build.call(result.value)
 		out._complete(built if built is FlockResult else FlockResult.success(built)))
 	return out
+
+
+## The scene tree timers run in, or null once Flock left it.
+func _tree() -> SceneTree:
+	return _http.get_tree() if is_instance_valid(_http) and _http.is_inside_tree() else null
 
 
 ## Runs [param callback] with [param request]'s result, finished or not.

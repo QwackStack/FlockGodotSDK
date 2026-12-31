@@ -44,13 +44,13 @@ ENUM = re.compile(r"^enum (\w+) \{\n(.*?)^\}", re.M | re.S)
 ENUM_VALUE = re.compile(r"((?:[ \t]*##.*\n)*)[ \t]*([A-Z][A-Z0-9_]*),?\n")
 FUNC = re.compile(r"^func ([a-z_][a-z0-9_]*)\((.*?)\)\s*->\s*([\w\[\]]+):", re.M | re.S)
 CLASS_NAME = re.compile(r"^class_name (\w+)", re.M)
-VAR = re.compile(r"^var ([a-z_][a-z0-9_]*)\s*:\s*([\w\[\]]+)", re.M)
+VAR = re.compile(r"^var ([a-z_][a-z0-9_]*)\s*:\s*(\w+(?:\[[^\]\n]*\])?)", re.M)
 # Any public var, read or not: one VAR cannot read (`var x := 1`, no declared type) is ledgered.
 VAR_LINE = re.compile(r"^var ([a-z][a-z0-9_]*)\b.*$", re.M)
 CONST = re.compile(r"^const (\w+)\s*:?=\s*(.+)$", re.M)
 
 DOC_COMPLETES = re.compile(
-    r"[Cc]ompletes with (?:(?:an?|this)\s+)?\[?([A-Za-z]\w*)\]?(?:\s+of\s+\[?([A-Za-z]\w*)\]?)?")
+    r"[Cc]ompletes with (?:(?:an?|this)\s+)?(?:\[code\])?\[?(Dictionary\[String, int\]|[A-Za-z]\w*)\]?(?:\s+of\s+\[?([A-Za-z]\w*)\]?)?")
 BODY_MODEL = re.compile(r"\b(Flock[A-Z]\w+)\.(from_dict|from_wire|list_from|make|queued)\s*\(")
 DELEGATES = re.compile(r"^\treturn ([a-z_][a-z0-9_]*)\(", re.M)
 
@@ -102,6 +102,8 @@ SCALARS = {
     "float": ("double", "AsDouble()"),
     "bool": ("bool", "AsBool()"),
     "Dictionary": ("Godot.Collections.Dictionary", "AsGodotDictionary()"),
+    "Dictionary[String, String]": ("Godot.Collections.Dictionary<string, string>", "AsGodotDictionary<string, string>()"),
+    "Dictionary[String, int]": ("Godot.Collections.Dictionary<string, long>", "AsGodotDictionary<string, long>()"),
     "Array": ("Godot.Collections.Array", "AsGodotArray()"),
     "Variant": ("Variant", ""),
     # Engine types, added by C1. A completion type is only accepted from a doc
@@ -133,13 +135,14 @@ SCALARS = {
 # as unreachable), even though its statics alone would be emitted as C# statics on the script.
 #
 # Hand-written is also the better C# here: a static class with static methods, no interop at all.
-HAND_WRITTEN_MODELS = {"leaderboard_window.gd", "multiplayer_session_settings.gd", "match_rules.gd"}
+HAND_WRITTEN_MODELS = {"leaderboard_window.gd", "multiplayer_session_settings.gd", "match_rules.gd",
+                       "store_settings.gd"}
 
 # Models the GAME builds and passes in, rather than ones a response hands out. A wrapper around a
 # handle cannot be constructed from C#, so each is a hand-written plain C# class whose static
 # ToVariant builds the GDScript object (a null stays null); a parameter of the type is passed
 # through it. Each one's file is in HAND_WRITTEN_MODELS too.
-INPUT_MODELS = {"FlockMultiplayerSessionSettings", "FlockMatchRules"}
+INPUT_MODELS = {"FlockMultiplayerSessionSettings", "FlockMatchRules", "FlockStoreSettings"}
 
 # A GDScript parameter typed Variant because GDScript has no Dictionary that can be null, keyed by
 # (function, parameter): C# takes the type it holds, null meaning "keep", and sends a null as nil.
@@ -148,7 +151,10 @@ VARIANT_PARAMS = {("update", "data"): "Godot.Collections.Dictionary"}
 # Members written by hand in a partial class beside the generated one, as (class, member): the
 # generator leaves them out. FlockMultiplayerSession.approve_joining_player is typed and awaitable in
 # C# (FlockMultiplayerSessionApproval.cs), where a Callable could only answer at once.
-HAND_WRITTEN_MEMBERS = {("FlockMultiplayerSession", "approve_joining_player")}
+# FlockWallet.can_afford (FlockWallet.cs) and FlockStoreProvider.get_price_text (FlockStoreSettings.cs)
+# take a FlockShopItem there, where they would take a Variant.
+HAND_WRITTEN_MEMBERS = {("FlockMultiplayerSession", "approve_joining_player"), ("FlockWallet", "can_afford"),
+                        ("FlockStoreProvider", "get_price_text")}
 
 # C# types that are values: a null default makes no `?` for them.
 VALUE_TYPES = {"long", "double", "bool", "Variant"}
@@ -161,6 +167,7 @@ PROVIDERS = [
     ("player", "FlockPlayerProvider", "player.gd",
      "Player data, writing it, the offline write queue behind it, and bans."),
     ("shop", "FlockShopProvider", "shop.gd", "Shops, what they sell, buying it and what a player owns."),
+    ("store", "FlockStoreProvider", "store.gd", "Taking real money, so the shop sells real-money items too."),
     ("leaderboard", "FlockLeaderboardProvider", "leaderboard.gd", "Boards, standings and where the player stands."),
     ("assets", "FlockAssetProvider", "assets.gd", "The game's asset library, its bytes, and the cache behind them."),
     ("analytics", "FlockAnalyticsProvider", "analytics.gd", "Sessions, events, transactions and crash reports."),
@@ -619,7 +626,7 @@ def emit_provider(member, class_name, filename, blurb, report):
 
     for m, body in bodies(src):
         name, raw, ret = m.group(1), m.group(2), m.group(3)
-        if name.startswith("_"):
+        if name.startswith("_") or (class_name, name) in HAND_WRITTEN_MEMBERS:
             continue
         doc = doc_above(src, m.start())
         sig, args = params_of(raw, consts, name)
@@ -841,7 +848,7 @@ def emit_model(path):
 
     for m, _ in bodies(src):
         mname, raw, ret = m.group(1), m.group(2), m.group(3)
-        if mname.startswith("_"):
+        if mname.startswith("_") or (name, mname) in HAND_WRITTEN_MEMBERS:
             continue
         sig, args = params_of(raw, {}, mname)
         call_args = "".join(f", {a}" for a in args)

@@ -84,6 +84,12 @@ var player: FlockPlayerProvider
 ## reading an inventory do when no player is named.
 var shop: FlockShopProvider
 
+## Taking real money, so [member shop] sells real-money items too. See [FlockStoreProvider].
+##
+## Off until the game calls [method FlockStoreProvider.start], and again after another
+## [method initialize].
+var store: FlockStoreProvider
+
 ## Boards, standings and where the player stands. See [FlockLeaderboardProvider].
 ##
 ## Reading a board's configuration or its standings needs no signed-in player;
@@ -274,8 +280,8 @@ func initialize(config: FlockConfig) -> FlockResult:
 		_analytics_launches.release()
 		_analytics_launches = null
 
-	# Analytics owns three pieces of persisted state (the spool, the consent
-	# decision, the crash marker) and one Node. The pump is parented here for the
+	# Analytics owns four pieces of persisted state (the spool, the consent
+	# decision, the crash marker, the unsent session ends) and one Node. The pump is parented here for the
 	# same reason the downloader is — it needs _process and _notification, which
 	# a RefCounted provider cannot have, and parenting during _init hangs this
 	# engine outright.
@@ -312,19 +318,22 @@ func initialize(config: FlockConfig) -> FlockResult:
 		FlockConsentStore.new(_cache, config.analytics_require_explicit_consent),
 		_analytics_tracker,
 		_lifecycle_pump)
-	# Before anything can arm a marker of its own: a marker found after arming
-	# would be this process's, and reporting it would invent a crash.
-	analytics._report_lost_session()
-	# The ends of earlier launches' sessions the replaced provider could not send are
-	# on no disk: the same game's new provider sends them when the server is back.
+	# The same game's new provider takes over the session ends the replaced one could
+	# not send, before it sends any of its own: the answer to one on its way is its.
 	# And this is still the same launch, so its app_open is not recorded twice.
 	if replaced_analytics != null and previous_game_key == game_key:
 		analytics._take_lost_session_ends_from(replaced_analytics)
 		analytics._launch_events_recorded = replaced_analytics._launch_events_recorded
+	# Before anything can arm a marker of its own: a marker found after arming
+	# would be this process's, and reporting it would invent a crash.
+	analytics._report_lost_session()
 	analytics._record_launch_events()
 	# Built after the player provider because it writes through to it: the wallet
 	# a purchase reports updates a row that provider may be holding an older copy of.
+	if store != null:
+		store.stop()
 	shop = FlockShopProvider.new(_http, _session, events, _cache, player, analytics)
+	store = FlockStoreProvider.new(_http, _session, events, shop, _cache, _lifecycle_pump)
 	leaderboard = FlockLeaderboardProvider.new(_http, _session, events, _cache)
 	notifications = FlockNotificationProvider.new(_http, _session, events, _cache)
 	# The old loop listens for the session just replaced: stopped, so no answer to
@@ -384,6 +393,9 @@ func initialize(config: FlockConfig) -> FlockResult:
 ## so calling it from here is the one path that cannot lose the race.
 ## [method FlockAnalyticsProvider._shutdown] is idempotent, so both firing is fine.
 func _exit_tree() -> void:
+	# A purchase waiting for its payment page is answered, not left waiting for a node that is gone.
+	if store != null:
+		store.stop()
 	# A search still running would seat a player who has gone.
 	if multiplayer_service != null:
 		multiplayer_service._cancel_search_and_wait_briefly()
@@ -474,9 +486,9 @@ func sdk_version() -> String:
 ## Replaces the token store, for a game that keeps the sign-in somewhere of its
 ## own; null goes back to the store [method initialize] builds. Call [b]before[/b]
 ## [method initialize]; called after it, the sign-in starts over signed out.
-func set_token_store(store: FlockTokenStore) -> void:
-	_token_store_injected = store != null
-	_token_store = store if store != null or _config == null else _build_token_store(_config)
+func set_token_store(token_store: FlockTokenStore) -> void:
+	_token_store_injected = token_store != null
+	_token_store = token_store if token_store != null or _config == null else _build_token_store(_config)
 	if _session != null:
 		# Ends the old session's sign-in before dropping it, so a renewal still on
 		# its way is discarded rather than written into the session replacing it.
@@ -491,7 +503,7 @@ func set_token_store(store: FlockTokenStore) -> void:
 		# Every other provider holds the session too. Rebuilding only auth left
 		# them on the old one, so after a swap a read on any of them refused a
 		# player auth had just signed in, as "not signed in".
-		for provider in [game, game_config, player, shop, leaderboard,
+		for provider in [game, game_config, player, shop, store, leaderboard,
 				assets, analytics, notifications, multiplayer_service]:
 			if provider != null and "_session" in provider:
 				provider._session = _session
@@ -500,6 +512,9 @@ func set_token_store(store: FlockTokenStore) -> void:
 		if _live_updates != null:
 			_live_updates._stop()
 			_live_updates._session = _session
+		# Its payments waited for belonged to the old session's player.
+		if store != null:
+			store._end_earlier_sign_ins()
 		# Its party and session belonged to the old session's player.
 		if multiplayer_service != null:
 			multiplayer_service._end_what_an_ended_sign_in_held()
@@ -535,6 +550,8 @@ func add_local_player() -> FlockLocalPlayer:
 	add_child(connection, true)
 	connection.apply_config(_config)
 	var local := FlockLocalPlayer.new(connection, _cache, _config.verbose_logging, _session_signed_in_as)
+	local.auth._keep_tokens_for_the_same_player = \
+		_keep_tokens_for_the_same_player.bind(local._session._api_key_hash_when_built)
 	_local_players.append(local)
 	return local
 
@@ -552,6 +569,8 @@ func remove_local_player(local: FlockLocalPlayer) -> FlockRequest:
 			).with_fix("Remove each local player once. After Flock.initialize(), add and sign in the players again.")))
 	_local_players.erase(local)
 	_local_players_being_removed.append(local)
+	local.auth._refuse_sign_ins_with = FlockResult.failure(FlockError.make(FlockError.NOT_SIGNED_IN,
+		FlockLocalPlayer._REMOVED_REASON).with_fix(FlockLocalPlayer._ENDED_FIX))
 	# A request of its own, completed only once the player is released. Handing
 	# back the sign-out's request would not do: it reads as done before its signal
 	# fires, and a caller that takes the result on is_done() would carry on with
@@ -583,6 +602,16 @@ func _session_signed_in_as(player_id: String, asking: FlockSession) -> FlockSess
 	return null
 
 
+# For a sign-in nobody keeps: hands its tokens to the session signed in here as the same
+# player, or else saves them over that player's saved sign-in.
+func _keep_tokens_for_the_same_player(response: Dictionary, api_key_hash: String) -> void:
+	var holder := _session_signed_in_as(str(response.get(FlockTokenStore.KEY_PLAYER_ID, "")), null)
+	if holder != null:
+		holder.take_handed_over_tokens(response)
+	elif _session != null:
+		_session._save_over_the_same_players_tokens(response, api_key_hash)
+
+
 func _release_local_player(local: FlockLocalPlayer, reason: String,
 		fix: String = FlockLocalPlayer._ENDED_FIX) -> void:
 	local._release(reason, fix)
@@ -612,6 +641,8 @@ func _wire_auth() -> void:
 		auth._add_sign_out_step(multiplayer_service._cancel_search_before_signing_out)
 	if auth != null:
 		auth._end_local_players_signed_in_as = _end_local_players_signed_in_as
+		auth._keep_tokens_for_the_same_player = \
+			_keep_tokens_for_the_same_player.bind(_session._api_key_hash_when_built)
 
 
 # Ends every local player signed in as [param player_id], because the main player

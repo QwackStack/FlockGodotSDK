@@ -43,6 +43,8 @@ namespace Flock
         public const string EVENT_APP_OPEN = "app_open";
         public const string EVENT_FIRST_LAUNCH = "first_launch";
         public const string EVENT_APP_UPDATE = "app_update";
+        /// <summary>Event name recorded when a payment in Google Play ends without being paid. A paid one is the server's to record.</summary>
+        public const string EVENT_STORE_PURCHASE = "store_purchase";
         /// <summary>Event names of the tracking plan's calls (<c>RecordLevelStart</c> and the rest).</summary>
         public const string EVENT_LEVEL_START = "level_start";
         public const string EVENT_LEVEL_COMPLETE = "level_complete";
@@ -64,6 +66,7 @@ namespace Flock
         public const string CATEGORY_SESSION = "session";
         public const string CATEGORY_SCREEN = "screen";
         public const string CATEGORY_APP = "app";
+        public const string CATEGORY_STORE = "store";
         public const string CATEGORY_GAMEPLAY = "gameplay";
         public const string CATEGORY_UI = "ui";
         /// <summary>Kept so code written for 1.0 still compiles; <c>screen_view</c> is now sent under <c>CATEGORY_SCREEN</c>.</summary>
@@ -223,7 +226,8 @@ namespace Flock
         /// <remarks>
         /// <para><paramref name="currencyCode"/> is the currency <paramref name="amount"/> is in, such as <c>"USD"</c> or a game currency's name. Every other field is optional and goes in <paramref name="details"/> under its wire name: <c>shop_item_id</c>, <c>quantity</c> (1 when left out), <c>transaction_type</c> (<c>TRANSACTION_PURCHASE</c> when left out), <c>status</c> (<c>STATUS_PURCHASED</c> when left out), <c>payment_provider</c>, <c>external_transaction_id</c> and <c>currency_id</c>. Any other key fails with <c>FlockError.INVALID_ARGUMENT</c>, naming it.</para>
         /// <para>Completes with a <see cref="FlockAnalyticsAck"/> carrying the server-issued <c>FlockAnalyticsAck.TransactionId</c>.</para>
-        /// <para><b>Sent at once rather than kept for later.</b> Transactions are rare, and the id only exists on the response — keeping it would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
+        /// <para><b>Sent at once rather than kept for later.</b> Transactions are rare, and the id only exists on the response — keeping it would mean a purchase whose id arrives minutes later or not at all, which is the one value a game may need promptly to reconcile against a store receipt.</para>
+        /// <para>Sent again only after a 429, which the server answers before recording anything. After any other failure it may be recorded already, and a second send would count it twice. <b>Surface:</b> analytics — read on <b>Dashboards -&gt; Game Metrics</b>.</para>
         /// </remarks>
         public async Task<FlockResult<FlockAnalyticsAck>> RecordTransactionAsync(double amount, string currencyCode, Godot.Collections.Dictionary? details = null, CancellationToken cancellationToken = default)
         {
@@ -255,7 +259,7 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockFlushResult(o)));
         }
 
-        /// <summary>Deletes everything held locally: the waiting events and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
+        /// <summary>Deletes everything held locally: the waiting events, the unsent session ends and the crash marker of every game this install has run, and the live session. Does not touch consent, which is the player's decision rather than cached data.</summary>
         /// <remarks>
         /// <para><b>Every game's, not only this one's.</b> Analytics state is kept per game (by the API URL and the API key), and a player asking for their data to be erased means all of it, whichever backend the game was pointed at when it was recorded.</para>
         /// <para>The live session is erased with the rest and is not ended on the server, so it stays open there. With a player signed in, collection on and <c>FlockConfig.AnalyticsAutoStartSession</c> on, a new session starts.</para>

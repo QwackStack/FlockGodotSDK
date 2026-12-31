@@ -23,6 +23,9 @@ const STATUS_UNUSED := "unused"
 ## The row has been consumed and its rewards granted.
 const STATUS_USED := "used"
 
+## The row was taken back by a refund. It cannot be consumed.
+const STATUS_REVOKED := "revoked"
+
 var id: String = ""
 
 ## Whose row this is.
@@ -31,8 +34,8 @@ var player_id: String = ""
 ## What was bought.
 var shop_item_id: String = ""
 
-## Where the row is in its lifecycle. See [constant STATUS_UNUSED] and
-## [constant STATUS_USED].
+## Where the row is in its lifecycle. See [constant STATUS_UNUSED],
+## [constant STATUS_USED] and [constant STATUS_REVOKED].
 ##
 ## An open set, like every other server-chosen status string here: the API
 ## declares it as a plain required string with no vocabulary.
@@ -58,7 +61,7 @@ var rewards: Array[FlockShopItemReward] = []
 ## row is exactly one that has a consumption time.
 ##
 ## [b]Not the same as "can still be consumed".[/b] A row taken back by a refund
-## has the status [code]revoked[/code], and a consumption time only if it was
+## has the status [constant STATUS_REVOKED], and a consumption time only if it was
 ## consumed first, so one never consumed is not used and still cannot be consumed. Offer a row to consume only while [member status]
 ## is [constant STATUS_UNUSED].
 func is_used() -> bool:
@@ -82,7 +85,7 @@ static func none() -> FlockPlayerInventory:
 
 static func from_dict(dict: Dictionary) -> FlockPlayerInventory:
 	var row := FlockPlayerInventory.new()
-	row.id = str(dict.get("id", ""))
+	row.id = str(dict["id"]) if dict.get("id") != null else ""  # a null would read as the text "<null>"
 	row.player_id = str(dict.get("player_id", ""))
 	row.shop_item_id = str(dict.get("shop_item_id", ""))
 	row.status = str(dict.get("status", ""))

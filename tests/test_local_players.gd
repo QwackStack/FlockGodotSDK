@@ -9,6 +9,10 @@ extends RefCounted
 ## `--flock-name-leaderboard` run.
 
 
+const AuthSuite := preload("res://tests/test_auth.gd")
+const _REFUSED := '{"detail":{"code":"player.invalid_refresh_token","message":"Invalid or expired refresh token"}}'
+
+
 func run(t) -> void:
 	t.section("Local players")
 
@@ -169,8 +173,109 @@ func run(t) -> void:
 	t.equal(main_session._refresh_token, "handed-refresh", "a renewal answered after a handover must not overwrite it")
 	main_session.forget_tokens_in_memory()
 
+	t.test("two sign-ins as one player whose answers cross: the pair held before is tried when the last one is refused")
+	var crossed_http = AuthSuite.RouteFake.new()
+	crossed_http.configure("https://api.example.test", "key-123", "gv-1")
+	t.root.add_child(crossed_http)
+	crossed_http.routes = {"/token/refresh": [{"status": 401, "text": _REFUSED},
+		{"text": '{"player_id":"p","access_token":"renewed","refresh_token":"renewed-refresh"}'}]}
+	var crossed_events := FlockEvents.new()
+	var expired := [0]
+	crossed_events.sign_in_expired.connect(func() -> void: expired[0] += 1)
+	var crossed := FlockSession.new(crossed_http, crossed_events, FlockTokenStore.new())
+	crossed.adopt({"player_id": "p", "access_token": "first", "refresh_token": "first-refresh"})
+	# The server made "older" first and "newer" second; the answers arrive the other way round.
+	crossed.take_handed_over_tokens({"player_id": "p", "access_token": "newer", "refresh_token": "newer-refresh"})
+	crossed.take_handed_over_tokens({"player_id": "p", "access_token": "older", "refresh_token": "older-refresh"})
+	t.check((await t.await_request(crossed.refresh())).ok, "the pair the server still takes was not tried")
+	t.check(crossed_http.bodies["/token/refresh"].contains("newer-refresh"), crossed_http.bodies["/token/refresh"])
+	await t.settle()
+	t.check(crossed.is_signed_in() and crossed._refresh_token == "renewed-refresh" and expired[0] == 0)
+
+	t.test("and after a restart too: the pair held before is saved with the sign-in")
+	var disk := FlockTokenStore.new()
+	var first_launch := FlockSession.new(crossed_http, crossed_events, disk)
+	first_launch.adopt({"player_id": "p", "access_token": "newer", "refresh_token": "newer-refresh"})
+	first_launch.adopt({"player_id": "p", "access_token": "older", "refresh_token": "older-refresh"})
+	var next_launch := FlockSession.new(crossed_http, crossed_events, disk)
+	t.check(next_launch.restore_from_store())
+	crossed_http.routes["/token/refresh"] = [{"status": 401, "text": _REFUSED},
+		{"text": '{"player_id":"p","access_token":"renewed","refresh_token":"renewed-refresh"}'}]
+	t.check((await t.await_request(next_launch.refresh())).ok)
+	t.check(crossed_http.bodies["/token/refresh"].contains("newer-refresh"), crossed_http.bodies["/token/refresh"])
+	t.check(not disk.read_tokens().has(FlockTokenStore.KEY_HELD_BEFORE), "a renewed sign-in keeps no older pair")
+	crossed_http.set_bearer(crossed._access_token)
+
+	t.test("the counter-case: with both refused the sign-in ends, after one more try and no loop")
+	crossed.take_handed_over_tokens({"player_id": "p", "access_token": "last", "refresh_token": "last-refresh"})
+	crossed_http.routes["/token/refresh"] = [{"status": 401, "text": _REFUSED}]
+	crossed_http.calls.clear()
+	t.check(not (await t.await_request(crossed.refresh())).ok)
+	await t.settle()
+	t.equal(crossed_http.count("/token/refresh"), 2)
+	t.check(not crossed.is_signed_in() and expired[0] == 1)
+
+	t.test("signing in again as the same player on one session is covered too")
+	crossed.adopt({"player_id": "p", "access_token": "newer", "refresh_token": "newer-refresh"})
+	crossed.adopt({"player_id": "p", "access_token": "older", "refresh_token": "older-refresh"})
+	t.equal(crossed._pair_held_before.get("refresh_token"), "newer-refresh")
+	crossed.adopt({"player_id": "q", "access_token": "other", "refresh_token": "other-refresh"})
+	t.equal(crossed._pair_held_before, {}, "another player's pair is never tried")
+	crossed_http.queue_free()
+
+	t.test("a sign-in answered after initialize() keeps the saved sign-in of the same player working")
+	for asked_by_main in [false, true]:
+		var store := FlockTokenStore.new()
+		client.set_token_store(store)
+		client._session.adopt({"player_id": "saved", "access_token": "old", "refresh_token": "old-refresh"}, "device")
+		var asking: FlockAuthProvider = client.auth if asked_by_main else client.add_local_player().auth
+		var duplicate := FlockRequest.new()
+		var signing_in_twice: FlockRequest = asking._authenticate(duplicate, "device")
+		client.initialize(_config(t))
+		duplicate._complete(FlockResult.success(
+			{"player_id": "saved", "access_token": "new", "refresh_token": "new-refresh"}))
+		t.check(not (await t.await_request(signing_in_twice)).ok)
+		t.equal(store.read_tokens().get("refresh_token"), "new-refresh",
+			"asked by the %s player" % ["main" if asked_by_main else "local"])
+		t.equal(store.read_tokens().get("auth_method"), "device")
+
+		# Counter-cases: another player's answer, and one made with another API key.
+		client._keep_tokens_for_the_same_player(
+			{"player_id": "stranger", "access_token": "x", "refresh_token": "x-refresh"}, client._session._api_key_hash())
+		client._keep_tokens_for_the_same_player(
+			{"player_id": "saved", "access_token": "x", "refresh_token": "x-refresh"}, "another-key")
+		t.equal(store.read_tokens().get("refresh_token"), "new-refresh")
+	client.set_token_store(null)
+	client.initialize(_config(t))
+
+	t.test("a sign-in answered while its local player is being removed does not sign them in")
+	var going: FlockLocalPlayer = client.add_local_player()
+	var going_answer := FlockRequest.new()
+	var going_signing_in: FlockRequest = going.auth._authenticate(going_answer, "device")
+	going._session.adopt({"player_id": "going", "access_token": "g", "refresh_token": "g-refresh"})
+	var signing_out_slowly := FlockRequest.new()
+	going.auth._add_sign_out_step(func() -> FlockRequest: return signing_out_slowly)
+	var removing: FlockRequest = client.remove_local_player(going)
+	t.check(client._local_players_being_removed.has(going) and not going._http.is_closed(), "the removal must still be under way")
+	going_answer._complete(FlockResult.success(
+		{"player_id": "next", "access_token": "n", "refresh_token": "n-refresh"}))
+	t.equal((await t.await_request(going_signing_in)).error_code(), FlockError.NOT_SIGNED_IN)
+	t.check(going.player_id() != "next", "signed in as someone the removal's sign-out never ends")
+	signing_out_slowly._complete(FlockResult.success())
+	await t.await_request(removing)
+
+	t.test("a removed local player's reads are not answered from what was saved while offline")
+	var cut_off: FlockLocalPlayer = client.add_local_player()
+	cut_off._http._arm_offline()
+	t.check(cut_off.leaderboard._cache._is_likely_offline.call())
+	cut_off._http.close("Removed.", "Add a new one.")
+	t.check(not cut_off.leaderboard._cache._is_likely_offline.call())
+
 	t.test("the main player signing in as a player a local player holds ends that local player")
+	main_session = client._session
 	var holding: FlockLocalPlayer = client.add_local_player()
+	var told_signed_out := [0]
+	holding.events.signed_out.connect(func() -> void: told_signed_out[0] += 1)
 	holding._session.adopt({"player_id": "taken-player", "access_token": "local", "refresh_token": "local-refresh"})
 	var bystander: FlockLocalPlayer = client.add_local_player()
 	bystander._session.adopt({"player_id": "someone-else", "access_token": "other", "refresh_token": "other-refresh"})
@@ -182,6 +287,9 @@ func run(t) -> void:
 	t.check(main_result.ok, "the main sign-in goes through")
 	t.equal(client._session.player_id(), "taken-player")
 	t.check(not holding.is_signed_in() and not client._local_players.has(holding))
+	await t.settle()
+	t.equal(told_signed_out[0], 1, "the local player's own events say they were signed out")
+	t.check(holding.events.signed_out.get_connections().is_empty(), "and then nothing holds the player")
 	var after_main: FlockResult = await t.await_request(holding.leaderboard.get_standings("Board"))
 	t.check(after_main.error.message.contains("main player signed in"), "the cause names the main sign-in")
 	t.check(after_main.error.hint().contains("Flock.auth"), "the fix names the main player")

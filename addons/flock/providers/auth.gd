@@ -27,6 +27,14 @@ var _session_signed_in_as: Callable = Callable()
 ## id, once the main player has signed in as them. Empty for a local player.
 var _end_local_players_signed_in_as: Callable = Callable()
 
+## Given the tokens of a sign-in nobody here keeps, for the session or the saved sign-in
+## of the same player: the server has just replaced the pair they hold.
+var _keep_tokens_for_the_same_player: Callable = Callable()
+
+## The failure every sign-in answered from now on gets, once this local player is being
+## removed: the sign-out under way would not end the new one. Null until then.
+var _refuse_sign_ins_with: FlockResult = null
+
 # ── Email ────────────────────────────────────────────────────────────────────
 
 ## Signs in with an email address and password.
@@ -526,8 +534,8 @@ func restore_sign_in() -> FlockRequest:
 			_announce(FlockAuthInfo.METHOD_SIGN_IN_RESTORE)
 			_finish_restore(out, true)
 			return
-		# Still held only when there was no refresh token to send: such a sign-in can never
-		# be renewed, so it is not left on the transport.
+		# Still held only when there was no refresh token to send, or while a sign-out is under
+		# way: such a sign-in can never be renewed, so it is not left on the transport.
 		if still_held:
 			_session.forget_tokens_in_memory()
 		_finish_restore(out, false)
@@ -676,7 +684,7 @@ func _finish_sign_out_of_an_ended_sign_in(out: FlockRequest) -> void:
 		out._complete(FlockSession.belongs_to_an_earlier_client("Signing out"))
 		return
 	if not _session.is_signed_in():
-		# The session expired while the steps ran, which raised `sign_in_expired`. The player
+		# The sign-in ended while the steps ran. The player
 		# still asked to sign out, and a game listening for `signed_out` must hear that
 		# it happened.
 		_events._raise(_events.signed_out)
@@ -694,8 +702,7 @@ func _revoke(out: FlockRequest, signing_out_sign_in: int) -> void:
 			_session.clear()
 			_events._raise(_events.signed_out)
 		elif not _session.is_signed_in() and not _session.was_replaced_by_a_new_client():
-			# The renewal was refused, which ended the sign-in and raised `sign_in_expired`.
-			# The player still asked to sign out, and is out.
+			# The sign-in ended on the way. The player still asked to sign out, and is out.
 			_events._raise(_events.signed_out)
 		out._complete(result))
 
@@ -731,13 +738,15 @@ func _authenticate(request: FlockRequest, method: String) -> FlockRequest:
 				return
 		# A sign-in answered after its connection was closed (a removed local
 		# player) must not sign that player back in.
-		if _http.is_closed():
-			out._complete(_http.closed_failure())
+		if _http.is_closed() or _refuse_sign_ins_with != null:
+			_keep_for_the_same_player(result.value)
+			out._complete(_http.closed_failure() if _http.is_closed() else _refuse_sign_ins_with)
 			return
 		if not _session.adopt(result.value, method):
 			# Flock was initialized again while this sign-in was on its way; the answer
 			# itself was fine.
 			if _session.was_replaced_by_a_new_client():
+				_keep_for_the_same_player(result.value)
 				out._complete(FlockSession.belongs_to_an_earlier_client("Signing in"))
 				return
 			out._complete(FlockResult.fail(
@@ -753,6 +762,11 @@ func _authenticate(request: FlockRequest, method: String) -> FlockRequest:
 		return out
 	request.completed.connect(on_done, CONNECT_ONE_SHOT)
 	return out
+
+
+func _keep_for_the_same_player(response: Variant) -> void:
+	if _keep_tokens_for_the_same_player.is_valid() and typeof(response) == TYPE_DICTIONARY:
+		_keep_tokens_for_the_same_player.call(response)
 
 
 ## Raises [signal FlockEvents.signed_in] and answers what it carries.

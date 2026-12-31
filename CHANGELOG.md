@@ -5,6 +5,272 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.25.1] - 2026-12-31
+
+### Fixed
+
+- **A player who signs out is no longer told their sign-in expired.** When the server refused a token renewal while
+  `sign_out()` was still under way, `sign_in_expired` was raised as well as `signed_out`, and `renew_sign_in()` answered
+  `player.invalid_refresh_token`. Now no expiry is raised, and the renewal answers `flock.not_signed_in`.
+- A Web game that quit with a call or a download still under way printed "Error calling deferred method: 'GDScript::':
+  Instance is null".
+
+## [1.25.0] - 2026-12-30
+
+A shop screen to copy from, for wallet items and real money alike.
+
+### Added
+
+- **A shop sample**, in the repository's `samples/shop/` (not part of the addon download, so a game installs nothing new):
+  one scene that signs in, lists the items of the game's shops with their prices and what the player holds, buys them from
+  the wallet, in Google Play or on a payment page, uses consumables, restores purchases and checks the store's setup. An
+  item the player cannot buy now says why. Copy the folder to `res://samples/shop/` in a project that has the addon
+  enabled and Flock initialized (the scene finds its script there).
+
+### Fixed
+
+- **A Google Play purchase whose answer was lost now ends.** When Google Play took the payment but never told the game, the
+  item was delivered at the next return to the game while `Flock.shop.purchase()` waited for good and every later real-money
+  purchase was refused. The purchase found then answers the call: bought, or `flock.payment_pending` when it is still to be paid.
+- The shop page no longer asks for the **Internet** permission in the Android export preset, which the addon turns on by itself,
+  and says that `flock.payment_declined` also answers for a refunded payment.
+
+## [1.24.0] - 2026-12-30
+
+Android games can sell for real money in Google Play with the same calls as on desktop: `Flock.store.start()`, then
+`Flock.shop.purchase()`.
+
+### Added
+
+- `Flock.store.start()` on Android: the player pays in Google Play, Flock delivers the item, and only then is the purchase
+  finished in Google Play. The game installs the GodotGooglePlayBilling plugin (3.3.0 or later); without it the start is
+  refused and says so. When Google Play or Flock cannot be reached, it is tried again every 30 seconds.
+- A purchase cut off by a crash, a lost connection or a sign-out is sent again by itself, and `purchase_completed` reports
+  it. `purchase_not_delivered` is now raised, for a paid Google Play purchase Flock could not deliver.
+- `Flock.store.get_price_text(item)` shows Google Play's own price on Android, `restore()` brings back one-time items the
+  player bought before, and `check_setup()` looks every real-money item up in Google Play and checks that
+  Flock's server can ask Google about a purchase.
+- `FlockPurchaseResult.status`: `refunded` when a store purchase is sent again after its money went back.
+- Error codes `flock.payment_pending` (cash or a parent's approval still to come), `flock.item_already_owned` and
+  `flock.product_not_in_store`.
+- Analytics event `store_purchase`, one of the SDK's own: a payment in Google Play the player closed, that failed, or that
+  waits to be paid.
+
+### Changed
+
+- The fixes for `flock.store_not_available` and `shop.real_currency_needs_checkout` name Google Play.
+
+## [1.23.0] - 2026-12-29
+
+Desktop and Web games can sell for real money: the player pays on a web page, and Flock delivers the item.
+
+### Added
+
+- `Flock.store.start()`: after it, `Flock.shop.purchase()` buys real-money items too. It opens the payment page of the game's
+  gateway (Stripe, Moyasar or Tap) and completes once the player paid. `FlockStoreSettings` names the gateway, the
+  pages the browser returns to, and another way to show the page. On Android and iOS it is refused, as a phone's
+  payments go through its own store.
+- A checkout still open when the game closed is found again at the player's next sign-in, or with `Flock.store.restore()`.
+- Event `purchase_completed`, for a web checkout paid while the game runs, one found still open included. Event
+  `purchase_not_delivered` is for phone stores, and is not raised yet.
+- `Flock.store.get_price_text(item)`: an item's price as text to show, such as `SAR 4.59` or `250 Gold`.
+- `Flock.store.check_setup()`, `stop()`, `is_started()` and `is_web_checkout()`.
+- `Flock.shop.start_checkout()`, `get_purchase()` and `get_purchases()`, for a game that shows the payment page itself.
+- Error codes `flock.store_not_available`, `flock.payment_declined` and `flock.checkout_expired`.
+
+### Changed
+
+- The fix for `shop.real_currency_needs_checkout` names `Flock.store.start()`.
+
+## [1.22.0] - 2026-12-29
+
+A game can sell in Google Play and the App Store: Flock checks the purchase with the store and delivers the item.
+
+### Added
+
+- `Flock.shop.redeem_google_play_purchase()` and `Flock.shop.redeem_app_store_purchase()`: deliver a shop item the player
+  paid for in the store, from the ids the store gave the game. They work with any store plugin. One store purchase is
+  delivered once, so they are safe to call again, and are sent again by themselves when no answer came.
+- `Flock.shop.get_store_account_token()`: the value to attach to a store purchase before the player pays, so it is
+  delivered to no other player.
+
+### Changed
+
+- The fixes for store purchase failures, and for `shop.real_currency_needs_checkout`, name the calls to use.
+
+### Fixed
+
+- `purchase()` called after Flock's node was freed now answers with a failure instead of never answering.
+
+## [1.21.1] - 2026-12-28
+
+### Fixed
+
+- Errors captured before the player gave consent are no longer reported once it is given, and errors captured before
+  `clear_local_data()` are no longer reported after it. That includes the summary of an error's repeats, which could follow up to
+  `analytics_exception_repeat_window_seconds` later.
+- Frame times measured before `clear_local_data()` are left out of the next `performance_window`.
+- `record_transaction()` is sent again after a 429 (too many requests), up to `FlockConfig.max_attempts` sends, so a
+  short burst of traffic no longer loses the record. After any other failure it is still never sent again, so a purchase is not counted twice.
+- A transaction the game cancels before it is sent is no longer sent, nor is a record `Flock.shop` makes by itself once consent is
+  withdrawn or the local data erased.
+- A save made offline while an older one was still being sent again waited in memory, and was lost if the game closed before its
+  turn. It is now saved on the device at once, with any still waiting, and sent after the older one.
+- A save made right after `clear_pending_writes()` no longer lands before a queued one that was being sent again, and one made
+  after the same player signs in again waits for their save still being sent.
+- Queued saves of one player no longer wait until the last player's have been sent, and saves whose sending stopped while their player
+  signed in again are sent by themselves.
+- While several saves of one record were queued, the answer to the first hid the newer ones from the game's reads until they were sent.
+- An `end_session()` stopped by a withdrawal of consent or by `clear_local_data()` now says so, instead of "The game cancelled
+  this call".
+
+## [1.21.0] - 2026-12-28
+
+What a shop screen needs in one call each, and a purchase whose answer is lost is no longer left unknown.
+
+### Added
+
+- `Flock.player.get_wallet()`: the player's balances by currency code, as a `FlockWallet` with `game_currencies`,
+  `real_currencies`, `balance_of()`, `holds()` and `can_afford()`. Read once per launch and kept current by this game's
+  purchases, consumes and grants of funds. A player with no wallet is `shop.wallet_not_found`.
+- `Flock.shop.get_owned_item_counts()` and `Flock.shop.owns()`: how many unused entries of each shop item the player
+  holds, from every page of the inventory.
+- `Flock.shop.consume_one()`: uses up one entry of a shop item without reading the inventory first. An entry used
+  meanwhile on another device is passed over for the next. With none left it answers the new
+  `FlockError.ITEM_NOT_OWNED` (`flock.item_not_owned`).
+- `balances` on `FlockPurchaseResult` and `FlockConsumeResult`: the wallet they report, by currency code.
+- `FlockError.outcome_unknown` (`OutcomeUnknown` in C#): true when a purchase, a consume or a grant of funds failed but
+  may have gone through, one the game cancelled after it was sent included.
+- `FlockPlayerInventory.STATUS_REVOKED`: an entry taken back by a refund.
+
+### Changed
+
+- **A purchase that gets no answer, or meets a server failure, is sent again, and the player is charged once.** Each `Flock.shop.purchase()` carries
+  a key, and the server answers a repeat with the purchase it already made. It used to be sent once and
+  reported as unknown. Up to `FlockConfig.max_attempts` sends are made, so with the default settings a
+  purchase nothing answers can take about two minutes to fail. This needs a server that knows purchase keys; Flock's own
+  does. A consume and a grant of funds are still never sent again after a failure that may have gone through.
+- A purchase or consume answered with a success that names no purchase or entry is a failure with an unknown outcome
+  (`flock.invalid_response`). It used to be a success with empty fields.
+- The fixes for `shop.insufficient_funds` and `shop.idempotency_key_reused`, and for a purchase, consume or grant whose
+  outcome is unknown, name the new calls.
+
+### Fixed
+
+- `Flock.player.get_my_data_by_template()` and `get_my_data_by_tag()` answer `flock.cancelled` when the player signs out or
+  changes while they read. They could answer the previous player's row, or the next player's.
+- **A call no longer waits for ever when Flock's node leaves the scene tree while the game runs.** Calls and asset downloads
+  under way, and any made while it is out of the tree, end with `flock.cancelled` and a fix. A purchase, consume or grant that was
+  already sent has `outcome_unknown`. A game that quits is told nothing, as before.
+- Push notifications for a player who left without signing out no longer reach the next player on the device: signing in
+  as another player unregisters the earlier player's push tokens.
+- Two sign-ins as the same player whose answers arrive out of order (a double tap on a sign-in button, say) no longer end the
+  sign-in at its next renewal, in this launch or a later one.
+- A sign-in answered after `Flock.initialize()` ran again, for the player whose sign-in is saved, no longer makes the saved sign-in fail
+  on the next launch.
+- Local players: one ended by the main player signing in as them, or by `Flock.initialize()`, raises `signed_out` on its own events; a
+  sign-in answered while the local player is being removed no longer signs them in; and a removed local player's reads fail as
+  documented even right after the server was unreachable.
+- The playtest feedback sample stops telling Protokite a session ended after 30 refusals of the API key (`401`), and warns what to check.
+
+## [1.20.2] - 2026-12-28
+
+A session's end is no longer lost when the next launch cannot send it.
+
+### Fixed
+
+- **A session's end that a launch could not send is kept on disk** until the server takes it or refuses it for good. The
+  launch after a crash or a quit used to hold it in memory only, so if that launch was offline and closed too, the end
+  was lost and the session stayed open on the server. An end of the running launch that is not delivered
+  before the next session starts is kept the same way. `clear_local_data()` and withdrawing consent erase the ends that wait.
+- **Withdrawing consent or calling `clear_local_data()` also stops what was already being sent**: an analytics request
+  waiting for its retry or for a free connection used to go out all the same. Transactions are still sent: consent does
+  not gate them.
+
+### Changed
+
+- Session ends that wait are sent one at a time, and the rest wait after a failure. A re-initialize of the
+  same game tries them again without waiting for the server to be reachable again.
+
+## [1.20.1] - 2026-12-28
+
+A game version that belongs to another game no longer costs a player their queued saves.
+
+### Fixed
+
+- **A queued save, analytics event or log entry spends none of its 50 tries while the server refuses the game version**
+  (`game_version.game_version_not_found`, when `FlockConfig.game_version_id` belongs to another game than the API key).
+  Each such answer used to spend one, so the entry was dropped after 50; now it is sent once the version is right. The
+  same holds for every `game.*` and `game_version.*` code; a refused API key (a 401) already spent none. The analytics
+  flush still waits longer after each refused version.
+
+### Changed
+
+- The fix for `matchmaking.search_input_required` also says which queue setting to turn off in the dashboard
+  when the game has no region or no skill to send.
+
+## [1.20.0] - 2026-12-28
+
+### Added
+
+- `FlockShopItem.is_real_money`: whether an item is paid with real money instead of the player's wallet, as the
+  server says. False when the server does not say (an older one). In C#, `IsRealMoney`.
+- `FlockShopItem.store_product_ids`: the item's product id in each store, by store name, as entered in the dashboard. In
+  C#, `StoreProductIds`, a dictionary of string to string.
+- Constants on `FlockShopItem` for the payment providers (`PAYMENT_PROVIDER_APPLE_APP_STORE`,
+  `PAYMENT_PROVIDER_GOOGLE_PLAY`, `PAYMENT_PROVIDER_STRIPE`, `PAYMENT_PROVIDER_TAP`, `PAYMENT_PROVIDER_MOYASAR`) and for
+  the third item kind, `ITEM_TYPE_CONSUMABLE`.
+
+The new fields and constants only describe an item. No call buys a real-money item yet, and `Flock.shop.purchase()` is
+still refused with `shop.real_currency_needs_checkout` for one.
+
+### Changed
+
+- The fix for `shop.real_currency_needs_checkout` says to check `FlockShopItem.is_real_money` before calling
+  `Flock.shop.purchase()`. That refusal also drops the cached shops, as `shop.item_not_for_sale` does, so the next read
+  carries the item's current `is_real_money`.
+- `FlockShopItem.price` is documented with its unit: whole units for a game currency, the currency's smallest unit for
+  real money (199 in USD is $1.99). It said whole units for both.
+
+## [1.19.0] - 2026-12-14
+
+### Added
+
+- The payment codes have constants on `FlockError` (GDScript and C#) and a fix each, written ahead of the payment calls
+  that will receive them:
+  - from redeeming a store receipt: `PAYMENT_PROVIDER_RECEIPT_INVALID`, `PAYMENT_PROVIDER_RECEIPT_PENDING`,
+    `PAYMENT_PROVIDER_RECEIPT_PRODUCT_MISMATCH`, `PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER`,
+    `PAYMENT_PROVIDER_STORE_UNAVAILABLE`, `PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED` and
+    `PAYMENT_PROVIDER_PROVIDER_NOT_SUPPORTED_HERE`;
+  - from a store receipt or a web checkout: `PAYMENT_PROVIDER_PROVIDER_NOT_FOUND` and
+    `PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE`;
+  - from a web checkout: `PAYMENT_PROVIDER_CHECKOUT_FAILED`, `SHOP_NOT_A_REAL_CURRENCY_ITEM`,
+    `SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE` and `SHOP_WEBHOOK_PROVIDER_UNKNOWN`;
+  - from reading a player's purchases: `SHOP_PURCHASE_NOT_FOUND` and `SHOP_INVALID_PURCHASE_STATUS`;
+  - `SHOP_IDEMPOTENCY_KEY_REUSED`, from a wallet purchase sent with an idempotency key, which no call sends yet.
+
+  Each fix tells apart the causes one code covers, by the server's own reason in the message. A store that is busy,
+  or a payment still pending, says to leave the store's purchase unfinished and redeem the same receipt again later;
+  a receipt that is another player's, or a store refusing the game's own keys, is not fixed by sending it again.
+
+### Changed
+
+- When a failure came from redeeming a store receipt, the fixes for `shop.wallet_not_found`,
+  `shop.currency_template_not_found`, `shop.reward_currency_not_held`, `shop.malformed_reward`,
+  `shop.pack_grants_nothing`, `shop.player_not_found` and `shop.item_not_found` add that the player has already paid
+  the store: leave the store's purchase unfinished, and the same receipt redeems once the setup is fixed, within the
+  three days after which Google Play refunds an unfinished purchase. `shop.pack_grants_nothing` now says nothing was
+  spent from the wallet, rather than that nothing was charged.
+- `shop.wallet_not_found` and `shop.currency_template_not_found` now say what the server does: a wallet moves to a
+  new game version when the player signs in again (not on a restored session), and a player who registered before
+  the version had a currency template is never given one. The fix said to register the player again, which makes a
+  new player.
+- `is_transient()` (`IsTransient` in C#) is false for `PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE` and
+  `SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE`, server settings no attempt clears; `is_permanently_refused()`
+  (`IsPermanentlyRefused`) is false for `PAYMENT_PROVIDER_RECEIPT_PENDING`,
+  `PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED` and `PAYMENT_PROVIDER_PROVIDER_NOT_FOUND`, after which the same
+  receipt redeems. No call reaches these codes yet.
+
 ## [1.18.1] - 2026-12-20
 
 The playtest feedback sample lets the game choose when the session timer starts. Only the sample changes.

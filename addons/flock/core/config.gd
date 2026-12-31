@@ -227,9 +227,9 @@ extends Resource
 ## Sessions shorter than this are flagged as bounces.
 @export_range(0.0, 600.0, 1.0) var analytics_bounce_threshold_seconds: float = 10.0
 
-## Keep the live session on disk: its number between launches, and the marker
-## that reports a quit or a crash on the next launch. Off, neither is kept, so a
-## session ended by a quit or a crash stays open on the server.
+## Keep the live session on disk: its number between launches, the marker that
+## reports a quit or a crash on the next launch, and the ends not sent yet. Off, none
+## is kept, so a session ended by a quit or a crash stays open on the server.
 @export var analytics_persist_session: bool = true
 
 ## Sample and report frame-rate metrics.
@@ -239,7 +239,7 @@ extends Resource
 @export_range(0.1, 60.0, 0.1) var analytics_fps_sample_interval_seconds: float = 1.0
 
 ## Record the SDK's own events: `session_end`, `app_open`, `first_launch`,
-## `app_update` and `screen_view`. Off, it
+## `app_update`, `screen_view` and `store_purchase`. Off, it
 ## records none of them (sessions are still started and ended, and screens still
 ## counted); the game's own events still carry the `flock_` parameters.
 @export var analytics_send_default_events: bool = true

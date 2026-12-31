@@ -19,7 +19,14 @@ namespace Flock
         public const string NOT_SIGNED_IN = "flock.not_signed_in";
         public const string PLAYER_ALREADY_SIGNED_IN = "flock.player_already_signed_in";
         public const string INVALID_ARGUMENT = "flock.invalid_argument";
+        public const string ITEM_NOT_OWNED = "flock.item_not_owned";
         public const string CANCELLED = "flock.cancelled";
+        public const string STORE_NOT_AVAILABLE = "flock.store_not_available";
+        public const string PAYMENT_DECLINED = "flock.payment_declined";
+        public const string CHECKOUT_EXPIRED = "flock.checkout_expired";
+        public const string PAYMENT_PENDING = "flock.payment_pending";
+        public const string ITEM_ALREADY_OWNED = "flock.item_already_owned";
+        public const string PRODUCT_NOT_IN_STORE = "flock.product_not_in_store";
         public const string UNKNOWN = "flock.unknown";
         public const string ASSET_URL_EXPIRED = "flock.asset_url_expired";
         public const string ASSET_DECODE_FAILED = "flock.asset_decode_failed";
@@ -114,6 +121,16 @@ namespace Flock
         public const string PARTY_NOT_FOUND = "party.not_found";
         public const string PARTY_NOT_PARTY_LEADER = "party.not_party_leader";
         public const string PARTY_TARGET_NOT_A_MEMBER = "party.target_not_a_member";
+        public const string PAYMENT_PROVIDER_CHECKOUT_FAILED = "payment_provider.checkout_failed";
+        public const string PAYMENT_PROVIDER_CREDENTIALS_UNREADABLE = "payment_provider.credentials_unreadable";
+        public const string PAYMENT_PROVIDER_PROVIDER_NOT_FOUND = "payment_provider.provider_not_found";
+        public const string PAYMENT_PROVIDER_PROVIDER_NOT_SUPPORTED_HERE = "payment_provider.provider_not_supported_here";
+        public const string PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER = "payment_provider.receipt_belongs_to_another_player";
+        public const string PAYMENT_PROVIDER_RECEIPT_INVALID = "payment_provider.receipt_invalid";
+        public const string PAYMENT_PROVIDER_RECEIPT_PENDING = "payment_provider.receipt_pending";
+        public const string PAYMENT_PROVIDER_RECEIPT_PRODUCT_MISMATCH = "payment_provider.receipt_product_mismatch";
+        public const string PAYMENT_PROVIDER_STORE_CREDENTIALS_REJECTED = "payment_provider.store_credentials_rejected";
+        public const string PAYMENT_PROVIDER_STORE_UNAVAILABLE = "payment_provider.store_unavailable";
         public const string PLAYER_ACCOUNT_ALREADY_LINKED = "player.account_already_linked";
         public const string PLAYER_ACCOUNT_NOT_LINKED = "player.account_not_linked";
         public const string PLAYER_APPLE_ACCOUNT_ALREADY_REGISTERED = "player.apple_account_already_registered";
@@ -155,17 +172,23 @@ namespace Flock
         public const string REQUEST_VALIDATION_FAILED = "request.validation_failed";
         public const string SHOP_CURRENCY_NOT_HELD = "shop.currency_not_held";
         public const string SHOP_CURRENCY_TEMPLATE_NOT_FOUND = "shop.currency_template_not_found";
+        public const string SHOP_IDEMPOTENCY_KEY_REUSED = "shop.idempotency_key_reused";
         public const string SHOP_INSUFFICIENT_FUNDS = "shop.insufficient_funds";
+        public const string SHOP_INVALID_PURCHASE_STATUS = "shop.invalid_purchase_status";
         public const string SHOP_ITEM_NOT_FOR_SALE = "shop.item_not_for_sale";
         public const string SHOP_ITEM_NOT_FOUND = "shop.item_not_found";
         public const string SHOP_MALFORMED_REWARD = "shop.malformed_reward";
+        public const string SHOP_NOT_A_REAL_CURRENCY_ITEM = "shop.not_a_real_currency_item";
         public const string SHOP_PACK_GRANTS_NOTHING = "shop.pack_grants_nothing";
         public const string SHOP_PLAYER_MISMATCH = "shop.player_mismatch";
         public const string SHOP_PLAYER_NOT_FOUND = "shop.player_not_found";
+        public const string SHOP_PURCHASE_NOT_FOUND = "shop.purchase_not_found";
         public const string SHOP_REAL_CURRENCY_NEEDS_CHECKOUT = "shop.real_currency_needs_checkout";
+        public const string SHOP_REAL_CURRENCY_SETTLEMENT_UNAVAILABLE = "shop.real_currency_settlement_unavailable";
         public const string SHOP_REWARD_CURRENCY_NOT_HELD = "shop.reward_currency_not_held";
         public const string SHOP_SHOP_NOT_FOUND = "shop.shop_not_found";
         public const string SHOP_WALLET_NOT_FOUND = "shop.wallet_not_found";
+        public const string SHOP_WEBHOOK_PROVIDER_UNKNOWN = "shop.webhook_provider_unknown";
         public const string SHOP_ITEM_SHOP_ITEM_NOT_FOUND = "shop_item.shop_item_not_found";
         public const string SHOP_ITEM_SHOP_NOT_FOUND = "shop_item.shop_not_found";
 
@@ -192,6 +215,14 @@ namespace Flock
 
         /// <summary>True when the server refused the call for good: sending it again changes nothing.</summary>
         public bool IsPermanentlyRefused { get; }
+
+        /// <summary>
+        /// True when a purchase, a consume or a grant of funds may have gone through even though it failed. Read
+        /// the wallet and the inventory before offering the same thing again. True as well when the game cancelled
+        /// a call that writes after it was sent. A store purchase's redemption sets it too: leave the store's purchase
+        /// unfinished and redeem it again.
+        /// </summary>
+        public bool OutcomeUnknown { get; }
 
         /// <summary>One line naming the code, the cause and the fix, for a log.</summary>
         public string Describe() => ToString();
@@ -222,6 +253,7 @@ namespace Flock
             ReachedServer = error.Call("reached_server").AsBool();
             IsTransient = error.Call("is_transient").AsBool();
             IsPermanentlyRefused = error.Call("is_permanently_refused").AsBool();
+            OutcomeUnknown = error.Get("outcome_unknown").AsBool();
         }
 
         public override string ToString()

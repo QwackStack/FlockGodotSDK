@@ -14,9 +14,9 @@ extends RefCounted
 ## python Tooling/generate_endpoints.py --show /v1/your/route
 ## [/codeblock]
 ##
-## 118 rows — 117 distinct `/v1` operations plus the one documented alias row
+## 123 rows — 122 distinct `/v1` operations plus the one documented alias row
 ## (`get_config_patches`, which no provider names). By shape:
-## EMPTY 0, ENVELOPED 71, ENVELOPED_NULLABLE 2, PAGINATED 6, ROOT 39.
+## EMPTY 0, ENVELOPED 71, ENVELOPED_NULLABLE 2, PAGINATED 7, ROOT 43.
 ##
 ## [b]These numbers are asserted against the table itself[/b] by the analytics
 ## suite. They were prose until 2026-09-09 and had already drifted: the line
@@ -54,7 +54,8 @@ const ALL_SHAPES := [
 ##
 ## `retryable` is false wherever a re-send could apply a mutation the server has
 ## already accepted; the retry policy must honour it even for an otherwise
-## transient failure. `bearer` records whether the route declares an
+## transient failure. The one exception is `retry_after_429`, for a route whose 429 is
+## always answered before anything is done. `bearer` records whether the route declares an
 ## Authorization header.
 ##
 ## [b]"Money mutation" is too narrow a test, and reading it that way already got
@@ -126,6 +127,7 @@ const ALL := {
 	"end_session": {"method": "PATCH", "path": "/v1/analytics/sessions/{session_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	# Retryable: asking while a search for replacement players is open answers the session unchanged.
 	"find_session_replacement_players": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/backfill", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
+	"get_account_token": {"method": "GET", "path": "/v1/shop/account-token", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
 	"get_around_me": {"method": "GET", "path": "/v1/leaderboard/by-name/{name}/around-me", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_asset": {"method": "GET", "path": "/v1/asset/{asset_id}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_assets": {"method": "GET", "path": "/v1/asset", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
@@ -162,6 +164,8 @@ const ALL := {
 	"get_player_template_by_name": {"method": "GET", "path": "/v1/player_template/by-name/{name}", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_player_template_player_data": {"method": "GET", "path": "/v1/player_template/{player_template_id}/player-data", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
 	"get_player_templates": {"method": "GET", "path": "/v1/player_template", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": false},
+	"get_purchase": {"method": "GET", "path": "/v1/shop/purchases/{purchase_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": true},
+	"get_purchases": {"method": "GET", "path": "/v1/shop/purchases", "shape": SHAPE_PAGINATED, "retryable": true, "bearer": true},
 	"get_player_unread_count": {"method": "GET", "path": "/v1/notification/unread_count", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	"get_shop": {"method": "GET", "path": "/v1/shop/{shop_id}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
 	"get_shop_by_name": {"method": "GET", "path": "/v1/shop/by-name/{name}", "shape": SHAPE_ROOT, "retryable": true, "bearer": false},
@@ -222,8 +226,9 @@ const ALL := {
 	# longer a candidate, so a second send would move them out of it into another.
 	"quick_join_multiplayer_session": {"method": "POST", "path": "/v1/multiplayer/sessions/quick-join", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true, "strip_nulls": false},
 	# Not retryable: every send records a transaction, so a re-send after a reply
-	# lost in transit records one purchase twice.
-	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": false, "bearer": false},
+	# lost in transit records one purchase twice. A 429 is answered before anything is
+	# recorded, so after one it is sent again.
+	"record_transaction": {"method": "POST", "path": "/v1/analytics/transactions", "shape": SHAPE_ROOT, "retryable": false, "retry_after_429": true, "bearer": false},
 	# Never retried: the server rotates both tokens as it answers, so a second
 	# attempt after a lost reply carries a refresh token that is already dead and
 	# is refused — which would end a sign-in that was never in trouble. This flag
@@ -243,6 +248,8 @@ const ALL := {
 	# Not retryable: every send creates a row, so a re-send after a reply lost in
 	# transit is a second reminder — and the game only ever learns one id to cancel.
 	"schedule_notification": {"method": "POST", "path": "/v1/notification/schedule", "shape": SHAPE_ENVELOPED, "retryable": false, "bearer": true},
+	# Not retryable: a second send opens a second checkout, and the player could pay both.
+	"start_checkout": {"method": "POST", "path": "/v1/shop/checkout", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	# Not retryable: each start the server takes opens a session, so a re-send after a
 	# lost reply counts one play twice. The analytics provider tries a failed start
 	# again on its send interval, waiting longer after each one that may have reached
@@ -268,6 +275,8 @@ const ALL := {
 	# when either is dropped.
 	"update_player_data": {"method": "POST", "path": "/v1/game_command/update_player_data", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
 	"update_player_data_key": {"method": "POST", "path": "/v1/game_command/update_player_data_key", "shape": SHAPE_ROOT, "retryable": true, "bearer": false, "strip_nulls": false},
+	# Safe to send again, as one store purchase is delivered once; the shop does that, not the transport.
+	"validate_receipt": {"method": "POST", "path": "/v1/shop/validate-receipt", "shape": SHAPE_ROOT, "retryable": false, "bearer": true},
 	"verify_join_token": {"method": "POST", "path": "/v1/multiplayer/sessions/{session_id}/verify-join-token", "shape": SHAPE_ENVELOPED, "retryable": true, "bearer": true},
 	# Held by the server until something changes. Sent only by FlockLiveUpdates, on its own
 	# HTTPRequest and never through the transport, so `retryable` is never read: the loop

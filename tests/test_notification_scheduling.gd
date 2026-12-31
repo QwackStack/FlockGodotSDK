@@ -837,13 +837,53 @@ func _sign_out_release(t) -> void:
 	await t.await_request(failing["auth"].sign_out())
 	t.equal(failing["http"].count(UNREGISTER), 1, "the kept token was not retried")
 
+	t.test("a player who signs in over another releases the earlier player's tokens, not their own")
+	var taken_over := _kit(t, ROOT.path_join("release_switch"))
+	taken_over["http"].routes = _token_routes()
+	await t.await_request(taken_over["provider"].register_device_token(IOS_TOKEN, "ios"))
+	taken_over["http"].calls.clear()
+	taken_over["http"].routes[UNREGISTER] = [{"text": _enveloped(_DEACTIVATED), "held": true}]
+	_sign_in(taken_over, OTHER_PLAYER)
+	await t.settle()
+	t.equal(taken_over["http"].count(UNREGISTER), 1)
+	# The same phone, so the same token: it waits, or the release could switch it off again.
+	var registering_again: FlockRequest = taken_over["provider"].register_device_token(IOS_TOKEN, "ios")
+	await t.settle()
+	t.equal(taken_over["http"].count(REGISTER), 0, "registered while its release was on the wire")
+	taken_over["http"].release()
+	t.check((await t.await_request(registering_again)).ok)
+	t.equal(taken_over["http"].calls, [UNREGISTER, REGISTER] as Array[String])
+	t.equal(taken_over["provider"]._tokens_of(OTHER_PLAYER), [IOS_TOKEN])
+
+	t.test("a registration answered after someone else signed in is released as well")
+	var answered_late := _kit(t, ROOT.path_join("release_late"))
+	answered_late["http"].routes = _token_routes()
+	answered_late["http"].routes[REGISTER] = [{"text": _enveloped(_DEVICE_TOKEN), "held": true}]
+	answered_late["provider"].register_device_token(IOS_TOKEN, "ios")
+	await t.settle()
+	_sign_in(answered_late, OTHER_PLAYER)
+	await t.settle()
+	t.equal(answered_late["http"].count(UNREGISTER), 0, "nothing is remembered yet")
+	answered_late["http"].release()
+	await t.settle()
+	await t.settle()
+	t.equal(answered_late["http"].count(UNREGISTER), 1)
+	t.equal(answered_late["provider"]._tokens_of(PLAYER), [])
+
+	t.test("the counter-case: the same player signing in again releases nothing")
+	taken_over["http"].calls.clear()
+	_sign_in(taken_over, OTHER_PLAYER)
+	await t.settle()
+	t.equal(taken_over["http"].count(UNREGISTER), 0)
+
 	t.test("a token another player registered since is never retired by the first one's sign-out")
 	var shared := _kit(t, ROOT.path_join("release_shared"))
 	shared["http"].routes = _token_routes()
 	await t.await_request(shared["provider"].register_device_token(ANDROID_TOKEN, "android"))
 	_sign_in(shared, OTHER_PLAYER)
 	await t.await_request(shared["provider"].register_device_token(ANDROID_TOKEN, "android"))
-	_sign_in(shared, PLAYER)
+	# Without the sign-in event, as signing the first player in again would release it.
+	shared["session"].adopt({"player_id": PLAYER, "access_token": "a", "refresh_token": "r"}, "email")
 	shared["http"].calls.clear()
 	await t.await_request(shared["auth"].sign_out())
 	t.equal(shared["http"].count(UNREGISTER), 0, "the first player's sign-out retired the second player's token")
@@ -966,6 +1006,8 @@ func _sign_out_release(t) -> void:
 	await t.settle()
 	_sign_in(switched, OTHER_PLAYER)
 	switched["http"].release()
+	# A release that fails keeps the token, so it shows whose it was filed as.
+	switched["http"].routes[UNREGISTER] = [{"status": 500, "text": _SERVER_ERROR}]
 	await t.await_request(registering)
 	t.equal(switched["provider"]._tokens_of(PLAYER), [IOS_TOKEN])
 	t.equal(switched["provider"]._tokens_of(OTHER_PLAYER), [], "the token was filed under the player signed in when it landed")
@@ -976,7 +1018,9 @@ func _sign_out_release(t) -> void:
 	var limit := FlockNotificationProvider.MAX_TOKENS_PER_PLAYER
 	for i in limit:
 		await t.await_request(crowded["provider"].register_device_token("flockprobe:other-%d" % [i], "android"))
-	_sign_in(crowded, PLAYER)
+	crowded["session"].adopt({"player_id": PLAYER, "access_token": "a", "refresh_token": "r"}, "email")
+	# As though already run for this sign-in: it would release the other player's tokens.
+	crowded["provider"]._released_for_sign_in = crowded["session"]._sign_in_number()
 	for i in limit + 1:
 		await t.await_request(crowded["provider"].register_device_token("flockprobe:mine-%d" % [i], "android"))
 	t.equal(crowded["provider"]._tokens_of(OTHER_PLAYER).size(), limit, "another player's token was evicted")
@@ -1058,7 +1102,7 @@ func _sign_out_release(t) -> void:
 	t.equal(rejoin["http"].count(REVOKE), 1, "the second sign-out waited on the first and revoked nothing")
 	t.check(not rejoin["session"].is_signed_in(), "the player who asked second is still signed in")
 
-	t.test("a release stops once another player signs in, so the rest never goes out under their bearer")
+	t.test("a sign-out's release stops once another player signs in, whose own sign-in releases the rest")
 	for someone_signs_in in [true, false]:
 		var halted := _kit(t, ROOT.path_join("release_halted_%s" % [someone_signs_in]))
 		halted["http"].routes = _token_routes()
@@ -1074,8 +1118,9 @@ func _sign_out_release(t) -> void:
 		await t.await_request(halted_out)
 		await t.settle()
 		if someone_signs_in:
-			t.equal(halted["http"].count(UNREGISTER), 1, "an unregister went out under the next player's bearer")
-			t.equal(halted["provider"]._tokens_of(PLAYER), [IOS_TOKEN], "the token left is kept for next time")
+			# One held by the sign-out, then one each from the next player's sign-in.
+			t.equal(halted["http"].count(UNREGISTER), 3)
+			t.equal(halted["provider"]._tokens_of(PLAYER), [], "the earlier player's pushes would still arrive")
 		else:
 			# The counter-case: nobody signed in, so every token is released.
 			t.equal(halted["http"].count(UNREGISTER), 2)

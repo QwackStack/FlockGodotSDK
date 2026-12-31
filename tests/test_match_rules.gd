@@ -218,6 +218,8 @@ func _a_partys_rules(t) -> void:
 	t.check(result.error.hint() == FlockErrorHints.for_code("matchmaking.search_input_required"))
 	t.check(result.error.hint().contains("FlockMatchRules") and result.error.hint().contains("set_for_member()"),
 		result.error.hint())
+	t.check(result.error.hint().contains('"Same region only"') and result.error.hint().contains('"Similar skill only"'),
+		"and the way out for a game without one: " + result.error.hint())
 	t.equal(kit["http"].count(SEARCH), 1, "a search is never sent twice")
 	t.check(kit["provider"]._search == null, "nothing is held")
 	_matching._free(kit)

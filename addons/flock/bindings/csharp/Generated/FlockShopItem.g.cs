@@ -14,7 +14,7 @@ namespace Flock
 {
     /// <summary>One thing a shop sells.</summary>
     /// <remarks>
-    /// <para><b>What buying it does depends on <c>Type</c>.</b> A plain item creates a row the player then owns and can consume later; an item that grants its contents outright hands them over during the purchase and creates no row. <c>FlockPurchaseResult.HasInventoryRow</c> is how a caller tells those apart without guessing from the type string.</para>
+    /// <para><b>What buying it does depends on <c>Type</c>.</b> A plain item creates a row the player then owns and can consume later; a consumable does the same and grants its rewards when consumed; a currency pack grants them during the purchase and creates no row. <c>FlockPurchaseResult.HasInventoryRow</c> is how a caller tells those apart without guessing from the type string.</para>
     /// </remarks>
     public sealed partial class FlockShopItem
     {
@@ -24,6 +24,18 @@ namespace Flock
         public const string ITEM_TYPE_STANDARD = "standard";
         /// <summary>An item that grants currency during the purchase and creates no inventory row.</summary>
         public const string ITEM_TYPE_CURRENCY_PACK = "currency_pack";
+        /// <summary>An item the player owns after buying, whose rewards are granted when it is consumed.</summary>
+        public const string ITEM_TYPE_CONSUMABLE = "consumable";
+        /// <summary>The App Store. A key of <c>StoreProductIds</c>.</summary>
+        public const string PAYMENT_PROVIDER_APPLE_APP_STORE = "apple_app_store";
+        /// <summary>Google Play. A key of <c>StoreProductIds</c>.</summary>
+        public const string PAYMENT_PROVIDER_GOOGLE_PLAY = "google_play";
+        /// <summary>Stripe, a web checkout, which has no product ids.</summary>
+        public const string PAYMENT_PROVIDER_STRIPE = "stripe";
+        /// <summary>Tap, a web checkout, which has no product ids.</summary>
+        public const string PAYMENT_PROVIDER_TAP = "tap";
+        /// <summary>Moyasar, a web checkout, which has no product ids.</summary>
+        public const string PAYMENT_PROVIDER_MOYASAR = "moyasar";
 
         public string Id { get; }
 
@@ -38,15 +50,21 @@ namespace Flock
         /// <summary>The config patch this item's pricing came from, when one applied. Empty when the item is priced as authored.</summary>
         public string PatchId { get; }
 
-        /// <summary>What it costs, in whole units of <c>Currency</c>.</summary>
+        /// <summary>What it costs in <c>Currency</c>. A game currency is counted in whole units; real money (<c>IsRealMoney</c>) in the currency's smallest unit, so 199 in USD is $1.99.</summary>
         public long Price { get; }
 
         /// <summary>Which currency pays for it, as the game version's currency configuration names it. Not the same namespace a reward's <c>FlockShopItemReward.Code</c> is drawn from — an item is normally bought with a game currency and may grant a real one.</summary>
         public string Currency { get; }
 
-        /// <summary>What kind of item this is. See <c>ITEM_TYPE_STANDARD</c> and <c>ITEM_TYPE_CURRENCY_PACK</c>.</summary>
+        /// <summary>Whether the item is paid with real money instead of the player's wallet, as the server says. <c>FlockShopProvider.PurchaseAsync</c> buys such an item only once <c>FlockStoreProvider.StartAsync</c> was called; before that the server refuses it with <c>FlockError.SHOP_REAL_CURRENCY_NEEDS_CHECKOUT</c>. Show its price with <c>FlockStoreProvider.GetPriceText</c>. False when the server does not say.</summary>
+        public bool IsRealMoney { get; }
+
+        /// <summary>The item's product id in each store, by store name (<c>PAYMENT_PROVIDER_APPLE_APP_STORE</c>, <c>PAYMENT_PROVIDER_GOOGLE_PLAY</c>). Empty when none is set; a store with no constant here is kept too. Having product ids does not mean the item costs real money: <c>IsRealMoney</c> says that.</summary>
+        public Godot.Collections.Dictionary<string, string> StoreProductIds { get; }
+
+        /// <summary>What kind of item this is. See <c>ITEM_TYPE_STANDARD</c>, <c>ITEM_TYPE_CURRENCY_PACK</c> and <c>ITEM_TYPE_CONSUMABLE</c>.</summary>
         /// <remarks>
-        /// <para><b>An open set.</b> The API declares this as a plain string with no vocabulary at all, so the two constants above are the values seen in practice rather than the values allowed. An unfamiliar type passes through verbatim and must not be treated as an error.</para>
+        /// <para><b>An open set.</b> The API declares this as a plain string with no vocabulary at all, so the constants above are the values seen in practice rather than the values allowed. An unfamiliar type passes through verbatim and must not be treated as an error.</para>
         /// </remarks>
         public string Type { get; }
 
@@ -74,6 +92,8 @@ namespace Flock
             PatchId = handle.Get("patch_id").AsString();
             Price = handle.Get("price").AsInt64();
             Currency = handle.Get("currency").AsString();
+            IsRealMoney = handle.Get("is_real_money").AsBool();
+            StoreProductIds = handle.Get("store_product_ids").AsGodotDictionary<string, string>();
             Type = handle.Get("type").AsString();
             Rewards = FlockConvert.Array(handle.Get("rewards"), o => new FlockShopItemReward(o));
             Data = handle.Get("data").AsGodotDictionary();

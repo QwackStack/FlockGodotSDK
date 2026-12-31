@@ -45,6 +45,7 @@ const B := "01M0CONFORMANCEPLAYERB0000"
 const EXEMPT := {
 	"auth.gd": "it IS the session: every transition is its own behaviour, covered by the A1-A5 suites",
 	"analytics.gd": "records and never reads player data back; attribution across sign-in and sign-out is covered by the C2/C3 suite",
+	"store.gd": "reads only through shop.get_purchase and shop.get_purchases, both specified here; every sign-in change under a checkout being read is the web checkout suite's",
 	"commands.gd": "writes only; its per-player queue and the mid-flush player switch are covered by the P4 suite",
 }
 
@@ -66,6 +67,16 @@ const METHOD_EXEMPT := {
 	"notifications.register_device_token": "a write: which player a token is remembered for, across a switch and a sign-out, is the N2 suite's",
 	"notifications.unregister_device_token": "a write, covered by the N2 suite",
 	"shop.purchase": "a write: never cached, queued or coalesced, covered by the P5 suite",
+	"shop.redeem_google_play_purchase": "a write: never cached, queued or coalesced; a player switch before it is sent again is the store purchases suite's",
+	"shop.redeem_app_store_purchase": "as redeem_google_play_purchase",
+	"shop.start_checkout": "a write: never cached, queued or coalesced; a player switch before it answers is the web checkout suite's",
+	"store.start": "not a read: that it stops nobody's reads and starts none before a sign-in is the web checkout suite's",
+	"store.restore": "reads through shop.get_purchases, specified here; what it starts is stopped with its sign-in (the web checkout suite)",
+	"store.check_setup": "answers nothing about the player: only that one must be signed in, covered by the web checkout suite",
+	"shop.consume_one": "a write: never cached, queued or coalesced; a player switch while it reads or uses is the wallet and shop screen suite's",
+	"shop.get_owned_item_counts": "reads through get_my_inventory, specified here; a player switch between its pages is the wallet and shop screen suite's",
+	"shop.owns": "answers from get_owned_item_counts",
+	"player.get_wallet": "reads through get_my_data_by_tag, specified here; a player switch is the wallet and shop screen suite's",
 	"multiplayer_service.create_party": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G31 parties suite)",
 	"multiplayer_service.join_party": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G31 parties suite)",
 	"multiplayer_service.host_session": "a write: never cached, queued or coalesced; an answer landing after a sign-in change holds nothing (the G32 sessions suite)",
@@ -129,6 +140,27 @@ func _specs() -> Array:
 			"routes": func(player: String) -> Dictionary: return {"/v1/player_inventory/player/": [{"text": _inventory_page(player)}]},
 			"read": func(p, _kit) -> FlockRequest: return p.get_my_inventory(),
 			"owner": func(v) -> String: return "" if (v as FlockPlayerInventoryPage).items.is_empty() else (v as FlockPlayerInventoryPage).items[0].player_id,
+		},
+		{
+			"name": "shop.get_store_account_token", "file": "shop.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockShopProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/shop/account-token": [{"text": '{"player_id":"%s","account_token":"%s"}' % [player, player]}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_store_account_token(),
+			"owner": func(v) -> String: return v,
+		},
+		{
+			"name": "shop.get_purchase", "file": "shop.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockShopProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/shop/purchases/pur-1": [{"text": '{"id":"pur-1","status":"paid","shop_item_id":"%s"}' % [player]}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_purchase("pur-1"),
+			"owner": func(v) -> String: return (v as FlockPlayerPurchase).shop_item_id,
+		},
+		{
+			"name": "shop.get_purchases", "file": "shop.gd", "clears_on_session_end": false,
+			"make": func(http, session, events, cache) -> Object: return FlockShopProvider.new(http, session, events, cache),
+			"routes": func(player: String) -> Dictionary: return {"/v1/shop/purchases": [{"text": '{"items":[{"id":"%s","status":"paid"}],"page":1,"limit":100,"total":1}' % [player]}]},
+			"read": func(p, _kit) -> FlockRequest: return p.get_purchases(),
+			"owner": func(v) -> String: return "" if (v as FlockPlayerPurchasePage).items.is_empty() else (v as FlockPlayerPurchasePage).items[0].id,
 		},
 		{
 			"name": "leaderboard.get_my_rank", "file": "leaderboard.gd", "clears_on_session_end": false,

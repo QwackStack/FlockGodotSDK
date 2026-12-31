@@ -91,8 +91,12 @@ namespace Flock
         /// <para>Completes with a <see cref="FlockPurchaseResult"/> carrying the row the purchase created, anything it granted outright, and the wallet afterwards. Which of those are present depends on what was bought — see <c>FlockPurchaseResult.HasInventoryRow</c> and <c>FlockPurchaseResult.HasWallet</c>.</para>
         /// <para><b>The item is read first, and a failed read ends the purchase.</b> It is the same read as <c>GetItemAsync</c>, so an item already read answers without asking the server. When the read fails, nothing is sent, nothing is recorded in analytics, and the read's failure is the answer: an id no item has completes with <c>shop_item.shop_item_not_found</c>, and a server that cannot be reached, with no copy of the item kept, completes with that network failure. A purchase cancelled while its item is read is never sent, and neither is one for the signed-in player when that player signs out or changes during the read: it completes with <c>flock.cancelled</c>.</para>
         /// <para><b>Its analytics records go to the buyer</b>, and to the buyer's analytics session when one is live as the purchase starts — whoever is signed in when it answers. A purchase whose outcome is unknown records no failure.</para>
-        /// <para><b>Never retried and never queued offline.</b> A purchase is not idempotent: a re-send after a failure the SDK could not classify may charge the player twice, so an ambiguous failure is surfaced rather than repeated. This is the money rule, and it is enforced by the endpoint table rather than here. A failure that may still have gone through (no answer, a server failure, an answer that could not be read) says so in its fix, and drops the player's cached rows so the wallet a game reads next comes from the server. The one refusal it is sent again after is <c>player.expired_token</c>, once the sign-in is renewed: the server checks the token before it does anything. A purchase the game cancels while its sign-in is renewed is not sent again.</para>
-        /// <para><b>Not cached itself, and it invalidates nothing here but for one refusal.</b> The catalogue is unchanged by a purchase, and nothing on the player's side of this provider is cached. A refusal with <c>shop.item_not_for_sale</c> means the item or its shop was set to Inactive in the dashboard after the catalogue was read, so it calls <c>ClearCache</c>: the next read lists what is sold now. It does update one thing elsewhere: the wallet it reports is handed to the player surface, which does cache it — so a balance read after a purchase is the balance after the purchase.</para>
+        /// <para><b>Sent again when no answer came, and charged once.</b> Every purchase paid from the wallet carries a key of its own; the server answers a second send under it with the purchase the first one made. So a lost answer or a server failure is tried again, up to <c>FlockConfig.MaxAttempts</c> sends with a growing wait. It stops when the game cancels it or the player signs out or changes, except that a send already waiting for a free connection still goes out, for the player who asked. Calling this again is a new purchase, with a new key. Never queued offline.</para>
+        /// <para>A failure that may still have gone through has <c>FlockError.OutcomeUnknown</c> set and says so in its fix, and drops the player's cached rows so the wallet a game reads next comes from the server.</para>
+        /// <para><b>A real-money item (<c>FlockShopItem.IsRealMoney</c>)</b> is bought once <c>FlockStoreProvider.StartAsync</c> was called. The server records the sale itself, so nothing is recorded in analytics here. Before the store is started the server refuses it with <c>shop.real_currency_needs_checkout</c>.</para>
+        /// <para><i>On Android</i> the player pays in Google Play, one purchase at a time. This completes once Flock delivered the item, or with <c>FlockError.CANCELLED</c> when the player closed the payment screen, <c>FlockError.PAYMENT_PENDING</c>, <c>FlockError.ITEM_ALREADY_OWNED</c> or <c>FlockError.PRODUCT_NOT_IN_STORE</c>.</para>
+        /// <para><i>Elsewhere</i> the player pays on the gateway's web page, and this completes when they did, or with <c>FlockError.PAYMENT_DECLINED</c> or <c>FlockError.CHECKOUT_EXPIRED</c>. For a page the player left that takes an hour at least and up to seven days, until the gateway says how it ended: let the player cancel it, and <c>FlockEvents.PurchaseCompleted</c> still reports one paid afterwards. Its checkout is sent once, and one item is bought once at a time.</para>
+        /// <para><b>Not cached itself, and it invalidates nothing here but for a few refusals.</b> The catalogue is unchanged by a purchase, and nothing on the player's side of this provider is cached. A refusal with <c>shop.item_not_for_sale</c> means the item or its shop was set to Inactive in the dashboard after the catalogue was read, and one with <c>shop.real_currency_needs_checkout</c> that the cached <c>FlockShopItem.IsRealMoney</c> may be out of date, so both call <c>ClearCache</c>: the next read lists what is sold now, and for what. It does update one thing elsewhere: the wallet it reports is handed to the player surface, which does cache it — so a balance read after a purchase is the balance after the purchase.</para>
         /// </remarks>
         public async Task<FlockResult<FlockPurchaseResult>> PurchaseAsync(string shopItemId, CancellationToken cancellationToken = default)
         {
@@ -115,15 +119,106 @@ namespace Flock
                 v => FlockConvert.Model(v, o => new FlockPurchaseResult(o)));
         }
 
-        /// <summary>Consumes something the player owns, granting whatever it carries.</summary>
+        /// <summary>The value to attach to a store purchase <i>before the player pays</i>, so the store keeps whose it is: Google Play's obfuscated account id, or the App Store's app account token (it is a UUID). Redeeming the purchase as anyone else is then refused with <c>FlockError.PAYMENT_PROVIDER_RECEIPT_BELONGS_TO_ANOTHER_PLAYER</c>.</summary>
+        /// <remarks>
+        /// <para>Completes with a <c>String</c>, the same for a player every time, so the server is asked once per sign-in. Kept in memory only. Needs a signed-in player.</para>
+        /// </remarks>
+        public async Task<FlockResult<string>> GetStoreAccountTokenAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("get_store_account_token").AsGodotObject();
+            return new FlockResult<string>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => v.AsString());
+        }
+
+        /// <summary>Delivers a shop item the signed-in player bought in Google Play: Flock asks Google whether <paramref name="purchaseToken"/> is a paid purchase of <paramref name="productId"/>, then grants the item. Both are the store's, exactly as it gave them; <paramref name="shopItemId"/> is the shop item's (<c>FlockShopItem.Id</c>).</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockPurchaseResult"/>, as <c>PurchaseAsync</c> does.</para>
+        /// <para><b>One-time products only, one at a time.</b> Sell no subscriptions this way and leave multi-quantity purchases off in the store: a renewal or a second unit is not delivered.</para>
+        /// <para><b>Finish the store's purchase only once this succeeds.</b> After any failure leave it unfinished, whatever <c>FlockError.IsPermanentlyRefused</c> says: the player has paid the store, and <c>FlockError.Hint</c> says what to do. Flock acknowledges the purchase to Google; consuming it, so the player can buy the product again, is the game's.</para>
+        /// <para><b>Safe to call again:</b> one store purchase is delivered once, and a repeat answers what the first delivered. So it is also sent again by itself when no answer came or the server failed, up to <c>FlockConfig.MaxAttempts</c> sends, until the game cancels it or the player signs out or changes. Never queued offline.</para>
+        /// <para>A failure that may still have delivered has <c>FlockError.OutcomeUnknown</c> set: redeem it again while the player who paid is signed in. The server records the sale itself, so do not record it with <c>FlockClient.Analytics.RecordTransactionAsync()</c>.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockPurchaseResult>> RedeemGooglePlayPurchaseAsync(string shopItemId, string productId, string purchaseToken, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("redeem_google_play_purchase", shopItemId, productId, purchaseToken).AsGodotObject();
+            return new FlockResult<FlockPurchaseResult>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockPurchaseResult(o)));
+        }
+
+        /// <summary>Delivers a shop item the signed-in player bought in the App Store, by the store's <paramref name="transactionId"/>, exactly as it gave it. Everything else is as <c>RedeemGooglePlayPurchaseAsync</c> describes, but finishing the transaction is all the game's: do it once this succeeds.</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockPurchaseResult"/>.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockPurchaseResult>> RedeemAppStorePurchaseAsync(string shopItemId, string transactionId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("redeem_app_store_purchase", shopItemId, transactionId).AsGodotObject();
+            return new FlockResult<FlockPurchaseResult>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockPurchaseResult(o)));
+        }
+
+        /// <summary>Opens a web checkout for a real-money item, for a game that shows the payment page and follows the payment itself. <c>PurchaseAsync</c> does all of it once <c>FlockStoreProvider.StartAsync</c> was called.</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockCheckout"/>. Nothing is paid or delivered yet: open <c>FlockCheckout.PaymentUrl</c> for the player, then read <c>GetPurchaseAsync</c> until its status is no longer pending. An older server saves a checkout just after it answers, so the first read can say <c>shop.purchase_not_found</c> for a moment.</para>
+        /// <para><paramref name="provider"/> names the gateway (<c>FlockShopItem.PAYMENT_PROVIDER_STRIPE</c> and the like); empty uses the game's one active gateway. The player's browser goes to <paramref name="returnUrl"/> after paying and to <paramref name="cancelUrl"/> after giving up, as <see cref="FlockStoreSettings"/> explains.</para>
+        /// <para><b>Sent once.</b> After a failure nothing can be paid, as no page was handed over: call it again.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockCheckout>> StartCheckoutAsync(string shopItemId, string provider = "", string returnUrl = "", string cancelUrl = "", CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("start_checkout", shopItemId, provider, returnUrl, cancelUrl).AsGodotObject();
+            return new FlockResult<FlockCheckout>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockCheckout(o)));
+        }
+
+        /// <summary>One of the signed-in player's purchases, read now from the server: a web checkout's says whether it was paid. Another player's answers <c>shop.purchase_not_found</c>.</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockPlayerPurchase"/>.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockPlayerPurchase>> GetPurchaseAsync(string purchaseId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("get_purchase", purchaseId).AsGodotObject();
+            return new FlockResult<FlockPlayerPurchase>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockPlayerPurchase(o)));
+        }
+
+        /// <summary>A page of the signed-in player's purchases, newest first, read now from the server. <paramref name="status"/> keeps only those with it, such as <c>FlockPlayerPurchase.STATUS_PENDING</c> for checkouts still open; empty lists every purchase. A page holds at most 100.</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockPlayerPurchasePage"/>.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockPlayerPurchasePage>> GetPurchasesAsync(string status = "", long page = 1, long limit = 100, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("get_purchases", status, page, limit).AsGodotObject();
+            return new FlockResult<FlockPlayerPurchasePage>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockPlayerPurchasePage(o)));
+        }
+
+        /// <summary>Consumes one entry the player owns, granting whatever it carries. To use one of an item without reading the inventory first, call <c>ConsumeOneAsync</c>.</summary>
         /// <remarks>
         /// <para>Completes with a <see cref="FlockConsumeResult"/>. The row comes back updated rather than removed — consuming marks it used and stamps the time.</para>
-        /// <para><b>Never retried.</b> Consuming grants currency, so it carries the same double-spend risk as a purchase, and the same exceptions: a failure that may still have gone through says so in its fix, and an expired token is renewed and the consume sent once more. A second consume of the same row answers <c>player_inventory.already_used</c> rather than repeating the grant.</para>
+        /// <para><b>Sent once.</b> A consume that got no answer is never sent again: a failure that may still have gone through sets <c>FlockError.OutcomeUnknown</c> and says so in its fix. The one refusal it is sent again after is an expired token, once renewed. A second consume of the same row answers <c>player_inventory.already_used</c> rather than repeating the grant.</para>
         /// <para><b>The route takes no request body.</b> The row is named in the path and there is nothing else to send.</para>
         /// </remarks>
         public async Task<FlockResult<FlockConsumeResult>> ConsumeAsync(string inventoryId, CancellationToken cancellationToken = default)
         {
             GodotObject handle = _provider.Call("consume", inventoryId).AsGodotObject();
+            return new FlockResult<FlockConsumeResult>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => FlockConvert.Model(v, o => new FlockConsumeResult(o)));
+        }
+
+        /// <summary>Uses up one entry of a shop item the signed-in player owns, granting whatever it carries. <paramref name="shopItemId"/> is the item's (<c>FlockShopItem.Id</c>).</summary>
+        /// <remarks>
+        /// <para>Completes with a <see cref="FlockConsumeResult"/>.</para>
+        /// <para>Reads the inventory for an unused entry and consumes it as <c>ConsumeAsync</c> does. An entry used meanwhile on another device is passed over for the next one; any other failure is the answer, so one call never uses two. When the player holds none, nothing is used and it completes with <c>FlockError.ITEM_NOT_OWNED</c>. A call the game cancels, or whose player signs out or changes, while the inventory is read uses nothing.</para>
+        /// </remarks>
+        public async Task<FlockResult<FlockConsumeResult>> ConsumeOneAsync(string shopItemId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("consume_one", shopItemId).AsGodotObject();
             return new FlockResult<FlockConsumeResult>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockConsumeResult(o)));
@@ -153,6 +248,31 @@ namespace Flock
             return new FlockResult<FlockPlayerInventoryPage>(
                 await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
                 v => FlockConvert.Model(v, o => new FlockPlayerInventoryPage(o)));
+        }
+
+        /// <summary>How many unused entries of each shop item the signed-in player holds, by shop item id. An item they hold none of is left out; used and refunded entries do not count.</summary>
+        /// <remarks>
+        /// <para>Completes with a <c>Dictionary[String, int]</c>.</para>
+        /// <para>Reads every page of the inventory, which is never cached, so each call asks the server: for a screen of items, read this once rather than calling <c>OwnsAsync</c> for each.</para>
+        /// </remarks>
+        public async Task<FlockResult<Godot.Collections.Dictionary<string, long>>> GetOwnedItemCountsAsync(CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("get_owned_item_counts").AsGodotObject();
+            return new FlockResult<Godot.Collections.Dictionary<string, long>>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => v.AsGodotDictionary<string, long>());
+        }
+
+        /// <summary>Whether the signed-in player holds an unused entry of a shop item, such as a standard item they bought. Reads the inventory as <c>GetOwnedItemCountsAsync</c> does.</summary>
+        /// <remarks>
+        /// <para>Completes with a <c>bool</c>.</para>
+        /// </remarks>
+        public async Task<FlockResult<bool>> OwnsAsync(string shopItemId, CancellationToken cancellationToken = default)
+        {
+            GodotObject handle = _provider.Call("owns", shopItemId).AsGodotObject();
+            return new FlockResult<bool>(
+                await FlockRequestAwaiter.AwaitAsync(handle, cancellationToken),
+                v => v.AsBool());
         }
 
         /// <summary>Forgets the catalogue this provider has cached, in memory and on disk.</summary>

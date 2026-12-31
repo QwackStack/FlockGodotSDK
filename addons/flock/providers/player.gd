@@ -279,7 +279,10 @@ func get_my_data_by_template(template_id: String) -> FlockRequest:
 		return _require_sign_in("Reading your own player data")
 
 	var out := FlockRequest.new()
+	var sign_in := _session._sign_in_number()
 	_when_done(_my_rows(), func(result: FlockResult) -> void:
+		if _stopped_for_cancel_or_player_change(out, sign_in):
+			return
 		if not result.ok:
 			out._complete(result)
 			return
@@ -301,7 +304,10 @@ func get_my_data_by_tag(tag: String) -> FlockRequest:
 		return _require_sign_in("Reading your own player data")
 
 	var out := FlockRequest.new()
+	var sign_in := _session._sign_in_number()
 	_when_done(get_template_by_tag(tag), func(result: FlockResult) -> void:
+		if _stopped_for_cancel_or_player_change(out, sign_in):
+			return
 		if not result.ok:
 			out._complete(result)
 			return
@@ -310,6 +316,29 @@ func get_my_data_by_tag(tag: String) -> FlockRequest:
 			return
 		_when_done(get_my_data_by_template((result.value as FlockPlayerTemplate).id),
 			func(row: FlockResult) -> void: out._complete(row)))
+	return out
+
+
+## The signed-in player's wallet: what they hold, by currency code.
+##
+## Completes with a [FlockWallet], or fails with [constant FlockError.SHOP_WALLET_NOT_FOUND]
+## for a player who has none.
+##
+## Read from the server once per launch and kept, like the player's other rows, so
+## a shop screen can ask every time it opens. The SDK's own purchases, consumes and
+## grants of funds keep it current. A balance changed anywhere else (another device,
+## the dashboard, a dashboard trigger) is not noticed: call [method clear_player_data_cache] first to read
+## it from the server again.
+func get_wallet() -> FlockRequest:
+	var out := FlockRequest.new()
+	_when_done(get_my_data_by_tag("currency"), func(result: FlockResult) -> void:
+		if not result.ok:
+			out._complete(result)
+		elif result.value == null:
+			out._complete(FlockResult.failure(FlockError.make(FlockError.SHOP_WALLET_NOT_FOUND,
+				"The signed-in player has no wallet in this game version.").with_fix(FlockErrorHints.PLAYER_HAS_NO_WALLET)))
+		else:
+			out._complete(FlockResult.success(FlockWallet._from_row(result.value))))
 	return out
 
 
@@ -409,7 +438,7 @@ func unlock_achievement(achievement_name: String) -> FlockRequest:
 
 ## Sends the signed-in player's queued writes, oldest first.
 ##
-## Stops at the first failure the server did not answer, leaving that write and
+## Stops at the first failure that is not a refusal of the write itself, leaving that write and
 ## everything behind it queued in order. Drops one the server refused for good,
 ## since it will never succeed and would otherwise block everything after it.
 ##

@@ -24,6 +24,8 @@ namespace Flock
         public const string STATUS_UNUSED = "unused";
         /// <summary>The row has been consumed and its rewards granted.</summary>
         public const string STATUS_USED = "used";
+        /// <summary>The row was taken back by a refund. It cannot be consumed.</summary>
+        public const string STATUS_REVOKED = "revoked";
 
         public string Id { get; }
 
@@ -33,7 +35,7 @@ namespace Flock
         /// <summary>What was bought.</summary>
         public string ShopItemId { get; }
 
-        /// <summary>Where the row is in its lifecycle. See <c>STATUS_UNUSED</c> and <c>STATUS_USED</c>.</summary>
+        /// <summary>Where the row is in its lifecycle. See <c>STATUS_UNUSED</c>, <c>STATUS_USED</c> and <c>STATUS_REVOKED</c>.</summary>
         /// <remarks>
         /// <para>An open set, like every other server-chosen status string here: the API declares it as a plain required string with no vocabulary.</para>
         /// </remarks>
@@ -69,7 +71,7 @@ namespace Flock
         /// <summary>True when this row has been consumed.</summary>
         /// <remarks>
         /// <para>Reads <c>UsedAt</c> rather than comparing <c>Status</c> against a constant: the status vocabulary is the server's to widen, while a consumed row is exactly one that has a consumption time.</para>
-        /// <para><b>Not the same as "can still be consumed".</b> A row taken back by a refund has the status <c>revoked</c>, and a consumption time only if it was consumed first, so one never consumed is not used and still cannot be consumed. Offer a row to consume only while <c>Status</c> is <c>STATUS_UNUSED</c>.</para>
+        /// <para><b>Not the same as "can still be consumed".</b> A row taken back by a refund has the status <c>STATUS_REVOKED</c>, and a consumption time only if it was consumed first, so one never consumed is not used and still cannot be consumed. Offer a row to consume only while <c>Status</c> is <c>STATUS_UNUSED</c>.</para>
         /// </remarks>
         public bool IsUsed =>
             _handle == null ? default : _handle.Call("is_used").AsBool();

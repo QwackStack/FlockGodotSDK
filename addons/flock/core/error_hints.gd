@@ -38,6 +38,44 @@ const SHOP_ITEM_ID_FROM_SHOP := "`Flock.shop.purchase()` and `Flock.shop.get_ite
 const WALLET_HOLDS_TEMPLATE_CURRENCIES := "A wallet holds the currencies of its game version's " \
 	+ "currency template, each starting at zero when the player registers."
 
+## Why a player has no wallet and how they get one: the fix of a purchase refused for it, and of
+## `Flock.player.get_wallet()`.
+const PLAYER_HAS_NO_WALLET := "This player has no wallet in this game version. The server makes a " \
+	+ "player's wallet when the player registers, from the version's currency template, and moves it to a " \
+	+ "new game version when the player signs in again (with a sign-in call, not a restored session). So " \
+	+ "a player who registered under another game version gets theirs by signing in again under " \
+	+ "this build's version (`FlockConfig.game_version_id`). A player who registered before any " \
+	+ "currency template existed has no wallet and is never given one: create the template " \
+	+ "before players register. After signing a player in again, call " \
+	+ "`Flock.player.clear_player_data_cache()` so their wallet is read again."
+
+## Where a game's payment providers are connected, paused and given their keys.
+const PAYMENTS_PAGE := "Monetization > Payments in the dashboard"
+
+## A receipt the store has not settled yet is never finished at the store, so it
+## comes back to be sent again.
+const SEND_THE_RECEIPT_AGAIN_LATER := "leave the store's purchase unfinished and redeem the same " \
+	+ "receipt again later with " + REDEEM_CALLS + "."
+
+## The calls that redeem a store's purchase.
+const REDEEM_CALLS := "`Flock.shop.redeem_google_play_purchase()` or `Flock.shop.redeem_app_store_purchase()`"
+
+## Google refunds a purchase nobody finished within three days, so a fix the
+## studio makes has that long to save the sale.
+const GOOGLE_REFUNDS_UNFINISHED := "Google Play refunds a purchase left unfinished for three days, " \
+	+ "so fix it within that time."
+
+## A setup fault met while redeeming a store receipt: the player has paid the
+## store, and nothing was kept.
+const PAID_IN_THE_STORE_ALREADY := " If this came from redeeming a store receipt, the player has " \
+	+ "already paid the store: leave the store's purchase unfinished, and the same receipt redeems " \
+	+ "once this is fixed, with " + REDEEM_CALLS + ". " + GOOGLE_REFUNDS_UNFINISHED
+
+## A store refusing the game's own keys is fixed by the studio, never by the player.
+const STORE_KEYS_FIX := "check the App Store or Google Play keys under " + PAYMENTS_PAGE \
+	+ ", that the Google service account has access to the app in the Google Play Console, and " \
+	+ "that the Google Play Android Developer API is turned on in the key's Google Cloud project."
+
 ## A 2xx answer that lacks what only Flock's game API would send.
 const NOT_FLOCKS_ANSWER := "The answer did not come from Flock's game API: a captive portal (a Wi-Fi " \
 	+ "sign-in page), a proxy, or an `api_url` that points at another server answers like this. Sign " \
@@ -182,9 +220,16 @@ const HINTS := {
 		+ "old host that forwards to a new one, answers every call with a redirect. " + API_URL_ALONE,
 	FlockError.INVALID_ARGUMENT:
 		"Change the argument the message names, then make the call again.",
+	FlockError.ITEM_NOT_OWNED:
+		"The player holds no unused entry of that shop item: it was never bought, or its entries were "
+		+ "used (on another device, say) or taken back by a refund. Offer to use an item only while "
+		+ "`Flock.shop.get_owned_item_counts()` counts it. `consume_one()` takes the shop item's id "
+		+ "(`FlockShopItem.id`), not an inventory entry's.",
 	FlockError.CANCELLED:
 		"Nothing needs fixing if the game cancelled this call or the player signed out; otherwise "
-		+ "make the call again.",
+		+ "make the call again. When `outcome_unknown` is true it may still go through: read the "
+		+ "player's wallet and inventory before offering the same thing again. If it was redeeming a store purchase, redeem it again "
+		+ "while the player who paid is signed in.",
 	FlockError.VALIDATION_FAILED:
 		"The server rejected the request as malformed. An SDK-side bug rather than a player one.",
 	FlockError.RATE_LIMITED:
@@ -253,7 +298,7 @@ const HINTS := {
 	"shop_item.shop_item_not_found":
 		"No shop item has that id in this game. " + SHOP_ITEM_ID_FROM_SHOP,
 	"shop.item_not_found":
-		"No shop item has that id in this game. " + SHOP_ITEM_ID_FROM_SHOP,
+		"No shop item has that id in this game. " + SHOP_ITEM_ID_FROM_SHOP + PAID_IN_THE_STORE_ALREADY,
 	"shop_item.shop_not_found":
 		"No shop has that id in this game, or the shop is set to Inactive in the dashboard, which "
 		+ "players' reads cannot see. `Flock.shop.get_items_by_shop()` takes the shop's id "
@@ -278,18 +323,19 @@ const HINTS := {
 		+ "through `Flock.auth`.",
 	"shop.player_not_found":
 		"No player has that id in this game. Call `Flock.shop.purchase()` to buy for the signed-in "
-		+ "player; a player id from another game or another backend is not found.",
+		+ "player; a player id from another game or another backend is not found."
+		+ PAID_IN_THE_STORE_ALREADY,
 	"shop.insufficient_funds":
-		"The player cannot afford this item. Read the wallet balance before offering the purchase.",
+		"The player cannot afford this item. Offer it only while `can_afford(item)` is true on the wallet "
+		+ "`Flock.player.get_wallet()` answers.",
 	"shop.wallet_not_found":
-		"This player has no wallet in this game version. The server makes a player's wallet when "
-		+ "the player registers, from the version's currency template, so a player who registered "
-		+ "before that template existed, or under another game version, has none. Create the "
-		+ "currency template first, then register the player under this build's game version.",
+		PLAYER_HAS_NO_WALLET + PAID_IN_THE_STORE_ALREADY,
 	"shop.currency_template_not_found":
 		"This game version has no currency template (a player-data template tagged currency), so no "
 		+ "player has a wallet to pay from. Create one in the dashboard under the version this build "
-		+ "runs (`FlockConfig.game_version_id`).",
+		+ "runs (`FlockConfig.game_version_id`). Players who registered under this version before it "
+		+ "existed have no wallet and are not given one; players with a wallet from another version "
+		+ "get it moved here when they sign in again." + PAID_IN_THE_STORE_ALREADY,
 	"shop.currency_not_held":
 		"The player's wallet has no balance in the item's currency. " + WALLET_HOLDS_TEMPLATE_CURRENCIES
 		+ " Price the item in one of those, or add the currency to the currency template in the "
@@ -297,11 +343,129 @@ const HINTS := {
 	"shop.reward_currency_not_held":
 		"The reward pays out a currency the player's wallet does not have. "
 		+ WALLET_HOLDS_TEMPLATE_CURRENCIES + " Reward one of those, or add the currency to the "
-		+ "currency template in the dashboard.",
+		+ "currency template in the dashboard." + PAID_IN_THE_STORE_ALREADY,
 	"shop.real_currency_needs_checkout":
 		"This item is priced in a currency the game's currency config lists as real money, and "
-		+ "`Flock.shop.purchase()` only spends game currencies from the player's wallet. Price the "
-		+ "item in a game currency in the dashboard, or leave it out of what the game sells this way.",
+		+ "`Flock.shop.purchase()` takes real money only for the signed-in player, once "
+		+ "`Flock.store.start()` was called and not refused: on Android it takes the payment in Google Play. If it "
+		+ "was, buy again: the item became real money after the game read it. On iOS, or with another store plugin, "
+		+ "let the player pay there and deliver it with " + REDEEM_CALLS + ". To sell it for game currency, price it in a game currency in the dashboard.",
+
+	# ── Payments: store receipts, web checkouts and the purchase reads ──────
+	"payment_provider.receipt_invalid":
+		"The store did not confirm this purchase, so nothing was granted; the message says why. A "
+		+ "store answer that was \"unreadable\" or \"unexpected\", one Flock \"could not read\", or "
+		+ "one that \"returned no product id\": the store had a bad moment, so "
+		+ SEND_THE_RECEIPT_AGAIN_LATER + " Missing ids (the App Store's transaction id; Google Play's "
+		+ "product id and purchase token, both required): send the receipt exactly as the store "
+		+ "handed it over. \"Google returned 400\" or \"404\" for every receipt, or Apple not "
+		+ "recognising every transaction, is a setting: check the Google Play package name or the "
+		+ "App Store bundle id under " + PAYMENTS_PAGE + ". Otherwise the answer is final for this "
+		+ "receipt and sending it again changes nothing: the store does not know it, or reports it "
+		+ "refunded, revoked or cancelled. An older Flock server also sends this code for three "
+		+ "causes newer ones give codes of their own. \"Apple returned 401\" or \"403\", \"Google "
+		+ "rejected the service account\", or Google returning 401 or 403: the store refused this "
+		+ "game's own keys, not the receipt, so " + STORE_KEYS_FIX + " The store answering that it "
+		+ "was busy or failing (status 429, or 500 and above, here or on Google's service account), "
+		+ "or \"Could not reach\" (status 502): the store was busy or down. \"purchase state is 2\": "
+		+ "Google is still waiting for the player's payment. In those last two, "
+		+ SEND_THE_RECEIPT_AGAIN_LATER,
+	"payment_provider.store_unavailable":
+		"Flock could not ask the store about this receipt: the store was busy, down or out of reach, "
+		+ "or Flock could not get its own Google token just then. Nothing is known about the purchase "
+		+ "yet and this call granted nothing, and it is neither a fake receipt nor a setting, so "
+		+ SEND_THE_RECEIPT_AGAIN_LATER,
+	"payment_provider.store_credentials_rejected":
+		"The store refused this game's own keys, so the receipt could not be checked; it may well be "
+		+ "genuine, and nothing was granted. To fix it, " + STORE_KEYS_FIX + " When the message says "
+		+ "Flock cannot act as an account, that is the Google service account the dashboard set up "
+		+ "for the game: it is gone, or Flock may no longer use it, so connect Google Play again. "
+		+ "Leave the store's purchase unfinished: once the keys are fixed, the same receipt goes "
+		+ "through. " + GOOGLE_REFUNDS_UNFINISHED,
+	"payment_provider.receipt_pending":
+		"Google is still waiting for the player's payment (a slow way to pay, such as cash at a "
+		+ "shop), so nothing was paid or granted yet: " + SEND_THE_RECEIPT_AGAIN_LATER,
+	"payment_provider.receipt_belongs_to_another_player":
+		"This store purchase is another player's, not the signed-in player's, so nothing was granted; "
+		+ "the message says how. \"belongs to a different player\": the store keeps an account token "
+		+ "with the purchase, and it is not the signed-in player's. Either the purchase was started "
+		+ "for another Flock player, so leave it unfinished until that player signs in on this "
+		+ "device; or the game set a value of its own as the store's account token (Google Play's "
+		+ "obfuscated account id, the App Store's app account token), which Flock never matches: set "
+		+ "what `Flock.shop.get_store_account_token()` answers there. \"redeemed by "
+		+ "another player\": another player already redeemed this receipt, and it delivers nothing "
+		+ "more. Redeem a receipt while the player who bought it is signed in.",
+	"payment_provider.receipt_product_mismatch":
+		"The receipt is not for this shop item; the message says which way. \"This item has no ... "
+		+ "product id configured\": enter the item's product id for that store under Store product "
+		+ "IDs on the shop item in the dashboard, exactly as App Store Connect or the Google Play "
+		+ "Console shows it. \"Receipt is for 'X', but this item sells 'Y'\": the player bought the "
+		+ "store product X, so redeem the receipt for the shop item whose store product id is X, or "
+		+ "correct this item's id if it was entered wrong." + PAID_IN_THE_STORE_ALREADY,
+	"payment_provider.provider_not_supported_here":
+		"That payment provider cannot be used for this. A store receipt names its store as "
+		+ "apple_app_store or google_play, in lower case exactly; tap, moyasar and stripe take "
+		+ "payments through a web checkout, which has no receipt to redeem, and any other name is not "
+		+ "a payment provider Flock knows.",
+	"payment_provider.provider_not_found":
+		"This game has no active payment provider by that name: it was never connected, or it is "
+		+ "paused (the message reads the same for both). Connect it with the game's own keys under "
+		+ PAYMENTS_PAGE + ", or turn Active back on for a paused one. If the dashboard shows it "
+		+ "connected and active, check `FlockConfig.api_key` is the key of that game."
+		+ PAID_IN_THE_STORE_ALREADY,
+	"payment_provider.credentials_unreadable":
+		"The server cannot use the keys stored for this payment provider, so nothing was checked or "
+		+ "granted, and trying again will not help: it is a setting of the game, not of the player. "
+		+ "Enter the provider's keys again under " + PAYMENTS_PAGE + ". The App Store's private key "
+		+ "is the whole text of the .p8 file Apple gave you, its BEGIN and END lines included; Google "
+		+ "Play's service account JSON is the whole key file Google gave you. If saving them is "
+		+ "refused because encryption is unavailable, the Flock server has no key to keep secrets "
+		+ "with, which nothing in the game can change; whoever runs that server sets one."
+		+ PAID_IN_THE_STORE_ALREADY,
+	"payment_provider.checkout_failed":
+		"The payment provider would not open a checkout, so nothing was charged; the message carries "
+		+ "the provider's own answer. Keys the provider refuses are fixed under " + PAYMENTS_PAGE
+		+ "; a price in a currency the provider does not take is fixed in the Real Currencies of the "
+		+ "currency config, whose code must be one the provider accepts, such as USD. A price below "
+		+ "the smallest amount the provider charges (Stripe answers \"amount_too_small\", after "
+		+ "converting it to the studio's own currency) is fixed by raising the item's price in the "
+		+ "dashboard. A provider that was down, timed out, or answered with something Flock could not "
+		+ "read (\"not valid JSON\", \"no payment URL\") recovers: the player can start the "
+		+ "checkout again later.",
+	"shop.not_a_real_currency_item":
+		"This item is priced in a game currency, so it is bought from the player's wallet with "
+		+ "`Flock.shop.purchase()`, never through a web checkout or a store: a checkout opens for "
+		+ "real-money items only. The server reads an item's currency as real money only when the "
+		+ "currency config of this build's game version lists it under Real Currencies, so a "
+		+ "version with no currency config, or one that leaves the currency out, answers this too: "
+		+ "add the item's currency to that version's Real Currencies in the dashboard.",
+	"shop.real_currency_settlement_unavailable":
+		"No web checkout can be opened for this game, so nothing was charged; the message says why. "
+		+ "\"no web payment provider configured\" (status 422): connect Tap Payments, Moyasar or "
+		+ "Stripe under " + PAYMENTS_PAGE + ", or turn Active back on for a paused one. "
+		+ "\"PAYMENT_WEBHOOK_BASE_URL is not configured\" (status 503): the Flock server itself is "
+		+ "not set up to confirm payments, which nothing in the game can change; whoever runs that "
+		+ "server sets it.",
+	"shop.webhook_provider_unknown":
+		"The server could not tell which web checkout provider to use; the message says why. \"does "
+		+ "not open web checkouts\": the provider named is a store (apple_app_store, google_play) or "
+		+ "a name Flock does not know; name stripe, tap or moyasar, in lower case. \"Several payment "
+		+ "providers are active\": name one of those the message lists in "
+		+ "`FlockStoreSettings.payment_provider`, or pause the others under " + PAYMENTS_PAGE + ".",
+	"shop.invalid_purchase_status":
+		"Purchases were listed by a status the server does not have, so nothing was read. Ask for "
+		+ "pending, paid, failed, expired or refunded, in lower case, or leave the status out for "
+		+ "every purchase.",
+	"shop.purchase_not_found":
+		"The signed-in player has no purchase with that id in this game; another player's purchase "
+		+ "answers the same way. A purchase's id is the one its checkout or redeem returned; an id "
+		+ "from another game, or from another Flock server, is not found. An older Flock server also "
+		+ "sends this code, with status 422, for a purchase list asked for by a status it does not "
+		+ "have: ask for pending, paid, failed, expired or refunded.",
+	"shop.idempotency_key_reused":
+		"Nothing was bought: the server already used this purchase's key for another shop item. The SDK "
+		+ "makes a new key for every purchase, so call `Flock.shop.purchase()` again; if it keeps "
+		+ "happening, it is a fault in the SDK to report.",
 	"game_command.currency_not_found":
 		"The player's wallet has no currency by that code. " + WALLET_HOLDS_TEMPLATE_CURRENCIES
 		+ " Use one of those codes, letter case included, or add the currency to the currency "
@@ -319,6 +483,25 @@ const HINTS := {
 		"No asset with that id in this game. Assets are addressed by id — read the ids from "
 		+ "`Flock.assets.get_all()` rather than hardcoding one, since a re-upload through the "
 		+ "dashboard keeps the id but a delete-and-re-add does not.",
+	"flock.store_not_available":
+		"`Flock.store.start()` takes payments in Google Play on Android, and on a web page on Windows, macOS, "
+		+ "Linux and the web: name `stripe`, `tap` or `moyasar` there, or no provider at all. On iOS, or with another "
+		+ "store plugin, let the player pay there and deliver the purchase with " + REDEEM_CALLS + ".",
+	"flock.payment_pending":
+		"Do not give the item yet. Tell the player it arrives once the payment goes through: Flock then delivers it "
+		+ "and `purchase_completed` reports it, in a later launch if need be.",
+	"flock.item_already_owned":
+		"Call `Flock.store.restore()` and read the inventory. A purchase Flock had not delivered is sent by itself, and "
+		+ "`purchase_completed` reports it. If this Google account bought it for another Flock player, only that player has it.",
+	"flock.product_not_in_store":
+		"Check the item's Google Play product id under Store product IDs in the Flock dashboard against Google Play "
+		+ "Console: same spelling, a one-time product, active, and sold in the player's country. A new product can take a few "
+		+ "hours to appear. `Flock.store.check_setup()` lists every such item.",
+	"flock.payment_declined":
+		"Let the player buy again: that opens a new checkout. Unless the payment was refunded, the page that "
+		+ "opened may still take another card, so ask the player to close it first.",
+	"flock.checkout_expired":
+		"Let the player buy again: that opens a new checkout.",
 	"flock.asset_url_expired":
 		"The download link had expired. Links are signed for about eight minutes, and the SDK "
 		+ "already refetches the record and retries once — seeing this means the second link "
@@ -486,11 +669,11 @@ const HINTS := {
 		+ "change to the call works around it. For `Flock.shop.purchase()`, fix the item's rewards in "
 		+ "the dashboard, which checks them on save. For `Flock.shop.consume()`, the entry keeps the "
 		+ "rewards copied when it was bought, so fixing the item mends later purchases only: this "
-		+ "entry's rewards have to be corrected on the server.",
+		+ "entry's rewards have to be corrected on the server." + PAID_IN_THE_STORE_ALREADY,
 	"shop.pack_grants_nothing":
 		"This currency pack has no rewards, so buying it would grant nothing; the purchase was "
-		+ "refused and nothing was charged. Add its rewards in the dashboard, or take the item off "
-		+ "sale.",
+		+ "refused and nothing was spent from the wallet. Add its rewards in the dashboard, or take "
+		+ "the item off sale." + PAID_IN_THE_STORE_ALREADY,
 	"player_inventory.inventory_entry_not_found":
 		"No inventory entry with that id. `Flock.shop.consume()` takes the entry's id "
 		+ "(`FlockPlayerInventory.id`, from `FlockPurchaseResult.inventory` or "
@@ -711,7 +894,8 @@ const HINTS := {
 		+ "search carried no value for the player the message names. Pass a `FlockMatchRules` with "
 		+ "`region` (or `skill`) set to `find_match()`, for every player: in "
 		+ "`FlockParty.find_match()` the leader's values count for every member, and "
-		+ "`set_for_member()` gives a member their own.",
+		+ "`set_for_member()` gives a member their own. If the game has no such value, turn off "
+		+ "\"Same region only\" (or \"Similar skill only\") on the queue in the Flock dashboard.",
 	"matchmaking.version_mismatch":
 		"A party member runs another game version than the leader, or has not reported one yet (a "
 		+ "member's game reports it on signing in, or on reading the party), and this queue matches "

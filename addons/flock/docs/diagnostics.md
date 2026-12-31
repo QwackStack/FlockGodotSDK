@@ -116,7 +116,8 @@ An error that repeats is reported once, then once more as a summary with `repeat
 `analytics_exception_repeat_window_seconds` (60 by default) has passed (its `extra_data` carries
 `repeat_window_seconds` too), so an error raised every
 frame sends two entries a minute rather than sixty a second. A launch reports at most 100 different
-faults; past that, a debug entry `exception_reports_held_back` says how many were held back.
+faults; past that, a debug entry `exception_reports_held_back` says how many were held back. Giving consent, withdrawing it
+and `clear_local_data()` drop the errors not reported yet and start both counts again.
 
 `analytics_capture_exceptions` off, or `analytics_enabled` off, turns this off. On Godot 4.4 the engine has no way to hear its
 errors, so nothing is reported for you there: call `log_exception()` where you handle a failure. The SDK

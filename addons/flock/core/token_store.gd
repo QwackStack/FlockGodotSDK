@@ -29,6 +29,10 @@ const KEY_AUTH_METHOD := "auth_method"
 ## is restored only under the same key, as another key may be another game's.
 const KEY_API_KEY_HASH := "api_key_hash"
 
+## The tokens the same player held before these, when another sign-in replaced them: see
+## [member FlockSession._pair_held_before].
+const KEY_HELD_BEFORE := "held_before"
+
 var _tokens: Dictionary = {}
 
 

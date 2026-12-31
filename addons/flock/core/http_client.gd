@@ -63,7 +63,9 @@ var _bearer: String = ""
 ## with this cause and fix, while requests already sent finish normally.
 var _closed_reason: String = ""
 var _closed_fix: String = ""
-var _in_flight: int = 0
+## Every request that has a connection slot, on the wire or waiting for its retry:
+## its [FlockRequest] -> its state.
+var _running: Dictionary = {}
 var _queue: Array[Dictionary] = []
 
 ## When the most recent connection failure happened, or -1 when none has.
@@ -168,7 +170,8 @@ func closed_failure() -> FlockResult:
 ## server too slow to answer within its timeout is unusable anyway, and serving
 ## cache for one window before re-probing is the right way to degrade.
 func is_likely_offline() -> bool:
-	if _offline_since_msec < 0:
+	# A closed connection refuses every call: its reads are not answered from saved copies.
+	if is_closed() or _offline_since_msec < 0:
 		return false
 	return (Time.get_ticks_msec() - _offline_since_msec) < int(offline_grace_seconds * 1000.0)
 
@@ -219,7 +222,7 @@ func send(
 		"caller": caller,
 	}
 
-	if _in_flight >= max_concurrent_requests:
+	if _running.size() >= max_concurrent_requests:
 		# Drop it from the queue if the caller gives up before a slot frees, so a
 		# cancelled request stops being counted as pending.
 		request.completed.connect(
@@ -236,14 +239,54 @@ func queued_count() -> int:
 
 
 func in_flight_count() -> int:
-	return _in_flight
+	return _running.size()
 
 
 # ── Request lifecycle ────────────────────────────────────────────────────────
 
 func _start(state: Dictionary) -> void:
-	_in_flight += 1
+	_running[state["request"]] = state
+	if state.get("caller") != null and state["endpoint"]["method"] != "GET":
+		(state["caller"] as FlockRequest)._write_was_sent = true
 	_dispatch(state)
+
+
+## The engine drops a request with no signal once its node leaves the scene tree, so
+## every call still under way is ended here, or its caller would wait for ever.
+func _exit_tree() -> void:
+	for http in get_children():
+		http.queue_free()
+	var cut_short := {}
+	for request in _running:
+		cut_short[request] = _left_the_tree_failure(true, _running[request]["endpoint"]["method"])
+	for state in _queue:
+		cut_short[state["request"]] = _left_the_tree_failure()
+	_running.clear()
+	_queue.clear()
+	if not cut_short.is_empty():
+		# Bound to no node, so a client that was freed still answers. On the next frame, never
+		# deferred: a game that quits has no next frame and is told nothing, while what was
+		# deferred still runs then, on the Web after the scripts are gone. A lambda, as the engine
+		# refuses the same function connected twice when two clients leave on one frame.
+		get_tree().process_frame.connect(func() -> void: _end_cut_short(cut_short), CONNECT_ONE_SHOT)
+
+
+static func _end_cut_short(cut_short: Dictionary) -> void:
+	for request in cut_short:
+		(request as FlockRequest)._complete(cut_short[request])
+
+
+## Why a call ended when Flock's node is not in the scene tree. [param was_sent] says
+## the server may have done what it asked.
+static func _left_the_tree_failure(was_sent: bool = false, method: String = "GET") -> FlockResult:
+	var error := FlockError.make(FlockError.CANCELLED,
+		"Flock's node left the scene tree before the server answered, so the call was ended; "
+		+ "the server may have done what it asked." if was_sent else
+		"Flock's node is not in the scene tree, so the call was not sent."
+		).with_fix("Keep Flock in the scene tree while the game runs: do not remove, reparent or free its node. "
+		+ "A script that runs before Flock (an autoload listed above it) waits for `Flock.events.initialized` first.")
+	error.outcome_unknown = was_sent and method != "GET"
+	return FlockResult.failure(error)
 
 
 ## Performs one HTTP exchange, eventually calling [method _handle_exchange].
@@ -251,6 +294,9 @@ func _start(state: Dictionary) -> void:
 ## Overridden in tests to feed canned responses, which is why the retry policy,
 ## the offline latch and decoding can all be exercised with no server running.
 func _dispatch(state: Dictionary) -> void:
+	if not is_inside_tree():
+		_complete(state, _left_the_tree_failure(int(state["attempt"]) > 0, state["endpoint"]["method"]))
+		return
 	var endpoint: Dictionary = state["endpoint"]
 	var http := HTTPRequest.new()
 	http.timeout = timeout_seconds
@@ -413,6 +459,9 @@ func _finish_or_retry(state: Dictionary, result: FlockResult) -> void:
 		return
 	# Real time: a game paused with Engine.time_scale = 0 still gets its retry.
 	tree.create_timer(delay, true, false, true).timeout.connect(func() -> void:
+		# Already ended, by Flock leaving the scene tree: its slot may be another's now.
+		if not _running.has(state["request"]):
+			return
 		# Checked when the retry is due, not when it was scheduled: a re-initialize
 		# in between means this would go to an address the SDK no longer uses, a
 		# connection closed in between must send nothing more, and a request the
@@ -443,16 +492,19 @@ func compute_retry_delay(retry_index: int) -> float:
 ## Retry is allowed only when the failure could plausibly resolve itself AND the
 ## route is safe to re-send.
 ##
-## [b]The idempotency check is not redundant with transience.[/b] A purchase that
+## [b]The idempotency check is not redundant with transience.[/b] A grant of funds that
 ## timed out may already have been applied server-side, so re-sending it can
-## charge a player twice — the failure being transient is exactly when that is
-## most tempting and most dangerous.
+## credit a player twice — the failure being transient is exactly when that is
+## most tempting and most dangerous. A route marked `retry_after_429` is sent again after
+## that answer alone: nothing was done.
 func _should_retry(state: Dictionary, result: FlockResult) -> bool:
 	if int(state["attempt"]) + 1 >= int(state.get("attempts", max_attempts)):
 		return false
-	if not bool((state["endpoint"] as Dictionary)["retryable"]):
+	if result.error == null or not result.error.is_transient():
 		return false
-	return result.error != null and result.error.is_transient()
+	var endpoint: Dictionary = state["endpoint"]
+	return bool(endpoint["retryable"]) \
+		or (result.error.status == 429 and bool(endpoint.get("retry_after_429", false)))
 
 
 ## Whether [param state] was sent under the configuration now in force.
@@ -474,7 +526,7 @@ static func _cancelled_by_game_failure() -> FlockResult:
 
 
 func _complete(state: Dictionary, result: FlockResult) -> void:
-	_in_flight = maxi(0, _in_flight - 1)
+	_running.erase(state["request"])
 	(state["request"] as FlockRequest)._complete(result)
 	_admit_next()
 

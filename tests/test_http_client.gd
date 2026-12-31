@@ -66,6 +66,7 @@ func run(t) -> void:
 	await _concurrency(t)
 	await _paused_game(t)
 	await _redirects(t)
+	await _out_of_the_tree(t)
 
 
 ## The engine errors and error messages printed while [param body] runs, through a Logger (Godot
@@ -694,6 +695,15 @@ func _concurrency(t) -> void:
 	made_after.cancel()
 	waiting.queue_free()
 
+	t.test("of the routes that are never sent twice, only a transaction record goes again after a 429")
+	var after_429 := FlockEndpoints.ALL.keys().filter(func(key: String) -> bool:
+		return FlockEndpoints.ALL[key].get("retry_after_429", false))
+	t.equal(after_429, ["record_transaction"])
+	var granting := _make(t, [{"status": 429, "text": "{}"}])
+	await t.await_request(granting.send("add_game_funds", {}))
+	t.equal(granting.attempts, 1, "the counter-case: a grant of funds is not sent again")
+	granting.queue_free()
+
 	# A provider sends with a handle of its own; the game cancels the one it holds.
 	for game_cancels in [true, false]:
 		t.test("a request whose game handle is %s while it waits for a slot is %s" % [
@@ -884,3 +894,88 @@ static func _files_making_requests(folder: String) -> Array[String]:
 	for sub in DirAccess.get_directories_at(folder):
 		found.append_array(_files_making_requests(folder + "/" + sub))
 	return found
+
+
+# ── Leaving the scene tree ───────────────────────────────────────────────────
+
+func _out_of_the_tree(t) -> void:
+	t.section("FlockHttpClient (its node leaves the scene tree)")
+	var silent := TCPServer.new()
+	silent.listen(0, "127.0.0.1")
+	var address := "http://127.0.0.1:%d" % [silent.get_local_port()]
+
+	t.test("a call on the wire and one waiting for a slot both end when the node is removed")
+	var client := FlockHttpClient.new()
+	client.max_concurrent_requests = 1
+	client.configure(address, "key-123")
+	t.root.add_child(client)
+	var on_the_wire := client.send("perform_transaction", {"shop_item_id": "item-1"})
+	var waiting := client.send("perform_transaction", {"shop_item_id": "item-1"})
+	await t.settle()
+	t.check(not on_the_wire.is_done() and client.queued_count() == 1)
+	t.root.remove_child(client)
+	var ended: FlockResult = await t.await_request(on_the_wire)
+	t.equal(ended.error_code(), FlockError.CANCELLED)
+	t.check(ended.error.hint().contains("scene tree"), ended.error.hint())
+	t.check(ended.error.outcome_unknown, "the server may have the write that was on the wire")
+	var never_sent: FlockResult = await t.await_request(waiting)
+	t.equal(never_sent.error_code(), FlockError.CANCELLED)
+	t.check(not never_sent.error.outcome_unknown, "the one that waited was never sent")
+	t.check(client.in_flight_count() == 0 and client.queued_count() == 0)
+	t.check(not client.is_likely_offline(), "nothing was learned about the server")
+
+	t.test("a call made out of the tree is refused at once, with no engine error")
+	var refused: Array = []
+	var said := await _engine_errors_during(func() -> void:
+		refused.append(await t.await_request(client.send("get_game"))))
+	t.equal(refused[0].error_code(), FlockError.CANCELLED)
+	t.check(refused[0].error.message.contains("not sent"), refused[0].error.message)
+	t.check(said in [[], ["no logger"]], str(said))
+
+	t.test("back in the tree it sends again, and a read cut short is not marked as unknown")
+	t.root.add_child(client)
+	var read := client.send("get_game")
+	await t.settle()
+	t.check(not read.is_done() and client.in_flight_count() == 1)
+
+	t.test("a call ends when the node is freed too")
+	client.free()
+	var freed: FlockResult = await t.await_request(read)
+	t.equal(freed.error_code(), FlockError.CANCELLED)
+	t.check(not freed.error.outcome_unknown)
+
+	t.test("two clients and a downloader that leave on one frame all end their calls")
+	var leaving := Node.new()
+	var cut: Array[FlockRequest] = []
+	t.root.add_child(leaving)
+	for n in 2:
+		var one := FlockHttpClient.new()
+		one.configure(address, "key-123")
+		leaving.add_child(one)
+		cut.append(one.send("get_game"))
+	var downloader := FlockAssetDownloader.new()
+	leaving.add_child(downloader)
+	cut.append(downloader.download(address + "/a.png", "user://flock_test/cut_short.png"))
+	await t.settle()
+	leaving.free()
+	for call in cut:
+		t.equal((await t.await_request(call)).error_code(), FlockError.CANCELLED)
+
+	t.test("a call waiting for its retry ends as well, and is not sent again")
+	var retrying := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
+	retrying.retry_base_delay_seconds = 0.2
+	retrying.retry_use_jitter = false
+	var again := retrying.send("get_game")
+	await t.settle()
+	t.root.remove_child(retrying)
+	t.equal((await t.await_request(again)).error_code(), FlockError.CANCELLED)
+	await t.wait(0.4)
+	t.equal(retrying.attempts, 1)
+	retrying.free()
+
+	t.test("a game that quits is told nothing about its calls")
+	var printed: Array = []
+	OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"--script", "res://tests/quit_with_a_call_on_the_wire.gd"], printed, true)
+	t.check(printed[0].contains("ON THE WIRE 1"), printed[0])
+	t.check(not printed[0].contains("TOLD THE GAME") and not printed[0].contains("ERROR"), printed[0])

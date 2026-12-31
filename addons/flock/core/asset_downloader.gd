@@ -62,7 +62,6 @@ var verbose_logging: bool = false
 ## Whether this is a Web build; a test sets it to drive the Web's path on a desktop.
 var _on_the_web: bool = OS.has_feature("web")
 
-var _in_flight: int = 0
 var _queue: Array[Dictionary] = []
 
 ## Transfers running, each with how long it has gone without receiving anything:
@@ -107,9 +106,9 @@ func download(url: String, dest_path: String) -> FlockRequest:
 		"out": out,
 	}
 
-	if _in_flight >= max_concurrent_downloads:
+	if _running.size() >= max_concurrent_downloads:
 		_queue.append(state)
-		_log("queued (%d in flight, %d waiting)" % [_in_flight, _queue.size()])
+		_log("queued (%d in flight, %d waiting)" % [_running.size(), _queue.size()])
 		return out
 
 	_start(state)
@@ -118,7 +117,7 @@ func download(url: String, dest_path: String) -> FlockRequest:
 
 ## Transfers currently running.
 func in_flight_count() -> int:
-	return _in_flight
+	return _running.size()
 
 
 ## Transfers waiting on the concurrency cap.
@@ -128,8 +127,32 @@ func queued_count() -> int:
 
 # ── internals ────────────────────────────────────────────────────────────────
 
+## The engine drops a transfer with no signal once its node leaves the scene tree, so
+## every download still under way is ended here: see [method FlockHttpClient._exit_tree].
+func _exit_tree() -> void:
+	var cut_short := {}
+	for running in _running:
+		(running["http"] as HTTPRequest).queue_free()
+		_cleanup(running["state"]["part"])
+		cut_short[running["state"]["out"]] = _left_the_tree_failure()
+	for state in _queue:
+		cut_short[state["out"]] = _left_the_tree_failure()
+	_running.clear()
+	_queue.clear()
+	if not cut_short.is_empty():
+		get_tree().process_frame.connect(func() -> void: FlockHttpClient._end_cut_short(cut_short), CONNECT_ONE_SHOT)
+
+
+static func _left_the_tree_failure() -> FlockResult:
+	return FlockResult.failure(FlockError.make(FlockError.CANCELLED,
+		"Flock's node is not in the scene tree, so the asset was not downloaded."
+		).with_fix("Keep Flock in the scene tree while the game runs: do not remove, reparent or free its node."))
+
+
 func _start(state: Dictionary) -> void:
-	_in_flight += 1
+	if not is_inside_tree():
+		_complete(state, _left_the_tree_failure())
+		return
 
 	# A file of this attempt's own, `<destination>.<32 hex>.part`: two copies of
 	# the game downloading one asset must not write into, or delete, each other's
@@ -152,6 +175,9 @@ func _start(state: Dictionary) -> void:
 
 	http.request_completed.connect(
 		func(result_code: int, status: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+			# Ended already, by Flock leaving the scene tree in the frame it finished.
+			if not _running.has(running):
+				return
 			_running.erase(running)
 			http.queue_free()
 			if _on_the_web and result_code == HTTPRequest.RESULT_SUCCESS:
@@ -206,7 +232,6 @@ func _process(_delta: float) -> void:
 
 
 func _handle(state: Dictionary, result_code: int, status: int) -> void:
-	_in_flight -= 1
 	_admit_next()
 
 	var part: String = state["part"]
@@ -316,7 +341,7 @@ func _fail_or_retry(state: Dictionary, error: FlockError) -> void:
 	state["attempt"] = attempt + 1
 	_log("retrying (attempt %d of %d)" % [state["attempt"], max_attempts])
 
-	if _in_flight >= max_concurrent_downloads:
+	if _running.size() >= max_concurrent_downloads:
 		_queue.append(state)
 		return
 	_start(state)
@@ -327,7 +352,7 @@ func _complete(state: Dictionary, result: FlockResult) -> void:
 
 
 func _admit_next() -> void:
-	while _in_flight < max_concurrent_downloads and not _queue.is_empty():
+	while _running.size() < max_concurrent_downloads and not _queue.is_empty():
 		_start(_queue.pop_front())
 
 
