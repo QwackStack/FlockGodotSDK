@@ -944,6 +944,23 @@ func _out_of_the_tree(t) -> void:
 	t.equal(freed.error_code(), FlockError.CANCELLED)
 	t.check(not freed.error.outcome_unknown)
 
+	t.test("two clients and a downloader that leave on one frame all end their calls")
+	var leaving := Node.new()
+	var cut: Array[FlockRequest] = []
+	t.root.add_child(leaving)
+	for n in 2:
+		var one := FlockHttpClient.new()
+		one.configure(address, "key-123")
+		leaving.add_child(one)
+		cut.append(one.send("get_game"))
+	var downloader := FlockAssetDownloader.new()
+	leaving.add_child(downloader)
+	cut.append(downloader.download(address + "/a.png", "user://flock_test/cut_short.png"))
+	await t.settle()
+	leaving.free()
+	for call in cut:
+		t.equal((await t.await_request(call)).error_code(), FlockError.CANCELLED)
+
 	t.test("a call waiting for its retry ends as well, and is not sent again")
 	var retrying := _make(t, [{"result_code": HTTPRequest.RESULT_CANT_CONNECT}])
 	retrying.retry_base_delay_seconds = 0.2

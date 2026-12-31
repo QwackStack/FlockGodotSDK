@@ -398,7 +398,8 @@ func restore_from_store() -> bool:
 ## Then, and only then, the session is cleared and
 ## [signal FlockEvents.sign_in_expired] is raised, because
 ## leaving dead tokens in place would make every later call fail one at a time
-## instead of telling the game once that the player must sign in again. Every
+## instead of telling the game once that the player must sign in again. While the
+## player is signing out, the sign-out ends the sign-in instead, with no expiry raised. Every
 ## other failure keeps the session: a request that never arrived, a server that is
 ## busy or restarting, a rate limit, and anything that answered in the server's
 ## place all pass, and the call can be made again.
@@ -589,6 +590,12 @@ func _finish_refresh(out: FlockRequest, result: FlockResult, for_sign_in_number:
 		if not _pair_held_before.is_empty():
 			_take_tokens(_pair_held_before, "", sent_for_player)
 			_when_sending_is_done(_refresh_for_sign_in(for_sign_in_number), out)
+			return
+		if for_sign_in_number == _sign_in_not_saved:
+			# The player is signing out, which ends the sign-in and says so itself. The dead
+			# token goes, so the calls the sign-out still makes ask for no other renewal.
+			_refresh_token = ""
+			out._complete(_sign_in_ended())
 			return
 		clear()
 		_events._raise(_events.sign_in_expired)

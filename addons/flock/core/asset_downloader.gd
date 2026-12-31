@@ -140,7 +140,7 @@ func _exit_tree() -> void:
 	_running.clear()
 	_queue.clear()
 	if not cut_short.is_empty():
-		(func() -> void: FlockHttpClient._end_cut_short(cut_short)).call_deferred()
+		get_tree().process_frame.connect(func() -> void: FlockHttpClient._end_cut_short(cut_short), CONNECT_ONE_SHOT)
 
 
 static func _left_the_tree_failure() -> FlockResult:

@@ -264,16 +264,14 @@ func _exit_tree() -> void:
 	_running.clear()
 	_queue.clear()
 	if not cut_short.is_empty():
-		# Bound to no node, so a client that was freed still answers.
-		(func() -> void: _end_cut_short(cut_short)).call_deferred()
+		# Bound to no node, so a client that was freed still answers. On the next frame, never
+		# deferred: a game that quits has no next frame and is told nothing, while what was
+		# deferred still runs then, on the Web after the scripts are gone. A lambda, as the engine
+		# refuses the same function connected twice when two clients leave on one frame.
+		get_tree().process_frame.connect(func() -> void: _end_cut_short(cut_short), CONNECT_ONE_SHOT)
 
 
-## Nothing is told when the whole game is quitting: the engine still runs what was
-## deferred, once the scene tree's root is gone.
 static func _end_cut_short(cut_short: Dictionary) -> void:
-	var tree := Engine.get_main_loop() as SceneTree
-	if tree == null or not is_instance_valid(tree.root) or not tree.root.is_inside_tree():
-		return
 	for request in cut_short:
 		(request as FlockRequest)._complete(cut_short[request])
 

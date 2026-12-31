@@ -5,6 +5,16 @@ All notable changes to this plugin will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [1.25.1] - 2026-12-31
+
+### Fixed
+
+- **A player who signs out is no longer told their sign-in expired.** When the server refused a token renewal while
+  `sign_out()` was still under way, `sign_in_expired` was raised as well as `signed_out`, and `renew_sign_in()` answered
+  `player.invalid_refresh_token`. Now no expiry is raised, and the renewal answers `flock.not_signed_in`.
+- A Web game that quit with a call or a download still under way printed "Error calling deferred method: 'GDScript::':
+  Instance is null".
+
 ## [1.25.0] - 2026-12-30
 
 A shop screen to copy from, for wallet items and real money alike.

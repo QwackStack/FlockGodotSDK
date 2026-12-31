@@ -534,8 +534,8 @@ func restore_sign_in() -> FlockRequest:
 			_announce(FlockAuthInfo.METHOD_SIGN_IN_RESTORE)
 			_finish_restore(out, true)
 			return
-		# Still held only when there was no refresh token to send: such a sign-in can never
-		# be renewed, so it is not left on the transport.
+		# Still held only when there was no refresh token to send, or while a sign-out is under
+		# way: such a sign-in can never be renewed, so it is not left on the transport.
 		if still_held:
 			_session.forget_tokens_in_memory()
 		_finish_restore(out, false)
@@ -684,7 +684,7 @@ func _finish_sign_out_of_an_ended_sign_in(out: FlockRequest) -> void:
 		out._complete(FlockSession.belongs_to_an_earlier_client("Signing out"))
 		return
 	if not _session.is_signed_in():
-		# The session expired while the steps ran, which raised `sign_in_expired`. The player
+		# The sign-in ended while the steps ran. The player
 		# still asked to sign out, and a game listening for `signed_out` must hear that
 		# it happened.
 		_events._raise(_events.signed_out)
@@ -702,8 +702,7 @@ func _revoke(out: FlockRequest, signing_out_sign_in: int) -> void:
 			_session.clear()
 			_events._raise(_events.signed_out)
 		elif not _session.is_signed_in() and not _session.was_replaced_by_a_new_client():
-			# The renewal was refused, which ended the sign-in and raised `sign_in_expired`.
-			# The player still asked to sign out, and is out.
+			# The sign-in ended on the way. The player still asked to sign out, and is out.
 			_events._raise(_events.signed_out)
 		out._complete(result))
 

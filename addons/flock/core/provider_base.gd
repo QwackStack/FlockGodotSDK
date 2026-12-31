@@ -132,8 +132,8 @@ func _on_attempt_done(
 		if not refresh_result.ok:
 			# Report the original rejection, not the renewal's failure — the caller
 			# asked for the first one. If the server refused the token, that already
-			# raised `sign_in_expired`; a renewal that failed any other way left the
-			# session alone on purpose.
+			# raised `sign_in_expired`, or a sign-out under way is ending it; a renewal that
+			# failed any other way left the session alone on purpose.
 			out._complete(result)
 			return
 		# Another player can sign in on the frame the renewal answers. The second send
